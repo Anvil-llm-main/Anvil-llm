@@ -86,8 +86,12 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     return command
 
 
-def _env_for(binary: Path) -> dict[str, str]:
+def _env_for(binary: Path, api_key: str | None = None) -> dict[str, str]:
     env = os.environ.copy()
+    # llama-server reads LLAMA_API_KEY, which keeps the key out of `ps` output.
+    env.pop("LLAMA_API_KEY", None)
+    if api_key:
+        env["LLAMA_API_KEY"] = api_key
     lib_dir = str(binary.parent)
     env["LD_LIBRARY_PATH"] = lib_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
     return env
@@ -108,6 +112,12 @@ class LlamaServerRunner(Runner):
     def __init__(self) -> None:
         self._procs: dict[str, asyncio.subprocess.Process] = {}
         self._readers: dict[str, asyncio.Task] = {}
+        # Key each process was launched with; proxies keep using it until a restart.
+        self._launch_keys: dict[str, str] = {}
+
+    def upstream_headers(self, runtime: ServerRuntime) -> dict[str, str]:
+        key = self._launch_keys.get(runtime.id)
+        return {"Authorization": f"Bearer {key}"} if key else {}
 
     async def start(self, runtime: ServerRuntime) -> ServerRuntime:
         from backend.runner.manager import append_log
@@ -123,19 +133,28 @@ class LlamaServerRunner(Runner):
             raise HTTPException(status_code=400, detail="Choose a .gguf model that exists on this host before starting.")
         runtime.emulated = False
         command = build_command(binary, runtime)
+        from backend.inference_key import active_key
+
+        api_key = active_key()
         label = runtime.name or runtime.id
         append_log("INFO", self.name, label, "exec " + " ".join(shlex.quote(part) for part in command))
+        if api_key:
+            append_log("INFO", self.name, label, "API key authentication is on for this instance (key hidden)")
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                env=_env_for(binary),
+                env=_env_for(binary, api_key),
                 start_new_session=True,
             )
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not launch llama-server: {exc}") from exc
         self._procs[runtime.id] = proc
+        if api_key:
+            self._launch_keys[runtime.id] = api_key
+        else:
+            self._launch_keys.pop(runtime.id, None)
         self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc))
 
         base = f"http://127.0.0.1:{int(runtime.port)}"
@@ -192,6 +211,7 @@ class LlamaServerRunner(Runner):
 
     async def _terminate(self, server_id: str) -> None:
         proc = self._procs.pop(server_id, None)
+        self._launch_keys.pop(server_id, None)
         if not proc or proc.returncode is not None:
             return
         try:
@@ -228,7 +248,7 @@ class LlamaServerRunner(Runner):
 
     def openai_models(self, runtime: ServerRuntime) -> dict[str, Any]:
         try:
-            response = httpx.get(f"{runtime.endpoint}/models", timeout=10.0)
+            response = httpx.get(f"{runtime.endpoint}/models", headers=self.upstream_headers(runtime), timeout=10.0)
             response.raise_for_status()
             return response.json()
         except Exception:  # noqa: BLE001
@@ -238,7 +258,12 @@ class LlamaServerRunner(Runner):
         payload = dict(body or {})
         payload["stream"] = False
         try:
-            response = httpx.post(f"{runtime.endpoint}/chat/completions", json=payload, timeout=300.0)
+            response = httpx.post(
+                f"{runtime.endpoint}/chat/completions",
+                json=payload,
+                headers=self.upstream_headers(runtime),
+                timeout=300.0,
+            )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Could not reach llama-server: {exc}") from exc
         if response.status_code >= 400:

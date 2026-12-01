@@ -519,7 +519,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.4.2";
+    const label = data?.version ? `v${data.version}` : "v1.4.3";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2405,6 +2405,20 @@ function renderInstances() {
       pro.textContent = "PRO";
       actions.append(pro);
     }
+    if (servers.length > 1) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-ghost btn-compact btn-delete-server";
+      del.dataset.deleteServer = server.id;
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", `Delete ${server.name}`);
+      del.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openDeleteServerModal(server.id);
+      });
+      actions.append(del);
+    }
     row.append(identity, actions);
 
     const block = document.createElement("div");
@@ -3514,6 +3528,218 @@ async function restartServerInstance(server) {
   }
 }
 
+/* === DELETE SERVER === */
+let pendingDeleteServerId = null;
+
+function closeDeleteServerModal() {
+  const modal = document.getElementById("delete-server-modal");
+  if (modal) modal.hidden = true;
+  pendingDeleteServerId = null;
+}
+
+function openDeleteServerModal(serverId) {
+  const server = servers.find((item) => item.id === serverId);
+  if (!server || servers.length <= 1) return;
+  pendingDeleteServerId = server.id;
+  const status = runtimeFor(server.id).status;
+  const running = status === "running" || status === "loading";
+  const summary = document.getElementById("delete-server-summary");
+  const hint = document.getElementById("delete-server-hint");
+  const confirmBtn = document.getElementById("delete-server-confirm");
+  if (summary) summary.textContent = `${server.name} (Port ${server.port})`;
+  if (hint) {
+    hint.textContent = running
+      ? "This server is running. It will be stopped first, then removed from the dashboard. Your model files are not touched."
+      : "This removes the server from the dashboard. Your model files are not touched.";
+  }
+  const modal = document.getElementById("delete-server-modal");
+  if (modal) {
+    modal.hidden = false;
+    confirmBtn?.focus();
+  }
+}
+
+async function confirmDeleteServer() {
+  const id = pendingDeleteServerId;
+  const server = servers.find((item) => item.id === id);
+  if (!server) {
+    closeDeleteServerModal();
+    return;
+  }
+  const confirmBtn = document.getElementById("delete-server-confirm");
+  if (confirmBtn) confirmBtn.disabled = true;
+  try {
+    await api(`/api/servers/${encodeURIComponent(id)}?configured=${servers.length}`, { method: "DELETE" });
+    servers = servers.filter((item) => item.id !== id);
+    delete serverRuntimes[id];
+    if (settingsOpenServerId === id) settingsOpenServerId = null;
+    if (selectedServerId === id) selectedServerId = servers[0]?.id || null;
+    persistServers();
+    closeDeleteServerModal();
+    renderInstances();
+    pullBackendLogs();
+  } catch (error) {
+    showToast(error.message || "Could not delete the server.", "error");
+  } finally {
+    if (confirmBtn) confirmBtn.disabled = false;
+  }
+}
+
+/* === INFERENCE API KEY === */
+const inferenceKey = { enabled: false, hasKey: false, masked: "", revealed: false, value: "" };
+
+function renderInferenceKeyUi(note) {
+  setSwitch("toggle-inference-key", inferenceKey.enabled);
+  const badge = document.getElementById("inference-key-badge");
+  if (badge) {
+    badge.textContent = inferenceKey.enabled ? "On" : "Off";
+    badge.classList.toggle("is-live", inferenceKey.enabled);
+  }
+  const input = document.getElementById("inference-key-value");
+  if (input) {
+    input.type = inferenceKey.revealed ? "text" : "password";
+    input.value = inferenceKey.hasKey ? (inferenceKey.revealed ? inferenceKey.value : inferenceKey.masked) : "";
+  }
+  const show = document.getElementById("inference-key-show");
+  if (show) {
+    show.disabled = !inferenceKey.hasKey;
+    show.textContent = inferenceKey.revealed ? "Hide" : "Show";
+  }
+  const copy = document.getElementById("inference-key-copy");
+  if (copy) copy.disabled = !inferenceKey.hasKey;
+  const regen = document.getElementById("inference-key-regenerate");
+  if (regen) regen.textContent = inferenceKey.hasKey ? "Regenerate" : "Generate";
+  const hint = document.getElementById("inference-key-hint");
+  if (hint) {
+    hint.replaceChildren();
+    const lead = document.createTextNode(note ? `${note} ` : "Clients connect with ");
+    hint.append(lead);
+    if (!note) {
+      const code = document.createElement("code");
+      code.textContent = "Authorization: Bearer <key>";
+      hint.append(code, document.createTextNode(". Restart a running server to apply a rotated key to its direct llama-server port."));
+    }
+  }
+}
+
+async function loadInferenceKey() {
+  const data = await api("/api/inference-key");
+  applyInferenceKeyState(data);
+}
+
+function applyInferenceKeyState(data) {
+  inferenceKey.enabled = Boolean(data?.enabled);
+  inferenceKey.hasKey = Boolean(data?.has_key);
+  inferenceKey.masked = String(data?.masked || "");
+  if (!inferenceKey.hasKey) {
+    inferenceKey.revealed = false;
+    inferenceKey.value = "";
+  }
+}
+
+async function updateInferenceKey(patch, note) {
+  try {
+    const data = await api("/api/inference-key", { method: "POST", body: JSON.stringify(patch) });
+    const rotated = Boolean(data?.rotated);
+    applyInferenceKeyState(data);
+    if (rotated) {
+      inferenceKey.value = "";
+      if (inferenceKey.revealed) await revealInferenceKey();
+    }
+    let message = note;
+    if (data?.restart_required) message = `${note} Restart running servers to apply it to their direct ports.`;
+    renderInferenceKeyUi(message);
+    window.clearTimeout(updateInferenceKey._timer);
+    updateInferenceKey._timer = window.setTimeout(() => renderInferenceKeyUi(), 8000);
+  } catch (error) {
+    showToast(error.message || "Could not update the API key.", "error");
+  }
+}
+
+async function revealInferenceKey() {
+  const data = await api("/api/inference-key/reveal");
+  inferenceKey.value = String(data?.key || "");
+  inferenceKey.revealed = true;
+}
+
+async function toggleInferenceKeyReveal() {
+  try {
+    if (inferenceKey.revealed) {
+      inferenceKey.revealed = false;
+      inferenceKey.value = "";
+    } else {
+      await revealInferenceKey();
+    }
+    renderInferenceKeyUi();
+  } catch (error) {
+    showToast(error.message || "Could not show the API key.", "error");
+  }
+}
+
+async function copyInferenceKey() {
+  try {
+    const data = await api("/api/inference-key/reveal");
+    const key = String(data?.key || "");
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(key);
+    } else {
+      const input = document.getElementById("inference-key-value");
+      const wasPassword = input.type === "password";
+      input.type = "text";
+      input.value = key;
+      input.select();
+      document.execCommand("copy");
+      input.setSelectionRange(0, 0);
+      if (wasPassword && !inferenceKey.revealed) {
+        input.type = "password";
+        input.value = inferenceKey.masked;
+      }
+    }
+    renderInferenceKeyUi("Copied to clipboard.");
+    window.setTimeout(() => renderInferenceKeyUi(), 2500);
+  } catch (error) {
+    showToast(error.message || "Could not copy the API key.", "error");
+  }
+}
+
+function bindInferenceKeyCard() {
+  document.getElementById("toggle-inference-key")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const want = !inferenceKey.enabled;
+    updateInferenceKey(
+      { enabled: want },
+      want ? "API key required for /v1 and direct instance ports." : "API key no longer required.",
+    );
+  });
+  document.getElementById("inference-key-show")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    toggleInferenceKeyReveal();
+  });
+  document.getElementById("inference-key-copy")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    copyInferenceKey();
+  });
+  document.getElementById("inference-key-regenerate")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const button = event.currentTarget;
+    if (inferenceKey.hasKey && button.dataset.armed !== "1") {
+      button.dataset.armed = "1";
+      button.textContent = "Click again to confirm";
+      window.setTimeout(() => {
+        button.dataset.armed = "";
+        button.textContent = inferenceKey.hasKey ? "Regenerate" : "Generate";
+      }, 4000);
+      return;
+    }
+    button.dataset.armed = "";
+    updateInferenceKey({ regenerate: true }, "New API key generated. Old key stopped working for /v1 clients.");
+  });
+  document.getElementById("delete-server-confirm")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    confirmDeleteServer();
+  });
+}
+
 /* === INFERENCE MODE (Emulated / Live) === */
 let devEmulatorEnabled = false;
 let llamaInstalled = false;
@@ -3708,6 +3934,12 @@ function init() {
       closeBrowseModal();
     }
 
+    const closeDeleteServer = event.target.closest("[data-close-delete-server]");
+    if (closeDeleteServer) {
+      event.preventDefault();
+      closeDeleteServerModal();
+    }
+
     const closeDelete = event.target.closest("[data-close-delete]");
     if (closeDelete) {
       event.preventDefault();
@@ -3789,6 +4021,7 @@ function init() {
     }
     if (!document.getElementById("browse-folder-modal")?.hidden) closeBrowseModal();
     if (!document.getElementById("delete-models-modal")?.hidden) closeDeleteModal();
+    if (!document.getElementById("delete-server-modal")?.hidden) closeDeleteServerModal();
   });
 
   window.addEventListener("resize", () => {
@@ -4115,6 +4348,7 @@ function init() {
   renderInstances();
   paintIdleCharts();
   bindDevEmulatorCard();
+  bindInferenceKeyCard();
   startAuthenticatedApp();
 }
 
@@ -4149,6 +4383,7 @@ function loadDashboardData() {
     }),
     loadDevEmulatorSetting().catch(() => {}),
     loadServerDefaults().catch(() => {}),
+    loadInferenceKey().then(() => renderInferenceKeyUi()).catch(() => {}),
     pullServerRuntimes({ render: true }).catch(() => {}),
     pullBackendLogs().catch(() => {}),
     loadUpdatesStatus().catch(() => {}),

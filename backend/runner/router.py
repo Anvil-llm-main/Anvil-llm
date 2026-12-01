@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.config import get_setting
+from backend.inference_key import require_inference_key
 from backend.runner.manager import active_runner, append_log, running_servers
 
-router = APIRouter(tags=["v1-router"])
+router = APIRouter(tags=["v1-router"], dependencies=[Depends(require_inference_key)])
 SETTING_KEY = "unified_router_enabled"
 
 
@@ -80,6 +81,9 @@ def _base_url(runtime) -> str:
 async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
+    from backend.runner.llama import get_runner as llama_runner
+
+    headers.update(llama_runner().upstream_headers(runtime))
     if stream:
         client = httpx.AsyncClient(timeout=None, follow_redirects=True)
         try:

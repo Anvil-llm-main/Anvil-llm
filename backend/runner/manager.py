@@ -107,6 +107,9 @@ def runner_for(runtime: ServerRuntime) -> Runner:
 
 
 def append_log(level: str, source: str, instance: str, message: str) -> dict[str, Any]:
+    from backend.inference_key import redact
+
+    message = redact(str(message))
     entry = {
         "id": f"log-{time.time_ns()}",
         "time": time.strftime("%H:%M:%S", time.localtime()),
@@ -282,6 +285,34 @@ async def stop_server(server_id: str) -> dict:
     runtime.endpoint = ""
     append_log("INFO", runner.name, runtime.name or server_id, "stopped")
     return {"ok": True, "server": runtime.public()}
+
+
+@router.delete("/api/servers/{server_id}")
+async def delete_server(server_id: str, configured: int | None = None) -> dict:
+    """Stop (if needed) and remove a server. Never removes the last one.
+
+    ``configured`` is the dashboard's count of configured servers; without it the
+    backend only knows about servers that have been started.
+    """
+    runtime = get_runtime(server_id)
+    if configured is not None:
+        total = configured
+    else:
+        if runtime is None:
+            raise _http_error(404, "Server was not found.")
+        with _LOCK:
+            total = len(_RUNTIMES)
+    if total <= 1:
+        raise _http_error(400, "You can't delete the last remaining server. Add another server first.")
+    if runtime is None:
+        return {"ok": True, "removed": False, "id": server_id}
+    name = runtime.name or server_id
+    if runtime.status in {"running", "loading"} or server_id in _TASKS:
+        await stop_server(server_id)
+    with _LOCK:
+        _RUNTIMES.pop(server_id, None)
+    append_log("INFO", "system", name, "server removed")
+    return {"ok": True, "removed": True, "id": server_id}
 
 
 @router.post("/api/servers/{server_id}/restart")

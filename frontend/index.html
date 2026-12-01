@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.4.2</span>
+          <span class="pill version-pill" id="version-pill">v1.4.3</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -784,6 +784,35 @@
                 <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
               </article>
 
+              <article class="card" id="inference-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Inference API Key</h2>
+                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
+                  </div>
+                  <span class="pill" id="inference-key-badge">Off</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Require API key</strong>
+                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>API key</span>
+                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
+              </article>
+
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
@@ -843,7 +872,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.4.2</dd>
+                    <dd id="dashboard-version">v1.4.3</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -864,7 +893,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.4.2</span>
+            <span id="footer-version">Anvil-LLM v1.4.3</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -923,6 +952,24 @@
       </div>
     </div>
 
+
+    <div class="modal" id="delete-server-modal" hidden>
+      <div class="modal-backdrop" data-close-delete-server></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-server-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="delete-server-title">Delete server</h2>
+            <p class="card-kicker" id="delete-server-summary"></p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-delete-server aria-label="Close">Close</button>
+        </header>
+        <p class="hint" id="delete-server-hint">This removes the server from the dashboard. Your model files are not touched.</p>
+        <div class="btn-row modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-delete-server>Cancel</button>
+          <button type="button" class="btn btn-danger" id="delete-server-confirm">Delete server</button>
+        </div>
+      </div>
+    </div>
 
     <div class="modal" id="delete-models-modal" hidden>
       <div class="modal-backdrop" data-close-delete></div>

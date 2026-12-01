@@ -4716,3 +4716,32 @@ input[type="password"] {
 #inference-mode-switch {
   width: fit-content;
 }
+
+/* ---- v1.4.3: delete server button, inference API key card ---- */
+#inference-key-badge.is-live {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--accent-softer);
+}
+.key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+#inference-key-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+#inference-key-card .hint code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.btn-delete-server:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
+}
+#delete-server-modal .modal-dialog {
+  max-width: 28rem;
+}

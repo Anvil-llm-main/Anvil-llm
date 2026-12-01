@@ -108,6 +108,16 @@ app.include_router(models_router)
 app.include_router(marketplace_router)
 app.include_router(auth_router)
 app.include_router(updates_router)
+from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response
+
+app.include_router(inference_key_router)
+
+
+@app.exception_handler(InvalidInferenceKey)
+async def _invalid_inference_key(request, exc):
+    return unauthorized_response()
+
+
 app.include_router(unified_router, prefix="/v1")
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
