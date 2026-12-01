@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">AnvilLLM</span>
-          <span class="pill version-pill" id="version-pill">v1.4.0</span>
+          <span class="pill version-pill" id="version-pill">v1.4.1</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -60,8 +60,10 @@
               </svg>
             </button>
             <div class="user-popover" id="user-popover" role="dialog" aria-labelledby="user-status" hidden>
-              <p id="user-status">Login disabled (LAN mode)</p>
-              <button type="button" class="btn btn-ghost" id="user-setup">Set up login</button>
+              <p id="user-status">Login off (LAN mode)</p>
+              <button type="button" class="btn btn-ghost" id="user-change-password" hidden>Change Password</button>
+              <button type="button" class="btn btn-ghost" id="user-recovery-key" hidden>Generate New Recovery Key</button>
+              <button type="button" class="btn btn-ghost" id="user-setup">Set up admin account</button>
               <button type="button" class="btn btn-ghost" id="user-logout" hidden>Sign Out</button>
             </div>
           </div>
@@ -746,40 +748,15 @@
                     <p class="card-kicker">Optional sign-in for this dashboard — off by default on a trusted LAN</p>
                   </div>
                 </header>
-                <p class="hint" id="auth-settings-status">Login disabled (LAN mode)</p>
+                <p class="hint" id="auth-settings-status">Login off (LAN mode)</p>
                 <div class="setting-row">
                   <div>
                     <strong>Login Required</strong>
-                    <p>When on, the dashboard asks for your admin username and password. Existing hosts stay unlocked until you turn this on.</p>
+                    <p>When on, visitors are sent to the Sign In page before the dashboard loads.</p>
                   </div>
                   <button type="button" class="toggle" id="toggle-auth" role="switch" aria-checked="false">
                     <span class="toggle-thumb"></span>
                   </button>
-                </div>
-                <div id="auth-secured-actions" hidden>
-                  <form class="password-form" id="auth-password-form" action="#" method="post" autocomplete="off">
-                    <label class="field">
-                      <span>Current password</span>
-                      <input type="password" id="password-current" name="current_password" placeholder="••••••••" />
-                    </label>
-                    <label class="field">
-                      <span>New password</span>
-                      <input type="password" id="password-new" name="new_password" placeholder="••••••••" />
-                    </label>
-                    <label class="field field-full">
-                      <span>Confirm new password</span>
-                      <input type="password" id="password-confirm" name="confirm" placeholder="••••••••" />
-                    </label>
-                    <button type="submit" class="btn btn-accent-outline">Save password</button>
-                  </form>
-                  <div class="btn-row">
-                    <button type="button" class="btn btn-ghost" id="auth-regenerate-key">Regenerate Recovery Key</button>
-                  </div>
-                  <div class="recovery-panel" id="auth-settings-recovery" hidden>
-                    <p class="hint">Save this one-time recovery key now. It will not be shown again.</p>
-                    <code id="auth-settings-recovery-key" class="recovery-key"></code>
-                    <button type="button" class="btn btn-accent-outline" id="auth-settings-recovery-copy">Copy</button>
-                  </div>
                 </div>
               </article>
 
@@ -865,7 +842,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.4.0</dd>
+                    <dd id="dashboard-version">v1.4.1</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -886,7 +863,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">AnvilLLM v1.4.0</span>
+            <span id="footer-version">AnvilLLM v1.4.1</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -965,30 +942,70 @@
       </div>
     </div>
 
-    <div class="auth-screen" id="auth-screen" hidden>
-      <div class="auth-card card">
-        <div class="brand auth-brand">
-          <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
-            <rect x="1" y="1" width="26" height="26" rx="7" />
-            <path d="M7 18 A7 7 0 0 1 21 18" />
-            <circle cx="14" cy="18" r="1.35" />
-          </svg>
-          <span class="brand-name">AnvilLLM</span>
-        </div>
-        <h1 id="auth-title">Sign In</h1>
-        <p class="hint" id="auth-error"></p>
-        <form class="auth-form" id="auth-login-form" action="#" method="post" autocomplete="on">
+
+    <div class="modal" id="password-modal" hidden>
+      <div class="modal-backdrop" data-close-password></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="password-modal-title">Change Password</h2>
+            <p class="card-kicker">Update the password for this admin account</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-password aria-label="Close">Close</button>
+        </header>
+        <p class="hint" id="password-modal-error" hidden></p>
+        <form class="auth-form" id="auth-password-form" action="#" method="post" autocomplete="off">
           <label class="field">
-            <span>Username</span>
-            <input type="text" name="username" id="auth-login-username" required maxlength="32" autocomplete="username" />
+            <span>Current Password</span>
+            <input type="password" id="password-current" name="current_password" maxlength="128" autocomplete="current-password" />
           </label>
           <label class="field">
-            <span>Password</span>
-            <input type="password" name="password" id="auth-login-password" required maxlength="128" autocomplete="current-password" />
+            <span>New Password</span>
+            <input type="password" id="password-new" name="new_password" minlength="8" maxlength="128" autocomplete="new-password" />
           </label>
-          <button type="submit" class="btn btn-accent">Sign In</button>
+          <label class="field">
+            <span>Confirm New Password</span>
+            <input type="password" id="password-confirm" name="confirm" minlength="8" maxlength="128" autocomplete="new-password" />
+          </label>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-password>Cancel</button>
+            <button type="submit" class="btn btn-accent">Save</button>
+          </div>
         </form>
-        <form class="auth-form" id="auth-setup-form" action="#" method="post" autocomplete="off" hidden>
+      </div>
+    </div>
+
+    <div class="modal" id="recovery-modal" hidden>
+      <div class="modal-backdrop" data-close-recovery></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-modal-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="recovery-modal-title">New Recovery Key</h2>
+            <p class="card-kicker">Save this one-time key now. It will not be shown again.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-recovery aria-label="Close">Close</button>
+        </header>
+        <p class="hint" id="recovery-modal-error" hidden></p>
+        <code id="auth-recovery-key" class="recovery-key"></code>
+        <div class="btn-row modal-actions">
+          <button type="button" class="btn btn-accent-outline" id="auth-recovery-copy">Copy</button>
+          <button type="button" class="btn btn-accent" data-close-recovery>Done</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="account-modal" hidden>
+      <div class="modal-backdrop" data-close-account></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="account-modal-title">Set up admin account</h2>
+            <p class="card-kicker" id="account-modal-kicker">Create the local admin account for this dashboard.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-account aria-label="Close">Close</button>
+        </header>
+        <p class="hint" id="account-modal-error" hidden></p>
+        <form class="auth-form" id="auth-setup-form" action="#" method="post" autocomplete="off">
           <label class="field">
             <span>Username</span>
             <input type="text" name="username" id="auth-setup-username" required maxlength="32" autocomplete="username" />
@@ -1001,38 +1018,25 @@
             <span>Confirm password</span>
             <input type="password" name="confirm" id="auth-setup-confirm" required minlength="8" maxlength="128" autocomplete="new-password" />
           </label>
-          <button type="submit" class="btn btn-accent">Create admin account</button>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-account>Cancel</button>
+            <button type="submit" class="btn btn-accent">Create admin account</button>
+          </div>
         </form>
-        <form class="auth-form" id="auth-reset-form" action="#" method="post" autocomplete="off" hidden>
+        <form class="auth-form" id="auth-login-form" action="#" method="post" autocomplete="on" hidden>
           <label class="field">
             <span>Username</span>
-            <input type="text" name="username" id="auth-reset-username" required maxlength="32" autocomplete="username" />
+            <input type="text" name="username" id="auth-login-username" required maxlength="32" autocomplete="username" />
           </label>
           <label class="field">
-            <span>Recovery key</span>
-            <input type="text" name="recovery_key" id="auth-reset-key" required maxlength="80" autocomplete="off" placeholder="ANVIL-XXXX-XXXX-XXXX-XXXX" />
+            <span>Password</span>
+            <input type="password" name="password" id="auth-login-password" required maxlength="128" autocomplete="current-password" />
           </label>
-          <label class="field">
-            <span>New password</span>
-            <input type="password" name="password" id="auth-reset-password" required minlength="8" maxlength="128" autocomplete="new-password" />
-          </label>
-          <label class="field">
-            <span>Confirm new password</span>
-            <input type="password" name="confirm" id="auth-reset-confirm" required minlength="8" maxlength="128" autocomplete="new-password" />
-          </label>
-          <button type="submit" class="btn btn-accent">Reset password</button>
-        </form>
-        <div class="recovery-panel" id="auth-recovery" hidden>
-          <p class="hint">Save this one-time recovery key in a safe place. It will not be shown again.</p>
-          <code id="auth-recovery-key" class="recovery-key"></code>
-          <div class="btn-row">
-            <button type="button" class="btn btn-accent-outline" id="auth-recovery-copy">Copy</button>
-            <button type="button" class="btn btn-accent" id="auth-recovery-done">Continue</button>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-account>Cancel</button>
+            <button type="submit" class="btn btn-accent">Sign In</button>
           </div>
-        </div>
-        <button type="button" class="btn btn-ghost" id="auth-forgot">Forgot password?</button>
-        <button type="button" class="btn btn-ghost" id="auth-back-login" hidden>Back</button>
-        <p class="hint" id="auth-cli-hint"></p>
+        </form>
       </div>
     </div>
 

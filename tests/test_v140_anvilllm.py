@@ -91,12 +91,13 @@ class UnitTests(unittest.TestCase):
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         auth = (ROOT / "frontend/js/auth.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.4.0"', init)
+        self.assertIn('__version__ = "1.4.1"', init)
         self.assertIn("<title>AnvilLLM</title>", index)
         self.assertIn('brand-name">AnvilLLM</span>', index)
-        self.assertIn('id="footer-version">AnvilLLM v1.4.0', index)
+        self.assertIn('id="footer-version">AnvilLLM v1.4.1', index)
         self.assertNotIn(">LLM Dash<", index)
-        self.assertIn('id="auth-screen"', index)
+        self.assertIn('id="password-modal"', index)
+        self.assertNotIn('id="auth-screen"', index)
         self.assertIn('id="toggle-auth"', index)
         self.assertIn("Login Required", index)
         self.assertIn('id="market-search-btn">Search', index)
@@ -109,12 +110,14 @@ class UnitTests(unittest.TestCase):
         self.assertIn('offset: String(offset)', market)
         self.assertIn("currentSource()", market)
         self.assertIn("searchGen", market)
-        self.assertIn("ANVIL-XXXX-XXXX-XXXX-XXXX", index)
+        self.assertIn("ANVIL-XXXX-XXXX-XXXX-XXXX", (ROOT / "frontend/login.html").read_text())
         self.assertIn("recovery_key", auth)
-        self.assertIn("backend.reset_password --disable-login", auth)
+        self.assertIn("notify: false", auth)
+        self.assertIn("Change Password", index)
         self.assertIn("overflow-wrap: anywhere", css)
         self.assertIn(".market-search-submit", css)
-        self.assertIn(".auth-screen", css)
+        self.assertIn("[hidden]", css)
+        self.assertIn("display: none !important", css)
 
 
 class ApiTests(unittest.TestCase):
@@ -249,7 +252,7 @@ class ApiTests(unittest.TestCase):
     def test_health_version(self):
         status, health, _ = _request(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(health.get("version"), "1.4.0")
+        self.assertEqual(health.get("version"), "1.4.1")
 
     def test_auth_setup_login_guard_and_recovery_reset(self):
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
@@ -391,7 +394,7 @@ class ApiTests(unittest.TestCase):
 
         status, updates, _ = _request(self.base, "/api/updates/status")
         self.assertEqual(status, 200, updates)
-        self.assertEqual(updates.get("app_version"), "1.4.0")
+        self.assertEqual(updates.get("app_version"), "1.4.1")
         status, checked, _ = _request(self.base, "/api/updates/check", "POST", {})
         self.assertEqual(status, 200, checked)
         self.assertEqual(checked["release"]["tag"], "b1234")

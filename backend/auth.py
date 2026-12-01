@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response as StarletteResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.config import _init_schema, connect, get_setting, set_setting
@@ -53,6 +53,29 @@ PUBLIC_API_PATHS = {
     "/api/auth/login",
     "/api/auth/setup",
     "/api/auth/reset-password",
+}
+
+PUBLIC_PAGE_PATHS = {"/login"}
+PUBLIC_ASSET_PREFIXES = ("/css/",)
+PUBLIC_JS_PATHS = {"/js/login.js"}
+LOGIN_REDIRECT_PATHS = {"/", "/index.html", "/licenses", "/licenses.html"}
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self'; "
+        "img-src 'self' data:; "
+        "font-src 'self'; "
+        "connect-src 'self' ws: wss:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
 }
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -323,15 +346,41 @@ def clear_login_rate(request: Request, username: str = "") -> None:
 
 
 def is_public_path(path: str) -> bool:
-    if path in PUBLIC_API_PATHS:
+    if path in PUBLIC_API_PATHS or path in PUBLIC_PAGE_PATHS or path in PUBLIC_JS_PATHS:
         return True
     if path == "/api/health":
         return True
     if path.startswith("/v1/") or path == "/v1":
         return True
-    if not path.startswith("/api/") and not path.startswith("/ws/"):
+    if path.startswith(PUBLIC_ASSET_PREFIXES):
+        return True
+    if path.startswith("/favicon"):
         return True
     return False
+
+
+def is_html_redirect_path(path: str) -> bool:
+    if path in LOGIN_REDIRECT_PATHS:
+        return True
+    if path.startswith("/api/") or path.startswith("/ws/") or path.startswith("/js/") or path.startswith("/css/") or path.startswith("/v1"):
+        return False
+    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS:
+        return False
+    return True
+
+
+def _secure_response(response: StarletteResponse) -> StarletteResponse:
+    for key, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(key, value)
+    return response
+
+
+def should_serve_login_page(user: dict | None = None) -> bool:
+    if user:
+        return False
+    if login_is_required():
+        return True
+    return not has_account()
 
 
 def auth_status(request: Request | None = None, user: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -461,18 +510,28 @@ def reset_password(body: ResetPasswordBody, request: Request, response: Response
 
 
 class AuthGuardMiddleware:
-    """Return 401 for protected API routes when login is required."""
+    """Gate the dashboard and APIs when login is required; serve /login instead."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            path = scope.get("path") or ""
-            if login_is_required() and not is_public_path(path):
-                request = Request(scope, receive)
-                if not user_from_request(request):
-                    response = JSONResponse({"detail": "Authentication required."}, status_code=401)
-                    await response(scope, receive, send)
-                    return
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        request = Request(scope, receive)
+        user = user_from_request(request)
+
+        if path == "/login" and not should_serve_login_page(user):
+            await _secure_response(RedirectResponse("/", status_code=302))(scope, receive, send)
+            return
+
+        if login_is_required() and not user and not is_public_path(path):
+            if is_html_redirect_path(path):
+                response = _secure_response(RedirectResponse("/login", status_code=302))
+            else:
+                response = _secure_response(JSONResponse({"detail": "Authentication required."}, status_code=401))
+            await response(scope, receive, send)
+            return
         await self.app(scope, receive, send)

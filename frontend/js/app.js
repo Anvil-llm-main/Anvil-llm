@@ -519,7 +519,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.4.0";
+    const label = data?.version ? `v${data.version}` : "v1.4.1";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1367,7 +1367,7 @@ function hideToast() {
   window.clearTimeout(showToast._timer);
 }
 
-function showToast(message, kind, detail) {
+function showToast(message, kind, detail, options) {
   const toast = document.getElementById("toast");
   const card = document.getElementById("toast-card");
   const icon = document.getElementById("toast-icon");
@@ -1394,7 +1394,9 @@ function showToast(message, kind, detail) {
   card.focus({ preventScroll: true });
   window.clearTimeout(showToast._timer);
   showToast._timer = window.setTimeout(hideToast, resolved === "error" ? 3000 : 1800);
-  pushNotification({ title, detail: extra, kind: resolved });
+  if (options?.notify !== false) {
+    pushNotification({ title, detail: extra, kind: resolved });
+  }
 }
 
 function nowStamp() {

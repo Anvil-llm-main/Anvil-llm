@@ -203,6 +203,11 @@ def index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
+@app.get("/login")
+def login_page() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "login.html")
+
+
 @app.get("/licenses")
 def licenses() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "licenses.html")

@@ -536,6 +536,7 @@ a {
 
 .settings-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 
 .card {
@@ -783,6 +784,7 @@ a {
 input[type="text"],
 input[type="number"],
 input[type="search"],
+input[type="password"],
 select {
   width: 100%;
   height: 32px;
@@ -1896,7 +1898,7 @@ input:disabled {
 
 .market-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
 }
 
@@ -4395,4 +4397,186 @@ body.auth-locked .auth-screen {
 #user-btn.avatar[aria-expanded="true"] {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+}
+
+
+/* ---- v1.4.1: login page, hidden override, marketplace rows, notify wrap, settings align ---- */
+[hidden] {
+  display: none !important;
+}
+
+input[type="password"] {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  color-scheme: dark;
+}
+
+.login-page {
+  min-height: 100vh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.login-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.login-page .auth-card {
+  width: min(420px, 100%);
+  padding: 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.login-page .auth-card h1,
+.modal .auth-form,
+.login-page .auth-form,
+.recovery-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.login-page .auth-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.login-page .auth-form[hidden],
+.login-page .recovery-panel[hidden],
+.modal .auth-form[hidden] {
+  display: none !important;
+}
+
+.notify-popover {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.notify-popover,
+.notify-item,
+.notify-job,
+.notify-item-msg,
+.notify-item-head strong,
+.notify-job-head strong,
+.notify-meta {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.market-card header,
+.market-card h3,
+.market-card .market-caps,
+.market-card-meta-row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.market-files-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.market-quant-dest {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.market-quant-dest .field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.market-quant-dest .field > span {
+  flex: 0 0 auto;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.market-quant-dest select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+.market-quant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.market-quant-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+.market-quant-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.market-quant-info strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.market-quant-row .btn {
+  justify-self: end;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 720px) {
+  .market-quant-row,
+  .market-quant-info {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+
+  .market-quant-row .btn,
+  .market-quant-dest,
+  .market-quant-dest .field,
+  .market-quant-dest select {
+    width: 100%;
+    justify-self: stretch;
+  }
 }

@@ -1,5 +1,3 @@
-const CLI_HINT = "Lost your recovery key? Run this on the host: cd /opt/llm-dash && python3 -m backend.reset_password --disable-login";
-
 let hooks = {};
 let authState = {
   login_required: false,
@@ -8,6 +6,7 @@ let authState = {
   username: null,
 };
 let bound = false;
+let setupEnablesLogin = false;
 
 function api(path, options) {
   return hooks.api(path, options);
@@ -34,6 +33,18 @@ function setToggle(id, on) {
   btn.setAttribute("aria-checked", on ? "true" : "false");
 }
 
+function setHint(id, message) {
+  const el = $(id);
+  if (!el) return;
+  const text = String(message || "");
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function notice(message, kind, detail) {
+  hooks.showToast?.(message, kind, detail, { notify: false });
+}
+
 export function currentAuth() {
   return { ...authState };
 }
@@ -51,106 +62,88 @@ export function applyAuthState(payload) {
 }
 
 function renderAuthChrome() {
-  const signedIn = authState.authenticated && authState.username;
+  const signedIn = Boolean(authState.authenticated && authState.username);
   const status = $("user-status");
-  const setup = $("user-setup");
-  const logout = $("user-logout");
-  const btn = $("user-btn");
   if (status) {
     if (signedIn) status.textContent = `Signed in as ${authState.username}`;
-    else if (!authState.login_required) status.textContent = "Login disabled (LAN mode)";
+    else if (!authState.login_required) status.textContent = "Login off (LAN mode)";
     else status.textContent = "Sign in required";
   }
+  setHidden("user-change-password", !signedIn);
+  setHidden("user-recovery-key", !signedIn);
+  setHidden("user-logout", !signedIn);
+  const setup = $("user-setup");
   if (setup) {
-    setup.hidden = Boolean(authState.has_account && authState.login_required && signedIn);
-    setup.textContent = authState.has_account ? "Sign In" : "Set up login";
-    if (authState.has_account && !authState.login_required && !signedIn) {
-      setup.hidden = false;
-      setup.textContent = "Sign In";
-    }
     if (!authState.has_account) {
       setup.hidden = false;
-      setup.textContent = "Set up login";
+      setup.textContent = "Set up admin account";
+    } else if (!signedIn) {
+      setup.hidden = false;
+      setup.textContent = "Sign In";
+    } else {
+      setup.hidden = true;
     }
-    if (signedIn) setup.hidden = true;
   }
-  if (logout) logout.hidden = !signedIn;
+  const btn = $("user-btn");
   if (btn) {
     btn.title = signedIn ? `Signed in as ${authState.username}` : "Account";
     btn.setAttribute("aria-label", signedIn ? `Account menu, signed in as ${authState.username}` : "Account menu");
   }
-
   setToggle("toggle-auth", authState.login_required);
   const indicator = $("auth-settings-status");
   if (indicator) {
-    if (signedIn && authState.login_required) indicator.textContent = `Login required · signed in as ${authState.username}`;
-    else if (authState.login_required) indicator.textContent = "Login required · not signed in";
-    else if (authState.has_account) indicator.textContent = `Login disabled (LAN mode)${signedIn ? ` · signed in as ${authState.username}` : ""}`;
-    else indicator.textContent = "Login disabled (LAN mode) · no admin account yet";
-  }
-  const secured = $("auth-secured-actions");
-  if (secured) secured.hidden = !signedIn;
-
-  const screen = $("auth-screen");
-  if (authState.login_required && !authState.authenticated) {
-    document.body.classList.add("auth-locked");
-    if (screen && screen.hidden) showAuthScreen(authState.has_account ? "login" : "setup");
-  } else if (!recoveryVisible()) {
-    document.body.classList.remove("auth-locked");
-    if (screen) screen.hidden = true;
+    if (signedIn) indicator.textContent = `Signed in as ${authState.username}`;
+    else if (!authState.login_required) indicator.textContent = "Login off (LAN mode)";
+    else indicator.textContent = "Sign in required";
   }
 }
 
-function recoveryVisible() {
-  const panel = $("auth-recovery");
-  return Boolean(panel && !panel.hidden);
+function openModal(id) {
+  const modal = $(id);
+  if (modal) modal.hidden = false;
 }
 
-function showAuthScreen(mode) {
-  const screen = $("auth-screen");
-  if (!screen) return;
-  screen.hidden = false;
-  document.body.classList.add("auth-locked");
-  $("auth-login-form") && ($("auth-login-form").hidden = mode !== "login");
-  $("auth-setup-form") && ($("auth-setup-form").hidden = mode !== "setup");
-  $("auth-reset-form") && ($("auth-reset-form").hidden = mode !== "reset");
-  if ($("auth-recovery")) $("auth-recovery").hidden = mode !== "recovery";
-  const titles = {
-    login: "Sign In",
-    setup: "Set up admin account",
-    reset: "Reset password",
-    recovery: "Save your recovery key",
-  };
-  setText("auth-title", titles[mode] || "AnvilLLM");
-  setText("auth-error", "");
-  const forgot = $("auth-forgot");
-  if (forgot) forgot.hidden = mode !== "login";
-  const back = $("auth-back-login");
-  if (back) back.hidden = mode === "login" || mode === "recovery";
-  const cli = $("auth-cli-hint");
-  if (cli) cli.hidden = mode !== "reset" && mode !== "login";
+function closeModal(id) {
+  const modal = $(id);
+  if (modal) modal.hidden = true;
+}
+
+function closeAccountModal() {
+  closeModal("account-modal");
+  $("auth-setup-form")?.reset();
+  $("auth-login-form")?.reset();
+  setHint("account-modal-error", "");
+}
+
+function openAccountModal(mode) {
+  const isSetup = mode === "setup";
+  setText("account-modal-title", isSetup ? "Set up admin account" : "Sign In");
+  setText("account-modal-kicker", isSetup ? "Create the local admin account for this dashboard." : "Sign in to manage this account.");
+  if ($("auth-setup-form")) $("auth-setup-form").hidden = !isSetup;
+  if ($("auth-login-form")) $("auth-login-form").hidden = isSetup;
+  setHint("account-modal-error", "");
   closeUserMenu();
+  openModal("account-modal");
 }
 
-function hideAuthScreen() {
-  if (authState.login_required && !authState.authenticated) return;
-  const screen = $("auth-screen");
-  if (screen) screen.hidden = true;
-  document.body.classList.remove("auth-locked");
+function openPasswordModal() {
+  const form = $("auth-password-form");
+  form?.reset();
+  ["password-current", "password-new", "password-confirm"].forEach((id) => {
+    const input = $(id);
+    if (input) input.value = "";
+  });
+  setHint("password-modal-error", "");
+  closeUserMenu();
+  openModal("password-modal");
 }
 
-function showRecovery(key, { stayOnScreen = false } = {}) {
+function showRecovery(key) {
   if (!key) return;
   setText("auth-recovery-key", key);
-  setText("auth-settings-recovery-key", key);
-  const settingsPanel = $("auth-settings-recovery");
-  if (settingsPanel) settingsPanel.hidden = false;
-  if (stayOnScreen || authState.login_required) {
-    showAuthScreen("recovery");
-    const panel = $("auth-recovery");
-    if (panel) panel.hidden = false;
-  }
-  hooks.showToast?.("Save this one-time recovery key in a safe place.");
+  setHint("recovery-modal-error", "");
+  closeUserMenu();
+  openModal("recovery-modal");
 }
 
 async function copyText(value) {
@@ -164,8 +157,8 @@ async function copyText(value) {
     const field = document.createElement("textarea");
     field.value = text;
     field.setAttribute("readonly", "readonly");
-    field.style.position = "fixed";
-    field.style.opacity = "0";
+    field.style.setProperty("position", "fixed");
+    field.style.setProperty("opacity", "0");
     document.body.append(field);
     field.select();
     const ok = document.execCommand("copy");
@@ -183,7 +176,9 @@ async function refreshStatus() {
 
 export async function handleUnauthorized() {
   applyAuthState({ ...authState, authenticated: false, username: null });
-  if (authState.login_required) showAuthScreen(authState.has_account ? "login" : "setup");
+  if (authState.login_required) {
+    window.location.replace("/login");
+  }
 }
 
 function formValues(form) {
@@ -198,7 +193,7 @@ async function onLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const values = formValues(form);
-  setText("auth-error", "");
+  setHint("account-modal-error", "");
   try {
     const data = await api("/api/auth/login", {
       method: "POST",
@@ -206,11 +201,11 @@ async function onLogin(event) {
     });
     applyAuthState(data);
     form.reset();
-    hideAuthScreen();
-    hooks.showToast?.(`Signed in as ${data.username}.`);
+    closeAccountModal();
+    notice(`Signed in as ${data.username}.`);
     hooks.onAuthenticated?.();
   } catch (error) {
-    setText("auth-error", error.message || "Could not sign in.");
+    setHint("account-modal-error", error.message || "Could not sign in.");
   }
 }
 
@@ -218,9 +213,9 @@ async function onSetup(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const values = formValues(form);
-  setText("auth-error", "");
+  setHint("account-modal-error", "");
   if (values.password !== values.confirm) {
-    setText("auth-error", "Passwords do not match.");
+    setHint("account-modal-error", "Passwords do not match.");
     return;
   }
   try {
@@ -229,43 +224,16 @@ async function onSetup(event) {
       body: JSON.stringify({
         username: values.username,
         password: values.password,
-        login_required: true,
+        login_required: Boolean(setupEnablesLogin),
       }),
     });
     applyAuthState(data);
     form.reset();
-    showRecovery(data.recovery_key, { stayOnScreen: true });
+    closeAccountModal();
+    showRecovery(data.recovery_key);
     hooks.onAuthenticated?.();
   } catch (error) {
-    setText("auth-error", error.message || "Could not create the admin account.");
-  }
-}
-
-async function onReset(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const values = formValues(form);
-  setText("auth-error", "");
-  if (values.password !== values.confirm) {
-    setText("auth-error", "Passwords do not match.");
-    return;
-  }
-  try {
-    const data = await api("/api/auth/reset-password", {
-      method: "POST",
-      body: JSON.stringify({
-        username: values.username,
-        recovery_key: values.recovery_key,
-        new_password: values.password,
-      }),
-    });
-    applyAuthState(data);
-    form.reset();
-    showRecovery(data.recovery_key, { stayOnScreen: true });
-    hooks.showToast?.("Password reset. Save the new recovery key.");
-    hooks.onAuthenticated?.();
-  } catch (error) {
-    setText("auth-error", error.message || "Could not reset the password.");
+    setHint("account-modal-error", error.message || "Could not create the admin account.");
   }
 }
 
@@ -273,11 +241,14 @@ async function onLogout() {
   try {
     const data = await api("/api/auth/logout", { method: "POST", body: "{}" });
     applyAuthState({ ...data, authenticated: false, username: null });
-    hooks.showToast?.("Signed out.");
-    if (data.login_required) showAuthScreen("login");
     closeUserMenu();
+    if (data.login_required) {
+      window.location.replace("/login");
+      return;
+    }
+    notice("Signed out.");
   } catch (error) {
-    hooks.showToast?.(error.message || "Could not sign out.");
+    hooks.showToast?.(error.message || "Could not sign out.", "error");
   }
 }
 
@@ -285,11 +256,12 @@ async function onToggleLoginRequired(event) {
   event.preventDefault();
   const want = !authState.login_required;
   if (want && !authState.has_account) {
-    showAuthScreen("setup");
+    setupEnablesLogin = true;
+    openAccountModal("setup");
     return;
   }
   if (want && !authState.authenticated) {
-    showAuthScreen("login");
+    openAccountModal("login");
     hooks.showToast?.("Sign in first, then turn on Login Required.");
     return;
   }
@@ -312,7 +284,7 @@ async function onChangePassword(event) {
   const next = $("password-new")?.value || "";
   const confirm = $("password-confirm")?.value || "";
   if (next !== confirm) {
-    hooks.showToast?.("New passwords do not match.", "error");
+    setHint("password-modal-error", "New passwords do not match.");
     return;
   }
   try {
@@ -321,19 +293,22 @@ async function onChangePassword(event) {
       body: JSON.stringify({ current_password: current, new_password: next }),
     });
     form.reset();
+    closeModal("password-modal");
     hooks.showToast?.("Password saved.");
   } catch (error) {
-    hooks.showToast?.(error.message || "Could not change the password.", "error");
+    setHint("password-modal-error", error.message || "Could not change the password.");
   }
 }
 
 async function onRegenerateKey(event) {
   event.preventDefault();
+  setHint("recovery-modal-error", "");
   try {
     const data = await api("/api/auth/regenerate-recovery-key", { method: "POST", body: "{}" });
     showRecovery(data.recovery_key);
   } catch (error) {
-    hooks.showToast?.(error.message || "Could not regenerate the recovery key.", "error");
+    setHint("recovery-modal-error", error.message || "Could not generate a new recovery key.");
+    openModal("recovery-modal");
   }
 }
 
@@ -354,33 +329,21 @@ function toggleUserMenu() {
   if (open) hooks.closeNotifications?.();
 }
 
+function bindCloser(selector, closer) {
+  document.querySelectorAll(selector).forEach((el) => {
+    el.addEventListener("click", (event) => {
+      event.preventDefault();
+      closer();
+    });
+  });
+}
+
 function bindAuth() {
   if (bound) return;
   bound = true;
   $("auth-login-form")?.addEventListener("submit", onLogin);
   $("auth-setup-form")?.addEventListener("submit", onSetup);
-  $("auth-reset-form")?.addEventListener("submit", onReset);
-  $("auth-forgot")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    showAuthScreen("reset");
-  });
-  $("auth-back-login")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    showAuthScreen(authState.has_account ? "login" : "setup");
-  });
-  $("auth-recovery-copy")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    copyText($("auth-recovery-key")?.textContent);
-  });
-  $("auth-settings-recovery-copy")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    copyText($("auth-settings-recovery-key")?.textContent);
-  });
-  $("auth-recovery-done")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    if ($("auth-recovery")) $("auth-recovery").hidden = true;
-    hideAuthScreen();
-  });
+  $("auth-password-form")?.addEventListener("submit", onChangePassword);
   $("user-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -393,18 +356,30 @@ function bindAuth() {
   $("user-setup")?.addEventListener("click", (event) => {
     event.preventDefault();
     closeUserMenu();
-    if (!authState.has_account) showAuthScreen("setup");
-    else showAuthScreen("login");
+    setupEnablesLogin = false;
+    if (!authState.has_account) openAccountModal("setup");
+    else openAccountModal("login");
+  });
+  $("user-change-password")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    openPasswordModal();
+  });
+  $("user-recovery-key")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    onRegenerateKey(event);
   });
   $("toggle-auth")?.addEventListener("click", onToggleLoginRequired);
-  $("auth-password-form")?.addEventListener("submit", onChangePassword);
-  $("auth-regenerate-key")?.addEventListener("click", onRegenerateKey);
+  $("auth-recovery-copy")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    copyText($("auth-recovery-key")?.textContent);
+  });
+  bindCloser("[data-close-password]", () => closeModal("password-modal"));
+  bindCloser("[data-close-recovery]", () => closeModal("recovery-modal"));
+  bindCloser("[data-close-account]", closeAccountModal);
   document.addEventListener("click", (event) => {
     const wrap = $("user-wrap");
     if (wrap && !wrap.contains(event.target)) closeUserMenu();
   });
-  const cli = $("auth-cli-hint");
-  if (cli) cli.textContent = CLI_HINT;
 }
 
 export { closeUserMenu };
@@ -413,9 +388,13 @@ export async function initAuth(nextHooks) {
   hooks = nextHooks || {};
   bindAuth();
   try {
-    await refreshStatus();
+    const status = await refreshStatus();
+    if (status.login_required && !status.authenticated) {
+      window.location.replace("/login");
+    }
+    return currentAuth();
   } catch (error) {
     hooks.showToast?.(error.message || "Could not load sign-in status.");
+    return currentAuth();
   }
-  return currentAuth();
 }

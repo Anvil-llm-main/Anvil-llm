@@ -227,13 +227,13 @@ async function loadDestinations() {
   }
 }
 
-function renderQuantDestination(body) {
-  const header = document.createElement("div");
-  header.className = "market-quant-dest";
+function renderQuantDestination(host) {
+  if (!host) return;
+  host.replaceChildren();
   const label = document.createElement("label");
   label.className = "field";
   const span = document.createElement("span");
-  span.textContent = "Save to";
+  span.textContent = "SAVE TO";
   const select = document.createElement("select");
   select.dataset.marketDest = "1";
   select.setAttribute("aria-label", "Save to folder");
@@ -242,8 +242,14 @@ function renderQuantDestination(body) {
     syncDestinationSelects(select);
   });
   label.append(span, select);
-  header.append(label);
-  body.append(header);
+  host.append(label);
+}
+
+function quantParts(drawer) {
+  return {
+    dest: drawer?.querySelector(".market-quant-dest"),
+    list: drawer?.querySelector(".market-quant-list"),
+  };
 }
 
 function renderCards() {
@@ -315,11 +321,17 @@ function renderCards() {
     const summary = document.createElement("summary");
     summary.textContent = "Choose Quant & Download";
     const body = document.createElement("div");
-    body.className = "drawer-body market-quant-list";
+    body.className = "drawer-body market-files-body";
+    const dest = document.createElement("div");
+    dest.className = "market-quant-dest";
+    dest.hidden = true;
+    const list = document.createElement("div");
+    list.className = "market-quant-list";
     const hint = document.createElement("p");
     hint.className = "hint";
     hint.textContent = "Open to load available .gguf quants.";
-    body.append(hint);
+    list.append(hint);
+    body.append(dest, list);
     drawer.append(summary, body);
     drawer.addEventListener("toggle", () => {
       if (drawer.open) loadRepoFiles(drawer, model.repo_id, model.source_id || "huggingface");
@@ -333,33 +345,35 @@ function renderCards() {
 }
 
 async function loadRepoFiles(drawer, repoId, sourceId) {
-  const body = drawer.querySelector(".market-quant-list");
-  if (!body) return;
+  const { dest, list } = quantParts(drawer);
+  if (!list) return;
   const source = sourceId || drawer.dataset.sourceId || "huggingface";
   const cacheKey = filesCacheKey(source, repoId);
   if (marketState.filesCache.has(cacheKey)) {
-    renderFileList(body, repoId, marketState.filesCache.get(cacheKey), source);
+    renderFileList(drawer, repoId, marketState.filesCache.get(cacheKey), source);
     return;
   }
-  body.replaceChildren();
+  if (dest) dest.hidden = true;
+  list.replaceChildren();
   const hint = document.createElement("p");
   hint.className = "hint";
   hint.textContent = "Loading quants…";
-  body.append(hint);
+  list.append(hint);
   try {
     const params = new URLSearchParams({ repo_id: repoId, source });
     const data = await api(`/api/marketplace/files?${params.toString()}`);
     marketState.filesCache.set(cacheKey, data);
-    renderFileList(body, repoId, data, source);
+    renderFileList(drawer, repoId, data, source);
   } catch (error) {
-    body.replaceChildren();
-    renderQuantDestination(body);
+    renderQuantDestination(dest);
+    if (dest) dest.hidden = false;
+    list.replaceChildren();
     const detail = error?.data?.detail;
     const message = (detail && typeof detail === "object" && detail.message) || error.message || "Could not list files.";
     const err = document.createElement("p");
     err.className = "hint market-file-error";
     err.textContent = message;
-    body.append(err);
+    list.append(err);
     const pageUrl = detail && typeof detail === "object" ? detail.page_url : "";
     if (pageUrl) {
       const link = document.createElement("a");
@@ -368,20 +382,25 @@ async function loadRepoFiles(drawer, repoId, sourceId) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.textContent = "Open on ModelScope ↗";
-      body.append(link);
+      list.append(link);
     }
   }
 }
 
-function renderFileList(body, repoId, data, sourceId) {
-  body.replaceChildren();
-  renderQuantDestination(body);
+function renderFileList(drawer, repoId, data, sourceId) {
+  const { dest, list } = typeof drawer.querySelector === "function"
+    ? quantParts(drawer)
+    : { dest: null, list: drawer };
+  if (!list) return;
+  list.replaceChildren();
+  renderQuantDestination(dest);
+  if (dest) dest.hidden = false;
   const files = data.files || [];
   if (!files.length) {
     const hint = document.createElement("p");
     hint.className = "hint";
     hint.textContent = "No .gguf files were listed for this repo.";
-    body.append(hint);
+    list.append(hint);
     return;
   }
   const capGb = activeVramGb();
@@ -403,10 +422,10 @@ function renderFileList(body, repoId, data, sourceId) {
     toggle.addEventListener("click", (event) => {
       event.preventDefault();
       marketState.showAllQuants.add(cacheKey);
-      renderFileList(body, repoId, data, sourceId);
+      renderFileList(drawer, repoId, data, sourceId);
     });
     note.append(toggle);
-    body.append(note);
+    list.append(note);
   }
   visible.forEach((file) => {
     const row = document.createElement("div");
@@ -432,7 +451,7 @@ function renderFileList(body, repoId, data, sourceId) {
       startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface", localDest);
     });
     row.append(info, button);
-    body.append(row);
+    list.append(row);
   });
 }
 
@@ -440,9 +459,8 @@ function rerenderOpenQuantLists() {
   document.querySelectorAll(".market-files-drawer[open]").forEach((drawer) => {
     const repoId = drawer.dataset.repoId;
     const sourceId = drawer.dataset.sourceId || "huggingface";
-    const body = drawer.querySelector(".market-quant-list");
     const data = marketState.filesCache.get(filesCacheKey(sourceId, repoId));
-    if (body && data) renderFileList(body, repoId, data, sourceId);
+    if (data) renderFileList(drawer, repoId, data, sourceId);
   });
 }
 
