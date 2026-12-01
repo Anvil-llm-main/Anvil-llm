@@ -33,16 +33,36 @@ function isOpen() {
   return Boolean(pop && !pop.hidden);
 }
 
+function mountPopover() {
+  const pop = document.getElementById("notify-popover");
+  if (pop && pop.parentElement !== document.body) {
+    document.body.append(pop);
+  }
+}
+
+function isMobileNotify() {
+  return window.matchMedia("(max-width: 768px)").matches;
+}
+
 function positionPopover() {
   const btn = document.getElementById("notify-btn");
   const pop = document.getElementById("notify-popover");
   if (!btn || !pop || pop.hidden) return;
+  mountPopover();
   const rect = btn.getBoundingClientRect();
+  const topbar = document.querySelector(".topbar");
+  const topAnchor = isMobileNotify()
+    ? (topbar?.getBoundingClientRect().bottom ?? rect.bottom)
+    : rect.bottom;
+  pop.style.setProperty("--notify-top", `${Math.round(topAnchor + 8)}px`);
+  if (isMobileNotify()) {
+    pop.style.removeProperty("--notify-left");
+    return;
+  }
   const width = Math.min(360, window.innerWidth - 16);
   let left = Math.round(rect.right - width);
   if (left < 8) left = 8;
   if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
-  pop.style.setProperty("--notify-top", `${Math.round(rect.bottom + 8)}px`);
   pop.style.setProperty("--notify-left", `${left}px`);
 }
 
@@ -76,7 +96,7 @@ function updateBadge() {
     return;
   }
   badge.hidden = true;
-  badge.textContent = "0";
+  badge.textContent = "";
   btn.setAttribute("aria-label", "Notifications");
 }
 
@@ -241,6 +261,7 @@ export function openNotifications() {
   const pop = document.getElementById("notify-popover");
   const btn = document.getElementById("notify-btn");
   if (!pop || !btn) return;
+  mountPopover();
   pop.hidden = false;
   btn.setAttribute("aria-expanded", "true");
   open = true;
@@ -277,7 +298,7 @@ function bindNotifications() {
   });
   document.addEventListener("click", (event) => {
     if (!isOpen()) return;
-    if (event.target.closest("#notify-wrap")) return;
+    if (event.target.closest("#notify-wrap, #notify-popover")) return;
     closeNotifications();
   });
   window.addEventListener("resize", () => {
@@ -287,6 +308,7 @@ function bindNotifications() {
 
 export function initNotifications(nextHooks) {
   hooks = nextHooks || {};
+  mountPopover();
   bindNotifications();
   onDownloadsChange(() => {
     if (activeCount()) beginDownloadPoll();

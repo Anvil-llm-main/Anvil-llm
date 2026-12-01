@@ -115,7 +115,7 @@ class V112ApiTests(unittest.TestCase):
 
     def test_health_version(self):
         self.assertEqual(self.health.get("status"), "ok")
-        self.assertEqual(self.health.get("version"), "1.3.1")
+        self.assertEqual(self.health.get("version"), "1.3.2")
 
     def test_root_and_assets(self):
         status, body, headers = _request(self.base, "/")

@@ -494,7 +494,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.3.1";
+    const label = data?.version ? `v${data.version}` : "v1.3.2";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -543,10 +543,13 @@ function renderFolderTable() {
   modelFolders.forEach((folder) => {
     const tr = document.createElement("tr");
     const path = document.createElement("td");
+    path.dataset.label = "Path";
     path.textContent = folder.path;
     const count = document.createElement("td");
+    count.dataset.label = "Models";
     count.textContent = String(folder.model_count);
     const status = document.createElement("td");
+    status.dataset.label = "Status";
     const badge = document.createElement("span");
     const ready = folder.exists && folder.readable;
     const writable = Boolean(folder.writable);
@@ -563,6 +566,7 @@ function renderFolderTable() {
     badge.textContent = statusLabel;
     status.append(badge);
     const sub = document.createElement("td");
+    sub.dataset.label = "Subfolders";
     const label = document.createElement("label");
     label.className = "check-field";
     const box = document.createElement("input");
@@ -576,6 +580,7 @@ function renderFolderTable() {
     sub.append(label);
     const actions = document.createElement("td");
     actions.className = "row-actions";
+    actions.dataset.label = "Actions";
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "btn btn-ghost btn-compact";
@@ -1482,7 +1487,7 @@ function nextPort() {
 }
 
 function serverLabel(server) {
-  return `${server.name} (:${server.port})`;
+  return `${server.name} (Port ${server.port})`;
 }
 
 function standbyLabel(value) {
@@ -2205,7 +2210,7 @@ function renderStandbyTable() {
     const assigned = document.createElement("td");
     assigned.textContent = server.name;
     const port = document.createElement("td");
-    port.textContent = `:${server.port}`;
+    port.textContent = `Port ${server.port}`;
     const actions = document.createElement("td");
     const swap = document.createElement("button");
     swap.type = "button";
@@ -2268,7 +2273,7 @@ function renderInstances() {
     name.textContent = server.name;
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
-    portTag.textContent = `(:${server.port})`;
+    portTag.textContent = `(Port ${server.port})`;
     title.append(name, portTag);
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const rename = document.createElement("button");
