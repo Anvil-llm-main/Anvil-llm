@@ -1,4 +1,4 @@
-"""v1.3.4 marketplace VRAM filter and custom JSON catalog sources."""
+"""v1.3.5 marketplace VRAM filter and custom JSON catalog sources."""
 
 from __future__ import annotations
 
@@ -303,14 +303,14 @@ class MarketplaceVramSourceApiTests(unittest.TestCase):
         cls.hf_http.server_close()
         cls.tmpdir.cleanup()
 
-    def test_version_is_1_3_4(self):
-        self.assertEqual(self.health.get("version"), "1.3.4")
+    def test_version_is_1_3_5(self):
+        self.assertEqual(self.health.get("version"), "1.3.5")
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.3.4"', init)
-        self.assertIn('version = "1.3.4"', pyproject)
-        self.assertIn("v1.3.4", index)
+        self.assertIn('__version__ = "1.3.5"', init)
+        self.assertIn('version = "1.3.5"', pyproject)
+        self.assertIn("v1.3.5", index)
 
     def test_search_filters_by_max_vram_gb(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&max_vram_gb=8&source=huggingface")
