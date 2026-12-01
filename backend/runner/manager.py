@@ -37,6 +37,8 @@ class ServerStartBody(BaseModel):
     port: int = Field(default=1234, ge=1, le=65535)
     model: str = ""
     model_name: str = ""
+    standby_model: str = ""
+    standby_model_name: str = ""
     context: int = Field(default=4096, ge=1)
     layers: int = Field(default=33, ge=0)
     temperature: float = 0.7
@@ -126,6 +128,8 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.port = body.port
         current.model = body.model
         current.model_name = body.model_name or _model_label(body.model)
+        current.standby_model = body.standby_model
+        current.standby_model_name = body.standby_model_name or _model_label(body.standby_model)
         current.context = body.context
         current.layers = body.layers
         current.temperature = body.temperature
@@ -270,6 +274,70 @@ async def restart_server(server_id: str, body: ServerStartBody) -> dict:
     if get_runtime(server_id):
         await stop_server(server_id)
     return await start_server(server_id, body)
+
+
+class ServerSwapBody(ServerStartBody):
+    start: bool = True
+
+
+def _capabilities_for_model(path: str) -> tuple[list[str], dict[str, bool]]:
+    if not path:
+        return [], {}
+    try:
+        from pathlib import Path as FsPath
+
+        from backend.models.gguf_info import describe_info
+
+        candidate = FsPath(path)
+        if candidate.is_file():
+            info = describe_info(candidate)
+            caps = list(info.get("capabilities") or [])
+            return caps, normalize_enabled_capabilities(caps)
+    except Exception:
+        pass
+    return [], {}
+
+
+@router.post("/api/servers/{server_id}/swap")
+async def swap_server_models(server_id: str, body: ServerSwapBody) -> dict:
+    sid = (body.id or server_id).strip()
+    if not sid:
+        raise _http_error(400, "Server id is required.")
+    runtime = get_runtime(sid)
+    current_model = body.model or (runtime.model if runtime else "")
+    current_standby = body.standby_model or (runtime.standby_model if runtime else "")
+    current_model_name = body.model_name or (runtime.model_name if runtime else "") or _model_label(current_model)
+    current_standby_name = body.standby_model_name or (runtime.standby_model_name if runtime else "") or _model_label(current_standby)
+    if not current_standby:
+        raise _http_error(400, "A standby model is required to swap.")
+    if not current_model:
+        raise _http_error(400, "An active model is required to swap.")
+    was_active = bool(runtime and runtime.status in {"running", "loading"})
+    detected, enabled = _capabilities_for_model(current_standby)
+    swapped = body.model_copy(
+        update={
+            "id": sid,
+            "model": current_standby,
+            "model_name": current_standby_name,
+            "standby_model": current_model,
+            "standby_model_name": current_model_name,
+            "detected_capabilities": detected or body.detected_capabilities,
+            "enabled_capabilities": enabled or body.enabled_capabilities,
+        }
+    )
+    runtime = upsert_runtime(swapped, sid)
+    append_log(
+        "INFO",
+        "config",
+        runtime.name or sid,
+        f"swapped models: now loading {current_standby_name} (standby is {current_model_name})",
+    )
+    if body.start or was_active:
+        started = await restart_server(sid, swapped)
+        started["swapped"] = True
+        started["server"] = get_runtime(sid).public() if get_runtime(sid) else started.get("server")
+        return started
+    return {"ok": True, "swapped": True, "server": runtime.public()}
 
 
 class CapabilityPatch(BaseModel):

@@ -2039,6 +2039,54 @@ input:disabled {
   padding: 12px 2px 0;
 }
 
+.add-server-drawer,
+.instance-settings-drawer {
+  margin: 0 0 10px;
+  padding: 12px 12px 10px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.instance-block .instance-settings-drawer {
+  margin: 8px 0 2px;
+}
+
+.add-server-drawer .settings-form,
+.instance-settings-drawer .settings-form {
+  margin: 0;
+}
+
+.drawer-actions {
+  margin-top: 8px;
+  justify-content: flex-end;
+}
+
+#add-server-btn[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+  color: var(--accent);
+}
+
+.standby-table select {
+  width: 100%;
+  min-width: 10rem;
+  max-width: 28rem;
+}
+
+.standby-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .standby-table select {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
 .field-label {
   display: inline-flex;
   align-items: center;

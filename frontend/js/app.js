@@ -59,6 +59,7 @@ const logState = {
 
 let servers = [];
 let selectedServerId = null;
+let settingsOpenServerId = null;
 let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
@@ -490,7 +491,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.7";
+    const label = data?.version ? `v${data.version}` : "v1.2.8";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -512,6 +513,7 @@ async function refreshLibrary({ scan = false } = {}) {
   resetLibraryPager();
   renderFolderTable();
   renderLibraryTable();
+  fillModelSelect(document.getElementById("new-server-model"), undefined);
   fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
   const instanceModel = document.getElementById("instance-model");
   const instanceStandby = document.getElementById("instance-standby-model");
@@ -1486,6 +1488,18 @@ function standbyLabel(value) {
   return STANDBY_OPTIONS.find((option) => option.value === value)?.label || value;
 }
 
+function modelDisplayName(value) {
+  if (!value) return "";
+  const model = modelById(value) || modelRecordFor({ model: value });
+  return model?.name || value;
+}
+
+function modelPathFor(value) {
+  if (!value) return "";
+  const model = modelById(value) || modelRecordFor({ model: value });
+  return model?.path || value;
+}
+
 function switchTab(name, { updateHash = true } = {}) {
   if (!VIEWS[name]) name = "dashboard";
 
@@ -1860,14 +1874,15 @@ function updateSlider(input) {
   if (readout) readout.textContent = formatSliderValue(input.dataset.slider, val);
 }
 
-function bindSliders(root = document) {
+function bindSliders(root = document, server = null) {
   root.querySelectorAll("input[data-slider]").forEach((input) => {
     updateSlider(input);
     if (input.dataset.bound === "1") return;
     input.dataset.bound = "1";
     input.addEventListener("input", () => {
       updateSlider(input);
-      const current = selectedServer();
+      if (input.dataset.scope === "new") return;
+      const current = server || selectedServer();
       if (!current) return;
       if (input.dataset.slider === "context") current.context = Number(input.value);
       if (input.dataset.slider === "layers") current.layers = Number(input.value);
@@ -2135,22 +2150,50 @@ function renderStandbyTable() {
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 3;
+    td.colSpan = 4;
     td.className = "empty-cell";
-    td.textContent = "No standby models assigned. Enable Standby Model when adding a server, or on the selected instance.";
+    td.textContent = "No standby models assigned. Enable Standby Model in a server's Settings, or when adding a server.";
     tr.append(td);
     body.append(tr);
     return;
   }
   rows.forEach((server) => {
+    const locked = isServerLocked(server);
     const tr = document.createElement("tr");
     const model = document.createElement("td");
-    model.textContent = standbyLabel(server.standbyModel);
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", `Standby model for ${server.name}`);
+    fillStandbySelect(select, server.standbyModel);
+    select.disabled = locked || !isPro();
+    select.addEventListener("change", () => {
+      server.standbyModel = select.value;
+      server.standbyEnabled = true;
+      persistServers();
+      renderInstances();
+      const label = modelDisplayName(select.value) || "the selected model";
+      showToast(select.value ? `Standby model on ${server.name} set to ${label}.` : `Standby model cleared on ${server.name}.`);
+    });
+    model.append(select);
     const assigned = document.createElement("td");
     assigned.textContent = server.name;
     const port = document.createElement("td");
     port.textContent = `:${server.port}`;
-    tr.append(model, assigned, port);
+    const actions = document.createElement("td");
+    const swap = document.createElement("button");
+    swap.type = "button";
+    swap.className = "btn btn-accent-outline btn-compact";
+    swap.textContent = "Swap Model";
+    swap.disabled = locked || !isPro() || !server.model || !server.standbyModel;
+    swap.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      swapServerModels(server);
+    });
+    const wrap = document.createElement("div");
+    wrap.className = "standby-actions";
+    wrap.append(swap);
+    actions.append(wrap);
+    tr.append(model, assigned, port, actions);
     body.append(tr);
   });
 }
@@ -2218,6 +2261,19 @@ function renderInstances() {
     else pill.textContent = "Stopped";
     actions.append(pill);
     if (!locked) {
+      const settings = document.createElement("button");
+      settings.type = "button";
+      settings.className = "btn btn-ghost";
+      settings.dataset.settingsServer = server.id;
+      settings.textContent = "Settings";
+      settings.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
+      settings.setAttribute("aria-controls", `server-settings-${server.id}`);
+      settings.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleServerSettings(server.id);
+      });
+      actions.append(settings);
       if (status === "running" || status === "loading") {
         if (status === "running") {
           const restart = document.createElement("button");
@@ -2276,6 +2332,13 @@ function renderInstances() {
     loadLabel.textContent = runtime.status_text || (status === "loading" ? `Loading ${modelRecordFor(server)?.name || "model"}… ${pct}%` : "");
     load.append(track, loadLabel);
     block.append(row, load);
+    if (!locked && settingsOpenServerId === server.id) {
+      const drawer = document.createElement("div");
+      drawer.className = "instance-settings-drawer";
+      drawer.id = `server-settings-${server.id}`;
+      drawer.append(renderInstancePanel(server));
+      block.append(drawer);
+    }
 
     if (!locked) {
     row.addEventListener("click", (event) => {
@@ -2296,9 +2359,6 @@ function renderInstances() {
 
     list.append(block);
   });
-
-  const current = selectedServer();
-  if (current && !isServerLocked(current)) list.append(renderInstancePanel(current));
 
   renderLogFilter();
   renderStandbyTable();
@@ -2507,7 +2567,7 @@ function renderInstancePanel(server) {
     renderStandbyTable();
   });
 
-  bindSliders(panel);
+  bindSliders(panel, server);
   return panel;
 }
 
@@ -2547,11 +2607,30 @@ function beginRename(serverId) {
   });
 }
 
-function openAddModal() {
-  const modal = document.getElementById("add-server-modal");
-  if (!modal) return;
+function isAddDrawerOpen() {
+  return Boolean(document.getElementById("add-server-drawer") && !document.getElementById("add-server-drawer").hidden);
+}
+
+function closeAddDrawer({ focusButton = true } = {}) {
+  const drawer = document.getElementById("add-server-drawer");
+  if (drawer) drawer.hidden = true;
+  document.getElementById("add-server-btn")?.setAttribute("aria-expanded", "false");
+  if (focusButton) document.getElementById("add-server-btn")?.focus();
+}
+
+function openAddDrawer() {
+  const drawer = document.getElementById("add-server-drawer");
+  if (!drawer) return;
+  settingsOpenServerId = null;
+  renderInstances();
   document.getElementById("new-server-name").value = "";
   document.getElementById("new-server-port").value = String(nextPort());
+  const context = document.getElementById("new-context-length");
+  const layers = document.getElementById("new-gpu-layers");
+  const temp = document.getElementById("new-temperature");
+  if (context) context.value = "4096";
+  if (layers) layers.value = "33";
+  if (temp) temp.value = "0.7";
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
   const powerEnabled = document.getElementById("new-server-power-enabled");
@@ -2564,17 +2643,84 @@ function openAddModal() {
     powerInput,
     document.getElementById("new-server-power-hint"),
   );
+  const advanced = drawer.querySelector("details.drawer");
+  if (advanced) advanced.open = false;
+  fillModelSelect(document.getElementById("new-server-model"), "");
   fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
   fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : String(primaryGpuIndex()));
   applyGpuGates();
-  modal.hidden = false;
+  bindSliders(drawer);
+  drawer.hidden = false;
+  document.getElementById("add-server-btn")?.setAttribute("aria-expanded", "true");
   document.getElementById("new-server-name").focus();
 }
 
-function closeAddModal() {
-  const modal = document.getElementById("add-server-modal");
-  if (modal) modal.hidden = true;
-  document.getElementById("add-server-btn")?.focus();
+function toggleAddDrawer() {
+  if (isAddDrawerOpen()) closeAddDrawer();
+  else openAddDrawer();
+}
+
+function toggleServerSettings(serverId) {
+  closeAddDrawer({ focusButton: false });
+  settingsOpenServerId = settingsOpenServerId === serverId ? null : serverId;
+  if (settingsOpenServerId) selectedServerId = settingsOpenServerId;
+  renderInstances();
+}
+
+async function swapServerModels(server) {
+  if (!server) return;
+  if (!server.standbyModel) {
+    showToast("Assign a standby model first.");
+    return;
+  }
+  if (!server.model) {
+    showToast("Select an active model before swapping.");
+    return;
+  }
+  const originalModel = server.model;
+  const originalStandby = server.standbyModel;
+  const originalName = modelDisplayName(originalModel);
+  const standbyName = modelDisplayName(originalStandby);
+  const payload = {
+    ...serverStartPayload(server),
+    model: modelPathFor(originalModel),
+    model_name: originalName,
+    standby_model: modelPathFor(originalStandby),
+    standby_model_name: standbyName,
+    start: true,
+  };
+
+  server.model = originalStandby;
+  server.standbyModel = originalModel;
+  server.standbyEnabled = true;
+  server.enabledCapabilities = enabledCapabilitiesFor(server);
+  persistServers();
+  renderInstances();
+  renderStandbyTable();
+  showToast(`Swapped models on ${server.name} — loading ${standbyName || "the swapped model"}…`);
+
+  try {
+    const result = await api(`/api/servers/${encodeURIComponent(server.id)}/swap`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (result?.server) {
+      serverRuntimes[server.id] = result.server;
+      if (result.server.enabled_capabilities) {
+        server.enabledCapabilities = {
+          ...enabledCapabilitiesFor(server),
+          ...result.server.enabled_capabilities,
+        };
+        persistServers();
+      }
+      renderInstances();
+    }
+    beginRuntimePoll();
+    pullBackendLogs();
+  } catch (error) {
+    const message = error.message || "Could not load the swapped model.";
+    showToast(`Swapped models on ${server.name}. ${message}`);
+  }
 }
 
 function addServer(event) {
@@ -2585,6 +2731,10 @@ function addServer(event) {
   }
   const name = document.getElementById("new-server-name")?.value.trim().slice(0, 80);
   const port = Number(document.getElementById("new-server-port")?.value);
+  const model = document.getElementById("new-server-model")?.value || "";
+  const context = Number(document.getElementById("new-context-length")?.value) || 4096;
+  const layers = Number(document.getElementById("new-gpu-layers")?.value) || 33;
+  const temperature = Number(document.getElementById("new-temperature")?.value);
   const standbyEnabled = isPro() && Boolean(document.getElementById("new-server-standby")?.checked);
   const standbyModel = standbyEnabled
     ? document.getElementById("new-server-standby-model")?.value || ""
@@ -2614,6 +2764,10 @@ function addServer(event) {
     id: `srv-${Date.now()}`,
     name,
     port,
+    model,
+    context,
+    layers,
+    temperature: Number.isFinite(temperature) ? temperature : 0.7,
     standbyEnabled,
     standbyModel,
     gpuAssignment,
@@ -2624,7 +2778,7 @@ function addServer(event) {
   selectedServerId = server.id;
   persistServers();
   appendLog("INFO", server.name, server.id, `server added ${serverLabel(server)}`);
-  closeAddModal();
+  closeAddDrawer({ focusButton: false });
   renderInstances();
   showToast(`${serverLabel(server)} added.`);
 }
@@ -3046,6 +3200,8 @@ function serverStartPayload(server) {
     power_limit: Number(server.powerLimit) || 0,
     detected_capabilities: capabilitiesForServer(server),
     enabled_capabilities: enabledCapabilitiesFor(server),
+    standby_model: modelPathFor(server.standbyModel),
+    standby_model_name: modelDisplayName(server.standbyModel),
   };
 }
 
@@ -3301,10 +3457,10 @@ function init() {
     if (!event.target.closest("#tab-nav")) closeTabMenu();
     if (!event.target.closest(".help-tip, #float-tip")) hideTip();
 
-    const closeModal = event.target.closest("[data-close-modal]");
-    if (closeModal) {
+    const closeAdd = event.target.closest("[data-close-add]");
+    if (closeAdd) {
       event.preventDefault();
-      closeAddModal();
+      closeAddDrawer();
     }
 
     const closeBrowse = event.target.closest("[data-close-browse]");
@@ -3386,7 +3542,11 @@ function init() {
     hideTip();
     closeMenu();
     closeTabMenu();
-    if (!document.getElementById("add-server-modal")?.hidden) closeAddModal();
+    if (isAddDrawerOpen()) closeAddDrawer();
+    if (settingsOpenServerId) {
+      settingsOpenServerId = null;
+      renderInstances();
+    }
     if (!document.getElementById("browse-folder-modal")?.hidden) closeBrowseModal();
     if (!document.getElementById("delete-models-modal")?.hidden) closeDeleteModal();
   });
@@ -3508,7 +3668,7 @@ function init() {
       return;
     }
     document.getElementById("pro-nudge")?.setAttribute("hidden", "");
-    openAddModal();
+    toggleAddDrawer();
   });
   document.body.addEventListener("click", (event) => {
     const licenseLink = event.target.closest("[data-open-license]");

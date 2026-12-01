@@ -47,6 +47,8 @@ class ServerRuntime:
     port: int = 1234
     model: str = ""
     model_name: str = ""
+    standby_model: str = ""
+    standby_model_name: str = ""
     context: int = 4096
     layers: int = 33
     temperature: float = 0.7
@@ -69,6 +71,8 @@ class ServerRuntime:
             "port": self.port,
             "model": self.model,
             "model_name": self.model_name,
+            "standby_model": self.standby_model,
+            "standby_model_name": self.standby_model_name,
             "status": self.status,
             "progress": int(self.progress),
             "status_text": self.status_text,
