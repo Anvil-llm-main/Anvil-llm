@@ -155,86 +155,11 @@
                 <header class="card-head">
                   <div>
                     <h2>Inference Instances</h2>
-                    <p class="card-kicker">Process control arrives in v1.3</p>
+                    <p class="card-kicker">Names, ports, and standby models are saved on this device. Process control arrives in v1.3.</p>
                   </div>
-                  <button type="button" class="btn btn-ghost" data-toast="Multi-instance management arrives in v1.4.">+ Add</button>
+                  <button type="button" class="btn btn-ghost" id="add-server-btn">+ Add</button>
                 </header>
-
-                <div class="instance">
-                  <div class="instance-head">
-                    <div class="instance-id">
-                      <span class="status-dot" aria-hidden="true"></span>
-                      <strong>default-instance</strong>
-                    </div>
-                    <div class="instance-actions">
-                      <span class="pill status-pill">Stopped</span>
-                      <button type="button" class="btn btn-accent-outline" data-toast="Instance control arrives in v1.3.">Start</button>
-                    </div>
-                  </div>
-
-                  <form class="settings-form" action="#" method="get" autocomplete="off">
-                    <label class="field field-full">
-                      <span>Model</span>
-                      <select disabled>
-                        <option value="">Select a .gguf model…</option>
-                        <option>No models scanned yet — library arrives in v1.2</option>
-                      </select>
-                    </label>
-
-                    <label class="field">
-                      <span>Port</span>
-                      <input type="number" value="8080" min="1" max="65535" />
-                    </label>
-                    <div class="field field-spacer" aria-hidden="true"></div>
-
-                    <label class="field field-full field-slider">
-                      <span class="slider-label">
-                        <span>Context Length</span>
-                        <output id="context-readout" for="context-length">4,096</output>
-                      </span>
-                      <input type="range" id="context-length" min="512" max="32768" step="512" value="4096" data-slider="context" data-readout="context-readout" />
-                    </label>
-                    <label class="field field-full field-slider">
-                      <span class="slider-label">
-                        <span>GPU Layers</span>
-                        <output id="layers-readout" for="gpu-layers">33</output>
-                      </span>
-                      <input type="range" id="gpu-layers" min="0" max="99" step="1" value="33" data-slider="layers" data-readout="layers-readout" />
-                    </label>
-                    <label class="field field-full field-slider">
-                      <span class="slider-label">
-                        <span>Temperature</span>
-                        <output id="temp-readout" for="temperature">0.70</output>
-                      </span>
-                      <input type="range" id="temperature" min="0" max="2" step="0.05" value="0.70" data-slider="temp" data-readout="temp-readout" />
-                    </label>
-                  </form>
-
-                  <details class="drawer">
-                    <summary>Advanced &amp; GPU Settings</summary>
-                    <div class="drawer-body">
-                      <label class="field">
-                        <span>GPU Power Limit</span>
-                        <div class="input-suffix">
-                          <input type="number" value="100" min="0" />
-                          <span>W</span>
-                        </div>
-                      </label>
-                      <label class="field field-full">
-                        <span>Extra llama-server flags</span>
-                        <input type="text" placeholder="--flash-attn --no-mmap" />
-                      </label>
-                      <p class="hint">Power limits and custom flags are applied in v1.5.</p>
-                    </div>
-                  </details>
-
-                  <div class="output-log">
-                    <div class="output-log-head">Output Log</div>
-                    <pre class="console" id="instance-console">—  dashboard shell online
-—  telemetry stream pending · v1.1
-—  instance control pending · v1.3</pre>
-                  </div>
-                </div>
+                <div id="instance-list" class="instance-list"></div>
               </article>
             </div>
           </section>
@@ -331,14 +256,37 @@
                         <td>—</td>
                         <td>—</td>
                         <td class="row-actions">
-                          <button type="button" class="btn btn-ghost btn-compact" disabled>Load</button>
+                          <div class="split-drop">
+                            <button type="button" class="btn btn-ghost btn-compact load-into-btn" data-open-load-menu aria-haspopup="menu" aria-expanded="false">Load into <span aria-hidden="true">▾</span></button>
+                          </div>
                           <button type="button" class="btn btn-ghost btn-compact" disabled>Remove</button>
                         </td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
-                <p class="hint table-hint">No models have been scanned or uploaded. The row above shows the table structure only — it is not a loaded file.</p>
+                <p class="hint table-hint">No models have been scanned or uploaded. The row above shows the table structure only — it is not a loaded file. Use <strong>Load into</strong> to pick a named server when the library is live in v1.2.</p>
+              </article>
+
+              <article class="card">
+                <header class="card-head">
+                  <div>
+                    <h2>Standby Models</h2>
+                    <p class="card-kicker">Fallback model assigned to each server with standby enabled</p>
+                  </div>
+                </header>
+                <div class="table-wrap">
+                  <table class="data-table" id="standby-table">
+                    <thead>
+                      <tr>
+                        <th>Standby Model</th>
+                        <th>Assigned Server</th>
+                        <th>Port</th>
+                      </tr>
+                    </thead>
+                    <tbody id="standby-table-body"></tbody>
+                  </table>
+                </div>
               </article>
             </div>
           </section>
@@ -427,7 +375,6 @@
                     <span>Instance</span>
                     <select id="log-filter">
                       <option value="all">All instances</option>
-                      <option value="default-instance">default-instance</option>
                     </select>
                   </label>
                   <div class="chip-row chip-row-levels" role="group" aria-label="Log level">
@@ -551,6 +498,39 @@
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
+                    <h2>Log Management</h2>
+                    <p class="card-kicker">Local viewer settings — backend retention arrives in v1.4</p>
+                  </div>
+                  <span class="pill">v1.4</span>
+                </header>
+                <div class="log-manage-grid">
+                  <label class="field field-slider">
+                    <span class="slider-label">
+                      <span>Max Log Size</span>
+                      <output id="log-size-readout" for="log-max-size">50 MB</output>
+                    </span>
+                    <input type="range" id="log-max-size" min="1" max="500" step="1" value="50" data-slider="logsize" data-readout="log-size-readout" />
+                  </label>
+                  <label class="field">
+                    <span>Retention</span>
+                    <select id="log-retention">
+                      <option value="7">7 days</option>
+                      <option value="14">14 days</option>
+                      <option value="30">30 days</option>
+                      <option value="forever">Keep forever</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="settings-clear-logs">Clear Logs</button>
+                  <button type="button" class="btn btn-accent-outline" id="settings-download-logs">Download Logs</button>
+                </div>
+                <p class="hint">Clear and download act on the current UI log viewer. Persistent log rotation is wired in v1.4.</p>
+              </article>
+
+              <article class="card card-span-2">
+                <header class="card-head">
+                  <div>
                     <h2>Updates &amp; llama.cpp Core</h2>
                     <p class="card-kicker">Dashboard self-update and upstream core sync with rollback</p>
                   </div>
@@ -608,6 +588,45 @@
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="float-tip" id="float-tip" role="tooltip" hidden></div>
+    <div class="menu" id="app-menu" role="menu" hidden></div>
+
+    <div class="modal" id="add-server-modal" hidden>
+      <div class="modal-backdrop" data-close-modal></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="add-server-title">
+        <header class="modal-head">
+          <h2 id="add-server-title">Add Server</h2>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-modal aria-label="Close">Close</button>
+        </header>
+        <form id="add-server-form" action="#" method="post" autocomplete="off">
+          <label class="field">
+            <span>Server Name</span>
+            <input type="text" id="new-server-name" placeholder="e.g. Primary 24/7, Coding Rig" required maxlength="80" />
+          </label>
+          <label class="field">
+            <span>Port</span>
+            <input type="number" id="new-server-port" value="1234" min="1" max="65535" required />
+          </label>
+          <label class="check-field">
+            <input type="checkbox" id="new-server-standby" />
+            <span>Enable Standby Model</span>
+          </label>
+          <p class="hint">When enabled, this server keeps a fallback model assignment for a later swap or warm standby.</p>
+          <label class="field" id="new-standby-wrap" hidden>
+            <span>Standby Model</span>
+            <select id="new-server-standby-model">
+              <option value="">Select a standby .gguf…</option>
+              <option value="awaiting-library">Awaiting library scan (v1.2)</option>
+            </select>
+          </label>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-accent-outline">Add Server</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <script type="module" src="/js/app.js"></script>
   </body>
 </html>
