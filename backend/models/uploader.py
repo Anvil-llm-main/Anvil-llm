@@ -28,8 +28,10 @@ from backend.models.scanner import (
 
 router = APIRouter(prefix="/api/models/uploads", tags=["uploads"])
 
-CHUNK_SIZE = 8 * 1024 * 1024
-DISK_HEADROOM = 8 * 1024 * 1024
+CHUNK_SIZE = 32 * 1024 * 1024
+CONCURRENCY = 4
+WRITE_BUFFER = 4 * 1024 * 1024
+DISK_HEADROOM = 32 * 1024 * 1024
 STALE_SECONDS = 6 * 60 * 60
 UPLOAD_DIR_NAME = ".llm-dash-uploads"
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._+-]+")
@@ -100,6 +102,68 @@ def _session_paths(folder: Path, upload_id: str) -> tuple[Path, Path]:
     return temp_dir, temp_dir / f"{upload_id}.part"
 
 
+def _close_fd(session: dict[str, Any]) -> None:
+    fd = session.pop("fd", None)
+    if fd is None:
+        return
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _prepare_part_file(path: Path, size: int) -> int:
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if hasattr(os, "posix_fallocate") and size > 0:
+            try:
+                os.posix_fallocate(fd, 0, size)
+            except OSError:
+                os.ftruncate(fd, size)
+        else:
+            os.ftruncate(fd, size)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd
+
+
+def _pwrite_fd(fd: int, offset: int, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    length = len(data)
+    while written < length:
+        n = os.pwrite(fd, view[written:], offset + written)
+        if n <= 0:
+            raise OSError("pwrite wrote zero bytes")
+        written += n
+
+
+def _merge_ranges(ranges: list[tuple[int, int]], start: int, end: int) -> list[tuple[int, int]]:
+    items = [*ranges, (start, end)]
+    items.sort()
+    merged: list[list[int]] = []
+    for start_pos, end_pos in items:
+        if end_pos <= start_pos:
+            continue
+        if not merged or start_pos > merged[-1][1]:
+            merged.append([start_pos, end_pos])
+        else:
+            merged[-1][1] = max(merged[-1][1], end_pos)
+    return [(start_pos, end_pos) for start_pos, end_pos in merged]
+
+
+def _range_bytes(ranges: list[tuple[int, int]]) -> int:
+    return sum(end - start for start, end in ranges)
+
+
+def _ranges_complete(ranges: list[tuple[int, int]], size: int) -> bool:
+    return bool(ranges) and len(ranges) == 1 and ranges[0][0] == 0 and ranges[0][1] == size
+
+
 def cleanup_stale_uploads(max_age: int = STALE_SECONDS) -> int:
     removed = 0
     now = time.time()
@@ -129,6 +193,7 @@ def cleanup_stale_uploads(max_age: int = STALE_SECONDS) -> int:
             session = _SESSIONS.pop(upload_id, None)
             if not session:
                 continue
+            _close_fd(session)
             part = Path(session["part_path"])
             try:
                 part.unlink(missing_ok=True)
@@ -176,7 +241,10 @@ def _get_session(upload_id: str) -> dict[str, Any]:
 
 def _drop_session(upload_id: str) -> dict[str, Any] | None:
     with _LOCK:
-        return _SESSIONS.pop(upload_id, None)
+        session = _SESSIONS.pop(upload_id, None)
+    if session:
+        _close_fd(session)
+    return session
 
 
 @router.post("/init")
@@ -210,8 +278,7 @@ def init_upload(body: UploadInit) -> dict:
     temp_dir, part_path = _session_paths(folder, upload_id)
     try:
         temp_dir.mkdir(mode=0o700, exist_ok=True)
-        with open(part_path, "wb") as handle:
-            handle.truncate(0)
+        fd = _prepare_part_file(part_path, size_bytes)
     except OSError as exc:
         raise _http_error(500, f"Could not create upload temporary file: {exc}") from exc
 
@@ -224,14 +291,22 @@ def init_upload(body: UploadInit) -> dict:
         "final_path": str(final_path),
         "part_path": str(part_path),
         "chunk_size": CHUNK_SIZE,
+        "concurrency": CONCURRENCY,
         "received_bytes": 0,
+        "received_ranges": [],
+        "fd": fd,
         "created_at": now,
         "updated_at": now,
         "overwrite": bool(body.overwrite),
     }
     with _LOCK:
         _SESSIONS[upload_id] = session
-    return {"upload_id": upload_id, "chunk_size": CHUNK_SIZE, "filename": filename}
+    return {
+        "upload_id": upload_id,
+        "chunk_size": CHUNK_SIZE,
+        "concurrency": CONCURRENCY,
+        "filename": filename,
+    }
 
 
 @router.put("/{upload_id}/chunk")
@@ -248,35 +323,34 @@ async def upload_chunk(
         if index is None:
             raise _http_error(400, "Chunk offset or index is required.")
         offset = index * chunk_size
-    if offset > total:
+    if offset >= total:
         raise _http_error(400, "Chunk offset is past the end of the file.")
-    expected = int(session["received_bytes"])
-    if offset != expected:
-        raise _http_error(400, f"Expected chunk at offset {expected}.")
 
+    fd = session.get("fd")
     part_path = Path(session["part_path"])
-    if not part_path.exists():
+    if fd is None or not part_path.exists():
         raise _http_error(404, "Upload temporary file is missing.")
 
     remaining = total - offset
     written = 0
+    pending = bytearray()
     try:
-        # Stream to disk in modest slices so a chunk never sits fully in RAM.
-        pieces: list[bytes] = []
         async for piece in request.stream():
             if not piece:
                 continue
-            written += len(piece)
-            if written > remaining:
+            if written + len(pending) + len(piece) > remaining:
                 raise _http_error(400, "Chunk is larger than the remaining file size.")
-            pieces.append(piece)
-            if sum(len(item) for item in pieces) >= 1024 * 1024:
-                payload = b"".join(pieces)
-                await asyncio.to_thread(_append_bytes, part_path, offset + written - len(payload), payload)
-                pieces = []
-        if pieces:
-            payload = b"".join(pieces)
-            await asyncio.to_thread(_append_bytes, part_path, offset + written - len(payload), payload)
+            pending.extend(piece)
+            if len(pending) >= WRITE_BUFFER:
+                data = bytes(pending)
+                await asyncio.to_thread(_pwrite_fd, fd, offset + written, data)
+                written += len(data)
+                pending.clear()
+        if pending:
+            data = bytes(pending)
+            await asyncio.to_thread(_pwrite_fd, fd, offset + written, data)
+            written += len(data)
+            pending.clear()
     except HTTPException:
         raise
     except OSError as exc:
@@ -285,22 +359,15 @@ async def upload_chunk(
     if written == 0:
         raise _http_error(400, "Chunk body was empty.")
 
-    received = offset + written
     with _LOCK:
         current = _SESSIONS.get(upload_id)
         if current is None:
             raise _http_error(404, "Upload session was not found.")
-        current["received_bytes"] = received
+        current["received_ranges"] = _merge_ranges(current.get("received_ranges") or [], offset, offset + written)
+        current["received_bytes"] = _range_bytes(current["received_ranges"])
         current["updated_at"] = time.time()
-    return {"received_bytes": received, "total_bytes": total}
-
-
-def _append_bytes(path: Path, offset: int, data: bytes) -> None:
-    with open(path, "r+b") as handle:
-        handle.seek(offset)
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+        received = int(current["received_bytes"])
+    return {"received_bytes": received, "total_bytes": total, "written_bytes": written}
 
 
 @router.post("/{upload_id}/complete")
@@ -310,23 +377,27 @@ def complete_upload(upload_id: str) -> dict:
     final_path = Path(session["final_path"])
     folder = Path(session["target_folder"])
     expected = int(session["size_bytes"])
-    received = int(session["received_bytes"])
+    ranges = list(session.get("received_ranges") or [])
+    received = _range_bytes(ranges)
     if not part_path.exists():
         raise _http_error(400, "Upload temporary file is missing.")
-    try:
-        actual = part_path.stat().st_size
-    except OSError as exc:
-        raise _http_error(500, f"Could not inspect the upload: {exc}") from exc
-    if received != expected or actual != expected:
+    if not _ranges_complete(ranges, expected) or received != expected:
         raise _http_error(
             400,
-            f"Upload is incomplete: received {actual} bytes, expected {expected}.",
+            f"Upload is incomplete: received {received} bytes, expected {expected}.",
         )
     if final_path.exists() and not session.get("overwrite"):
         raise HTTPException(
             status_code=409,
             detail=f"A model named {session['filename']} already exists in {folder}.",
         )
+    fd = session.get("fd")
+    if fd is not None:
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+    _close_fd(session)
     try:
         os.replace(part_path, final_path)
     except OSError as exc:

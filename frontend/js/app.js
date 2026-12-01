@@ -487,7 +487,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.3";
+    const label = data?.version ? `v${data.version}` : "v1.2.4";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2407,11 +2407,104 @@ function setUploadBusy(busy) {
   if (cancel) cancel.hidden = !busy;
 }
 
+function parseUploadError(text, fallback) {
+  if (!text) return fallback;
+  try {
+    const data = JSON.parse(text);
+    const detail = data?.detail;
+    if (Array.isArray(detail)) {
+      return detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
+    }
+    return detail || data?.message || fallback;
+  } catch {
+    return text || fallback;
+  }
+}
+
+function putUploadChunk(job, file, chunk, workerIndex) {
+  return new Promise((resolve, reject) => {
+    if (job.cancelled) {
+      reject(new DOMException("Upload cancelled.", "AbortError"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    job.xhrs.push(xhr);
+    xhr.open("PUT", `/api/models/uploads/${encodeURIComponent(job.uploadId)}/chunk?offset=${chunk.offset}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (event) => {
+      job.inflight[workerIndex] = event.lengthComputable ? event.loaded : 0;
+      const received = job.committedBytes + job.inflight.reduce((sum, value) => sum + value, 0);
+      const elapsed = Math.max(0.001, (Date.now() - job.startedAt) / 1000);
+      setUploadProgress({ received: Math.min(received, file.size), total: file.size, speed: received / elapsed });
+    };
+    xhr.onload = () => {
+      job.inflight[workerIndex] = 0;
+      const index = job.xhrs.indexOf(xhr);
+      if (index >= 0) job.xhrs.splice(index, 1);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        job.committedBytes += chunk.size;
+        const elapsed = Math.max(0.001, (Date.now() - job.startedAt) / 1000);
+        setUploadProgress({
+          received: Math.min(job.committedBytes + job.inflight.reduce((sum, value) => sum + value, 0), file.size),
+          total: file.size,
+          speed: job.committedBytes / elapsed,
+        });
+        resolve();
+        return;
+      }
+      reject(new Error(parseUploadError(xhr.responseText, xhr.statusText || "Upload chunk failed.")));
+    };
+    xhr.onerror = () => {
+      job.inflight[workerIndex] = 0;
+      reject(new Error("Network error while uploading a chunk."));
+    };
+    xhr.onabort = () => {
+      job.inflight[workerIndex] = 0;
+      reject(new DOMException("Upload cancelled.", "AbortError"));
+    };
+    xhr.send(file.slice(chunk.offset, chunk.offset + chunk.size));
+  });
+}
+
+async function uploadChunksInParallel(job, file, chunkSize, concurrency) {
+  const chunks = [];
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    chunks.push({ offset, size: Math.min(chunkSize, file.size - offset) });
+  }
+  const workers = Math.max(1, Math.min(concurrency, chunks.length));
+  job.inflight = Array.from({ length: workers }, () => 0);
+  let next = 0;
+  const runWorker = async (workerIndex) => {
+    while (next < chunks.length) {
+      if (job.cancelled) throw new DOMException("Upload cancelled.", "AbortError");
+      const index = next;
+      next += 1;
+      await putUploadChunk(job, file, chunks[index], workerIndex);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: workers }, (_, workerIndex) => runWorker(workerIndex)));
+  } catch (error) {
+    job.cancelled = true;
+    (job.xhrs || []).slice().forEach((xhr) => {
+      try { xhr.abort(); } catch { /* already finished */ }
+    });
+    throw error;
+  }
+}
+
 async function cancelActiveUpload() {
   const job = uploadJob;
   if (!job) return;
   job.cancelled = true;
   job.controller.abort();
+  (job.xhrs || []).splice(0).forEach((xhr) => {
+    try {
+      xhr.abort();
+    } catch {
+      /* already finished */
+    }
+  });
   if (job.uploadId) {
     try {
       await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}`, { method: "DELETE" });
@@ -2431,11 +2524,19 @@ async function uploadGguf(file) {
     return;
   }
   const folder = document.getElementById("upload-folder")?.value;
-  if (!folder) {
+  if (!folder || folder === CHOOSE_CUSTOM_PATH) {
     showToast("Choose a writable destination folder first.");
     return;
   }
-  const job = { cancelled: false, controller: new AbortController(), uploadId: "", startedAt: Date.now() };
+  const job = {
+    cancelled: false,
+    controller: new AbortController(),
+    uploadId: "",
+    startedAt: Date.now(),
+    xhrs: [],
+    inflight: [],
+    committedBytes: 0,
+  };
   uploadJob = job;
   setUploadBusy(true);
   setUploadProgress({ received: 0, total: file.size });
@@ -2450,42 +2551,9 @@ async function uploadGguf(file) {
       signal: job.controller.signal,
     });
     job.uploadId = started.upload_id;
-    const chunkSize = Number(started.chunk_size) || 8 * 1024 * 1024;
-    let offset = 0;
-    while (offset < file.size) {
-      if (job.cancelled) throw new Error("Upload cancelled.");
-      const end = Math.min(offset + chunkSize, file.size);
-      const blob = file.slice(offset, end);
-      const response = await fetch(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/chunk?offset=${offset}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: blob,
-        signal: job.controller.signal,
-      });
-      const text = await response.text();
-      let data = null;
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch {
-          data = { detail: text };
-        }
-      }
-      if (!response.ok) {
-        const detail = data?.detail;
-        const message = Array.isArray(detail)
-          ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
-          : detail || data?.message || response.statusText;
-        throw new Error(message);
-      }
-      offset = Number(data.received_bytes);
-      const elapsed = Math.max(0.001, (Date.now() - job.startedAt) / 1000);
-      setUploadProgress({
-        received: offset,
-        total: file.size,
-        speed: offset / elapsed,
-      });
-    }
+    const chunkSize = Number(started.chunk_size) || 32 * 1024 * 1024;
+    const concurrency = Number(started.concurrency) || 4;
+    await uploadChunksInParallel(job, file, chunkSize, concurrency);
     const completed = await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/complete`, {
       method: "POST",
       signal: job.controller.signal,
