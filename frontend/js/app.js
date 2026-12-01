@@ -61,6 +61,340 @@ const logState = {
 let servers = [];
 let selectedServerId = null;
 let tipAnchor = null;
+let libraryModels = [];
+let modelFolders = [];
+let browsePath = "/";
+
+async function api(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(url, { ...options, headers });
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { detail: text };
+    }
+  }
+  if (!response.ok) {
+    const detail = data?.detail;
+    const message = Array.isArray(detail)
+      ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
+      : detail || data?.message || response.statusText;
+    throw new Error(message);
+  }
+  return data;
+}
+
+function modelById(id) {
+  return libraryModels.find((model) => model.id === id);
+}
+
+function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…") {
+  if (!select) return;
+  const previous = current ?? select.value;
+  select.replaceChildren();
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = emptyLabel;
+  select.append(empty);
+  libraryModels.forEach((model) => {
+    const option = document.createElement("option");
+    option.value = model.id;
+    option.textContent = `${model.name} (${model.quantisation} · ${model.size_human})`;
+    select.append(option);
+  });
+  if (previous && ![...select.options].some((option) => option.value === previous)) {
+    const orphan = document.createElement("option");
+    orphan.value = previous;
+    orphan.textContent = `${previous} (unavailable)`;
+    select.append(orphan);
+  }
+  select.value = previous || "";
+  select.disabled = false;
+}
+
+async function loadVersion() {
+  try {
+    const data = await api("/api/health");
+    const label = data?.version ? `v${data.version}` : "v1.1.0";
+    const pill = document.getElementById("version-pill");
+    const meta = document.getElementById("dashboard-version");
+    if (pill) pill.textContent = label;
+    if (meta) meta.textContent = label;
+  } catch {
+    /* keep baked-in version */
+  }
+}
+
+async function refreshLibrary({ scan = false } = {}) {
+  const data = scan ? await api("/api/models/scan", { method: "POST" }) : await api("/api/models");
+  const folders = scan ? data.folders : (await api("/api/models/folders")).folders;
+  libraryModels = data.models || [];
+  modelFolders = folders || [];
+  renderFolderTable();
+  renderLibraryTable();
+  fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
+  const instanceModel = document.getElementById("instance-model");
+  const instanceStandby = document.getElementById("instance-standby-model");
+  if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
+  if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
+  renderStandbyTable();
+  return data;
+}
+
+function renderFolderTable() {
+  const body = document.getElementById("folder-table-body");
+  if (!body) return;
+  body.replaceChildren();
+  if (!modelFolders.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.className = "empty-cell";
+    td.textContent = "No folders configured yet. Browse to a path and click Add Folder.";
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  modelFolders.forEach((folder) => {
+    const tr = document.createElement("tr");
+    const path = document.createElement("td");
+    path.textContent = folder.path;
+    const count = document.createElement("td");
+    count.textContent = String(folder.model_count);
+    const status = document.createElement("td");
+    const badge = document.createElement("span");
+    const ready = folder.exists && folder.readable;
+    badge.className = `status-badge ${ready ? "is-ready" : "is-missing"}`;
+    badge.textContent = ready ? "Ready" : "Missing";
+    status.append(badge);
+    const sub = document.createElement("td");
+    const label = document.createElement("label");
+    label.className = "check-field";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = Boolean(folder.recursive);
+    box.dataset.toggleRecursive = folder.path;
+    box.setAttribute("aria-label", `Scan subfolders in ${folder.path}`);
+    const text = document.createElement("span");
+    text.textContent = "Scan subfolders";
+    label.append(box, text);
+    sub.append(label);
+    const actions = document.createElement("td");
+    actions.className = "row-actions";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-ghost btn-compact";
+    remove.dataset.removeFolder = folder.path;
+    remove.textContent = "Remove";
+    actions.append(remove);
+    tr.append(path, count, status, sub, actions);
+    body.append(tr);
+  });
+}
+
+function renderLibraryTable() {
+  const body = document.getElementById("library-table-body");
+  const pill = document.getElementById("library-count-pill");
+  if (pill) {
+    const n = libraryModels.length;
+    pill.textContent = `${n} model${n === 1 ? "" : "s"}`;
+  }
+  if (!body) return;
+  body.replaceChildren();
+  if (!libraryModels.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.className = "empty-cell";
+    td.textContent = "No .gguf files found in your configured folders yet.";
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  libraryModels.forEach((model) => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const strong = document.createElement("strong");
+    strong.textContent = model.name;
+    name.append(strong);
+    const quant = document.createElement("td");
+    const pillEl = document.createElement("span");
+    pillEl.className = "quant-pill";
+    pillEl.textContent = model.quantisation;
+    quant.append(pillEl);
+    const size = document.createElement("td");
+    size.textContent = model.size_human;
+    const folder = document.createElement("td");
+    folder.textContent = model.folder;
+    const actions = document.createElement("td");
+    actions.className = "row-actions";
+    const load = document.createElement("button");
+    load.type = "button";
+    load.className = "btn btn-ghost btn-compact load-into-btn";
+    load.dataset.openLoadMenu = "1";
+    load.dataset.modelId = model.id;
+    load.setAttribute("aria-haspopup", "menu");
+    load.setAttribute("aria-expanded", "false");
+    const caret = document.createElement("span");
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "▾";
+    load.append("Load into ", caret);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-ghost btn-compact";
+    remove.dataset.removeModel = model.id;
+    remove.textContent = "Remove";
+    actions.append(load, remove);
+    tr.append(name, quant, size, folder, actions);
+    body.append(tr);
+  });
+}
+
+async function addConfiguredFolder(event) {
+  event?.preventDefault();
+  const input = document.getElementById("folder-path");
+  const recursive = document.getElementById("folder-recursive")?.checked ?? true;
+  const path = input?.value.trim();
+  if (!path) {
+    showToast("Enter or browse to a folder path first.");
+    return;
+  }
+  try {
+    await api("/api/models/folders", {
+      method: "POST",
+      body: JSON.stringify({ path, create_if_missing: false, recursive }),
+    });
+    if (input) input.value = "";
+    const data = await refreshLibrary({ scan: true });
+    showToast(`Added folder. Scanned ${data.folder_count} folder${data.folder_count === 1 ? "" : "s"} · ${data.count} model${data.count === 1 ? "" : "s"} found.`);
+    appendLog("INFO", "models", "all", `added folder ${path}`);
+  } catch (error) {
+    showToast(error.message || "Could not add that folder.");
+  }
+}
+
+async function scanNow() {
+  try {
+    const data = await refreshLibrary({ scan: true });
+    showToast(`Scanned ${data.folder_count} folder${data.folder_count === 1 ? "" : "s"} · ${data.count} model${data.count === 1 ? "" : "s"} found.`);
+    appendLog("INFO", "models", "all", `scanned ${data.folder_count} folders, ${data.count} models`);
+  } catch (error) {
+    showToast(error.message || "Scan failed.");
+  }
+}
+
+async function toggleFolderRecursive(path, recursive) {
+  try {
+    await api("/api/models/folders", {
+      method: "PATCH",
+      body: JSON.stringify({ path, recursive }),
+    });
+    const data = await refreshLibrary({ scan: true });
+    showToast(`Subfolder scanning ${recursive ? "on" : "off"} for ${path}. Scanned ${data.count} model${data.count === 1 ? "" : "s"}.`);
+  } catch (error) {
+    showToast(error.message || "Could not update that folder.");
+    await refreshLibrary();
+  }
+}
+
+async function removeFolder(path) {
+  if (!window.confirm(`Remove ${path} from the configured folders? Files on disk will not be deleted.`)) return;
+  try {
+    await api(`/api/models/folders?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    await refreshLibrary();
+    showToast("Folder removed from the configuration.");
+  } catch (error) {
+    showToast(error.message || "Could not remove that folder.");
+  }
+}
+
+async function removeModel(modelId) {
+  const model = modelById(modelId);
+  const label = model?.filename || model?.name || modelId;
+  if (!window.confirm(`Delete ${label} from disk? This cannot be undone.`)) return;
+  try {
+    await api(`/api/models/${encodeURIComponent(modelId)}`, { method: "DELETE" });
+    await refreshLibrary();
+    showToast(`Deleted ${label}.`);
+    appendLog("WARN", "models", "all", `deleted ${label}`);
+  } catch (error) {
+    showToast(error.message || "Could not delete that model.");
+  }
+}
+
+function assignModelToServer(modelId, serverId) {
+  const model = modelById(modelId);
+  const server = servers.find((item) => item.id === serverId);
+  if (!model || !server) {
+    showToast("That model or server is no longer available.");
+    return;
+  }
+  server.model = model.id;
+  selectedServerId = server.id;
+  persistServers();
+  renderInstances();
+  showToast(`Assigned ${model.name} to ${serverLabel(server)}.`);
+  appendLog("INFO", server.name, server.id, `assigned ${model.name}`);
+}
+
+async function openBrowseModal() {
+  const modal = document.getElementById("browse-folder-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  const start = document.getElementById("folder-path")?.value.trim() || "/";
+  await loadBrowse(start);
+}
+
+function closeBrowseModal() {
+  const modal = document.getElementById("browse-folder-modal");
+  if (modal) modal.hidden = true;
+  document.getElementById("browse-folder-btn")?.focus();
+}
+
+async function loadBrowse(path) {
+  try {
+    const query = path ? `?path=${encodeURIComponent(path)}` : "";
+    const data = await api(`/api/models/browse${query}`);
+    browsePath = data.current;
+    const current = document.getElementById("browse-current");
+    if (current) current.textContent = data.current;
+    const up = document.getElementById("browse-up-btn");
+    if (up) up.disabled = !data.parent;
+    up && (up.dataset.parent = data.parent || "");
+    const list = document.getElementById("browse-list");
+    if (!list) return;
+    list.replaceChildren();
+    if (!data.entries?.length) {
+      const empty = document.createElement("div");
+      empty.className = "browse-empty";
+      empty.textContent = "No subfolders in this directory.";
+      list.append(empty);
+      return;
+    }
+    data.entries.forEach((entry) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "browse-item";
+      btn.dataset.browsePath = entry.path;
+      btn.textContent = entry.name;
+      list.append(btn);
+    });
+  } catch (error) {
+    showToast(error.message || "Could not browse that folder.");
+  }
+}
+
+function selectBrowsedFolder() {
+  const input = document.getElementById("folder-path");
+  if (input) input.value = browsePath;
+  closeBrowseModal();
+}
 
 function showToast(message) {
   const toast = document.getElementById("toast");
@@ -157,7 +491,10 @@ function serverLabel(server) {
 }
 
 function standbyLabel(value) {
-  return STANDBY_OPTIONS.find((option) => option.value === value)?.label || value || "—";
+  if (!value) return "—";
+  const model = modelById(value);
+  if (model) return `${model.name} (${model.quantisation})`;
+  return STANDBY_OPTIONS.find((option) => option.value === value)?.label || value;
 }
 
 function switchTab(name, { updateHash = true } = {}) {
@@ -485,7 +822,12 @@ function openLoadMenu(anchor) {
       item.addEventListener("click", (event) => {
         event.preventDefault();
         closeMenu();
-        showToast(`Load into ${serverLabel(server)} arrives in v1.2 / v1.3.`);
+        const modelId = anchor.dataset.modelId;
+        if (!modelId) {
+          showToast("Scan a .gguf library first, then load a model into a server.");
+          return;
+        }
+        assignModelToServer(modelId, server.id);
       });
       menu.append(item);
     });
@@ -554,14 +896,7 @@ function renderStandbyTable() {
 }
 
 function fillStandbySelect(select, current) {
-  select.replaceChildren();
-  STANDBY_OPTIONS.forEach((option) => {
-    const node = document.createElement("option");
-    node.value = option.value;
-    node.textContent = option.label;
-    if (option.value === current) node.selected = true;
-    select.append(node);
-  });
+  fillModelSelect(select, current, "Select a standby .gguf…");
 }
 
 function renderInstances() {
@@ -646,9 +981,8 @@ function renderInstancePanel(server) {
     <form class="settings-form" action="#" method="get" autocomplete="off">
       <label class="field field-full">
         <span class="label-slot" data-label="model"></span>
-        <select disabled>
+        <select id="instance-model">
           <option value="">Select a .gguf model…</option>
-          <option>No models scanned yet — library arrives in v1.2</option>
         </select>
       </label>
       <label class="field">
@@ -742,7 +1076,13 @@ function renderInstancePanel(server) {
   flags.value = server.extraFlags;
   standby.checked = server.standbyEnabled;
   standbyWrap.hidden = !server.standbyEnabled;
+  const modelSelect = panel.querySelector("#instance-model");
+  fillModelSelect(modelSelect, server.model);
   fillStandbySelect(standbyModel, server.standbyModel);
+  modelSelect?.addEventListener("change", () => {
+    server.model = modelSelect.value;
+    persistServers();
+  });
   consoleBox.textContent = `—  ${serverLabel(server)} selected
 —  telemetry stream pending · v1.1
 —  instance control pending · v1.3`;
@@ -832,7 +1172,7 @@ function openAddModal() {
   document.getElementById("new-server-port").value = String(nextPort());
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
-  document.getElementById("new-server-standby-model").value = "";
+  fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
   modal.hidden = false;
   document.getElementById("new-server-name").focus();
 }
@@ -969,6 +1309,18 @@ function init() {
       closeAddModal();
     }
 
+    const closeBrowse = event.target.closest("[data-close-browse]");
+    if (closeBrowse) {
+      event.preventDefault();
+      closeBrowseModal();
+    }
+
+    const browseItem = event.target.closest("[data-browse-path]");
+    if (browseItem) {
+      event.preventDefault();
+      loadBrowse(browseItem.dataset.browsePath);
+    }
+
     const tipBtn = event.target.closest(".help-tip");
     if (tipBtn) {
       event.preventDefault();
@@ -1017,6 +1369,7 @@ function init() {
     hideTip();
     closeMenu();
     if (!document.getElementById("add-server-modal")?.hidden) closeAddModal();
+    if (!document.getElementById("browse-folder-modal")?.hidden) closeBrowseModal();
   });
 
   window.addEventListener("resize", () => {
@@ -1116,6 +1469,44 @@ function init() {
     document.getElementById("new-standby-wrap").hidden = !event.target.checked;
   });
 
+  document.getElementById("folder-add-form")?.addEventListener("submit", addConfiguredFolder);
+  document.getElementById("scan-now-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    scanNow();
+  });
+  document.getElementById("browse-folder-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    openBrowseModal();
+  });
+  document.getElementById("browse-up-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const parent = event.currentTarget.dataset.parent;
+    if (parent) loadBrowse(parent);
+  });
+  document.getElementById("browse-select-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    selectBrowsedFolder();
+  });
+  document.getElementById("folder-table-body")?.addEventListener("change", (event) => {
+    const box = event.target.closest("[data-toggle-recursive]");
+    if (!box) return;
+    toggleFolderRecursive(box.dataset.toggleRecursive, box.checked);
+  });
+  document.getElementById("folder-table-body")?.addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-remove-folder]");
+    if (remove) {
+      event.preventDefault();
+      removeFolder(remove.dataset.removeFolder);
+    }
+  });
+  document.getElementById("library-table-body")?.addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-remove-model]");
+    if (remove) {
+      event.preventDefault();
+      removeModel(remove.dataset.removeModel);
+    }
+  });
+
   initUploadShell();
   applyLogSettings();
   bindSliders(document);
@@ -1129,6 +1520,10 @@ function init() {
   });
   renderInstances();
   paintIdleCharts();
+  loadVersion();
+  refreshLibrary().catch((error) => {
+    showToast(error.message || "Could not load the model library.");
+  });
 }
 
 init();

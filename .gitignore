@@ -14,3 +14,7 @@ build/
 *.png
 *.log
 .DS_Store
+
+# Runtime data and local model files
+/data/
+/models/

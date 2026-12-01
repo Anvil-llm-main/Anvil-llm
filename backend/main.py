@@ -1,21 +1,60 @@
-"""LLM Dash FastAPI entrypoint — v1.0 shell and static UI."""
+"""LLM Dash FastAPI entrypoint."""
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import Response
 
 from backend import __version__
+from backend.config import ensure_layout
+from backend.models.scanner import router as models_router
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self' ws: wss:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = CSP
+        return response
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_layout()
+    yield
+
 
 app = FastAPI(
     title="LLM Dash",
     version=__version__,
     docs_url=None,
     redoc_url=None,
+    lifespan=lifespan,
 )
+app.add_middleware(SecurityHeadersMiddleware)
+app.include_router(models_router)
 
 
 @app.get("/api/health")

@@ -1,0 +1,336 @@
+"""Model folder management, directory browsing, and GGUF scanning."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from backend.config import get_folders, set_folders
+
+router = APIRouter(prefix="/api/models", tags=["models"])
+
+QUANT_RE = re.compile(
+    r"(?:^|[-_\.])((?:IQ|Q)\d[_A-Z0-9]*|BF16|F16|F32|FP16|FP32)(?:[-_\.]|\.gguf$|$)",
+    re.IGNORECASE,
+)
+
+
+class FolderCreate(BaseModel):
+    path: str
+    create_if_missing: bool = False
+    recursive: bool = True
+
+
+class FolderDelete(BaseModel):
+    path: str
+
+
+class FolderPatch(BaseModel):
+    path: str
+    recursive: bool
+
+
+def _http_error(status: int, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=message)
+
+
+def _is_inside(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def resolve_configured_path(raw: str, *, create_if_missing: bool = False) -> Path:
+    if not raw or not str(raw).strip():
+        raise _http_error(400, "Folder path is required.")
+    path = Path(raw.strip()).expanduser()
+    if not path.is_absolute():
+        raise _http_error(
+            400,
+            "Folder path must be an absolute path, for example /opt/llm-dash/models.",
+        )
+    resolved = path.resolve()
+    if not resolved.exists():
+        if create_if_missing:
+            try:
+                resolved.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise _http_error(400, f"Could not create folder: {exc}") from exc
+        else:
+            raise _http_error(400, f"Folder does not exist: {resolved}")
+    if not resolved.is_dir():
+        raise _http_error(400, f"Path is not a directory: {resolved}")
+    return resolved
+
+
+def _folder_key(path: str | Path) -> str:
+    return str(Path(path).expanduser().resolve()) if Path(path).expanduser().exists() else str(Path(path).expanduser())
+
+
+def find_configured(path: str) -> dict | None:
+    target = str(Path(path.strip()).expanduser())
+    target_resolved = _folder_key(target)
+    for folder in get_folders():
+        current = _folder_key(folder["path"])
+        if current == target_resolved or folder["path"] == target:
+            return folder
+    return None
+
+
+def parse_quantisation(filename: str) -> str:
+    match = QUANT_RE.search(filename)
+    if not match:
+        return "Unknown"
+    return match.group(1).upper().replace("FP16", "F16").replace("FP32", "F32")
+
+
+def size_human(num_bytes: int) -> str:
+    size = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            if unit == "B":
+                return f"{int(size)} B"
+            text = f"{size:.2f}".rstrip("0").rstrip(".")
+            return f"{text} {unit}"
+        size /= 1024
+    return f"{num_bytes} B"
+
+
+def model_id_for(path: Path) -> str:
+    canonical = str(path.resolve())
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _is_gguf_file(name: str) -> bool:
+    lower = name.lower()
+    if name.startswith("."):
+        return False
+    if lower.endswith(".part") or lower.endswith(".gguf.part"):
+        return False
+    return lower.endswith(".gguf")
+
+
+def iter_gguf_files(folder: Path, *, recursive: bool):
+    if not folder.is_dir():
+        return
+    if recursive:
+        for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            for name in filenames:
+                if _is_gguf_file(name):
+                    yield Path(dirpath) / name
+    else:
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_file() and _is_gguf_file(entry.name):
+                yield entry
+
+
+def describe_model(path: Path, configured_folder: str) -> dict | None:
+    try:
+        resolved = path.resolve()
+        stat = resolved.stat()
+    except OSError:
+        return None
+    parent = Path(configured_folder).resolve()
+    if not _is_inside(resolved, parent):
+        return None
+    modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+    return {
+        "id": model_id_for(resolved),
+        "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
+        "filename": resolved.name,
+        "path": str(resolved),
+        "folder": str(parent),
+        "size_bytes": stat.st_size,
+        "size_human": size_human(stat.st_size),
+        "quantisation": parse_quantisation(resolved.name),
+        "modified_at": modified,
+    }
+
+
+def folder_status(entry: dict) -> dict:
+    path = Path(entry["path"])
+    exists = path.is_dir()
+    readable = False
+    if exists:
+        readable = os.access(path, os.R_OK) and os.access(path, os.X_OK)
+    count = 0
+    if exists and readable:
+        count = sum(1 for _ in iter_gguf_files(path, recursive=bool(entry.get("recursive", True))))
+    return {
+        "path": str(path),
+        "exists": exists,
+        "readable": readable,
+        "model_count": count,
+        "recursive": bool(entry.get("recursive", True)),
+    }
+
+
+def scan_all_models() -> list[dict]:
+    models: list[dict] = []
+    seen: set[str] = set()
+    for folder in get_folders():
+        root = Path(folder["path"])
+        if not root.is_dir():
+            continue
+        for file_path in iter_gguf_files(root, recursive=bool(folder.get("recursive", True))):
+            item = describe_model(file_path, str(root))
+            if not item or item["id"] in seen:
+                continue
+            seen.add(item["id"])
+            models.append(item)
+    models.sort(key=lambda item: item["name"].lower())
+    return models
+
+
+def default_browse_path() -> Path:
+    root = Path("/")
+    if root.is_dir() and os.access(root, os.R_OK | os.X_OK):
+        return root
+    mnt = Path("/mnt")
+    if mnt.is_dir() and os.access(mnt, os.R_OK | os.X_OK):
+        return mnt
+    return root
+
+
+@router.get("/folders")
+def list_folders() -> dict:
+    folders = [folder_status(entry) for entry in get_folders()]
+    return {"folders": folders}
+
+
+@router.post("/folders")
+def add_folder(body: FolderCreate) -> dict:
+    resolved = resolve_configured_path(body.path, create_if_missing=body.create_if_missing)
+    folders = get_folders()
+    if any(_folder_key(entry["path"]) == str(resolved) for entry in folders):
+        raise _http_error(409, f"That folder is already configured: {resolved}")
+    folders.append({"path": str(resolved), "recursive": body.recursive})
+    set_folders(folders)
+    return {"folder": folder_status({"path": str(resolved), "recursive": body.recursive}), "models": scan_all_models()}
+
+
+@router.patch("/folders")
+def patch_folder(body: FolderPatch) -> dict:
+    folders = get_folders()
+    updated = None
+    next_folders = []
+    for entry in folders:
+        if _folder_key(entry["path"]) == _folder_key(body.path) or entry["path"] == body.path.strip():
+            entry = {**entry, "recursive": body.recursive}
+            updated = entry
+        next_folders.append(entry)
+    if updated is None:
+        raise _http_error(404, f"Folder is not configured: {body.path}")
+    set_folders(next_folders)
+    return {"folder": folder_status(updated), "models": scan_all_models()}
+
+
+@router.delete("/folders")
+def delete_folder(
+    path: str | None = Query(default=None),
+    body: FolderDelete | None = None,
+) -> dict:
+    target = path or (body.path if body else "")
+    if not target.strip():
+        raise _http_error(400, "Folder path is required.")
+    folders = get_folders()
+    remaining = [
+        entry
+        for entry in folders
+        if _folder_key(entry["path"]) != _folder_key(target) and entry["path"] != target.strip()
+    ]
+    if len(remaining) == len(folders):
+        raise _http_error(404, f"Folder is not configured: {target}")
+    set_folders(remaining)
+    return {"folders": [folder_status(entry) for entry in remaining], "models": scan_all_models()}
+
+
+@router.get("/browse")
+def browse_folders(path: str | None = Query(default=None)) -> dict:
+    current = default_browse_path() if not path or not path.strip() else Path(path).expanduser()
+    if not current.is_absolute():
+        raise _http_error(400, "Browse path must be absolute.")
+    try:
+        current = current.resolve()
+    except OSError as exc:
+        raise _http_error(400, f"Cannot resolve path: {exc}") from exc
+    if not current.exists():
+        raise _http_error(404, f"Path does not exist: {current}")
+    if not current.is_dir():
+        raise _http_error(400, f"Path is not a directory: {current}")
+
+    entries: list[dict] = []
+    try:
+        names = sorted(os.listdir(current), key=str.lower)
+    except OSError:
+        names = []
+    for name in names:
+        if name in {".", ".."}:
+            continue
+        child = current / name
+        try:
+            if not child.is_dir():
+                continue
+        except OSError:
+            continue
+        entries.append({"name": name, "path": str(child.resolve()) if child.exists() else str(child), "is_dir": True})
+
+    parent = None if current == current.root or current.parent == current else str(current.parent)
+    return {"current": str(current), "parent": parent, "entries": entries}
+
+
+@router.get("")
+@router.get("/")
+def list_models() -> dict:
+    models = scan_all_models()
+    return {"models": models, "count": len(models)}
+
+
+@router.post("/scan")
+def scan_models() -> dict:
+    folders = [folder_status(entry) for entry in get_folders()]
+    models = scan_all_models()
+    return {
+        "folders": folders,
+        "models": models,
+        "folder_count": len(folders),
+        "count": len(models),
+    }
+
+
+@router.delete("/{model_id}")
+def delete_model(model_id: str) -> dict:
+    models = scan_all_models()
+    match = next((item for item in models if item["id"] == model_id), None)
+    if match is None:
+        raise _http_error(404, "Model not found in the configured folders.")
+    path = Path(match["path"]).resolve()
+    allowed = False
+    for folder in get_folders():
+        root = Path(folder["path"])
+        if root.is_dir() and _is_inside(path, root) and path != root.resolve():
+            allowed = True
+            break
+    if not allowed:
+        raise _http_error(403, "Refusing to delete a file outside the configured model folders.")
+    if not path.is_file() or not path.name.lower().endswith(".gguf"):
+        raise _http_error(400, "Only .gguf files inside a configured folder can be deleted.")
+    try:
+        path.unlink()
+    except OSError as exc:
+        raise _http_error(400, f"Could not delete model: {exc}") from exc
+    remaining = scan_all_models()
+    return {"deleted": match["id"], "models": remaining, "count": len(remaining)}

@@ -1344,6 +1344,7 @@ input:disabled {
   background: var(--accent);
 }
 
+
 .market-banner {
   padding: 22px 22px 20px;
 }
@@ -1946,5 +1947,121 @@ input:disabled {
 
   .instance-actions {
     width: 100%;
+  }
+}
+
+
+/* ---- v1.1.0: folder browser and live library ---- */
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: var(--border-width) solid var(--border);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 560;
+}
+
+.status-badge.is-ready {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+  background: var(--accent-softer);
+}
+
+.status-badge.is-missing {
+  color: var(--text-muted);
+}
+
+.quant-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: var(--border-width) solid var(--border);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.folder-recursive-field {
+  margin: 0 4px 0 0;
+  min-height: 32px;
+}
+
+.browse-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.browse-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(420px, 55vh);
+  overflow: auto;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 4px;
+}
+
+.browse-item {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  cursor: pointer;
+}
+
+.browse-item:hover,
+.browse-item:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.browse-empty {
+  padding: 16px 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+#browse-current {
+  word-break: break-all;
+  max-width: 52ch;
+}
+
+[data-theme="high-contrast"] .status-badge,
+[data-theme="high-contrast"] .quant-pill,
+[data-theme="high-contrast"] .browse-list {
+  border-width: 2px;
+}
+
+[data-theme="high-contrast"] .status-badge.is-ready,
+[data-theme="high-contrast"] .quant-pill {
+  border-color: #ffd400;
+  color: #ffd400;
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+  .browse-item,
+  .folder-recursive-field {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .folder-add {
+    align-items: stretch;
   }
 }
