@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.1.2</span>
+          <span class="pill version-pill" id="version-pill">v1.1.3</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -198,24 +198,18 @@
                 <header class="card-head">
                   <div>
                     <h2>Configured Model Folders</h2>
-                    <p class="card-kicker">Saved in the local SQLite database and remembered across restarts</p>
                   </div>
                 </header>
-                <form class="folder-add" id="folder-add-form" action="#" method="post" autocomplete="off">
-                  <label class="field field-grow">
-                    <span>Folder path</span>
-                    <input type="text" id="folder-path" placeholder="/opt/llm-dash/models or /mnt/nas/gguf" />
-                  </label>
+                <div class="folder-add" id="folder-add-bar">
                   <label class="check-field folder-recursive-field">
                     <input type="checkbox" id="folder-recursive" checked />
                     <span>Scan subfolders</span>
                   </label>
                   <div class="folder-actions">
-                    <button type="button" class="btn btn-ghost" id="browse-folder-btn">Browse…</button>
-                    <button type="submit" class="btn btn-accent-outline" id="add-folder-btn">Add Folder</button>
+                    <button type="button" class="btn btn-accent-outline" id="browse-folder-btn">Add Folder…</button>
                     <button type="button" class="btn btn-ghost" id="scan-now-btn">Scan Now</button>
                   </div>
-                </form>
+                </div>
                 <div class="table-wrap">
                   <table class="data-table">
                     <thead>
@@ -618,7 +612,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.1.2</dd>
+                    <dd id="dashboard-version">v1.1.3</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>

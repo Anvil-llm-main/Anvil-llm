@@ -115,7 +115,7 @@ class V112ApiTests(unittest.TestCase):
 
     def test_health_version(self):
         self.assertEqual(self.health.get("status"), "ok")
-        self.assertEqual(self.health.get("version"), "1.1.2")
+        self.assertEqual(self.health.get("version"), "1.1.3")
 
     def test_root_and_assets(self):
         status, body, headers = _request(self.base, "/")
@@ -124,6 +124,9 @@ class V112ApiTests(unittest.TestCase):
         self.assertIn("tab-menu-toggle", body)
         self.assertIn("telemetry-gpu", body)
         self.assertIn("library-pager", body)
+        self.assertIn("browse-folder-btn", body)
+        self.assertNotIn("folder-path", body)
+        self.assertNotIn("SQLite", body)
         self.assertEqual(_request(self.base, "/css/styles.css")[0], 200)
         self.assertEqual(_request(self.base, "/js/app.js")[0], 200)
 

@@ -402,7 +402,7 @@ function renderFolderTable() {
     const td = document.createElement("td");
     td.colSpan = 5;
     td.className = "empty-cell";
-    td.textContent = "No folders configured yet. Browse to a path and click Add Folder.";
+    td.textContent = "No folders configured yet. Use Add Folder… to browse and add one.";
     tr.append(td);
     body.append(tr);
     return;
@@ -561,7 +561,7 @@ function scanToast(data, prefix) {
   return `${prefix} Scanned ${folders} folder${folders === 1 ? "" : "s"} · ${models} model${models === 1 ? "" : "s"} found.`;
 }
 
-async function addOrRescanFolder(path, { recursive = true, clearInput = false } = {}) {
+async function addOrRescanFolder(path, { recursive = true } = {}) {
   let already = false;
   try {
     await api("/api/models/folders", {
@@ -578,8 +578,6 @@ async function addOrRescanFolder(path, { recursive = true, clearInput = false } 
   const data = await refreshLibrary({ scan: true });
   resetLibraryPager();
   renderLibraryTable();
-  const input = document.getElementById("folder-path");
-  if (clearInput && input) input.value = "";
   if (already) {
     showToast(`That folder is already in the list. ${scanToast(data, "").trim()}`);
     appendLog("INFO", "models", "all", `folder already added, scanned ${path}`);
@@ -588,22 +586,6 @@ async function addOrRescanFolder(path, { recursive = true, clearInput = false } 
     appendLog("INFO", "models", "all", `added folder ${path}`);
   }
   return data;
-}
-
-async function addConfiguredFolder(event) {
-  event?.preventDefault();
-  const input = document.getElementById("folder-path");
-  const recursive = document.getElementById("folder-recursive")?.checked ?? true;
-  const path = input?.value.trim();
-  if (!path) {
-    showToast("Enter or browse to a folder path first.");
-    return;
-  }
-  try {
-    await addOrRescanFolder(path, { recursive, clearInput: true });
-  } catch (error) {
-    showToast(error.message || "Could not add that folder.");
-  }
 }
 
 async function scanNow() {
@@ -674,7 +656,7 @@ async function openBrowseModal() {
   const modal = document.getElementById("browse-folder-modal");
   if (!modal) return;
   modal.hidden = false;
-  const start = document.getElementById("folder-path")?.value.trim() || "/";
+  const start = browsePath || "/";
   await loadBrowse(start);
 }
 
@@ -720,15 +702,13 @@ async function loadBrowse(path) {
 async function selectBrowsedFolder() {
   const path = browsePath;
   const recursive = document.getElementById("folder-recursive")?.checked ?? true;
-  const input = document.getElementById("folder-path");
-  if (input) input.value = path;
   closeBrowseModal();
   if (!path) {
     showToast("Choose a folder first.");
     return;
   }
   try {
-    await addOrRescanFolder(path, { recursive, clearInput: true });
+    await addOrRescanFolder(path, { recursive });
   } catch (error) {
     showToast(error.message || "Could not add that folder.");
   }
@@ -1914,7 +1894,6 @@ function init() {
     document.getElementById("new-standby-wrap").hidden = !event.target.checked;
   });
 
-  document.getElementById("folder-add-form")?.addEventListener("submit", addConfiguredFolder);
   document.getElementById("scan-now-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
     scanNow();
