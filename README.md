@@ -1,0 +1,44 @@
+# LLM Dash
+
+A self-contained control panel for running and managing local `llama.cpp` / `llama-server` inference instances.
+
+v1.0 is the application shell and main layout only. Live telemetry, process control, model scanning, auth, and updates arrive in later slices.
+
+## Requirements
+
+- Python 3.11+
+- Linux host (Proxmox VM or bare metal)
+
+## Run
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install fastapi uvicorn
+# from the repository root:
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
+```
+
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
+
+`GET /api/health` should return `{"status": "ok", "version": "1.0.0"}`.
+
+## Stack
+
+- **Backend:** FastAPI + Uvicorn
+- **Frontend:** Zero-build vanilla HTML, CSS, and ES modules
+- **Theme:** Matte graphite industrial UI with a switchable Copper or Steel accent (Settings)
+
+## Roadmap
+
+| Slice | Focus |
+| --- | --- |
+| v1.0 | Shell and main layout |
+| v1.1 | Live telemetry and gauges |
+| v1.2 | Model library and upload |
+| v1.3 | Single instance control |
+| v1.4 | Live logs and multi-instance |
+| v1.5 | Advanced settings and GPU power limits |
+| v1.6 | Optional unified `/v1` router |
+| v1.7 | Secure auth |
+| v1.8 | Dashboard self-update and `llama.cpp` core sync |
