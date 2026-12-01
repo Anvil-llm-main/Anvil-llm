@@ -1,4 +1,4 @@
-"""v1.3.3 single-row mobile top bar: hide host/version pills, no wrap."""
+"""v1.3.4 single-row mobile top bar: hide host/version pills, no wrap."""
 
 from __future__ import annotations
 
@@ -48,18 +48,18 @@ def _rule(block: str, selector: str) -> str:
 
 
 class MobileTopbarTests(unittest.TestCase):
-    def test_version_is_1_3_3(self):
+    def test_version_is_1_3_4(self):
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.3.3"', init)
-        self.assertIn('version = "1.3.3"', pyproject)
-        self.assertIn("v1.3.3", index)
-        self.assertIn('id="footer-version">LLM Dash v1.3.3', index)
-        self.assertIn('"v1.3.3"', app)
-        self.assertIn("v1.3.3", licenses)
+        self.assertIn('__version__ = "1.3.4"', init)
+        self.assertIn('version = "1.3.4"', pyproject)
+        self.assertIn("v1.3.4", index)
+        self.assertIn('id="footer-version">LLM Dash v1.3.4', index)
+        self.assertIn('"v1.3.4"', app)
+        self.assertIn("v1.3.4", licenses)
 
     def test_mobile_topbar_is_single_row(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

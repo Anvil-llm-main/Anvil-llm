@@ -43,6 +43,13 @@ SMALL_RE = re.compile(
     r"(?i)(?:^|[-_\s.])(?:0\.5|0\.6|1(?:\.5)?|2|3|4|7|8)[bB](?:$|[-_\s.])|tiny|mini|small|phi-?3|gemma-?2-?2b"
 )
 LARGE_RE = re.compile(r"(?i)(?:^|[-_\s.])(?:13|14|22|27|32|34|70|72|405)[bB](?:$|[-_\s.])")
+MOE_PARAM_RE = re.compile(
+    r"(?i)(?:^|[^A-Za-z0-9])(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*[bB](?:$|[^A-Za-z0-9])"
+)
+PARAM_BILLION_RE = re.compile(
+    r"(?i)(?:^|[^A-Za-z0-9])(\d+(?:\.\d+)?)\s*[bB](?:$|[^A-Za-z0-9])"
+)
+VRAM_GB_PER_BILLION = 0.65
 
 _CACHE: dict[tuple[Any, ...], tuple[float, Any]] = {}
 _CACHE_LOCK = Lock()
@@ -67,6 +74,63 @@ def infer_quant(filename: str) -> str:
         return ""
     token = match.group(1).upper().replace("FP16", "F16").replace("FP32", "F32")
     return token
+
+
+def parse_param_billions(*parts: str) -> float | None:
+    hay = " ".join(str(part) for part in parts if part)
+    if not hay:
+        return None
+    best: float | None = None
+    for match in MOE_PARAM_RE.finditer(hay):
+        value = float(match.group(1)) * float(match.group(2))
+        if value > 0:
+            best = value if best is None else max(best, value)
+    for match in PARAM_BILLION_RE.finditer(hay):
+        value = float(match.group(1))
+        if 0 < value <= 10000:
+            best = value if best is None else max(best, value)
+    return best
+
+
+def estimated_min_vram_gb(params: float | None) -> float | None:
+    if params is None or params <= 0:
+        return None
+    return round(params * VRAM_GB_PER_BILLION, 1)
+
+
+def enrich_size_fields(card: dict[str, Any]) -> dict[str, Any]:
+    tags = card.get("tags") or []
+    tag_text = " ".join(str(item) for item in tags) if isinstance(tags, list) else str(tags)
+    params = parse_param_billions(
+        card.get("repo_id") or "",
+        card.get("name") or "",
+        card.get("description") or "",
+        tag_text,
+    )
+    estimate = estimated_min_vram_gb(params)
+    card["param_billions"] = params
+    card["estimated_min_vram_gb"] = estimate
+    card["size_unknown"] = estimate is None
+    return card
+
+
+def apply_vram_filter(models: list[dict[str, Any]], max_vram_gb: float | None, limit: int) -> list[dict[str, Any]]:
+    if max_vram_gb is None or max_vram_gb <= 0:
+        return models[:limit]
+    cap = float(max_vram_gb)
+    fitting: list[dict[str, Any]] = []
+    unknown: list[dict[str, Any]] = []
+    for item in models:
+        estimate = item.get("estimated_min_vram_gb")
+        if estimate is None:
+            unknown.append(item)
+        elif float(estimate) <= cap + 1e-9:
+            fitting.append(item)
+    selected = fitting[:limit]
+    remain = limit - len(selected)
+    if remain > 0:
+        selected.extend(unknown[:remain])
+    return selected
 
 
 def marketplace_capabilities(repo_id: str, tags: list[str] | None = None, pipeline_tag: str = "") -> list[str]:
@@ -181,7 +245,7 @@ def _model_card(raw: dict[str, Any]) -> dict[str, Any]:
     author, _, name = repo_id.partition("/")
     tags = list(raw.get("tags") or [])
     pipeline = raw.get("pipeline_tag") or ""
-    return {
+    card = {
         "repo_id": repo_id,
         "author": author or (raw.get("author") or ""),
         "name": name or repo_id,
@@ -192,7 +256,10 @@ def _model_card(raw: dict[str, Any]) -> dict[str, Any]:
         "pipeline_tag": pipeline,
         "capabilities": marketplace_capabilities(repo_id, tags, pipeline),
         "hf_url": f"{HF_SITE}/{repo_id}",
+        "source_id": "huggingface",
+        "source_name": "Hugging Face",
     }
+    return enrich_size_fields(card)
 
 
 def _matches_category(card: dict[str, Any], category: str) -> bool:
@@ -215,7 +282,7 @@ async def search_models(q: str = "", sort: str = "downloads", limit: int = 12, c
     query = str(q or "").strip()
     sort_key = sort if sort in VALID_SORTS else "downloads"
     try:
-        cap = max(1, min(int(limit or 12), 48))
+        cap = max(1, min(int(limit or 12), 100))
     except (TypeError, ValueError):
         cap = 12
     category_key = str(category or "all").strip().lower()

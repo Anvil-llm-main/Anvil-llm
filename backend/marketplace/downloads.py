@@ -60,6 +60,7 @@ class DownloadStart(BaseModel):
     repo_id: str
     filename: str
     target_folder: str = ""
+    source: str = "huggingface"
 
 
 def _http_error(status: int, message: str) -> HTTPException:
@@ -266,12 +267,19 @@ def _cleanup_part(part: Path) -> None:
 
 
 async def start_download(body: DownloadStart) -> dict[str, Any]:
-    repo_id = validate_repo_id(body.repo_id)
+    source = str(body.source or "huggingface").strip() or "huggingface"
     rel_path = sanitize_repo_path(body.filename)
     basename = sanitize_filename(Path(rel_path).name)
+    if source in {"huggingface", "hf", ""}:
+        repo_id = validate_repo_id(body.repo_id)
+        url = download_url_for(repo_id, rel_path)
+    else:
+        from backend.marketplace.sources import resolve_custom_download_url, validate_custom_repo_id
+
+        repo_id = validate_custom_repo_id(body.repo_id)
+        url = await resolve_custom_download_url(source, repo_id, rel_path)
     folder = resolve_download_folder(body.target_folder)
     dest = _unique_dest(_dest_path(folder, repo_id, basename))
-    url = download_url_for(repo_id, rel_path)
     expected = await _head_size(url)
     disk = folder_disk(folder)
     needed = (expected or 0) + DISK_HEADROOM

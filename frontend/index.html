@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.3.3</span>
+          <span class="pill version-pill" id="version-pill">v1.3.4</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -498,6 +498,28 @@
                       <input type="search" id="market-search" placeholder="Search Hugging Face GGUF models…" />
                     </label>
                     <label class="field">
+                      <span>Source</span>
+                      <select id="market-source" aria-label="Marketplace source">
+                        <option value="all">All Sources</option>
+                        <option value="huggingface">Hugging Face</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>VRAM</span>
+                      <select id="market-vram" aria-label="Filter by VRAM">
+                        <option value="any">Any VRAM</option>
+                        <option value="hardware" id="market-vram-hardware">Fits My Hardware</option>
+                        <option value="4">≤ 4 GB</option>
+                        <option value="8">≤ 8 GB</option>
+                        <option value="12">≤ 12 GB</option>
+                        <option value="16">≤ 16 GB</option>
+                        <option value="24">≤ 24 GB</option>
+                        <option value="32">≤ 32 GB</option>
+                        <option value="48">≤ 48 GB</option>
+                        <option value="80">≤ 80 GB</option>
+                      </select>
+                    </label>
+                    <label class="field">
                       <span>Sort</span>
                       <select id="market-sort" aria-label="Sort marketplace results">
                         <option value="downloads">Most Downloaded</option>
@@ -509,6 +531,10 @@
                       <span>Download to</span>
                       <select id="market-dest" aria-label="Download destination folder"></select>
                     </label>
+                    <div class="field market-sources-field">
+                      <span>Sources</span>
+                      <button type="button" class="btn btn-ghost" id="market-sources-btn" aria-expanded="false" aria-controls="market-sources-drawer">Sources</button>
+                    </div>
                   </div>
                   <div class="chip-row" id="market-chips" role="group" aria-label="Marketplace filters">
                     <button type="button" class="chip is-active" data-market-category="all" aria-pressed="true">All</button>
@@ -518,6 +544,48 @@
                     <button type="button" class="chip" data-market-category="small" aria-pressed="false">Small / Fast</button>
                   </div>
                 </form>
+                <details class="drawer market-sources-drawer" id="market-sources-drawer">
+                  <summary>Manage marketplace sources</summary>
+                  <div class="drawer-body">
+                    <p class="hint">Hugging Face is built in. Add a JSON catalog URL to search and download from your own repos alongside it.</p>
+                    <div id="market-sources-list" class="market-sources-list"></div>
+                    <form class="market-source-form" id="market-source-form" action="#" method="post">
+                      <label class="field">
+                        <span>Name</span>
+                        <input type="text" id="market-source-name" maxlength="80" placeholder="My catalog" autocomplete="off" />
+                      </label>
+                      <label class="field field-grow">
+                        <span>JSON URL</span>
+                        <input type="url" id="market-source-url" placeholder="https://example.com/models.json" autocomplete="off" />
+                      </label>
+                      <div class="field market-sources-field">
+                        <span>&nbsp;</span>
+                        <button type="submit" class="btn btn-accent-outline" id="market-source-add">Add source</button>
+                      </div>
+                    </form>
+                    <p class="hint" id="market-sources-status" hidden></p>
+                    <details class="market-json-help">
+                      <summary>JSON format example</summary>
+                      <pre class="market-json-example">{
+  "models": [
+    {
+      "id": "me/my-model",
+      "name": "My Model",
+      "author": "me",
+      "tags": ["gguf"],
+      "files": [
+        {
+          "filename": "model-Q4_K_M.gguf",
+          "url": "https://example.com/model-Q4_K_M.gguf",
+          "size_bytes": 4000000000
+        }
+      ]
+    }
+  ]
+}</pre>
+                    </details>
+                  </div>
+                </details>
                 <p class="hint" id="market-status">Loading Hugging Face GGUF models…</p>
                 <div class="market-grid" id="market-grid"></div>
               </article>
@@ -765,7 +833,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.3.3</dd>
+                    <dd id="dashboard-version">v1.3.4</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -781,7 +849,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">LLM Dash v1.3.3</span>
+            <span id="footer-version">LLM Dash v1.3.4</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

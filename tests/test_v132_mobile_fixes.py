@@ -1,4 +1,4 @@
-"""v1.3.3 mobile display fixes: notify badge, popover stacking, folders, marketplace."""
+"""v1.3.4 mobile display fixes: notify badge, popover stacking, folders, marketplace."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MobileDisplayFixTests(unittest.TestCase):
-    def test_version_is_1_3_3(self):
+    def test_version_is_1_3_4(self):
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.3.3"', init)
-        self.assertIn('version = "1.3.3"', pyproject)
-        self.assertIn("v1.3.3", index)
+        self.assertIn('__version__ = "1.3.4"', init)
+        self.assertIn('version = "1.3.4"', pyproject)
+        self.assertIn("v1.3.4", index)
 
     def test_notify_badge_hidden_is_not_overridden(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

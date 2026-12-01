@@ -1,8 +1,9 @@
-"""Marketplace HTTP routes."""
+"""HTTP routes for the Hugging Face GGUF marketplace."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from backend.marketplace.downloads import (
     DownloadStart,
@@ -11,7 +12,15 @@ from backend.marketplace.downloads import (
     list_downloads,
     start_download,
 )
-from backend.marketplace.huggingface import list_repo_files, search_models
+from backend.marketplace.huggingface import list_repo_files
+from backend.marketplace.sources import (
+    add_source,
+    combined_search,
+    delete_source,
+    list_custom_files,
+    list_sources,
+    patch_source,
+)
 
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
@@ -20,29 +29,91 @@ def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
 
+class SourceCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    url: str = Field(..., min_length=8, max_length=2000)
+
+
+class SourcePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    enabled: bool | None = None
+
+
 @router.get("/search")
 async def marketplace_search(
     q: str = "",
     sort: str = "downloads",
     limit: int = 12,
     category: str = "",
+    source: str = "all",
+    max_vram_gb: float | None = None,
+    fit_hardware: bool = False,
 ) -> dict:
     try:
-        return await search_models(q=q, sort=sort, limit=limit, category=category)
+        return await combined_search(
+            q=q,
+            sort=sort,
+            limit=limit,
+            category=category,
+            source=source,
+            max_vram_gb=max_vram_gb,
+            fit_hardware=fit_hardware,
+        )
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise _http_error(502, f"Could not reach Hugging Face: {exc}") from exc
+        raise _http_error(502, f"Could not reach the marketplace: {exc}") from exc
 
 
 @router.get("/files")
-async def marketplace_files(repo_id: str = Query(..., min_length=3)) -> dict:
+async def marketplace_files(
+    repo_id: str = Query(..., min_length=1),
+    source: str = "huggingface",
+) -> dict:
     try:
-        return await list_repo_files(repo_id)
+        source_key = (source or "huggingface").strip() or "huggingface"
+        if source_key in {"huggingface", "hf", "all", ""}:
+            return await list_repo_files(repo_id)
+        return await list_custom_files(source_key, repo_id)
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc
+    except KeyError as exc:
+        raise _http_error(404, exc.args[0] if exc.args else "Not found.") from exc
     except Exception as exc:  # noqa: BLE001
-        raise _http_error(502, f"Could not list files on Hugging Face: {exc}") from exc
+        raise _http_error(502, f"Could not list files: {exc}") from exc
+
+
+@router.get("/sources")
+def marketplace_sources() -> dict:
+    return list_sources()
+
+
+@router.post("/sources")
+def marketplace_add_source(body: SourceCreate) -> dict:
+    try:
+        return add_source(body.name, body.url)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+
+
+@router.patch("/sources/{source_id}")
+def marketplace_patch_source(source_id: str, body: SourcePatch) -> dict:
+    try:
+        return patch_source(source_id, name=body.name, enabled=body.enabled)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    except KeyError as exc:
+        raise _http_error(404, exc.args[0] if exc.args else "Not found.") from exc
+
+
+@router.delete("/sources/{source_id}")
+def marketplace_delete_source(source_id: str) -> dict:
+    try:
+        return delete_source(source_id)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    except KeyError as exc:
+        raise _http_error(404, exc.args[0] if exc.args else "Not found.") from exc
 
 
 @router.get("/downloads")

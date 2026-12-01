@@ -11,11 +11,17 @@ let marketState = {
   q: "",
   sort: "downloads",
   category: "all",
+  vram: "any",
+  source: "all",
+  sources: [],
+  budget: null,
+  warnings: [],
   models: [],
   dest: "",
   folders: [],
   downloads: [],
   seenCompleted: new Set(),
+  showAllQuants: new Set(),
   inflight: 0,
   filesCache: new Map(),
   searchTimer: 0,
@@ -50,6 +56,84 @@ function formatBytes(value) {
 function setStatus(message) {
   const el = document.getElementById("market-status");
   if (el) el.textContent = message;
+}
+
+function bytesToGb(bytes) {
+  return (Number(bytes) || 0) / (1024 * 1024 * 1024);
+}
+
+function formatGb(value) {
+  const num = Number(value) || 0;
+  const text = num >= 10 ? num.toFixed(0) : num.toFixed(1);
+  return `${text.replace(/\.0$/, "")} GB`;
+}
+
+function hardwareBudgetGb(budget) {
+  if (!budget) return null;
+  if (budget.has_gpu && Number(budget.vram_bytes) > 0) return bytesToGb(budget.vram_bytes);
+  if (Number(budget.ram_bytes) > 0) return bytesToGb(budget.ram_bytes);
+  return null;
+}
+
+function hardwareLabel(budget) {
+  if (!budget) return "Fits My Hardware";
+  if (budget.has_gpu && Number(budget.vram_bytes) > 0) {
+    return `Fits My Hardware (${formatGb(bytesToGb(budget.vram_bytes))})`;
+  }
+  if (Number(budget.ram_bytes) > 0) {
+    return `Fits My Hardware (${formatGb(bytesToGb(budget.ram_bytes))} RAM)`;
+  }
+  return "Fits My Hardware";
+}
+
+function updateHardwareOption(budget) {
+  if (budget) marketState.budget = budget;
+  const option = document.getElementById("market-vram-hardware");
+  if (option) option.textContent = hardwareLabel(marketState.budget);
+}
+
+function activeVramGb() {
+  if (marketState.vram === "any") return null;
+  if (marketState.vram === "hardware") return hardwareBudgetGb(marketState.budget);
+  const value = Number(marketState.vram);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function vramFilterLabel() {
+  if (marketState.vram === "hardware") return hardwareLabel(marketState.budget);
+  const option = document.getElementById("market-vram")?.selectedOptions?.[0];
+  return option?.textContent || "the selected VRAM limit";
+}
+
+function formatVramHint(gb) {
+  const num = Number(gb);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  const text = num >= 10 ? num.toFixed(0) : num.toFixed(1);
+  return `~${text.replace(/\.0$/, "")} GB+`;
+}
+
+function filesCacheKey(sourceId, repoId) {
+  return `${sourceId || "huggingface"}::${repoId}`;
+}
+
+function fileFitsCap(file, capGb) {
+  if (capGb == null) return true;
+  return (Number(file.size_bytes) || 0) * 1.15 <= capGb * 1024 * 1024 * 1024;
+}
+
+function badgeForFile(file, capGb) {
+  if (capGb == null) {
+    return { label: file.fit || "", kind: file.fit_kind || "fit" };
+  }
+  const size = Number(file.size_bytes) || 0;
+  const cap = capGb * 1024 * 1024 * 1024;
+  if (size * 1.15 <= cap) return { label: "Fits in VRAM", kind: "fit" };
+  if (size <= cap * 1.85) return { label: "Partial Offload", kind: "offload" };
+  return { label: "Too Large for VRAM", kind: "large" };
+}
+
+function viewingMultipleSources() {
+  return marketState.source === "all" && (marketState.sources || []).filter((item) => item.enabled).length > 1;
 }
 
 async function loadDestinations() {
@@ -114,8 +198,25 @@ function renderCards() {
     header.append(title, author);
 
     const meta = document.createElement("p");
-    meta.className = "market-meta";
+    meta.className = "market-meta market-card-meta-row";
     meta.textContent = `${formatCount(model.downloads)} downloads · ${formatCount(model.likes)} likes`;
+    if (model.estimated_min_vram_gb != null) {
+      const hint = document.createElement("span");
+      hint.className = "pill market-vram-hint";
+      hint.textContent = formatVramHint(model.estimated_min_vram_gb);
+      meta.append(" ", hint);
+    } else if (model.size_unknown && activeVramGb() != null) {
+      const hint = document.createElement("span");
+      hint.className = "pill market-vram-hint";
+      hint.textContent = "Size unknown";
+      meta.append(" ", hint);
+    }
+    if (viewingMultipleSources() && model.source_name) {
+      const sourcePill = document.createElement("span");
+      sourcePill.className = "pill market-source-pill";
+      sourcePill.textContent = model.source_name;
+      meta.append(" ", sourcePill);
+    }
 
     const caps = document.createElement("div");
     caps.className = "market-caps";
@@ -136,6 +237,7 @@ function renderCards() {
     const drawer = document.createElement("details");
     drawer.className = "drawer market-files-drawer";
     drawer.dataset.repoId = model.repo_id;
+    drawer.dataset.sourceId = model.source_id || "huggingface";
     const summary = document.createElement("summary");
     summary.textContent = "Choose Quant & Download";
     const body = document.createElement("div");
@@ -146,7 +248,7 @@ function renderCards() {
     body.append(hint);
     drawer.append(summary, body);
     drawer.addEventListener("toggle", () => {
-      if (drawer.open) loadRepoFiles(drawer, model.repo_id);
+      if (drawer.open) loadRepoFiles(drawer, model.repo_id, model.source_id || "huggingface");
     });
 
     card.append(header, meta);
@@ -156,11 +258,13 @@ function renderCards() {
   });
 }
 
-async function loadRepoFiles(drawer, repoId) {
+async function loadRepoFiles(drawer, repoId, sourceId) {
   const body = drawer.querySelector(".market-quant-list");
   if (!body) return;
-  if (marketState.filesCache.has(repoId)) {
-    renderFileList(body, repoId, marketState.filesCache.get(repoId));
+  const source = sourceId || drawer.dataset.sourceId || "huggingface";
+  const cacheKey = filesCacheKey(source, repoId);
+  if (marketState.filesCache.has(cacheKey)) {
+    renderFileList(body, repoId, marketState.filesCache.get(cacheKey), source);
     return;
   }
   body.replaceChildren();
@@ -169,9 +273,10 @@ async function loadRepoFiles(drawer, repoId) {
   hint.textContent = "Loading quants…";
   body.append(hint);
   try {
-    const data = await api(`/api/marketplace/files?repo_id=${encodeURIComponent(repoId)}`);
-    marketState.filesCache.set(repoId, data);
-    renderFileList(body, repoId, data);
+    const params = new URLSearchParams({ repo_id: repoId, source });
+    const data = await api(`/api/marketplace/files?${params.toString()}`);
+    marketState.filesCache.set(cacheKey, data);
+    renderFileList(body, repoId, data, source);
   } catch (error) {
     body.replaceChildren();
     const err = document.createElement("p");
@@ -181,7 +286,7 @@ async function loadRepoFiles(drawer, repoId) {
   }
 }
 
-function renderFileList(body, repoId, data) {
+function renderFileList(body, repoId, data, sourceId) {
   body.replaceChildren();
   const files = data.files || [];
   if (!files.length) {
@@ -191,7 +296,31 @@ function renderFileList(body, repoId, data) {
     body.append(hint);
     return;
   }
-  files.forEach((file) => {
+  const capGb = activeVramGb();
+  const cacheKey = filesCacheKey(sourceId || data.source_id || "huggingface", repoId);
+  const showAll = capGb == null || marketState.showAllQuants.has(cacheKey);
+  const visible = showAll ? files : files.filter((file) => fileFitsCap(file, capGb));
+  if (capGb != null && visible.length !== files.length) {
+    const note = document.createElement("p");
+    note.className = "hint market-quant-note";
+    if (visible.length) {
+      note.textContent = `Showing ${visible.length} of ${files.length} quants fitting ${vramFilterLabel()} `;
+    } else {
+      note.textContent = `No quants in this repo fit ${vramFilterLabel()} `;
+    }
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "btn btn-ghost btn-compact";
+    toggle.textContent = "Show all";
+    toggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      marketState.showAllQuants.add(cacheKey);
+      renderFileList(body, repoId, data, sourceId);
+    });
+    note.append(toggle);
+    body.append(note);
+  }
+  visible.forEach((file) => {
     const row = document.createElement("div");
     row.className = "market-quant-row";
     const info = document.createElement("div");
@@ -200,9 +329,10 @@ function renderFileList(body, repoId, data) {
     name.textContent = file.quant ? `${file.quant} · ${file.basename}` : file.basename;
     const size = document.createElement("span");
     size.textContent = file.size_human || formatBytes(file.size_bytes);
+    const badge = badgeForFile(file, marketState.vram === "hardware" ? null : capGb);
     const fit = document.createElement("span");
-    fit.className = `fit-badge is-${file.fit_kind || "fit"}`;
-    fit.textContent = file.fit || "";
+    fit.className = `fit-badge is-${badge.kind}`;
+    fit.textContent = badge.label;
     info.append(name, size, fit);
     const button = document.createElement("button");
     button.type = "button";
@@ -210,10 +340,20 @@ function renderFileList(body, repoId, data) {
     button.textContent = "Download";
     button.addEventListener("click", (event) => {
       event.preventDefault();
-      startDownload(repoId, file.filename);
+      startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface");
     });
     row.append(info, button);
     body.append(row);
+  });
+}
+
+function rerenderOpenQuantLists() {
+  document.querySelectorAll(".market-files-drawer[open]").forEach((drawer) => {
+    const repoId = drawer.dataset.repoId;
+    const sourceId = drawer.dataset.sourceId || "huggingface";
+    const body = drawer.querySelector(".market-quant-list");
+    const data = marketState.filesCache.get(filesCacheKey(sourceId, repoId));
+    if (body && data) renderFileList(body, repoId, data, sourceId);
   });
 }
 
@@ -221,23 +361,32 @@ async function searchMarketplace({ silent = false } = {}) {
   const q = marketState.q;
   const sort = marketState.sort;
   const category = marketState.category;
-  if (!silent) setStatus("Searching Hugging Face…");
+  const source = marketState.source || "all";
+  if (!silent) setStatus("Searching models…");
   marketState.inflight += 1;
   try {
     const params = new URLSearchParams({
       q,
       sort,
       limit: "12",
+      source,
     });
     if (category && category !== "all") params.set("category", category);
+    if (marketState.vram === "hardware") params.set("fit_hardware", "true");
+    else if (activeVramGb() != null) params.set("max_vram_gb", String(activeVramGb()));
     const data = await api(`/api/marketplace/search?${params.toString()}`);
     marketState.models = data.models || [];
+    marketState.warnings = data.warnings || [];
+    updateHardwareOption(data.budget);
     const cached = data.cached ? " (cached)" : "";
     const label = CATEGORY_LABELS[category] || "All";
+    const warn = marketState.warnings.length
+      ? ` ${marketState.warnings[0].message || "A catalog source could not be reached."}`
+      : "";
     setStatus(
       marketState.models.length
-        ? `Showing ${marketState.models.length} GGUF repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.`
-        : "No Hugging Face GGUF models matched that search.",
+        ? `Showing ${marketState.models.length} GGUF repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.${warn}`
+        : `No GGUF models matched that search.${warn}`,
     );
     renderCards();
   } catch (error) {
@@ -253,7 +402,7 @@ function scheduleSearch() {
   marketState.searchTimer = window.setTimeout(() => searchMarketplace(), 250);
 }
 
-async function startDownload(repoId, filename) {
+async function startDownload(repoId, filename, sourceId) {
   const dest = document.getElementById("market-dest")?.value || marketState.dest;
   if (!dest) {
     hooks.showToast?.("Choose a writable destination folder first.", "error");
@@ -262,7 +411,12 @@ async function startDownload(repoId, filename) {
   try {
     const result = await api("/api/marketplace/downloads", {
       method: "POST",
-      body: JSON.stringify({ repo_id: repoId, filename, target_folder: dest }),
+      body: JSON.stringify({
+        repo_id: repoId,
+        filename,
+        target_folder: dest,
+        source: sourceId || "huggingface",
+      }),
     });
     if (result?.download) {
       upsertDownload(result.download);
@@ -481,6 +635,28 @@ function bindMarketplace() {
   document.getElementById("market-dest")?.addEventListener("change", (event) => {
     marketState.dest = event.target.value || "";
   });
+  document.getElementById("market-source")?.addEventListener("change", (event) => {
+    marketState.source = event.target.value || "all";
+    searchMarketplace();
+  });
+  document.getElementById("market-vram")?.addEventListener("change", (event) => {
+    marketState.vram = event.target.value || "any";
+    marketState.showAllQuants.clear();
+    searchMarketplace();
+    rerenderOpenQuantLists();
+  });
+  document.getElementById("market-sources-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const drawer = document.getElementById("market-sources-drawer");
+    if (!drawer) return;
+    drawer.open = !drawer.open;
+    event.currentTarget.setAttribute("aria-expanded", drawer.open ? "true" : "false");
+    if (drawer.open) loadSources();
+  });
+  document.getElementById("market-source-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    addCustomSource();
+  });
   document.getElementById("market-chips")?.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-market-category]");
     if (!chip) return;
@@ -500,9 +676,134 @@ export function initMarketplace(nextHooks) {
   bindMarketplace();
 }
 
+async function loadSources() {
+  const select = document.getElementById("market-source");
+  try {
+    const data = await api("/api/marketplace/sources");
+    marketState.sources = data.sources || [];
+    const previous = marketState.source || select?.value || "all";
+    if (select) {
+      select.replaceChildren();
+      const all = document.createElement("option");
+      all.value = "all";
+      all.textContent = "All Sources";
+      select.append(all);
+      marketState.sources.forEach((source) => {
+        if (!source.enabled && source.id !== previous) return;
+        const option = document.createElement("option");
+        option.value = source.id;
+        option.textContent = source.name;
+        select.append(option);
+      });
+      const valid = previous === "all" || marketState.sources.some((item) => item.id === previous);
+      select.value = valid ? previous : "all";
+      marketState.source = select.value;
+    }
+    renderSourceManager();
+  } catch (error) {
+    setSourceStatus(error.message || "Could not load sources.");
+  }
+}
+
+function setSourceStatus(message) {
+  const el = document.getElementById("market-sources-status");
+  if (!el) return;
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function renderSourceManager() {
+  const list = document.getElementById("market-sources-list");
+  if (!list) return;
+  list.replaceChildren();
+  (marketState.sources || []).forEach((source) => {
+    const row = document.createElement("div");
+    row.className = "market-source-row";
+    const title = document.createElement("strong");
+    title.textContent = source.name;
+    const url = document.createElement("span");
+    url.className = "market-source-url";
+    url.textContent = source.builtin ? "Built-in" : source.url || "";
+    row.append(title, url);
+    if (!source.builtin) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "btn btn-ghost btn-compact";
+      toggle.textContent = source.enabled ? "Enabled" : "Disabled";
+      toggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        patchCustomSource(source.id, { enabled: !source.enabled });
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn-danger btn-compact";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", (event) => {
+        event.preventDefault();
+        deleteCustomSource(source.id);
+      });
+      row.append(toggle, remove);
+    } else {
+      const pill = document.createElement("span");
+      pill.className = "pill";
+      pill.textContent = "Always on";
+      row.append(pill);
+    }
+    list.append(row);
+  });
+}
+
+async function addCustomSource() {
+  const name = document.getElementById("market-source-name")?.value.trim() || "";
+  const url = document.getElementById("market-source-url")?.value.trim() || "";
+  if (!name || !url) {
+    setSourceStatus("Enter a name and an http:// or https:// JSON URL.");
+    return;
+  }
+  try {
+    const result = await api("/api/marketplace/sources", {
+      method: "POST",
+      body: JSON.stringify({ name, url }),
+    });
+    const nameInput = document.getElementById("market-source-name");
+    const urlInput = document.getElementById("market-source-url");
+    if (nameInput) nameInput.value = "";
+    if (urlInput) urlInput.value = "";
+    await loadSources();
+    setSourceStatus(result.warning ? result.warning : "Source added.");
+    searchMarketplace();
+  } catch (error) {
+    setSourceStatus(error.message || "Could not add that source.");
+  }
+}
+
+async function patchCustomSource(id, body) {
+  try {
+    await api(`/api/marketplace/sources/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    await loadSources();
+    searchMarketplace();
+  } catch (error) {
+    setSourceStatus(error.message || "Could not update that source.");
+  }
+}
+
+async function deleteCustomSource(id) {
+  try {
+    await api(`/api/marketplace/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (marketState.source === id) marketState.source = "all";
+    await loadSources();
+    searchMarketplace();
+  } catch (error) {
+    setSourceStatus(error.message || "Could not delete that source.");
+  }
+}
+
 export async function refreshMarketplace({ force = false } = {}) {
   bindMarketplace();
-  await loadDestinations();
+  await Promise.all([loadDestinations(), loadSources()]);
   if (force || !marketState.models.length) {
     await searchMarketplace({ silent: Boolean(marketState.models.length) });
   }

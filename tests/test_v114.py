@@ -106,7 +106,7 @@ class V114ApiTests(unittest.TestCase):
         )
 
     def test_health_and_licenses(self):
-        self.assertEqual(self.health.get("version"), "1.3.3")
+        self.assertEqual(self.health.get("version"), "1.3.4")
         status, body, _ = _request(self.base, "/licenses")
         self.assertEqual(status, 200)
         self.assertIn("Open-Source Licenses", body)
