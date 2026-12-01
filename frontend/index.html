@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.1.4</span>
+          <span class="pill version-pill" id="version-pill">v1.2.0</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -70,7 +70,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Telemetry</h2>
-                    <p class="card-kicker">Example figures so you can inspect each gauge fill</p>
+                    <p class="card-kicker" id="telemetry-kicker">Live host CPU, memory, and GPU</p>
                   </div>
                   <div class="telemetry-tools">
                     <label class="field field-compact" id="telemetry-gpu-field" hidden>
@@ -82,91 +82,91 @@
                         </select>
                       </span>
                     </label>
-                    <span class="pill example-pill">Example</span>
+                    <span class="pill telemetry-status" id="telemetry-status">Connecting</span>
                   </div>
                 </header>
 
                 <div class="metrics">
-                  <article class="metric">
+                  <article class="metric" data-metric="gpu">
                     <header class="metric-head">
                       <h3>GPU Utilisation</h3>
-                      <span class="metric-idle">25% · example</span>
+                      <span class="metric-idle" data-metric-idle="gpu">0% · standby</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="GPU utilisation 25 percent, example">
+                      <div class="gauge" data-metric-gauge="gpu" aria-label="GPU utilisation">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <path class="gauge-fill is-25" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">25%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
+                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="25"></canvas>
-                        <span class="chart-caption">Example · 25%</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="gpu"></canvas>
+                        <span class="chart-caption" data-metric-caption="gpu">Connecting…</span>
                       </div>
                     </div>
                   </article>
 
-                  <article class="metric">
+                  <article class="metric" data-metric="vram">
                     <header class="metric-head">
                       <h3>VRAM Usage</h3>
-                      <span class="metric-idle">50% · example</span>
+                      <span class="metric-idle" data-metric-idle="vram">0% · standby</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="VRAM usage 50 percent, example">
+                      <div class="gauge" data-metric-gauge="vram" aria-label="VRAM usage">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <path class="gauge-fill is-50" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">50%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
+                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="50"></canvas>
-                        <span class="chart-caption">Example · 50%</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="vram"></canvas>
+                        <span class="chart-caption" data-metric-caption="vram">Connecting…</span>
                       </div>
                     </div>
                   </article>
 
-                  <article class="metric">
+                  <article class="metric" data-metric="ram">
                     <header class="metric-head">
                       <h3>System Memory</h3>
-                      <span class="metric-idle">75% · example</span>
+                      <span class="metric-idle" data-metric-idle="ram">0% · standby</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="System memory 75 percent, example">
+                      <div class="gauge" data-metric-gauge="ram" aria-label="System memory">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <path class="gauge-fill is-75" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">75%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
+                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="75"></canvas>
-                        <span class="chart-caption">Example · 75%</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="ram"></canvas>
+                        <span class="chart-caption" data-metric-caption="ram">Connecting…</span>
                       </div>
                     </div>
                   </article>
 
-                  <article class="metric">
+                  <article class="metric" data-metric="cpu">
                     <header class="metric-head">
-                      <h3>CPU &amp; Temps</h3>
-                      <span class="metric-idle">100% · example</span>
+                      <h3>CPU</h3>
+                      <span class="metric-idle" data-metric-idle="cpu">0% · standby</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="CPU and temperatures 100 percent, example">
+                      <div class="gauge" data-metric-gauge="cpu" aria-label="CPU utilisation">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <path class="gauge-fill is-100" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">100%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
+                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="100"></canvas>
-                        <span class="chart-caption">Example · 100%</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="cpu"></canvas>
+                        <span class="chart-caption" data-metric-caption="cpu">Connecting…</span>
                       </div>
                     </div>
                   </article>
@@ -606,7 +606,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.1.4</dd>
+                    <dd id="dashboard-version">v1.2.0</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -622,7 +622,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">LLM Dash v1.1.4</span>
+            <span id="footer-version">LLM Dash v1.2.0</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

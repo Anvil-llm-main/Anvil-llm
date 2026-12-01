@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ from backend.config import (
 )
 from backend.system import list_gpus
 from backend.models.scanner import router as models_router
+from backend.telemetry import get_payload, start_collector, stop_collector, subscribe, unsubscribe
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -52,7 +53,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ensure_layout()
-    yield
+    await start_collector()
+    try:
+        yield
+    finally:
+        await stop_collector()
 
 
 app = FastAPI(
@@ -111,6 +116,31 @@ def read_gpus() -> dict:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
+
+
+@app.get("/api/telemetry")
+def read_telemetry(gpu: str | None = Query(default="all")) -> dict:
+    return get_payload(gpu)
+
+
+@app.websocket("/ws/telemetry")
+async def telemetry_socket(ws: WebSocket):
+    await ws.accept()
+    queue = subscribe()
+    try:
+        await ws.send_json({"type": "hello", **get_payload("all")})
+        while True:
+            sample = await queue.get()
+            await ws.send_json({"type": "sample", "current": sample})
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+    finally:
+        unsubscribe(queue)
 
 
 app.mount("/css", StaticFiles(directory=FRONTEND_DIR / "css"), name="css")

@@ -2553,3 +2553,29 @@ select:disabled {
   display: inline-flex;
   margin-bottom: 8px;
 }
+
+
+/* v1.2.0 live telemetry */
+.telemetry-status.is-live {
+  color: #6f9e7c;
+  border-color: color-mix(in srgb, #6f9e7c 55%, var(--border));
+  background: color-mix(in srgb, #6f9e7c 16%, var(--card));
+  animation: telemetry-pulse 1.8s ease-in-out infinite;
+}
+
+.telemetry-status.is-reconnect,
+.telemetry-status.is-offline {
+  color: var(--text-muted);
+  animation: none;
+}
+
+@keyframes telemetry-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+[data-theme="high-contrast"] .telemetry-status.is-live {
+  color: #000000;
+  background: #ffd400;
+  border-color: #ffd400;
+}

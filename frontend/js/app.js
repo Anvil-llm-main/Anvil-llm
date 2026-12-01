@@ -46,7 +46,7 @@ const TIPS = {
 
 const STANDBY_LOGS = [
   { time: "02:54:01", level: "INFO", source: "system", instance: "all", msg: "dashboard online" },
-  { time: "02:54:02", level: "INFO", source: "telemetry", instance: "all", msg: "example telemetry figures shown at 25%, 50%, 75%, and 100%" },
+  { time: "02:54:02", level: "INFO", source: "telemetry", instance: "all", msg: "live telemetry ready" },
 ];
 
 const logState = {
@@ -79,6 +79,12 @@ let hostGpus = {
   source: "fallback",
 };
 let selectedTelemetryGpu = "all";
+let latestTelemetry = null;
+let telemetryHistory = [];
+let telemetrySocket = null;
+let telemetryReconnectTimer = 0;
+let telemetryBackoff = 1000;
+let telemetryManualClose = false;
 let appSettings = {
   web_protocol: "https",
   web_port: 443,
@@ -172,6 +178,7 @@ function applyLicense(payload) {
   if (nudge && isPro()) nudge.hidden = true;
   applyStandbyGate();
   applyGpuGates();
+  if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
   if (!isPro() && selectedServer() && isServerLocked(selectedServer()) && primaryServer()) {
     selectedServerId = primaryServer().id;
     persistServers();
@@ -472,7 +479,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.1.4";
+    const label = data?.version ? `v${data.version}` : "v1.2.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -973,6 +980,243 @@ function applyTheme(theme) {
   paintIdleCharts();
 }
 
+
+function telemetryGpuSelection() {
+  if (!isPro()) return String(primaryGpuIndex());
+  return selectedTelemetryGpu || "all";
+}
+
+function aggregateTelemetryGpus(gpus) {
+  if (!gpus.length) {
+    return {
+      available: false,
+      name: "No GPU detected",
+      util_percent: 0,
+      memory: { used_mb: 0, total_mb: 0, percent: 0 },
+      temperature_c: null,
+      power_w: null,
+      power_limit_w: null,
+    };
+  }
+  if (gpus.length === 1) return gpus[0];
+  const used = gpus.reduce((sum, gpu) => sum + Number(gpu.memory?.used_mb || 0), 0);
+  const total = gpus.reduce((sum, gpu) => sum + Number(gpu.memory?.total_mb || 0), 0);
+  const temps = gpus.map((gpu) => gpu.temperature_c).filter((value) => value != null);
+  const powers = gpus.map((gpu) => gpu.power_w).filter((value) => value != null);
+  const limits = gpus.map((gpu) => gpu.power_limit_w).filter((value) => value != null);
+  const util = gpus.reduce((sum, gpu) => sum + Number(gpu.util_percent || 0), 0) / gpus.length;
+  return {
+    available: true,
+    name: gpus.map((gpu) => gpu.name).filter(Boolean).join(", ") || "All GPUs",
+    util_percent: util,
+    memory: { used_mb: used, total_mb: total, percent: total ? (used / total) * 100 : 0 },
+    temperature_c: temps.length ? Math.max(...temps) : null,
+    power_w: powers.length ? powers.reduce((sum, value) => sum + value, 0) : null,
+    power_limit_w: limits.length ? limits.reduce((sum, value) => sum + value, 0) : null,
+  };
+}
+
+function selectedTelemetryGpuView(snapshot) {
+  const gpus = snapshot?.gpus || [];
+  if (!snapshot?.gpu_available || !gpus.length) {
+    return snapshot?.gpu || aggregateTelemetryGpus([]);
+  }
+  const choice = telemetryGpuSelection();
+  if (choice === "all") return aggregateTelemetryGpus(gpus);
+  return gpus.find((gpu) => String(gpu.index) === String(choice)) || aggregateTelemetryGpus([]);
+}
+
+function formatGb(value, digits = 1) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "0 GB";
+  const text = numeric >= 10 ? numeric.toFixed(0) : numeric.toFixed(digits);
+  return `${text} GB`;
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Number(seconds) || 0);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days) return `${days}d ${hours}h`;
+  if (hours) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+function setTelemetryStatus(state) {
+  const pill = document.getElementById("telemetry-status");
+  if (!pill) return;
+  pill.classList.remove("is-live", "is-reconnect", "is-offline");
+  if (state === "live") {
+    pill.textContent = "LIVE";
+    pill.classList.add("is-live");
+  } else if (state === "reconnect") {
+    pill.textContent = "RECONNECTING";
+    pill.classList.add("is-reconnect");
+  } else {
+    pill.textContent = "OFFLINE";
+    pill.classList.add("is-offline");
+  }
+}
+
+function setGauge(key, percent, reading, sub, caption, aria) {
+  const root = document.querySelector(`[data-metric="${key}"]`);
+  if (!root) return;
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+  const fill = root.querySelector(".gauge-fill");
+  if (fill) fill.setAttribute("stroke-dasharray", `${pct} 100`);
+  const readingEl = root.querySelector(".gauge-reading");
+  if (readingEl) readingEl.textContent = reading;
+  const subEl = root.querySelector(".gauge-sub");
+  if (subEl) subEl.textContent = sub;
+  const idle = root.querySelector("[data-metric-idle]");
+  if (idle) idle.textContent = `${reading} · ${sub}`;
+  const cap = root.querySelector("[data-metric-caption]");
+  if (cap) cap.textContent = caption;
+  const gauge = root.querySelector("[data-metric-gauge]");
+  if (gauge && aria) gauge.setAttribute("aria-label", aria);
+}
+
+function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
+  if (!snapshot) return;
+  latestTelemetry = snapshot;
+  if (record) {
+    telemetryHistory = [...telemetryHistory, snapshot].slice(-60);
+  }
+  const host = snapshot.host || {};
+  const ram = host.memory || {};
+  const disk = host.disk || {};
+  const gpu = selectedTelemetryGpuView(snapshot);
+  const available = Boolean(snapshot.gpu_available && gpu?.available);
+  const kicker = document.getElementById("telemetry-kicker");
+  if (kicker) {
+    const bits = ["Live host CPU, memory, and GPU"];
+    if (host.uptime_seconds) bits.push(`Up ${formatUptime(host.uptime_seconds)}`);
+    if (disk.total_gb) bits.push(`Disk ${disk.percent ?? 0}% of ${formatGb(disk.total_gb)}`);
+    kicker.textContent = bits.join(" · ");
+  }
+  if (!available) {
+    setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
+    setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected");
+  } else {
+    const temp = gpu.temperature_c != null ? `${gpu.temperature_c}°C` : "live";
+    const power = gpu.power_w != null
+      ? (gpu.power_limit_w != null ? `${gpu.power_w} W / ${gpu.power_limit_w} W` : `${gpu.power_w} W`)
+      : (gpu.name || "live");
+    setGauge("gpu", gpu.util_percent, `${Math.round(Number(gpu.util_percent) || 0)}%`, temp, power, `GPU utilisation ${Math.round(Number(gpu.util_percent) || 0)} percent`);
+    const mem = gpu.memory || {};
+    const vramSub = `${formatGb((mem.used_mb || 0) / 1024)} / ${formatGb((mem.total_mb || 0) / 1024)}`;
+    setGauge("vram", mem.percent, `${Math.round(Number(mem.percent) || 0)}%`, vramSub, power, `VRAM usage ${Math.round(Number(mem.percent) || 0)} percent`);
+  }
+  const ramSub = `${formatGb(ram.used_gb)} / ${formatGb(ram.total_gb)}`;
+  setGauge("ram", ram.percent, `${Number(ram.percent || 0).toFixed(1)}%`, ramSub, disk.total_gb ? `Disk ${disk.percent}% of ${formatGb(disk.total_gb)}` : "System memory", `System memory ${ram.percent || 0} percent`);
+  const cpuSub = host.cpu_count ? `${host.cpu_count} cores` : "CPU";
+  const cpuCaption = host.cpu_freq_mhz ? `${Math.round(host.cpu_freq_mhz)} MHz` : (host.uptime_seconds ? `Up ${formatUptime(host.uptime_seconds)}` : "CPU");
+  setGauge("cpu", host.cpu_percent, `${Number(host.cpu_percent || 0).toFixed(1)}%`, cpuSub, cpuCaption, `CPU utilisation ${host.cpu_percent || 0} percent`);
+  paintIdleCharts();
+}
+
+function ingestTelemetryPayload(payload) {
+  if (!payload) return;
+  if (Array.isArray(payload.history) && payload.current) {
+    // history points may be slim; prefer current-only if history items lack host
+    if (payload.history.length && payload.history[0]?.host) {
+      telemetryHistory = payload.history.slice(-60);
+    } else {
+      telemetryHistory = telemetryHistory.slice(-60);
+    }
+    applyTelemetrySnapshot(payload.current, { record: !payload.history?.length || !payload.history[0]?.host });
+    if (payload.history?.length && payload.history[0]?.host) paintIdleCharts();
+    return;
+  }
+  if (payload.current) applyTelemetrySnapshot(payload.current);
+}
+
+function seriesFromHistory(key) {
+  return telemetryHistory.map((snapshot) => {
+    const host = snapshot.host || {};
+    const gpu = selectedTelemetryGpuView(snapshot);
+    if (key === "cpu") return Number(host.cpu_percent || 0);
+    if (key === "ram") return Number(host.memory?.percent || 0);
+    if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
+    if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
+    return 0;
+  });
+}
+
+function telemetrySocketUrl() {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/ws/telemetry`;
+}
+
+function scheduleTelemetryReconnect() {
+  window.clearTimeout(telemetryReconnectTimer);
+  setTelemetryStatus("reconnect");
+  telemetryReconnectTimer = window.setTimeout(() => {
+    connectTelemetrySocket();
+  }, telemetryBackoff);
+  telemetryBackoff = Math.min(telemetryBackoff * 2, 10000);
+}
+
+function connectTelemetrySocket() {
+  if (telemetrySocket && (telemetrySocket.readyState === WebSocket.OPEN || telemetrySocket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  telemetryManualClose = false;
+  setTelemetryStatus("reconnect");
+  let socket;
+  try {
+    socket = new WebSocket(telemetrySocketUrl());
+  } catch {
+    scheduleTelemetryReconnect();
+    return;
+  }
+  telemetrySocket = socket;
+  socket.addEventListener("open", () => {
+    telemetryBackoff = 1000;
+    setTelemetryStatus("live");
+  });
+  socket.addEventListener("message", (event) => {
+    let payload = null;
+    try {
+      payload = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (payload.type === "hello") {
+      if (Array.isArray(payload.history) && payload.history[0]?.host) {
+        telemetryHistory = payload.history.slice(-60);
+      }
+      if (payload.current) applyTelemetrySnapshot(payload.current, { record: !(payload.history && payload.history[0]?.host) });
+      else paintIdleCharts();
+      setTelemetryStatus("live");
+      return;
+    }
+    if (payload.type === "sample" && payload.current) {
+      applyTelemetrySnapshot(payload.current);
+      setTelemetryStatus("live");
+    }
+  });
+  socket.addEventListener("close", () => {
+    if (telemetrySocket === socket) telemetrySocket = null;
+    if (!telemetryManualClose) scheduleTelemetryReconnect();
+  });
+  socket.addEventListener("error", () => {
+    try { socket.close(); } catch { /* ignore */ }
+  });
+}
+
+async function startTelemetry() {
+  setTelemetryStatus("reconnect");
+  try {
+    const data = await api("/api/telemetry");
+    ingestTelemetryPayload(data);
+  } catch {
+    /* socket can still connect */
+  }
+  connectTelemetrySocket();
+}
+
 function paintIdleCharts() {
   const styles = getComputedStyle(document.documentElement);
   const accent = styles.getPropertyValue("--accent").trim() || "#d97736";
@@ -1007,16 +1251,18 @@ function paintIdleCharts() {
       ctx.stroke();
     }
 
-    const level = Math.max(0, Math.min(100, Number(canvas.dataset.example || 0))) / 100;
-    const mid = cssHeight - 8 - (cssHeight - 16) * level;
+    const series = seriesFromHistory(canvas.dataset.series || "");
+    const values = series.length ? series : [0];
+    const step = values.length > 1 ? cssWidth / (60 - 1) : cssWidth;
     ctx.beginPath();
-    for (let x = 0; x <= cssWidth; x += 4) {
-      const y = mid + Math.sin((x / cssWidth) * Math.PI * 2) * 5 * (0.35 + level);
-      if (x === 0) ctx.moveTo(x, y);
+    values.forEach((value, index) => {
+      const x = values.length === 1 ? 0 : index * step;
+      const y = cssHeight - 8 - (cssHeight - 16) * (Math.max(0, Math.min(100, value)) / 100);
+      if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
-    }
+    });
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = Math.max(baselineAlpha, 0.55);
+    ctx.globalAlpha = Math.max(baselineAlpha, 0.7);
     ctx.lineWidth = baselineWidth;
     ctx.stroke();
     ctx.globalAlpha = 1;
@@ -2073,12 +2319,15 @@ function init() {
     renderLibraryTable();
   });
   document.getElementById("telemetry-gpu")?.addEventListener("change", (event) => {
-    if (!canInspectMultipleGpus()) {
+    if (!isPro()) {
       fillTelemetryGpuSelect();
+      if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
       return;
     }
     selectedTelemetryGpu = event.target.value || "all";
     localStorage.setItem(TELEMETRY_GPU_KEY, selectedTelemetryGpu);
+    if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
+    else paintIdleCharts();
   });
 
   initUploadShell();
@@ -2106,6 +2355,9 @@ function init() {
     }),
     refreshLibrary().catch((error) => {
       showToast(error.message || "Could not load the model library.");
+    }),
+    startTelemetry().catch(() => {
+      setTelemetryStatus("reconnect");
     }),
   ]);
 }
