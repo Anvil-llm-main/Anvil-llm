@@ -13,7 +13,7 @@ from backend.marketplace.downloads import (
     start_download,
 )
 from backend.marketplace.huggingface import list_repo_files
-from backend.marketplace.modelscope import list_modelscope_files
+from backend.marketplace.modelscope import ModelScopeListError, list_modelscope_files
 from backend.marketplace.ollama import list_ollama_files
 from backend.marketplace.sources import (
     add_source,
@@ -45,7 +45,8 @@ class SourcePatch(BaseModel):
 async def marketplace_search(
     q: str = "",
     sort: str = "downloads",
-    limit: int = 12,
+    limit: int = 24,
+    offset: int = 0,
     category: str = "",
     source: str = "all",
     max_vram_gb: float | None = None,
@@ -56,6 +57,7 @@ async def marketplace_search(
             q=q,
             sort=sort,
             limit=limit,
+            offset=offset,
             category=category,
             source=source,
             max_vram_gb=max_vram_gb,
@@ -85,6 +87,11 @@ async def marketplace_files(
         raise _http_error(400, str(exc)) from exc
     except KeyError as exc:
         raise _http_error(404, exc.args[0] if exc.args else "Not found.") from exc
+    except ModelScopeListError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"message": exc.message, "page_url": exc.page_url, "source": "modelscope"},
+        ) from exc
     except Exception as exc:  # noqa: BLE001
         raise _http_error(502, f"Could not list files: {exc}") from exc
 

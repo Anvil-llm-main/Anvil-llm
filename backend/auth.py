@@ -1,0 +1,478 @@
+"""AnvilLLM admin authentication, sessions, and login-required guard."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from backend.config import _init_schema, connect, get_setting, set_setting
+
+COOKIE_NAME = "anvilllm_session"
+SESSION_DAYS = 14
+PBKDF2_ROUNDS = 200_000
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,32}$")
+RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+LOGIN_SETTING = "login_required"
+ROUTER_SETTING = "unified_router_enabled"
+LOGIN_WINDOW = 60.0
+LOGIN_MAX_ATTEMPTS = 5
+
+AUTH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    recovery_key_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+"""
+
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/auth/reset-password",
+}
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+_LOGIN_ATTEMPTS: dict[str, list[float]] = {}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _now_iso() -> str:
+    return _now().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_iso(value: str) -> datetime:
+    text = (value or "").replace("Z", "+00:00")
+    return datetime.fromisoformat(text)
+
+
+def init_auth_schema(conn=None) -> None:
+    if conn is not None:
+        conn.executescript(AUTH_SCHEMA)
+        return
+    with connect() as owned:
+        _init_schema(owned)
+        owned.executescript(AUTH_SCHEMA)
+
+
+def _coerce_bool(value: object, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def login_is_required() -> bool:
+    return _coerce_bool(get_setting(LOGIN_SETTING, "false"), False)
+
+
+def set_login_required(enabled: bool) -> bool:
+    set_setting(LOGIN_SETTING, "true" if enabled else "false")
+    return enabled
+
+
+def hash_secret(raw: str, *, rounds: int = PBKDF2_ROUNDS) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", raw.encode("utf-8"), salt, rounds)
+    return f"pbkdf2$sha256${rounds}${salt.hex()}${digest.hex()}"
+
+
+def verify_secret(raw: str, stored: str) -> bool:
+    try:
+        scheme, algo, rounds_s, salt_hex, digest_hex = (stored or "").split("$", 4)
+        if scheme != "pbkdf2" or algo != "sha256":
+            return False
+        rounds = int(rounds_s)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+    except (ValueError, TypeError):
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", raw.encode("utf-8"), salt, rounds)
+    return hmac.compare_digest(actual, expected)
+
+
+def generate_recovery_key() -> str:
+    parts = ["".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4)) for _ in range(4)]
+    return "ANVIL-" + "-".join(parts)
+
+
+def normalize_recovery_key(raw: str) -> str:
+    compact = re.sub(r"[^A-Za-z0-9]", "", raw or "").upper()
+    if compact.startswith("ANVIL"):
+        compact = compact[5:]
+    if len(compact) != 16:
+        raise ValueError("Recovery key is not valid.")
+    chunks = [compact[i : i + 4] for i in range(0, 16, 4)]
+    return "ANVIL-" + "-".join(chunks)
+
+
+def validate_username(raw: str) -> str:
+    username = str(raw or "").strip()
+    if not USERNAME_RE.fullmatch(username):
+        raise ValueError("Username must be 3–32 letters, numbers, dots, underscores, or hyphens.")
+    return username
+
+
+def validate_password(raw: str) -> str:
+    password = str(raw or "")
+    if len(password) < 8 or len(password) > 128:
+        raise ValueError("Password must be between 8 and 128 characters.")
+    return password
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def has_account() -> bool:
+    with connect() as conn:
+        init_auth_schema(conn)
+        row = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()
+    return int(row["n"] if row else 0) > 0
+
+
+def get_user_by_username(username: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        init_auth_schema(conn)
+        row = conn.execute(
+            "SELECT id, username, password_hash, recovery_key_hash, created_at, updated_at FROM users WHERE username = ? COLLATE NOCASE",
+            (username,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        init_auth_schema(conn)
+        row = conn.execute(
+            "SELECT id, username, password_hash, recovery_key_hash, created_at, updated_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_admin(username: str, password: str) -> tuple[dict[str, Any], str]:
+    if has_account():
+        raise ValueError("An admin account already exists.")
+    name = validate_username(username)
+    secret = validate_password(password)
+    recovery = generate_recovery_key()
+    now = _now_iso()
+    with connect() as conn:
+        init_auth_schema(conn)
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash, recovery_key_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (name, hash_secret(secret), hash_secret(normalize_recovery_key(recovery)), now, now),
+        )
+        user_id = int(cur.lastrowid)
+    user = get_user_by_id(user_id)
+    if not user:
+        raise RuntimeError("Could not create the admin account.")
+    return user, recovery
+
+
+def update_password(user_id: int, password: str) -> None:
+    secret = validate_password(password)
+    with connect() as conn:
+        init_auth_schema(conn)
+        conn.execute(
+            "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+            (hash_secret(secret), _now_iso(), user_id),
+        )
+
+
+def rotate_recovery_key(user_id: int) -> str:
+    recovery = generate_recovery_key()
+    with connect() as conn:
+        init_auth_schema(conn)
+        conn.execute(
+            "UPDATE users SET recovery_key_hash = ?, updated_at = ? WHERE id = ?",
+            (hash_secret(normalize_recovery_key(recovery)), _now_iso(), user_id),
+        )
+    return recovery
+
+
+def create_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    expires = (_now() + timedelta(days=SESSION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with connect() as conn:
+        init_auth_schema(conn)
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (_hash_token(token), user_id, expires, _now_iso()),
+        )
+    return token
+
+
+def revoke_session(token: str | None) -> None:
+    if not token:
+        return
+    with connect() as conn:
+        init_auth_schema(conn)
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
+
+
+def revoke_user_sessions(user_id: int, *, keep_token: str | None = None) -> None:
+    with connect() as conn:
+        init_auth_schema(conn)
+        if keep_token:
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                (user_id, _hash_token(keep_token)),
+            )
+        else:
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+
+def user_from_token(token: str | None) -> dict[str, Any] | None:
+    if not token:
+        return None
+    with connect() as conn:
+        init_auth_schema(conn)
+        row = conn.execute(
+            "SELECT s.token_hash, s.expires_at, u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+            (_hash_token(token),),
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            expires = _parse_iso(row["expires_at"])
+        except ValueError:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
+            return None
+        if expires <= _now():
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
+            return None
+    return {"id": row["id"], "username": row["username"]}
+
+
+def token_from_request(request: Request) -> str | None:
+    return request.cookies.get(COOKIE_NAME)
+
+
+def user_from_request(request: Request) -> dict[str, Any] | None:
+    return user_from_token(token_from_request(request))
+
+
+def request_is_https(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    return proto.split(",")[0].strip().lower() == "https"
+
+
+def set_session_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=SESSION_DAYS * 24 * 60 * 60,
+        httponly=True,
+        samesite="lax",
+        secure=request_is_https(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(COOKIE_NAME, path="/")
+
+
+def _client_key(request: Request, username: str = "") -> str:
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else "local")
+    return f"{ip}:{username.strip().lower()}"
+
+
+def check_login_rate(request: Request, username: str = "") -> None:
+    key = _client_key(request, username)
+    now = time.time()
+    stamps = [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
+    if len(stamps) >= LOGIN_MAX_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
+    stamps.append(now)
+    _LOGIN_ATTEMPTS[key] = stamps
+
+
+def clear_login_rate(request: Request, username: str = "") -> None:
+    _LOGIN_ATTEMPTS.pop(_client_key(request, username), None)
+
+
+def is_public_path(path: str) -> bool:
+    if path in PUBLIC_API_PATHS:
+        return True
+    if path == "/api/health":
+        return True
+    if path.startswith("/v1/") or path == "/v1":
+        return True
+    if not path.startswith("/api/") and not path.startswith("/ws/"):
+        return True
+    return False
+
+
+def auth_status(request: Request | None = None, user: dict[str, Any] | None = None) -> dict[str, Any]:
+    current = user if user is not None else (user_from_request(request) if request is not None else None)
+    return {
+        "login_required": login_is_required(),
+        "has_account": has_account(),
+        "authenticated": bool(current),
+        "username": current["username"] if current else None,
+    }
+
+
+def _http_error(status: int, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=message)
+
+
+class SetupBody(BaseModel):
+    username: str = Field(..., min_length=3, max_length=32)
+    password: str = Field(..., min_length=8, max_length=128)
+    login_required: bool | None = None
+
+
+class LoginBody(BaseModel):
+    username: str = Field(..., min_length=1, max_length=32)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ResetPasswordBody(BaseModel):
+    username: str = Field(..., min_length=1, max_length=32)
+    recovery_key: str = Field(..., min_length=8, max_length=80)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.get("/status")
+def read_auth_status(request: Request) -> dict:
+    return auth_status(request)
+
+
+@router.post("/setup")
+def setup_admin(body: SetupBody, request: Request, response: Response) -> dict:
+    try:
+        user, recovery = create_admin(body.username, body.password)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    if body.login_required is True:
+        set_login_required(True)
+    token = create_session(user["id"])
+    set_session_cookie(response, request, token)
+    return {
+        **auth_status(user=user),
+        "recovery_key": recovery,
+        "ok": True,
+    }
+
+
+@router.post("/login")
+def login(body: LoginBody, request: Request, response: Response) -> dict:
+    check_login_rate(request, body.username)
+    user = get_user_by_username(body.username)
+    if not user or not verify_secret(body.password, user["password_hash"]):
+        raise _http_error(401, "Username or password is incorrect.")
+    clear_login_rate(request, body.username)
+    token = create_session(user["id"])
+    set_session_cookie(response, request, token)
+    return {**auth_status(user=user), "ok": True}
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response) -> dict:
+    revoke_session(token_from_request(request))
+    clear_session_cookie(response)
+    return {"ok": True, "authenticated": False, "login_required": login_is_required(), "has_account": has_account()}
+
+
+def _require_user(request: Request) -> dict[str, Any]:
+    user = user_from_request(request)
+    if not user:
+        raise _http_error(401, "Authentication required.")
+    return user
+
+
+@router.post("/change-password")
+def change_password(body: ChangePasswordBody, request: Request) -> dict:
+    user_row = _require_user(request)
+    record = get_user_by_id(user_row["id"])
+    if not record or not verify_secret(body.current_password, record["password_hash"]):
+        raise _http_error(400, "Current password is incorrect.")
+    try:
+        update_password(record["id"], body.new_password)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    return {"ok": True}
+
+
+@router.post("/regenerate-recovery-key")
+def regenerate_recovery_key(request: Request) -> dict:
+    user = _require_user(request)
+    recovery = rotate_recovery_key(user["id"])
+    return {"ok": True, "recovery_key": recovery}
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordBody, request: Request, response: Response) -> dict:
+    check_login_rate(request, body.username)
+    user = get_user_by_username(body.username)
+    try:
+        key = normalize_recovery_key(body.recovery_key)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    if not user or not verify_secret(key, user["recovery_key_hash"]):
+        raise _http_error(401, "Username or recovery key is incorrect.")
+    try:
+        update_password(user["id"], body.new_password)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    recovery = rotate_recovery_key(user["id"])
+    revoke_user_sessions(user["id"])
+    token = create_session(user["id"])
+    set_session_cookie(response, request, token)
+    clear_login_rate(request, body.username)
+    return {**auth_status(user=user), "ok": True, "recovery_key": recovery}
+
+
+class AuthGuardMiddleware:
+    """Return 401 for protected API routes when login is required."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path") or ""
+            if login_is_required() and not is_public_path(path):
+                request = Request(scope, receive)
+                if not user_from_request(request):
+                    response = JSONResponse({"detail": "Authentication required."}, status_code=401)
+                    await response(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)

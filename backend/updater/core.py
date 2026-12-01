@@ -1,0 +1,319 @@
+"""llama.cpp core update status, GitHub check, staging, and rollback."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tarfile
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from backend import __version__
+from backend.config import default_data_dir, get_app_settings
+from backend.runner.dev_emulator import is_enabled as emulator_enabled
+from backend.runner.manager import running_servers
+from backend.system import detect_backend
+
+router = APIRouter(prefix="/api/updates", tags=["updates"])
+GITHUB_DEFAULT = "https://api.github.com"
+REPO = "ggml-org/llama.cpp"
+CACHE_NAME = "latest.json"
+USER_AGENT = f"AnvilLLM/{__version__}"
+
+
+def github_base() -> str:
+    return (os.environ.get("LLM_DASH_GITHUB_API") or GITHUB_DEFAULT).rstrip("/")
+
+
+def core_root() -> Path:
+    override = os.environ.get("LLM_DASH_LLAMA_CORE_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    return default_data_dir() / "llama-core"
+
+
+def _paths() -> dict[str, Path]:
+    root = core_root()
+    return {
+        "root": root,
+        "current": root / "current",
+        "previous": root / "previous",
+        "staged": root / "staged",
+        "cache": root / CACHE_NAME,
+    }
+
+
+def _ensure_root() -> dict[str, Path]:
+    paths = _paths()
+    paths["root"].mkdir(parents=True, exist_ok=True)
+    return paths
+
+
+def resolve_gpu_backend() -> str:
+    settings = get_app_settings()
+    chosen = str(settings.get("gpu_backend") or "auto").lower()
+    if chosen in {"cuda", "vulkan", "rocm", "cpu"}:
+        return chosen
+    return str(settings.get("detected_backend") or detect_backend().get("detected_backend") or "cpu")
+
+
+def find_llama_server() -> Path | None:
+    paths = _paths()
+    candidates: list[Path] = []
+    current = paths["current"]
+    if current.is_dir():
+        candidates.extend(current.rglob("llama-server"))
+    which = shutil.which("llama-server")
+    if which:
+        candidates.append(Path(which))
+    for item in (Path("/opt/llm-dash/bin/llama-server"), Path("/usr/local/bin/llama-server")):
+        candidates.append(item)
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def llama_server_version(path: Path | None = None) -> str | None:
+    binary = path or find_llama_server()
+    if not binary:
+        return None
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            [str(binary), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (proc.stdout or proc.stderr or "").strip()
+    if not text:
+        return None
+    first = text.splitlines()[0].strip()
+    return first[:200]
+
+
+def _read_cache() -> dict[str, Any] | None:
+    cache = _paths()["cache"]
+    if not cache.is_file():
+        return None
+    try:
+        return json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _write_cache(payload: dict[str, Any]) -> dict[str, Any]:
+    paths = _ensure_root()
+    paths["cache"].write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
+
+
+def pick_linux_asset(assets: list[dict[str, Any]], backend: str) -> dict[str, Any] | None:
+    wanted = (backend or "cpu").lower()
+    linux: list[dict[str, Any]] = []
+    for raw in assets or []:
+        name = str(raw.get("name") or "")
+        lower = name.lower()
+        if not name or not lower.endswith((".tar.gz", ".tgz", ".zip")):
+            continue
+        if any(token in lower for token in ("win", "macos", "darwin", "android")):
+            continue
+        if "ubuntu" not in lower and "linux" not in lower:
+            continue
+        linux.append(raw)
+
+    def score(item: dict[str, Any]) -> tuple[int, int]:
+        name = str(item.get("name") or "").lower()
+        size = int(item.get("size") or 0)
+        if wanted == "cuda" and "cuda" in name:
+            return (3, size)
+        if wanted == "vulkan" and "vulkan" in name:
+            return (3, size)
+        if wanted in {"rocm", "hip"} and ("rocm" in name or "hip" in name):
+            return (3, size)
+        if wanted == "cpu" and "cuda" not in name and "vulkan" not in name and "rocm" not in name and "hip" not in name:
+            return (3, size)
+        if wanted != "cpu" and "cuda" not in name and "vulkan" not in name and "rocm" not in name:
+            return (1, size)
+        return (0, size)
+
+    ranked = sorted((item for item in linux if score(item)[0] > 0), key=score, reverse=True)
+    return ranked[0] if ranked else None
+
+
+def summarize_notes(body: str, *, limit: int = 600) -> str:
+    text = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"[#*_`>]+", "", text)
+    text = re.sub(r"\r\n?", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def _real_llama_running() -> bool:
+    return any(item.status == "running" and not item.emulated for item in running_servers())
+
+
+def _status_payload(cache: dict[str, Any] | None = None) -> dict[str, Any]:
+    paths = _ensure_root()
+    binary = find_llama_server()
+    version = llama_server_version(binary) if binary else None
+    emulator = emulator_enabled()
+    if binary:
+        core_status = "installed"
+        core_label = version or str(binary)
+    elif emulator:
+        core_status = "emulator"
+        core_label = "Not installed yet (Dev Emulator active)"
+    else:
+        core_status = "missing"
+        core_label = "Not installed"
+    cached = cache if cache is not None else _read_cache()
+    release = (cached or {}).get("release") if isinstance(cached, dict) else None
+    return {
+        "app_version": __version__,
+        "gpu_backend": resolve_gpu_backend(),
+        "detected_backend": detect_backend().get("detected_backend"),
+        "llama_server": {
+            "status": core_status,
+            "label": core_label,
+            "path": str(binary) if binary else None,
+            "version": version,
+        },
+        "release": release,
+        "last_check": (cached or {}).get("checked_at") if cached else None,
+        "backup_available": paths["previous"].exists(),
+        "staged_available": any(paths["staged"].glob("*")) if paths["staged"].is_dir() else False,
+        "emulator_enabled": emulator,
+        "swap_blocked": _real_llama_running(),
+    }
+
+
+@router.get("/status")
+def updates_status() -> dict:
+    return _status_payload()
+
+
+@router.post("/check")
+async def updates_check() -> dict:
+    backend = resolve_gpu_backend()
+    url = f"{github_base()}/repos/{REPO}/releases/latest"
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            raw = response.json()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not reach GitHub Releases: {exc}") from exc
+    assets = raw.get("assets") if isinstance(raw, dict) else []
+    asset = pick_linux_asset(list(assets or []), backend)
+    release = {
+        "tag": raw.get("tag_name") or raw.get("name") or "",
+        "name": raw.get("name") or raw.get("tag_name") or "",
+        "published_at": raw.get("published_at") or "",
+        "html_url": raw.get("html_url") or "",
+        "notes": summarize_notes(raw.get("body") or ""),
+        "asset": None,
+        "backend": backend,
+    }
+    if asset:
+        release["asset"] = {
+            "name": asset.get("name"),
+            "size": int(asset.get("size") or 0),
+            "url": asset.get("browser_download_url") or asset.get("url") or "",
+        }
+    cached = {"checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "release": release}
+    _write_cache(cached)
+    return _status_payload(cached)
+
+
+class StageBody(BaseModel):
+    url: str | None = Field(default=None, max_length=2000)
+
+
+def _safe_extract(archive: Path, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    if tarfile.is_tarfile(archive):
+        with tarfile.open(archive, "r:*") as handle:
+            handle.extractall(dest, filter="data")
+        return
+    shutil.unpack_archive(str(archive), str(dest))
+
+
+@router.post("/stage")
+async def updates_stage(body: StageBody | None = None) -> dict:
+    if _real_llama_running():
+        raise HTTPException(status_code=409, detail="Stop running llama-server instances before updating the core.")
+    cache = _read_cache() or {}
+    release = cache.get("release") if isinstance(cache, dict) else None
+    asset = (release or {}).get("asset") if isinstance(release, dict) else None
+    url = (body.url if body else None) or (asset or {}).get("url")
+    if not url or not str(url).startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Check for updates first so a Linux asset can be selected.")
+    paths = _ensure_root()
+    if paths["staged"].exists():
+        shutil.rmtree(paths["staged"], ignore_errors=True)
+    paths["staged"].mkdir(parents=True, exist_ok=True)
+    filename = (asset or {}).get("name") or "llama-core.tgz"
+    archive = paths["staged"] / Path(str(filename)).name
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/octet-stream"}
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True, headers=headers) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                with open(archive, "wb") as handle:
+                    async for chunk in response.aiter_bytes(1024 * 64):
+                        handle.write(chunk)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not download the llama.cpp asset: {exc}") from exc
+    expected = int((asset or {}).get("size") or 0)
+    if expected and archive.stat().st_size != expected:
+        raise HTTPException(status_code=502, detail="Downloaded llama.cpp archive size did not match the release asset.")
+    unpacked = paths["staged"] / "unpacked"
+    if unpacked.exists():
+        shutil.rmtree(unpacked, ignore_errors=True)
+    try:
+        _safe_extract(archive, unpacked)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not unpack the llama.cpp archive: {exc}") from exc
+    if paths["current"].exists():
+        if paths["previous"].exists():
+            shutil.rmtree(paths["previous"], ignore_errors=True)
+        paths["current"].replace(paths["previous"])
+    unpacked.replace(paths["current"])
+    return _status_payload()
+
+
+@router.post("/rollback")
+def updates_rollback() -> dict:
+    if _real_llama_running():
+        raise HTTPException(status_code=409, detail="Stop running llama-server instances before rolling back the core.")
+    paths = _ensure_root()
+    if not paths["previous"].exists():
+        raise HTTPException(status_code=400, detail="No previous llama.cpp core backup is available.")
+    staged_swap = paths["root"] / "rollback-temp"
+    if staged_swap.exists():
+        shutil.rmtree(staged_swap, ignore_errors=True)
+    if paths["current"].exists():
+        paths["current"].replace(staged_swap)
+    paths["previous"].replace(paths["current"])
+    if staged_swap.exists():
+        staged_swap.replace(paths["previous"])
+    return _status_payload()

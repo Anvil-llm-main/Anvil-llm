@@ -32,6 +32,30 @@ REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,98}/[A-Za-z0-9][A-Za-z0-9._-
 SORT_MAP = {"downloads": "downloads", "likes": "likes", "lastModified": "last_modified"}
 
 
+class ModelScopeListError(RuntimeError):
+    def __init__(self, message: str, page_url: str = ""):
+        super().__init__(message)
+        self.message = message
+        self.page_url = page_url
+
+
+def clean_modelscope_error(exc: BaseException, repo_id: str = "", *, rate_limited: bool = False) -> str:
+    text = str(exc or "")
+    if rate_limited or "10013201001" in text or "过于频繁" in text:
+        return "ModelScope is temporarily rate-limiting file listing. Try again in a moment, or open the repo on ModelScope."
+    if "404" in text or "record not found" in text.lower() or "resource not found" in text.lower():
+        return "This repository is not available on the current ModelScope mirror, or its file list could not be found."
+    if "403" in text:
+        return "ModelScope refused the file listing request. Try again shortly, or open the repo on ModelScope."
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"request[_-]?id=\S+", "", text, flags=re.I)
+    text = re.sub(r"unihub\S*", "", text, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip(" :-")
+    if not text or len(text) > 220:
+        return "Could not list GGUF files on ModelScope."
+    return text
+
+
 def modelscope_site() -> str:
     return (os.environ.get("LLM_DASH_MODELSCOPE_SITE") or MODELSCOPE_SITE_DEFAULT).rstrip("/")
 
@@ -141,7 +165,11 @@ def _is_rate_limited(exc: BaseException) -> bool:
 
 
 async def _get_json(url: str, *, params: dict | None = None, timeout: float = 10.0) -> Any:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    headers = {
+        "User-Agent": f"{USER_AGENT} (AnvilLLM; +https://github.com/ggml-org/llama.cpp)",
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
         response = await client.get(url, params=params)
         if response.status_code >= 400:
@@ -274,21 +302,29 @@ async def list_modelscope_files(repo_id: str) -> dict[str, Any]:
     revision = "master"
     used_site = modelscope_site()
     last_error: Exception | None = None
+    rate_limited = False
+    saw_not_found = False
     for site in modelscope_sites():
         site_failed = False
-        for rev in ("master", "main"):
+        for rev in ("master", "main", ""):
             url = f"{site}/api/v1/models/{repo}/repo/files"
+            params: dict[str, str] = {"Recursive": "true"}
+            if rev:
+                params["Revision"] = rev
             try:
-                raw = await _get_json(url, params={"Revision": rev, "Recursive": "true"})
+                raw = await _get_json(url, params=params)
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 if _is_rate_limited(exc):
+                    rate_limited = True
                     site_failed = True
                     break
+                if "404" in str(exc) or "not found" in str(exc).lower():
+                    saw_not_found = True
                 continue
-            files = _collect_gguf(_file_entries(raw), repo, rev, budget, site=site)
+            files = _collect_gguf(_file_entries(raw), repo, rev or "master", budget, site=site)
             if files:
-                revision = rev
+                revision = rev or "master"
                 used_site = site
                 break
         if files:
@@ -296,7 +332,10 @@ async def list_modelscope_files(repo_id: str) -> dict[str, Any]:
         if site_failed:
             continue
     if not files and last_error:
-        raise last_error
+        message = clean_modelscope_error(last_error, repo, rate_limited=rate_limited)
+        if rate_limited and saw_not_found:
+            message = "ModelScope's primary file API is busy, and this repo is not on the international mirror. Open it on ModelScope to browse files."
+        raise ModelScopeListError(message, modelscope_page_url(repo)) from last_error
     page = f"{used_site}/models/{repo}"
     payload = {
         "repo_id": repo,

@@ -131,7 +131,7 @@ class DevEmulatorRunner(Runner):
                     "id": model,
                     "object": "model",
                     "created": int(time.time()),
-                    "owned_by": "llm-dash-emulator",
+                    "owned_by": "anvilllm-emulator",
                 }
             ],
         }
@@ -144,7 +144,7 @@ class DevEmulatorRunner(Runner):
             raise HTTPException(status_code=400, detail="Vision is disabled on this server.")
         prompt = _last_user_message(body)
         text = (
-            f"[emulated] {model} is running in the LLM Dash Dev Emulator. "
+            f"[emulated] {model} is running in the AnvilLLM Dev Emulator. "
             f"This is a stand-in reply, not a real model output."
         )
         if prompt:

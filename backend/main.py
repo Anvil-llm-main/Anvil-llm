@@ -1,4 +1,4 @@
-"""LLM Dash FastAPI entrypoint."""
+"""AnvilLLM FastAPI entrypoint."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -85,16 +85,30 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="LLM Dash",
+    title="AnvilLLM",
     version=__version__,
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
 )
+from backend.auth import (
+    AuthGuardMiddleware,
+    COOKIE_NAME,
+    login_is_required,
+    router as auth_router,
+    user_from_token,
+)
+from backend.updater import router as updates_router
+from backend.runner.router import router as unified_router
+
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(AuthGuardMiddleware)
 app.include_router(uploads_router)
 app.include_router(models_router)
 app.include_router(marketplace_router)
+app.include_router(auth_router)
+app.include_router(updates_router)
+app.include_router(unified_router, prefix="/v1")
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router
@@ -112,6 +126,8 @@ class SettingsUpdate(BaseModel):
     web_port: int | None = None
     gpu_backend: str | None = None
     primary_gpu_index: int | None = None
+    login_required: bool | None = None
+    unified_router_enabled: bool | None = None
 
 
 @app.get("/api/license")
@@ -158,6 +174,9 @@ def read_telemetry(gpu: str | None = Query(default="all")) -> dict:
 @app.websocket("/ws/telemetry")
 async def telemetry_socket(ws: WebSocket):
     await ws.accept()
+    if login_is_required() and not user_from_token(ws.cookies.get(COOKIE_NAME)):
+        await ws.close(code=4401)
+        return
     queue = subscribe()
     try:
         await ws.send_json({"type": "hello", **get_payload("all")})

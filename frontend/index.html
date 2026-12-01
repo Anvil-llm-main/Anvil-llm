@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>LLM Dash</title>
+    <title>AnvilLLM</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%2316191e'/%3E%3Cpath d='M7 18 A7 7 0 0 1 21 18' fill='none' stroke='%23d97736' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/css/styles.css" />
   </head>
@@ -17,8 +17,8 @@
             <path d="M7 18 A7 7 0 0 1 21 18" />
             <circle cx="14" cy="18" r="1.35" />
           </svg>
-          <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.3.7</span>
+          <span class="brand-name">AnvilLLM</span>
+          <span class="pill version-pill" id="version-pill">v1.4.0</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -52,12 +52,19 @@
               </section>
             </div>
           </div>
-          <span class="avatar" title="Signed-in user" aria-label="User">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6" />
-              <path d="M5.5 19c1.4-3.2 3.6-4.6 6.5-4.6S16.6 15.8 18 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            </svg>
-          </span>
+          <div class="user-wrap" id="user-wrap">
+            <button type="button" class="avatar" id="user-btn" title="Account" aria-label="Account menu" aria-expanded="false" aria-controls="user-popover" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M5.5 19c1.4-3.2 3.6-4.6 6.5-4.6S16.6 15.8 18 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+            <div class="user-popover" id="user-popover" role="dialog" aria-labelledby="user-status" hidden>
+              <p id="user-status">Login disabled (LAN mode)</p>
+              <button type="button" class="btn btn-ghost" id="user-setup">Set up login</button>
+              <button type="button" class="btn btn-ghost" id="user-logout" hidden>Sign Out</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -499,6 +506,10 @@
                       <span>Search models</span>
                       <input type="search" id="market-search" placeholder="Search GGUF models…" />
                     </label>
+                    <div class="field market-search-submit">
+                      <span aria-hidden="true">&nbsp;</span>
+                      <button type="submit" class="btn btn-accent-outline" id="market-search-btn">Search</button>
+                    </div>
                     <label class="field">
                       <span>Source</span>
                       <select id="market-source" aria-label="Marketplace source">
@@ -592,6 +603,9 @@
                 </details>
                 <p class="hint" id="market-status">Loading GGUF models…</p>
                 <div class="market-grid" id="market-grid"></div>
+                <div class="market-more" id="market-more" hidden>
+                  <button type="button" class="btn btn-accent-outline" id="market-load-more">Load more</button>
+                </div>
               </article>
             </div>
           </section>
@@ -725,38 +739,71 @@
                 </label>
               </article>
 
-              <article class="card">
+              <article class="card" id="access-security-card">
                 <header class="card-head">
                   <div>
-                    <h2>Security &amp; Authentication</h2>
-                    <p class="card-kicker">Username and password protection</p>
+                    <h2>Access &amp; Security</h2>
+                    <p class="card-kicker">Optional sign-in for this dashboard — off by default on a trusted LAN</p>
+                  </div>
+                </header>
+                <p class="hint" id="auth-settings-status">Login disabled (LAN mode)</p>
+                <div class="setting-row">
+                  <div>
+                    <strong>Login Required</strong>
+                    <p>When on, the dashboard asks for your admin username and password. Existing hosts stay unlocked until you turn this on.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-auth" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <div id="auth-secured-actions" hidden>
+                  <form class="password-form" id="auth-password-form" action="#" method="post" autocomplete="off">
+                    <label class="field">
+                      <span>Current password</span>
+                      <input type="password" id="password-current" name="current_password" placeholder="••••••••" />
+                    </label>
+                    <label class="field">
+                      <span>New password</span>
+                      <input type="password" id="password-new" name="new_password" placeholder="••••••••" />
+                    </label>
+                    <label class="field field-full">
+                      <span>Confirm new password</span>
+                      <input type="password" id="password-confirm" name="confirm" placeholder="••••••••" />
+                    </label>
+                    <button type="submit" class="btn btn-accent-outline">Save password</button>
+                  </form>
+                  <div class="btn-row">
+                    <button type="button" class="btn btn-ghost" id="auth-regenerate-key">Regenerate Recovery Key</button>
+                  </div>
+                  <div class="recovery-panel" id="auth-settings-recovery" hidden>
+                    <p class="hint">Save this one-time recovery key now. It will not be shown again.</p>
+                    <code id="auth-settings-recovery-key" class="recovery-key"></code>
+                    <button type="button" class="btn btn-accent-outline" id="auth-settings-recovery-copy">Copy</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="card" id="unified-router-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Unified /v1 API Router</h2>
+                    <p class="card-kicker">Optional OpenAI-compatible endpoint that routes to a running instance</p>
                   </div>
                 </header>
                 <div class="setting-row">
                   <div>
-                    <strong>Username / password</strong>
-                    <p>Enabled by default after first-run setup. Can be disabled on a trusted LAN.</p>
+                    <strong>Enable unified router</strong>
+                    <p>When on, clients can call the shared endpoint below instead of a single instance port.</p>
                   </div>
-                  <button type="button" class="toggle is-on" id="toggle-auth" role="switch" aria-checked="true">
+                  <button type="button" class="toggle" id="toggle-unified-router" role="switch" aria-checked="false">
                     <span class="toggle-thumb"></span>
                   </button>
                 </div>
-                <form class="password-form" action="#" method="post" autocomplete="off">
-                  <label class="field">
-                    <span>Current password</span>
-                    <input type="password" id="password-current" placeholder="••••••••" />
-                  </label>
-                  <label class="field">
-                    <span>New password</span>
-                    <input type="password" id="password-new" placeholder="••••••••" />
-                  </label>
-                  <label class="field field-full">
-                    <span>Confirm new password</span>
-                    <input type="password" id="password-confirm" placeholder="••••••••" />
-                  </label>
-                  <button type="submit" class="btn btn-accent-outline" data-toast="Password changes are saved when authentication is connected.">Save password</button>
-                </form>
-                <p class="hint twofa-note">Two-factor authentication is coming soon.</p>
+                <label class="field">
+                  <span>Endpoint</span>
+                  <input type="text" id="unified-router-url" readonly value="" />
+                </label>
+                <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
               </article>
 
               <article class="card card-span-2">
@@ -794,30 +841,11 @@
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
-                    <h2>Updates &amp; llama.cpp Core</h2>
-                    <p class="card-kicker">Dashboard updates, llama.cpp core, and GPU hardware</p>
+                    <h2>Updates &amp; Core Sync</h2>
+                    <p class="card-kicker">AnvilLLM version, llama.cpp core, and official GitHub releases</p>
                   </div>
                 </header>
-                <div class="updates-grid">
-                  <div class="setting-row">
-                    <div>
-                      <strong>Auto-update dashboard</strong>
-                      <p>Check for LLM Dash releases and apply them when idle.</p>
-                    </div>
-                    <button type="button" class="toggle" id="toggle-app-update" role="switch" aria-checked="false">
-                      <span class="toggle-thumb"></span>
-                    </button>
-                  </div>
-                  <div class="setting-row">
-                    <div>
-                      <strong>Auto-sync llama.cpp core</strong>
-                      <p>Pull official llama.cpp releases for the selected GPU backend, with backup and rollback.</p>
-                    </div>
-                    <button type="button" class="toggle" id="toggle-core-update" role="switch" aria-checked="false">
-                      <span class="toggle-thumb"></span>
-                    </button>
-                  </div>
-                </div>
+                <p class="hint" id="updates-status-hint">Check GitHub for the latest official llama.cpp release for this GPU backend.</p>
                 <div class="backend-picker" role="radiogroup" aria-label="GPU backend">
                   <span class="backend-label">GPU backend</span>
                   <p class="field-note" id="backend-detected">Auto-detected: CPU</p>
@@ -837,23 +865,28 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.3.7</dd>
+                    <dd id="dashboard-version">v1.4.0</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
-                    <dd>Not installed</dd>
+                    <dd id="updates-core-status">Not installed</dd>
+                  </div>
+                  <div>
+                    <dt>Latest release</dt>
+                    <dd id="updates-release">Not checked yet</dd>
                   </div>
                 </dl>
+                <p class="hint" id="updates-notes"></p>
                 <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" data-toast="No updates are available right now.">Check for Updates</button>
-                  <button type="button" class="btn btn-ghost" data-toast="No previous version is available to roll back to.">Rollback</button>
+                  <button type="button" class="btn btn-accent-outline" id="updates-check">Check for Updates</button>
+                  <button type="button" class="btn btn-ghost" id="updates-rollback" disabled>Rollback</button>
                 </div>
               </article>
             </div>
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">LLM Dash v1.3.7</span>
+            <span id="footer-version">AnvilLLM v1.4.0</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -929,6 +962,77 @@
           <button type="button" class="btn btn-ghost" data-close-delete>Cancel</button>
           <button type="button" class="btn btn-danger" id="delete-models-confirm">Delete</button>
         </div>
+      </div>
+    </div>
+
+    <div class="auth-screen" id="auth-screen" hidden>
+      <div class="auth-card card">
+        <div class="brand auth-brand">
+          <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+            <rect x="1" y="1" width="26" height="26" rx="7" />
+            <path d="M7 18 A7 7 0 0 1 21 18" />
+            <circle cx="14" cy="18" r="1.35" />
+          </svg>
+          <span class="brand-name">AnvilLLM</span>
+        </div>
+        <h1 id="auth-title">Sign In</h1>
+        <p class="hint" id="auth-error"></p>
+        <form class="auth-form" id="auth-login-form" action="#" method="post" autocomplete="on">
+          <label class="field">
+            <span>Username</span>
+            <input type="text" name="username" id="auth-login-username" required maxlength="32" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" name="password" id="auth-login-password" required maxlength="128" autocomplete="current-password" />
+          </label>
+          <button type="submit" class="btn btn-accent">Sign In</button>
+        </form>
+        <form class="auth-form" id="auth-setup-form" action="#" method="post" autocomplete="off" hidden>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" name="username" id="auth-setup-username" required maxlength="32" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" name="password" id="auth-setup-password" required minlength="8" maxlength="128" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <input type="password" name="confirm" id="auth-setup-confirm" required minlength="8" maxlength="128" autocomplete="new-password" />
+          </label>
+          <button type="submit" class="btn btn-accent">Create admin account</button>
+        </form>
+        <form class="auth-form" id="auth-reset-form" action="#" method="post" autocomplete="off" hidden>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" name="username" id="auth-reset-username" required maxlength="32" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Recovery key</span>
+            <input type="text" name="recovery_key" id="auth-reset-key" required maxlength="80" autocomplete="off" placeholder="ANVIL-XXXX-XXXX-XXXX-XXXX" />
+          </label>
+          <label class="field">
+            <span>New password</span>
+            <input type="password" name="password" id="auth-reset-password" required minlength="8" maxlength="128" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Confirm new password</span>
+            <input type="password" name="confirm" id="auth-reset-confirm" required minlength="8" maxlength="128" autocomplete="new-password" />
+          </label>
+          <button type="submit" class="btn btn-accent">Reset password</button>
+        </form>
+        <div class="recovery-panel" id="auth-recovery" hidden>
+          <p class="hint">Save this one-time recovery key in a safe place. It will not be shown again.</p>
+          <code id="auth-recovery-key" class="recovery-key"></code>
+          <div class="btn-row">
+            <button type="button" class="btn btn-accent-outline" id="auth-recovery-copy">Copy</button>
+            <button type="button" class="btn btn-accent" id="auth-recovery-done">Continue</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost" id="auth-forgot">Forgot password?</button>
+        <button type="button" class="btn btn-ghost" id="auth-back-login" hidden>Back</button>
+        <p class="hint" id="auth-cli-hint"></p>
       </div>
     </div>
 

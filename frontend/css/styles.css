@@ -4252,3 +4252,147 @@ button.cap-icon[aria-pressed="false"]:hover {
     width: 100%;
   }
 }
+
+/* ---- v1.4.0: AnvilLLM auth, user menu, marketplace search/pagination, error wrapping ---- */
+#market-status,
+.market-quant-list .hint,
+.market-card .hint,
+.auth-screen .hint,
+#updates-notes {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.market-search-submit {
+  flex: 0 0 auto;
+}
+
+.market-search-submit .btn {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 16px;
+}
+
+.market-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.market-more[hidden] {
+  display: none !important;
+}
+
+.user-wrap {
+  position: relative;
+}
+
+.user-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  padding: 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow, 0 8px 24px color-mix(in srgb, black 35%, transparent));
+  display: grid;
+  gap: 8px;
+}
+
+.user-popover[hidden] {
+  display: none !important;
+}
+
+.user-popover p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.user-popover .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 86%, black);
+}
+
+.auth-screen[hidden] {
+  display: none !important;
+}
+
+.auth-card {
+  width: min(420px, 100%);
+  padding: 24px;
+  display: grid;
+  gap: 12px;
+}
+
+.auth-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.auth-form,
+.recovery-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.recovery-key {
+  display: block;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: all;
+}
+
+body.auth-locked .app {
+  pointer-events: none;
+  user-select: none;
+}
+
+body.auth-locked .auth-screen {
+  pointer-events: auto;
+  user-select: auto;
+}
+
+@media (max-width: 768px) {
+  .market-search-submit,
+  .market-search-submit .btn,
+  .market-more .btn {
+    width: 100%;
+  }
+
+  .user-popover {
+    right: 0;
+    left: auto;
+  }
+}
+
+#user-btn.avatar {
+  appearance: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+#user-btn.avatar:hover,
+#user-btn.avatar[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+}

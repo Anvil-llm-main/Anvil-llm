@@ -25,6 +25,10 @@ let marketState = {
   inflight: 0,
   filesCache: new Map(),
   searchTimer: 0,
+  searchGen: 0,
+  pageSize: 24,
+  offset: 0,
+  hasMore: false,
   pollTimer: 0,
   pollMs: 0,
   pollKeepAlive: false,
@@ -349,10 +353,23 @@ async function loadRepoFiles(drawer, repoId, sourceId) {
     renderFileList(body, repoId, data, source);
   } catch (error) {
     body.replaceChildren();
+    renderQuantDestination(body);
+    const detail = error?.data?.detail;
+    const message = (detail && typeof detail === "object" && detail.message) || error.message || "Could not list files.";
     const err = document.createElement("p");
-    err.className = "hint";
-    err.textContent = error.message || "Could not list files.";
+    err.className = "hint market-file-error";
+    err.textContent = message;
     body.append(err);
+    const pageUrl = detail && typeof detail === "object" ? detail.page_url : "";
+    if (pageUrl) {
+      const link = document.createElement("a");
+      link.className = "market-hf";
+      link.href = pageUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Open on ModelScope ↗";
+      body.append(link);
+    }
   }
 }
 
@@ -429,41 +446,73 @@ function rerenderOpenQuantLists() {
   });
 }
 
-async function searchMarketplace({ silent = false } = {}) {
-  const q = marketState.q;
+function currentSource() {
+  return document.getElementById("market-source")?.value || marketState.source || "all";
+}
+
+function updateLoadMore() {
+  const wrap = document.getElementById("market-more");
+  if (wrap) wrap.hidden = !marketState.hasMore;
+}
+
+function searchErrorMessage(error) {
+  const detail = error?.data?.detail;
+  if (detail && typeof detail === "object" && detail.message) return detail.message;
+  return error?.message || "Could not reach the marketplace.";
+}
+
+async function searchMarketplace({ silent = false, append = false } = {}) {
+  const q = document.getElementById("market-search")?.value.trim() ?? marketState.q;
+  marketState.q = q;
   const sort = marketState.sort;
   const category = marketState.category;
-  const source = marketState.source || "all";
-  if (!silent) setStatus("Searching models…");
+  const source = currentSource();
+  marketState.source = source;
+  if (!append) {
+    marketState.offset = 0;
+    marketState.hasMore = false;
+  }
+  const offset = append ? marketState.models.length : 0;
+  const gen = (marketState.searchGen += 1);
+  if (!silent) setStatus(append ? "Loading more models…" : "Searching models…");
   marketState.inflight += 1;
   try {
     const params = new URLSearchParams({
       q,
       sort,
-      limit: "12",
+      limit: String(marketState.pageSize),
+      offset: String(offset),
       source,
     });
     if (category && category !== "all") params.set("category", category);
     if (marketState.vram === "hardware") params.set("fit_hardware", "true");
     else if (activeVramGb() != null) params.set("max_vram_gb", String(activeVramGb()));
     const data = await api(`/api/marketplace/search?${params.toString()}`);
-    marketState.models = data.models || [];
+    if (gen !== marketState.searchGen) return;
+    const incoming = data.models || [];
+    marketState.models = append ? marketState.models.concat(incoming) : incoming;
     marketState.warnings = data.warnings || [];
+    marketState.hasMore = Boolean(data.has_more);
+    marketState.offset = offset;
     updateHardwareOption(data.budget);
     const cached = data.cached ? " (cached)" : "";
     const label = CATEGORY_LABELS[category] || "All";
     const warn = marketState.warnings.length
       ? ` ${marketState.warnings[0].message || "A catalog source could not be reached."}`
       : "";
+    const total = data.total != null ? data.total : marketState.models.length;
     setStatus(
       marketState.models.length
-        ? `Showing ${marketState.models.length} GGUF repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.${warn}`
+        ? `Showing ${marketState.models.length}${total > marketState.models.length ? ` of ${total}` : ""} GGUF repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.${warn}`
         : `No GGUF models matched that search.${warn}`,
     );
     renderCards();
+    updateLoadMore();
   } catch (error) {
-    setStatus(error.message || "Could not reach the marketplace.");
-    if (!silent) hooks.showToast?.(error.message || "Marketplace search failed.", "error");
+    if (gen !== marketState.searchGen) return;
+    setStatus(searchErrorMessage(error));
+    if (!silent) hooks.showToast?.(searchErrorMessage(error), "error");
+    if (!append) updateLoadMore();
   } finally {
     marketState.inflight = Math.max(0, marketState.inflight - 1);
   }
@@ -708,8 +757,13 @@ function bindMarketplace() {
     syncDestinationSelects(event.target);
   });
   document.getElementById("market-source")?.addEventListener("change", (event) => {
+    window.clearTimeout(marketState.searchTimer);
     marketState.source = event.target.value || "all";
     searchMarketplace();
+  });
+  document.getElementById("market-load-more")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    searchMarketplace({ append: true });
   });
   document.getElementById("market-vram")?.addEventListener("change", (event) => {
     marketState.vram = event.target.value || "any";

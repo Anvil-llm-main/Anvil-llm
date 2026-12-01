@@ -1,5 +1,6 @@
 import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
+import { handleUnauthorized, initAuth } from "./auth.js";
 
 const VIEWS = {
   dashboard: {
@@ -20,7 +21,7 @@ const VIEWS = {
   },
   settings: {
     title: "Settings",
-    subtitle: "License, appearance, web interface, security, logs, and updates.",
+    subtitle: "License, appearance, access, web interface, logs, and updates.",
   },
 };
 
@@ -324,6 +325,27 @@ function applySettings(payload) {
     btn.setAttribute("aria-checked", active ? "true" : "false");
   });
   fillPrimaryGpuSelect();
+  refreshUnifiedRouterUi();
+}
+
+function setSwitch(id, on) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.classList.toggle("is-on", Boolean(on));
+  btn.setAttribute("aria-checked", on ? "true" : "false");
+}
+
+function refreshUnifiedRouterUi() {
+  const enabled = Boolean(appSettings.unified_router_enabled);
+  setSwitch("toggle-unified-router", enabled);
+  const input = document.getElementById("unified-router-url");
+  if (input) input.value = `${window.location.origin}/v1`;
+  const hint = document.getElementById("unified-router-hint");
+  if (hint) {
+    hint.textContent = enabled
+      ? "The unified router is on. Point OpenAI-compatible clients at this /v1 endpoint."
+      : "The router is off. Enable it to use /v1/models and /v1/chat/completions.";
+  }
 }
 
 async function loadSettings() {
@@ -454,10 +476,13 @@ async function api(url, options = {}) {
     const detail = data?.detail;
     const message = Array.isArray(detail)
       ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
-      : detail || data?.message || response.statusText;
+      : (detail && typeof detail === "object" ? detail.message : detail) || data?.message || response.statusText;
     const error = new Error(message);
     error.status = response.status;
     error.data = data;
+    if (response.status === 401 && !String(url).startsWith("/api/auth/")) {
+      handleUnauthorized();
+    }
     throw error;
   }
   return data;
@@ -494,13 +519,13 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.3.7";
+    const label = data?.version ? `v${data.version}` : "v1.4.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
     if (pill) pill.textContent = label;
     if (meta) meta.textContent = label;
-    if (footer) footer.textContent = `LLM Dash ${label}`;
+    if (footer) footer.textContent = `AnvilLLM ${label}`;
   } catch {
     /* keep baked-in version */
   }
@@ -1529,7 +1554,7 @@ function switchTab(name, { updateHash = true } = {}) {
   const menuLabel = document.getElementById("tab-menu-current");
   if (menuLabel) menuLabel.textContent = "Menu";
   closeTabMenu();
-  document.title = `${meta.title} · LLM Dash`;
+  document.title = `${meta.title} · AnvilLLM`;
 
   if (updateHash) {
     const next = `#${name}`;
@@ -3470,6 +3495,76 @@ function bindDevEmulatorCard() {
 }
 /* === end DEV EMULATOR === */
 
+function formatBytesLabel(value) {
+  const n = Number(value) || 0;
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "")} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+function applyUpdatesStatus(payload) {
+  if (!payload) return;
+  const core = payload.llama_server || {};
+  const coreEl = document.getElementById("updates-core-status");
+  if (coreEl) coreEl.textContent = core.label || "Not installed";
+  const release = payload.release || {};
+  const relEl = document.getElementById("updates-release");
+  if (relEl) {
+    if (release.tag) {
+      const asset = release.asset ? ` · ${release.asset.name}` : "";
+      const size = release.asset?.size ? ` (${formatBytesLabel(release.asset.size)})` : "";
+      relEl.textContent = `${release.tag}${asset}${size}`;
+    } else {
+      relEl.textContent = "No matching Linux release asset yet";
+    }
+  }
+  const notes = document.getElementById("updates-notes");
+  if (notes) notes.textContent = release.notes || "";
+  const rollback = document.getElementById("updates-rollback");
+  if (rollback) rollback.disabled = !payload.backup_available;
+  const hint = document.getElementById("updates-status-hint");
+  if (hint) {
+    if (payload.last_check) hint.textContent = `Last checked ${payload.last_check}.`;
+    else hint.textContent = "Check GitHub for the latest official llama.cpp release for this GPU backend.";
+  }
+}
+
+async function loadUpdatesStatus() {
+  const data = await api("/api/updates/status");
+  applyUpdatesStatus(data);
+  return data;
+}
+
+async function checkUpdates() {
+  const btn = document.getElementById("updates-check");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/updates/check", { method: "POST", body: "{}" });
+    applyUpdatesStatus(data);
+    const tag = data.release?.tag;
+    showToast(tag ? `Latest llama.cpp release is ${tag}.` : "Checked for updates.");
+  } catch (error) {
+    showToast(error.message || "Could not check for updates.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function rollbackCore() {
+  const btn = document.getElementById("updates-rollback");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/updates/rollback", { method: "POST", body: "{}" });
+    applyUpdatesStatus(data);
+    showToast("Rolled back to the previous llama.cpp core.");
+  } catch (error) {
+    showToast(error.message || "Could not roll back the core.", "error");
+    if (btn) btn.disabled = false;
+  }
+}
+
+
 function init() {
 
   applyTheme(localStorage.getItem(THEME_KEY) || "copper");
@@ -3892,6 +3987,22 @@ function init() {
     else paintIdleCharts();
   });
 
+  document.getElementById("toggle-unified-router")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const want = !appSettings.unified_router_enabled;
+    saveSettings({ unified_router_enabled: want }, want ? "Unified /v1 router enabled." : "Unified /v1 router disabled.").catch((error) => {
+      showToast(error.message || "Could not update the /v1 router.", "error");
+    });
+  });
+  document.getElementById("updates-check")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    checkUpdates();
+  });
+  document.getElementById("updates-rollback")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    rollbackCore();
+  });
+
   initUploadShell();
   initMarketplace({
     api,
@@ -3917,8 +4028,23 @@ function init() {
   });
   renderInstances();
   paintIdleCharts();
-  loadVersion();
   bindDevEmulatorCard();
+  startAuthenticatedApp();
+}
+
+async function startAuthenticatedApp() {
+  const status = await initAuth({
+    api,
+    showToast,
+    closeNotifications,
+    onAuthenticated: () => loadDashboardData(),
+  });
+  if (status.login_required && !status.authenticated) return;
+  loadDashboardData();
+}
+
+function loadDashboardData() {
+  loadVersion();
   Promise.all([
     loadLicense().catch((error) => {
       showToast(error.message || "Could not load the license state.");
@@ -3938,6 +4064,7 @@ function init() {
     loadDevEmulatorSetting().catch(() => {}),
     pullServerRuntimes({ render: true }).catch(() => {}),
     pullBackendLogs().catch(() => {}),
+    loadUpdatesStatus().catch(() => {}),
   ]).then(() => {
     renderInstances();
   });

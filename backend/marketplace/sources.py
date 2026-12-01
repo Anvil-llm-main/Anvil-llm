@@ -461,7 +461,8 @@ async def _search_custom_source(item: dict[str, Any], query: str, category_key: 
 async def combined_search(
     q: str = "",
     sort: str = "downloads",
-    limit: int = 12,
+    limit: int = 24,
+    offset: int = 0,
     category: str = "",
     source: str = "all",
     max_vram_gb: float | None = None,
@@ -472,9 +473,13 @@ async def combined_search(
     query = str(q or "").strip()
     sort_key = sort if sort in {"downloads", "likes", "lastModified"} else "downloads"
     try:
-        cap = max(1, min(int(limit or 12), 100))
+        cap = max(1, min(int(limit or 24), 200))
     except (TypeError, ValueError):
-        cap = 12
+        cap = 24
+    try:
+        skip = max(0, int(offset or 0))
+    except (TypeError, ValueError):
+        skip = 0
     category_key = str(category or "all").strip().lower()
     source_key = str(source or "all").strip() or "all"
     budget = host_memory_budget()
@@ -497,9 +502,9 @@ async def combined_search(
     include_custom = source_key == "all" or (source_key not in RESERVED_IDS and source_key != "")
     isolated = source_key == "all"
     timeout = provider_timeout()
-    wide_limit = cap
+    wide_limit = cap + skip
     if cap_gb is not None or category_key not in {"", "all"}:
-        wide_limit = min(100, max(cap * 6, 48))
+        wide_limit = min(200, max((cap + skip) * 6, 48))
 
     custom_sources: list[dict[str, Any]] = []
     if include_custom:
@@ -543,13 +548,18 @@ async def combined_search(
             models.extend(result)
 
     models = _sort_models(models, sort_key)
-    models = apply_vram_filter(models, cap_gb, cap)
+    filtered = apply_vram_filter(models, cap_gb, len(models) or cap)
+    total = len(filtered)
+    page = filtered[skip : skip + cap]
     return {
-        "models": models,
-        "count": len(models),
+        "models": page,
+        "count": len(page),
+        "total": total,
+        "has_more": skip + len(page) < total,
         "q": query,
         "sort": sort_key,
         "limit": cap,
+        "offset": skip,
         "category": category_key or "all",
         "source": source_key,
         "max_vram_gb": cap_gb,

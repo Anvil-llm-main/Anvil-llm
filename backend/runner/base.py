@@ -99,7 +99,7 @@ class Runner(ABC):
 
     def openai_models(self, runtime: ServerRuntime) -> dict[str, Any]:
         model = runtime.model_name or runtime.model or "unknown"
-        return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "llm-dash"}]}
+        return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "anvilllm"}]}
 
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError

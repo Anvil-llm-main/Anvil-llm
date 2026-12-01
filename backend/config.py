@@ -1,4 +1,4 @@
-"""Persistent SQLite configuration for LLM Dash."""
+"""Persistent SQLite configuration for AnvilLLM."""
 
 from __future__ import annotations
 
@@ -169,6 +169,9 @@ def ensure_layout() -> list[dict]:
                 "INSERT INTO settings (key, value) VALUES (?, ?)",
                 ("tier", "free"),
             )
+        from backend.auth import init_auth_schema
+
+        init_auth_schema(conn)
         for key, value in DEFAULT_APP_SETTINGS.items():
             if conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone() is None:
                 conn.execute(
@@ -240,6 +243,8 @@ DEFAULT_APP_SETTINGS = {
     "web_port": "443",
     "gpu_backend": "auto",
     "primary_gpu_index": "0",
+    "login_required": "false",
+    "unified_router_enabled": "false",
 }
 VALID_PROTOCOLS = {"http", "https"}
 VALID_BACKENDS = {"auto", "cuda", "vulkan", "rocm", "cpu"}
@@ -263,6 +268,14 @@ def _coerce_index(value: object, default: int = 0) -> int:
     return index if index >= 0 else default
 
 
+def _as_bool(value: object, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def get_app_settings() -> dict:
     from backend.system import detect_backend
 
@@ -281,6 +294,8 @@ def get_app_settings() -> dict:
         "web_port": port,
         "gpu_backend": backend,
         "primary_gpu_index": primary,
+        "login_required": _as_bool(get_setting("login_required", "false"), False),
+        "unified_router_enabled": _as_bool(get_setting("unified_router_enabled", "false"), False),
         **detection,
     }
 
@@ -312,4 +327,8 @@ def update_app_settings(patch: dict) -> dict:
         if index < 0:
             raise ValueError("primary_gpu_index must be a non-negative integer.")
         set_setting("primary_gpu_index", str(index))
+    if "login_required" in patch:
+        set_setting("login_required", "true" if _as_bool(patch["login_required"]) else "false")
+    if "unified_router_enabled" in patch:
+        set_setting("unified_router_enabled", "true" if _as_bool(patch["unified_router_enabled"]) else "false")
     return get_app_settings()
