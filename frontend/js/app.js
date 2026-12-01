@@ -519,7 +519,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.4.3";
+    const label = data?.version ? `v${data.version}` : "v1.4.4";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1752,7 +1752,52 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   setGauge("cpu", host.cpu_percent, `${Number(host.cpu_percent || 0).toFixed(1)}%`, cpuSub, cpuCaption, `CPU utilisation ${host.cpu_percent || 0} percent`);
   const emulated = document.getElementById("telemetry-emulated-badge");
   if (emulated) emulated.hidden = !snapshot.emulated;
+  applyThroughput(snapshot);
   paintIdleCharts();
+}
+
+function formatTps(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n.toFixed(1) : "0.0";
+}
+
+function applyThroughput(snapshot) {
+  const strip = document.getElementById("throughput-strip");
+  if (!strip) return;
+  const tp = snapshot.throughput || {};
+  const current = Number(tp.tokens_per_sec) || 0;
+  const active = Number(tp.active_requests) || 0;
+  const last = Number(tp.last_tokens_per_sec) || 0;
+  const generating = current > 0 || active > 0;
+  const series = seriesFromHistory("tps");
+  const peak = series.reduce((max, value) => Math.max(max, Number(value) || 0), current);
+  strip.classList.toggle("is-active", generating);
+  strip.dataset.source = tp.source || "idle";
+  const value = document.getElementById("throughput-value");
+  if (value) value.textContent = formatTps(current);
+  const state = document.getElementById("throughput-state");
+  if (state) {
+    state.textContent = generating ? (tp.source === "emulated" ? "Generating · EMU" : "Generating") : "Idle";
+    state.classList.toggle("is-live", generating);
+  }
+  const sub = document.getElementById("throughput-sub");
+  if (sub) {
+    if (generating) {
+      sub.textContent = active > 0 ? `${active} active request${active === 1 ? "" : "s"}` : "Generation just finished";
+    } else if (last > 0 && tp.last_at) {
+      const ago = Math.max(0, Math.round(Date.now() / 1000 - Number(tp.last_at)));
+      const when = ago < 60 ? `${ago}s ago` : ago < 3600 ? `${Math.round(ago / 60)}m ago` : `${Math.round(ago / 3600)}h ago`;
+      sub.textContent = `Last: ${formatTps(last)} tok/s · ${when}`;
+    } else {
+      sub.textContent = "No generation yet";
+    }
+  }
+  const peakEl = document.getElementById("throughput-peak");
+  if (peakEl) peakEl.textContent = formatTps(peak);
+  const promptEl = document.getElementById("throughput-prompt");
+  if (promptEl) promptEl.textContent = formatTps(tp.prompt_tokens_per_sec);
+  const activeEl = document.getElementById("throughput-active");
+  if (activeEl) activeEl.textContent = String(active);
 }
 
 function ingestTelemetryPayload(payload) {
@@ -1779,6 +1824,7 @@ function seriesFromHistory(key) {
     if (key === "ram") return Number(host.memory?.percent || 0);
     if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
+    if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
     return 0;
   });
 }
@@ -1881,7 +1927,8 @@ function paintIdleCharts() {
   document.querySelectorAll(".idle-chart").forEach((canvas) => {
     const parent = canvas.parentElement;
     const cssWidth = Math.max(parent?.clientWidth || canvas.clientWidth || 200, 80);
-    const cssHeight = 72;
+    const cssHeight = Number(canvas.dataset.height) || 72;
+    const isTps = canvas.dataset.series === "tps";
     const dpr = window.devicePixelRatio || 1;
 
     canvas.width = Math.round(cssWidth * dpr);
@@ -1896,9 +1943,11 @@ function paintIdleCharts() {
 
     const series = seriesFromHistory(canvas.dataset.series || "");
     const values = series.length ? series : [0];
-    const maxVal = sparklineMax(values);
+    const maxVal = isTps
+      ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
+      : sparklineMax(values);
     const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${canvas.dataset.series}"]`);
-    if (scale) scale.textContent = `scale: 0–${maxVal}%`;
+    if (scale) scale.textContent = isTps ? `scale: 0–${maxVal} tok/s` : `scale: 0–${maxVal}%`;
 
     ctx.strokeStyle = grid;
     ctx.lineWidth = gridWidth;
@@ -1911,10 +1960,11 @@ function paintIdleCharts() {
     }
 
     const step = values.length > 1 ? cssWidth / (60 - 1) : cssWidth;
+    const pad = cssHeight >= 60 ? 8 : 5;
     ctx.beginPath();
     values.forEach((value, index) => {
       const x = values.length === 1 ? 0 : index * step;
-      const y = cssHeight - 8 - (cssHeight - 16) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
+      const y = cssHeight - pad - (cssHeight - pad * 2) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
       if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });

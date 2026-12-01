@@ -81,6 +81,7 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         "--n-gpu-layers", str(max(0, layers)),
         "--threads", str(threads),
         "--alias", runtime.model_name or Path(runtime.model).stem,
+        "--metrics",
     ]
     command.extend(_extra_args(runtime.extra_flags))
     return command
@@ -257,6 +258,7 @@ class LlamaServerRunner(Runner):
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
         payload = dict(body or {})
         payload["stream"] = False
+        started = time.perf_counter()
         try:
             response = httpx.post(
                 f"{runtime.endpoint}/chat/completions",
@@ -268,7 +270,11 @@ class LlamaServerRunner(Runner):
             raise HTTPException(status_code=502, detail=f"Could not reach llama-server: {exc}") from exc
         if response.status_code >= 400:
             raise HTTPException(status_code=response.status_code, detail=response.text[:500])
-        return response.json()
+        data = response.json()
+        from backend import throughput
+
+        throughput.record_from_response(runtime.id, data, time.perf_counter() - started)
+        return data
 
 
 _runner: LlamaServerRunner | None = None

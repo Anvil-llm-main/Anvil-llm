@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.4.3</span>
+          <span class="pill version-pill" id="version-pill">v1.4.4</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -216,6 +216,29 @@
                     </div>
                   </article>
                 </div>
+
+                <section class="throughput-strip" id="throughput-strip" data-throughput aria-label="Token throughput">
+                  <div class="throughput-main">
+                    <h3>Token Throughput</h3>
+                    <div class="throughput-reading">
+                      <strong id="throughput-value">0.0</strong>
+                      <span class="throughput-unit">tok/s</span>
+                      <span class="pill throughput-state" id="throughput-state">Idle</span>
+                    </div>
+                    <span class="throughput-sub" id="throughput-sub">No generation running</span>
+                  </div>
+                  <div class="throughput-chart">
+                    <div class="chart-wrap">
+                      <canvas class="idle-chart" width="280" height="44" aria-hidden="true" data-series="tps" data-height="44" data-unit="tok/s"></canvas>
+                      <span class="chart-scale" data-chart-scale="tps">scale: 0–10 tok/s</span>
+                    </div>
+                  </div>
+                  <dl class="throughput-stats">
+                    <div><dt>Peak</dt><dd id="throughput-peak">0.0</dd></div>
+                    <div><dt>Prompt</dt><dd id="throughput-prompt">0.0</dd></div>
+                    <div><dt>Active</dt><dd id="throughput-active">0</dd></div>
+                  </dl>
+                </section>
               </article>
 
               <article class="card instance-card">
@@ -872,7 +895,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.4.3</dd>
+                    <dd id="dashboard-version">v1.4.4</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -893,7 +916,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.4.3</span>
+            <span id="footer-version">Anvil-LLM v1.4.4</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

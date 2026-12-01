@@ -311,6 +311,9 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
         await stop_server(server_id)
     with _LOCK:
         _RUNTIMES.pop(server_id, None)
+    from backend import throughput
+
+    throughput.forget(server_id)
     append_log("INFO", "system", name, "server removed")
     return {"ok": True, "removed": True, "id": server_id}
 

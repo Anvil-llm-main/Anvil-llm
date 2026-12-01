@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.config import get_setting
+from backend import throughput
 from backend.inference_key import require_inference_key
 from backend.runner.manager import active_runner, append_log, running_servers
 
@@ -95,11 +97,15 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
                 await client.aclose()
                 raise HTTPException(status_code=response.status_code, detail=detail.decode("utf-8", "replace")[:500] or "Upstream instance returned an error.")
 
+            tracker = throughput.StreamTracker(runtime.id, emulated=False)
+
             async def _iter():
                 try:
                     async for chunk in response.aiter_bytes():
+                        tracker.feed(chunk)
                         yield chunk
                 finally:
+                    tracker.finish()
                     await response.aclose()
                     await client.aclose()
 
@@ -111,6 +117,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
             raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
 
     try:
+        started = time.perf_counter()
         async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
             response = await client.post(url, json=body, headers=headers)
             if response.status_code >= 400:
@@ -118,7 +125,9 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
                     status_code=response.status_code,
                     detail=response.text[:500] or "Upstream instance returned an error.",
                 )
-            return JSONResponse(response.json(), status_code=response.status_code)
+            data = response.json()
+            throughput.record_from_response(runtime.id, data, time.perf_counter() - started)
+            return JSONResponse(data, status_code=response.status_code)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

@@ -65,6 +65,7 @@ class DevEmulatorRunner(Runner):
     def __init__(self) -> None:
         self._servers: dict[str, asyncio.AbstractServer] = {}
         self._cancel: dict[str, asyncio.Event] = {}
+        self._chat_count = 0
 
     async def start(self, runtime: ServerRuntime) -> ServerRuntime:
         runtime.emulated = True
@@ -157,6 +158,18 @@ class DevEmulatorRunner(Runner):
             )
             message["reasoning_content"] = thinking
             message["reasoning"] = thinking
+        completion_tokens = 32
+        tps = simulated_tokens_per_second(runtime, self._chat_count)
+        self._chat_count += 1
+        from backend import throughput
+
+        throughput.record_generation(
+            runtime.id,
+            completion_tokens=completion_tokens,
+            predicted_per_second=tps,
+            prompt_per_second=tps * 6.5,
+            emulated=True,
+        )
         return {
             "id": f"chatcmpl-emu-{runtime.id}",
             "object": "chat.completion",
@@ -169,7 +182,8 @@ class DevEmulatorRunner(Runner):
                     "finish_reason": "stop",
                 }
             ],
-            "usage": {"prompt_tokens": 16, "completion_tokens": 32, "total_tokens": 48},
+            "usage": {"prompt_tokens": 16, "completion_tokens": completion_tokens, "total_tokens": 48},
+            "timings": {"predicted_per_second": round(tps, 2), "predicted_n": completion_tokens},
         }
 
     async def _bind(self, runtime: ServerRuntime) -> str:
@@ -258,6 +272,13 @@ class DevEmulatorRunner(Runner):
             await writer.drain()
 
         return handle
+
+
+def simulated_tokens_per_second(runtime: ServerRuntime, count: int = 0) -> float:
+    """Believable, deterministic-ish tok/s for emulated generations (24-58 range)."""
+    seed = sum(ord(ch) for ch in (runtime.model_name or runtime.id)) % 17
+    wobble = ((count * 7 + seed * 3) % 11) - 5
+    return round(float(42 + seed - 8 + wobble * 1.3), 1)
 
 
 def _has_image_input(body: dict[str, Any]) -> bool:

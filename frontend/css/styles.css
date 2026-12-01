@@ -4745,3 +4745,129 @@ input[type="password"] {
 #delete-server-modal .modal-dialog {
   max-width: 28rem;
 }
+
+/* ---- v1.4.4: token throughput strip ---- */
+.throughput-strip {
+  display: grid;
+  grid-template-columns: minmax(150px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  margin-top: 8px;
+  padding: 8px 4px 0;
+  border-top: var(--border-width) solid var(--border);
+}
+
+.throughput-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.throughput-main h3 {
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.throughput-reading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.throughput-reading strong {
+  font-size: 26px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.throughput-strip.is-active .throughput-reading strong {
+  color: var(--accent);
+}
+
+.throughput-unit {
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.throughput-state {
+  align-self: center;
+  height: 18px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.throughput-state.is-live {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--accent-softer);
+}
+
+.throughput-sub {
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.throughput-chart {
+  min-width: 0;
+}
+
+.throughput-chart .chart-wrap,
+.throughput-chart .idle-chart {
+  height: 44px;
+}
+
+.throughput-stats {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+}
+
+.throughput-stats div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.throughput-stats dt {
+  color: var(--text-muted);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.throughput-stats dd {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+[data-theme="high-contrast"] .throughput-reading strong,
+[data-theme="high-contrast"] .throughput-sub,
+[data-theme="high-contrast"] .throughput-unit {
+  color: #ffffff;
+}
+
+@media (max-width: 768px) {
+  .throughput-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+
+  .throughput-chart {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
+from backend import throughput
 from backend.telemetry.gpu import read_gpus
 from backend.telemetry.host import prime_cpu, read_host
 
@@ -98,6 +99,7 @@ def history_point(snapshot: dict, gpu: str | int | None = "all") -> dict:
         "vram_percent": memory.get("percent", 0),
         "gpu_temp_c": selected.get("temperature_c"),
         "gpu_power_w": selected.get("power_w"),
+        "tokens_per_sec": (filtered.get("throughput") or {}).get("tokens_per_sec", 0.0),
     }
 
 
@@ -111,6 +113,7 @@ def take_snapshot() -> dict:
         "gpus": gpu.get("gpus") or [],
         "gpu": gpu.get("gpu"),
         "emulated": False,
+        "throughput": throughput.snapshot(),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
     try:
@@ -174,6 +177,7 @@ async def _run() -> None:
     prime_cpu()
     await asyncio.sleep(1)
     while _running:
+        await throughput.poll_metrics()
         snapshot = take_snapshot()
         async with _lock:
             global _latest
