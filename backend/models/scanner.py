@@ -5,13 +5,15 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from backend.config import get_folders, set_folders
+from backend.config import default_models_dir, get_folders, set_folders
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 
@@ -161,22 +163,134 @@ def describe_model(path: Path, configured_folder: str) -> dict | None:
     }
 
 
+def _unescape_mount(point: str) -> str:
+    return point.encode("utf-8").decode("unicode_escape")
+
+
+def _is_readonly_mount(path: Path) -> bool:
+    resolved = str(path.resolve()) if path.exists() else str(path)
+    best = ""
+    readonly = False
+    try:
+        with open("/proc/mounts", encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                mountpoint = _unescape_mount(parts[1])
+                options = parts[3].split(",")
+                if resolved == mountpoint or resolved.startswith(mountpoint.rstrip("/") + "/") or mountpoint == "/":
+                    if len(mountpoint) >= len(best):
+                        best = mountpoint
+                        readonly = "ro" in options
+    except OSError:
+        pass
+    if readonly:
+        return True
+    try:
+        flags = os.statvfs(path).f_flag
+        if flags & getattr(os, "ST_RDONLY", 1):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _can_write_probe(path: Path) -> bool:
+    try:
+        fd, name = tempfile.mkstemp(prefix=".llm-dash-write-", dir=path)
+        os.close(fd)
+        Path(name).unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def is_folder_writable(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    if not os.access(path, os.W_OK | os.X_OK):
+        return False
+    if _is_readonly_mount(path):
+        return False
+    return _can_write_probe(path)
+
+
+def folder_disk(path: Path) -> dict:
+    try:
+        usage = shutil.disk_usage(path)
+        return {
+            "free_bytes": int(usage.free),
+            "total_bytes": int(usage.total),
+            "free_human": size_human(usage.free),
+        }
+    except OSError:
+        return {"free_bytes": 0, "total_bytes": 0, "free_human": "0 B"}
+
+
 def folder_status(entry: dict) -> dict:
     path = Path(entry["path"])
     exists = path.is_dir()
     readable = False
+    writable = False
+    disk = {"free_bytes": 0, "total_bytes": 0, "free_human": "0 B"}
     if exists:
         readable = os.access(path, os.R_OK) and os.access(path, os.X_OK)
+        writable = is_folder_writable(path)
+        disk = folder_disk(path)
     count = 0
     if exists and readable:
         count = sum(1 for _ in iter_gguf_files(path, recursive=bool(entry.get("recursive", True))))
     return {
-        "path": str(path),
+        "path": str(path.resolve()) if exists else str(path),
         "exists": exists,
         "readable": readable,
+        "writable": writable,
         "model_count": count,
         "recursive": bool(entry.get("recursive", True)),
+        "free_bytes": disk["free_bytes"],
+        "total_bytes": disk["total_bytes"],
+        "free_human": disk["free_human"],
+        "configured": True,
+        "default_upload": False,
     }
+
+
+def ensure_default_upload_dir() -> Path:
+    path = default_models_dir()
+    path.mkdir(parents=True, exist_ok=True)
+    return path.resolve()
+
+
+def list_folder_payload() -> dict:
+    configured = [folder_status(entry) for entry in get_folders()]
+    default = ensure_default_upload_dir()
+    default_status = folder_status({"path": str(default), "recursive": True})
+    default_status["default_upload"] = True
+    default_key = str(default)
+    already = any(_folder_key(item["path"]) == default_key for item in configured)
+    if already:
+        for item in configured:
+            if _folder_key(item["path"]) == default_key:
+                item["default_upload"] = True
+    upload_folders = [item for item in configured if item["writable"]]
+    if default_status["writable"] and not any(_folder_key(item["path"]) == default_key for item in upload_folders):
+        default_status["configured"] = already
+        upload_folders.append(default_status)
+    return {
+        "folders": configured,
+        "upload_folders": upload_folders,
+        "readonly_folders": [item for item in configured if item["exists"] and not item["writable"]],
+    }
+
+
+def ensure_folder_registered(path: Path) -> None:
+    resolved = path.resolve()
+    folders = get_folders()
+    if any(_folder_key(entry["path"]) == str(resolved) for entry in folders):
+        return
+    folders.append({"path": str(resolved), "recursive": True})
+    set_folders(folders)
 
 
 def scan_all_models() -> list[dict]:
@@ -208,8 +322,7 @@ def default_browse_path() -> Path:
 
 @router.get("/folders")
 def list_folders() -> dict:
-    folders = [folder_status(entry) for entry in get_folders()]
-    return {"folders": folders}
+    return list_folder_payload()
 
 
 @router.post("/folders")
@@ -302,12 +415,14 @@ def list_models() -> dict:
 
 @router.post("/scan")
 def scan_models() -> dict:
-    folders = [folder_status(entry) for entry in get_folders()]
+    payload = list_folder_payload()
     models = scan_all_models()
     return {
-        "folders": folders,
+        "folders": payload["folders"],
+        "upload_folders": payload["upload_folders"],
+        "readonly_folders": payload["readonly_folders"],
         "models": models,
-        "folder_count": len(folders),
+        "folder_count": len(payload["folders"]),
         "count": len(models),
     }
 

@@ -774,6 +774,72 @@ input:disabled {
   margin-bottom: 4px;
 }
 
+.dropzone {
+  cursor: pointer;
+}
+
+.dropzone.is-hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  color: var(--text);
+}
+
+.dropzone.is-busy,
+.dropzone.is-disabled {
+  cursor: default;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.upload-dest {
+  margin: 0 0 10px;
+}
+
+.upload-note {
+  margin: 0 0 12px;
+}
+
+.upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+
+.upload-progress-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  min-height: 28px;
+}
+
+#upload-speed-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+#upload-progress-shell.is-active #upload-cancel-btn {
+  display: inline-flex;
+}
+
+.status-badge.is-readonly {
+  color: var(--text-muted);
+  border-color: var(--border-strong);
+}
+
+[data-theme="high-contrast"] .dropzone.is-hover {
+  border-color: #ffd400;
+  background: #000000;
+  color: #ffffff;
+}
+
+[data-theme="high-contrast"] .status-badge.is-readonly {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
 .coming-soon {
   max-width: 680px;
   padding: 28px 28px 26px;
@@ -1420,8 +1486,9 @@ input:disabled {
 
 .progress-bar {
   height: 100%;
-  width: 0;
+  width: var(--progress, 0%);
   background: var(--accent);
+  transform-origin: left center;
 }
 
 

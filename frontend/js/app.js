@@ -479,7 +479,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.0";
+    const label = data?.version ? `v${data.version}` : "v1.2.1";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -493,9 +493,11 @@ async function loadVersion() {
 
 async function refreshLibrary({ scan = false } = {}) {
   const data = scan ? await api("/api/models/scan", { method: "POST" }) : await api("/api/models");
-  const folders = scan ? data.folders : (await api("/api/models/folders")).folders;
+  const folderPayload = scan ? data : await api("/api/models/folders");
+  const folders = folderPayload.folders || [];
   libraryModels = data.models || [];
   modelFolders = folders || [];
+  fillUploadDestinations(folderPayload);
   resetLibraryPager();
   renderFolderTable();
   renderLibraryTable();
@@ -531,8 +533,18 @@ function renderFolderTable() {
     const status = document.createElement("td");
     const badge = document.createElement("span");
     const ready = folder.exists && folder.readable;
-    badge.className = `status-badge ${ready ? "is-ready" : "is-missing"}`;
-    badge.textContent = ready ? "Ready" : "Missing";
+    const writable = Boolean(folder.writable);
+    let statusLabel = "Missing";
+    let statusClass = "is-missing";
+    if (ready && writable) {
+      statusLabel = "Ready";
+      statusClass = "is-ready";
+    } else if (ready) {
+      statusLabel = "Read-only";
+      statusClass = "is-readonly";
+    }
+    badge.className = `status-badge ${statusClass}`;
+    badge.textContent = statusLabel;
     status.append(badge);
     const sub = document.createElement("td");
     const label = document.createElement("label");
@@ -1966,45 +1978,286 @@ function addServer(event) {
   showToast(`${serverLabel(server)} added.`);
 }
 
+let uploadFolders = [];
+let readonlyFolders = [];
+let uploadJob = null;
+
+function formatDataSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = value / 1024;
+  let unit = units[0];
+  for (let i = 0; i < units.length; i += 1) {
+    unit = units[i];
+    if (size < 1024 || i === units.length - 1) break;
+    size /= 1024;
+  }
+  return `${size.toFixed(size >= 10 || unit === "KB" ? 1 : 2).replace(/\.0$/, "")} ${unit}`;
+}
+
+function isGgufFile(file) {
+  if (!file || !file.name) return false;
+  const name = file.name.split(/[/\\]/).pop() || "";
+  if (!name || name.startsWith(".")) return false;
+  return name.toLowerCase().endsWith(".gguf");
+}
+
+function fillUploadDestinations(payload) {
+  uploadFolders = payload?.upload_folders || [];
+  readonlyFolders = payload?.readonly_folders || [];
+  const select = document.getElementById("upload-folder");
+  const note = document.getElementById("upload-readonly-note");
+  if (!select) return;
+  const previous = select.value;
+  select.replaceChildren();
+  if (!uploadFolders.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No writable folder available";
+    select.append(option);
+    select.disabled = true;
+  } else {
+    uploadFolders.forEach((folder) => {
+      const option = document.createElement("option");
+      option.value = folder.path;
+      const free = folder.free_human || formatDataSize(folder.free_bytes);
+      option.textContent = `${folder.path} (${free} free)`;
+      select.append(option);
+    });
+    const preferred = uploadFolders.find((folder) => folder.path === previous)
+      || uploadFolders.find((folder) => folder.default_upload)
+      || uploadFolders[0];
+    select.value = preferred?.path || "";
+    select.disabled = Boolean(uploadJob);
+  }
+  if (note) {
+    if (readonlyFolders.length) {
+      const names = readonlyFolders.map((folder) => folder.path).join(", ");
+      note.textContent = `Read-only mounts such as ${names} are excluded from uploads.`;
+      note.hidden = false;
+    } else {
+      note.textContent = "";
+      note.hidden = true;
+    }
+  }
+}
+
+function setUploadProgress({ received = 0, total = 0, speed = 0, idle = false, error = "" } = {}) {
+  const shell = document.getElementById("upload-progress-shell");
+  const label = document.getElementById("upload-progress-label");
+  const bar = document.getElementById("upload-progress-bar");
+  const speedLabel = document.getElementById("upload-speed-label");
+  const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+  if (bar) {
+    bar.style.setProperty("--progress", idle ? "0%" : `${percent}%`);
+    bar.setAttribute("aria-valuenow", String(idle ? 0 : percent));
+  }
+  if (label) {
+    if (idle) label.textContent = "Idle";
+    else if (error) label.textContent = error;
+    else label.textContent = `${percent}% · ${formatDataSize(received)} / ${formatDataSize(total)}`;
+  }
+  if (speedLabel) {
+    speedLabel.textContent = !idle && speed > 0 ? `${(speed / (1024 * 1024)).toFixed(2)} MB/s` : "";
+  }
+  if (shell) {
+    const state = error ? "error" : idle ? "idle" : "uploading";
+    shell.setAttribute("aria-label", `Upload progress, ${state}`);
+    shell.classList.toggle("is-active", !idle);
+  }
+}
+
+function setUploadBusy(busy) {
+  const dropzone = document.getElementById("upload-dropzone");
+  const choose = document.getElementById("upload-choose-btn");
+  const select = document.getElementById("upload-folder");
+  const cancel = document.getElementById("upload-cancel-btn");
+  const fileInput = document.getElementById("gguf-file");
+  dropzone?.classList.toggle("is-busy", busy);
+  if (choose) choose.disabled = busy;
+  if (select) select.disabled = busy || !uploadFolders.length;
+  if (fileInput) fileInput.disabled = busy;
+  if (cancel) cancel.hidden = !busy;
+}
+
+async function cancelActiveUpload() {
+  const job = uploadJob;
+  if (!job) return;
+  job.cancelled = true;
+  job.controller.abort();
+  if (job.uploadId) {
+    try {
+      await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}`, { method: "DELETE" });
+    } catch {
+      /* session may already be gone */
+    }
+  }
+}
+
+async function uploadGguf(file) {
+  if (uploadJob) {
+    showToast("An upload is already in progress.");
+    return;
+  }
+  if (!isGgufFile(file)) {
+    showToast("Only .gguf model files can be uploaded.");
+    return;
+  }
+  const folder = document.getElementById("upload-folder")?.value;
+  if (!folder) {
+    showToast("Choose a writable destination folder first.");
+    return;
+  }
+  const job = { cancelled: false, controller: new AbortController(), uploadId: "", startedAt: Date.now() };
+  uploadJob = job;
+  setUploadBusy(true);
+  setUploadProgress({ received: 0, total: file.size });
+  try {
+    const started = await api("/api/models/uploads/init", {
+      method: "POST",
+      body: JSON.stringify({
+        filename: file.name,
+        size_bytes: file.size,
+        target_folder: folder,
+      }),
+      signal: job.controller.signal,
+    });
+    job.uploadId = started.upload_id;
+    const chunkSize = Number(started.chunk_size) || 8 * 1024 * 1024;
+    let offset = 0;
+    while (offset < file.size) {
+      if (job.cancelled) throw new Error("Upload cancelled.");
+      const end = Math.min(offset + chunkSize, file.size);
+      const blob = file.slice(offset, end);
+      const response = await fetch(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/chunk?offset=${offset}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: blob,
+        signal: job.controller.signal,
+      });
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = { detail: text };
+        }
+      }
+      if (!response.ok) {
+        const detail = data?.detail;
+        const message = Array.isArray(detail)
+          ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
+          : detail || data?.message || response.statusText;
+        throw new Error(message);
+      }
+      offset = Number(data.received_bytes);
+      const elapsed = Math.max(0.001, (Date.now() - job.startedAt) / 1000);
+      setUploadProgress({
+        received: offset,
+        total: file.size,
+        speed: offset / elapsed,
+      });
+    }
+    const completed = await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/complete`, {
+      method: "POST",
+      signal: job.controller.signal,
+    });
+    setUploadProgress({ received: file.size, total: file.size, speed: file.size / Math.max(0.001, (Date.now() - job.startedAt) / 1000) });
+    if (completed?.models) libraryModels = completed.models;
+    if (completed?.folders || completed?.upload_folders) {
+      fillUploadDestinations(completed);
+      if (completed.folders) {
+        modelFolders = completed.folders;
+        renderFolderTable();
+      }
+    }
+    resetLibraryPager();
+    renderLibraryTable();
+    fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
+    const instanceModel = document.getElementById("instance-model");
+    const instanceStandby = document.getElementById("instance-standby-model");
+    if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
+    if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
+    renderStandbyTable();
+    const name = completed?.model?.filename || file.name;
+    showToast(`${name} uploaded.`);
+    await refreshLibrary();
+  } catch (error) {
+    if (job.cancelled || error?.name === "AbortError") {
+      setUploadProgress({ idle: true });
+      showToast("Upload cancelled.");
+    } else {
+      setUploadProgress({ received: 0, total: file.size, error: "Failed" });
+      showToast(error.message || "Upload failed.");
+    }
+  } finally {
+    if (uploadJob === job) uploadJob = null;
+    setUploadBusy(false);
+    if (!job.cancelled) {
+      /* keep the last completed percentage visible until the next file */
+    }
+  }
+}
+
 function initUploadShell() {
   const dropzone = document.getElementById("upload-dropzone");
   const fileInput = document.getElementById("gguf-file");
+  const choose = document.getElementById("upload-choose-btn");
+  const cancel = document.getElementById("upload-cancel-btn");
   if (!dropzone || !fileInput) return;
 
-  const notice = () => showToast("Model upload is not available yet.");
+  const pickFile = () => {
+    if (uploadJob) return;
+    fileInput.click();
+  };
 
   dropzone.addEventListener("click", (event) => {
     event.preventDefault();
-    notice();
-    fileInput.click();
+    pickFile();
   });
 
   dropzone.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      notice();
-      fileInput.click();
+      pickFile();
     }
+  });
+
+  choose?.addEventListener("click", (event) => {
+    event.preventDefault();
+    pickFile();
+  });
+
+  cancel?.addEventListener("click", (event) => {
+    event.preventDefault();
+    cancelActiveUpload();
   });
 
   ["dragenter", "dragover"].forEach((type) => {
     dropzone.addEventListener(type, (event) => {
       event.preventDefault();
-      dropzone.classList.add("is-hover");
+      if (!uploadJob) dropzone.classList.add("is-hover");
     });
   });
 
-  ["dragleave", "drop"].forEach((type) => {
-    dropzone.addEventListener(type, (event) => {
-      event.preventDefault();
-      dropzone.classList.remove("is-hover");
-      if (type === "drop") notice();
-    });
+  dropzone.addEventListener("dragleave", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("is-hover");
+  });
+
+  dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("is-hover");
+    const file = event.dataTransfer?.files?.[0];
+    if (file) uploadGguf(file);
   });
 
   fileInput.addEventListener("change", () => {
-    if (fileInput.files?.length) notice();
+    const file = fileInput.files?.[0];
     fileInput.value = "";
+    if (file) uploadGguf(file);
   });
 }
 

@@ -22,6 +22,7 @@ from backend.config import (
 )
 from backend.system import list_gpus
 from backend.models.scanner import router as models_router
+from backend.models.uploader import cleanup_stale_uploads, router as uploads_router
 from backend.telemetry import get_payload, start_collector, stop_collector, subscribe, unsubscribe
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -53,6 +54,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ensure_layout()
+    cleanup_stale_uploads()
     await start_collector()
     try:
         yield
@@ -68,6 +70,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.include_router(uploads_router)
 app.include_router(models_router)
 
 
