@@ -63,8 +63,10 @@ function switchTab(name, { updateHash = true } = {}) {
   if (name === "dashboard") paintIdleCharts();
 }
 
+const THEMES = new Set(["copper", "steel", "high-contrast"]);
+
 function applyTheme(theme) {
-  const next = theme === "steel" ? "steel" : "copper";
+  const next = THEMES.has(theme) ? theme : "copper";
   document.documentElement.dataset.theme = next;
   localStorage.setItem(THEME_KEY, next);
 
@@ -100,7 +102,7 @@ function paintIdleCharts() {
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     ctx.strokeStyle = grid;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = gridWidth;
     for (let i = 1; i <= 3; i += 1) {
       const y = Math.round((cssHeight / 4) * i) + 0.5;
       ctx.beginPath();
@@ -114,8 +116,8 @@ function paintIdleCharts() {
     ctx.moveTo(0, baseline);
     ctx.lineTo(cssWidth, baseline);
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = baselineAlpha;
+    ctx.lineWidth = baselineWidth;
     ctx.stroke();
     ctx.globalAlpha = 1;
   });
