@@ -65,6 +65,8 @@ let modelFolders = [];
 let browsePath = "/";
 let libraryFilter = "";
 let libraryVisible = LIBRARY_PAGE_SIZE;
+let selectedModelIds = new Set();
+let pendingDeleteIds = [];
 let hostGpus = {
   gpus: [
     {
@@ -479,7 +481,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.1";
+    const label = data?.version ? `v${data.version}` : "v1.2.2";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -599,6 +601,144 @@ function resetLibraryPager() {
   libraryVisible = LIBRARY_PAGE_SIZE;
 }
 
+
+function visibleLibraryModels() {
+  return filteredLibraryModels().slice(0, libraryVisible);
+}
+
+function pruneLibrarySelection() {
+  const allowed = new Set(
+    filteredLibraryModels().filter((model) => model.writable).map((model) => model.id),
+  );
+  for (const id of [...selectedModelIds]) {
+    if (!allowed.has(id)) selectedModelIds.delete(id);
+  }
+}
+
+function renderLibraryBulkBar() {
+  const bar = document.getElementById("library-bulk-bar");
+  const count = document.getElementById("library-bulk-count");
+  const total = selectedModelIds.size;
+  if (count) count.textContent = `${total} selected`;
+  if (bar) bar.hidden = total === 0;
+  const box = document.getElementById("library-select-all");
+  if (!box) return;
+  const visibleWritable = visibleLibraryModels().filter((model) => model.writable);
+  const selectedVisible = visibleWritable.filter((model) => selectedModelIds.has(model.id));
+  box.disabled = visibleWritable.length === 0;
+  box.indeterminate = selectedVisible.length > 0 && selectedVisible.length < visibleWritable.length;
+  box.checked = visibleWritable.length > 0 && selectedVisible.length === visibleWritable.length;
+}
+
+function toggleVisibleWritableSelection(checked) {
+  visibleLibraryModels().forEach((model) => {
+    if (!model.writable) return;
+    if (checked) selectedModelIds.add(model.id);
+    else selectedModelIds.delete(model.id);
+  });
+  renderLibraryBulkBar();
+}
+
+function clearLibrarySelection() {
+  selectedModelIds.clear();
+  renderLibraryTable();
+}
+
+function closeDeleteModal() {
+  const modal = document.getElementById("delete-models-modal");
+  if (modal) modal.hidden = true;
+  pendingDeleteIds = [];
+}
+
+function openDeleteModal(ids) {
+  const models = ids
+    .map((id) => modelById(id))
+    .filter((model) => model && model.writable);
+  if (!models.length) {
+    showToast("No writable models are selected.");
+    return;
+  }
+  pendingDeleteIds = models.map((model) => model.id);
+  const modal = document.getElementById("delete-models-modal");
+  const summary = document.getElementById("delete-models-summary");
+  const list = document.getElementById("delete-models-list");
+  const title = document.getElementById("delete-models-title");
+  const confirmBtn = document.getElementById("delete-models-confirm");
+  if (list) {
+    list.replaceChildren();
+    models.forEach((model) => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "delete-model-name";
+      name.textContent = model.filename || model.name;
+      const size = document.createElement("span");
+      size.className = "delete-model-size";
+      size.textContent = model.size_human || formatDataSize(model.size_bytes);
+      item.append(name, size);
+      list.append(item);
+    });
+  }
+  const totalBytes = models.reduce((sum, model) => sum + (Number(model.size_bytes) || 0), 0);
+  const countLabel = models.length === 1 ? "1 model" : `${models.length} models`;
+  if (title) title.textContent = models.length === 1 ? "Delete model" : "Delete models";
+  if (summary) summary.textContent = `${countLabel} · ${formatDataSize(totalBytes)} will be freed`;
+  if (confirmBtn) confirmBtn.textContent = models.length === 1 ? "Delete" : `Delete ${models.length} models`;
+  if (modal) {
+    modal.hidden = false;
+    confirmBtn?.focus();
+  }
+}
+
+async function confirmDeleteModels() {
+  const ids = [...pendingDeleteIds];
+  if (!ids.length) {
+    closeDeleteModal();
+    return;
+  }
+  const confirmBtn = document.getElementById("delete-models-confirm");
+  if (confirmBtn) confirmBtn.disabled = true;
+  try {
+    let deleted = [];
+    let failed = [];
+    if (ids.length === 1) {
+      await api(`/api/models/${encodeURIComponent(ids[0])}`, { method: "DELETE" });
+      deleted = ids;
+    } else {
+      const result = await api("/api/models/delete-batch", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      });
+      deleted = result.deleted || [];
+      failed = result.failed || [];
+      if (result.models) libraryModels = result.models;
+      if (result.folders || result.upload_folders) {
+        fillUploadDestinations(result);
+        if (result.folders) {
+          modelFolders = result.folders;
+          renderFolderTable();
+        }
+      }
+    }
+    selectedModelIds.clear();
+    closeDeleteModal();
+    await refreshLibrary();
+    if (deleted.length && !failed.length) {
+      showToast(deleted.length === 1 ? "Deleted 1 model" : `Deleted ${deleted.length} models`);
+    } else if (deleted.length) {
+      showToast(`Deleted ${deleted.length} model${deleted.length === 1 ? "" : "s"}; ${failed.length} could not be deleted.`);
+    } else {
+      showToast(failed[0]?.reason || "Could not delete the selected models.");
+    }
+    if (deleted.length) {
+      appendLog("WARN", "models", "all", `deleted ${deleted.length} model${deleted.length === 1 ? "" : "s"}`);
+    }
+  } catch (error) {
+    showToast(error.message || "Could not delete the selected models.");
+  } finally {
+    if (confirmBtn) confirmBtn.disabled = false;
+  }
+}
+
 function renderLibraryTable() {
   const body = document.getElementById("library-table-body");
   const pill = document.getElementById("library-count-pill");
@@ -607,6 +747,7 @@ function renderLibraryTable() {
   const allBtn = document.getElementById("library-show-all");
   const lessBtn = document.getElementById("library-show-less");
   const filtered = filteredLibraryModels();
+  pruneLibrarySelection();
   if (pill) {
     const total = libraryModels.length;
     if (libraryFilter.trim() && total) {
@@ -634,17 +775,33 @@ function renderLibraryTable() {
   if (!filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5;
+    td.colSpan = 6;
     td.className = "empty-cell";
     td.textContent = libraryModels.length
       ? "No models match this filter."
       : "No .gguf files found in your configured folders yet.";
     tr.append(td);
     body.append(tr);
+    renderLibraryBulkBar();
     return;
   }
   visible.forEach((model) => {
+    const writable = Boolean(model.writable);
     const tr = document.createElement("tr");
+    if (!writable) tr.classList.add("is-readonly");
+    const checkCell = document.createElement("td");
+    checkCell.className = "col-check";
+    const checkLabel = document.createElement("label");
+    checkLabel.className = "check-field library-row-check";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.dataset.selectModel = model.id;
+    check.checked = selectedModelIds.has(model.id);
+    check.disabled = !writable;
+    check.setAttribute("aria-label", writable ? `Select ${model.name}` : `${model.name} is read-only`);
+    if (!writable) check.title = "Read-only";
+    checkLabel.append(check);
+    checkCell.append(checkLabel);
     const name = document.createElement("td");
     const strong = document.createElement("strong");
     strong.textContent = model.name;
@@ -673,13 +830,20 @@ function renderLibraryTable() {
     load.append("Load into ", caret);
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "btn btn-ghost btn-compact";
+    remove.className = "btn btn-danger btn-compact";
     remove.dataset.removeModel = model.id;
-    remove.textContent = "Remove";
+    if (writable) {
+      remove.textContent = "Delete";
+    } else {
+      remove.textContent = "Read-only";
+      remove.disabled = true;
+      remove.title = "Read-only — this model is on a read-only mount";
+    }
     actions.append(load, remove);
-    tr.append(name, quant, size, folder, actions);
+    tr.append(checkCell, name, quant, size, folder, actions);
     body.append(tr);
   });
+  renderLibraryBulkBar();
 }
 
 function scanToast(data, prefix) {
@@ -752,18 +916,8 @@ async function removeFolder(path) {
   }
 }
 
-async function removeModel(modelId) {
-  const model = modelById(modelId);
-  const label = model?.filename || model?.name || modelId;
-  if (!window.confirm(`Delete ${label} from disk? This cannot be undone.`)) return;
-  try {
-    await api(`/api/models/${encodeURIComponent(modelId)}`, { method: "DELETE" });
-    await refreshLibrary();
-    showToast(`Deleted ${label}.`);
-    appendLog("WARN", "models", "all", `deleted ${label}`);
-  } catch (error) {
-    showToast(error.message || "Could not delete that model.");
-  }
+function removeModel(modelId) {
+  openDeleteModal([modelId]);
 }
 
 function assignModelToServer(modelId, serverId) {
@@ -2319,6 +2473,12 @@ function init() {
       closeBrowseModal();
     }
 
+    const closeDelete = event.target.closest("[data-close-delete]");
+    if (closeDelete) {
+      event.preventDefault();
+      closeDeleteModal();
+    }
+
     const browseItem = event.target.closest("[data-browse-path]");
     if (browseItem) {
       event.preventDefault();
@@ -2375,6 +2535,7 @@ function init() {
     closeTabMenu();
     if (!document.getElementById("add-server-modal")?.hidden) closeAddModal();
     if (!document.getElementById("browse-folder-modal")?.hidden) closeBrowseModal();
+    if (!document.getElementById("delete-models-modal")?.hidden) closeDeleteModal();
   });
 
   window.addEventListener("resize", () => {
@@ -2548,8 +2709,31 @@ function init() {
     const remove = event.target.closest("[data-remove-model]");
     if (remove) {
       event.preventDefault();
-      removeModel(remove.dataset.removeModel);
+      if (!remove.disabled) removeModel(remove.dataset.removeModel);
     }
+  });
+  document.getElementById("library-table-body")?.addEventListener("change", (event) => {
+    const box = event.target.closest("[data-select-model]");
+    if (!box) return;
+    if (box.checked) selectedModelIds.add(box.dataset.selectModel);
+    else selectedModelIds.delete(box.dataset.selectModel);
+    renderLibraryBulkBar();
+  });
+  document.getElementById("library-select-all")?.addEventListener("change", (event) => {
+    toggleVisibleWritableSelection(event.currentTarget.checked);
+    renderLibraryTable();
+  });
+  document.getElementById("library-delete-selected")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    openDeleteModal([...selectedModelIds]);
+  });
+  document.getElementById("library-clear-selection")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    clearLibrarySelection();
+  });
+  document.getElementById("delete-models-confirm")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    confirmDeleteModels();
   });
   document.getElementById("library-filter")?.addEventListener("input", (event) => {
     libraryFilter = event.target.value || "";

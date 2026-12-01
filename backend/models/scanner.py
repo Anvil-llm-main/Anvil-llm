@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -139,7 +140,7 @@ def iter_gguf_files(folder: Path, *, recursive: bool):
                 yield entry
 
 
-def describe_model(path: Path, configured_folder: str) -> dict | None:
+def describe_model(path: Path, configured_folder: str, writable: bool | None = None) -> dict | None:
     try:
         resolved = path.resolve()
         stat = resolved.stat()
@@ -149,6 +150,8 @@ def describe_model(path: Path, configured_folder: str) -> dict | None:
     if not _is_inside(resolved, parent):
         return None
     modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+    if writable is None:
+        writable = is_folder_writable(parent)
     return {
         "id": model_id_for(resolved),
         "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
@@ -160,6 +163,7 @@ def describe_model(path: Path, configured_folder: str) -> dict | None:
         "quantisation": parse_quantisation(resolved.name),
         "mtime": stat.st_mtime,
         "modified_at": modified,
+        "writable": bool(writable),
     }
 
 
@@ -300,8 +304,9 @@ def scan_all_models() -> list[dict]:
         root = Path(folder["path"])
         if not root.is_dir():
             continue
+        writable = is_folder_writable(root)
         for file_path in iter_gguf_files(root, recursive=bool(folder.get("recursive", True))):
-            item = describe_model(file_path, str(root))
+            item = describe_model(file_path, str(root), writable=writable)
             if not item or item["id"] in seen:
                 continue
             seen.add(item["id"])
@@ -406,6 +411,62 @@ def browse_folders(path: str | None = Query(default=None)) -> dict:
     return {"current": str(current), "parent": parent, "entries": entries}
 
 
+
+class DeleteBatch(BaseModel):
+    ids: list[str]
+
+
+READONLY_DELETE_MESSAGE = "This model is on a read-only mount and cannot be deleted."
+
+
+def _configured_root_for(path: Path) -> Path | None:
+    for folder in get_folders():
+        root = Path(folder["path"])
+        if root.is_dir() and _is_inside(path, root) and path != root.resolve():
+            return root.resolve()
+    return None
+
+
+def _unlink_model_file(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError as exc:
+        if exc.errno in {errno.EROFS, errno.EACCES, errno.EPERM}:
+            raise _http_error(403, READONLY_DELETE_MESSAGE) from exc
+        raise _http_error(400, f"Could not delete model: {exc}") from exc
+
+
+def resolve_deletable_model(model_id: str, models: list[dict] | None = None) -> dict:
+    catalog = models if models is not None else scan_all_models()
+    match = next((item for item in catalog if item["id"] == model_id), None)
+    if match is None:
+        raise _http_error(404, "Model not found in the configured folders.")
+    path = Path(match["path"]).resolve()
+    root = _configured_root_for(path)
+    if root is None:
+        raise _http_error(403, "Refusing to delete a file outside the configured model folders.")
+    if not path.is_file() or not path.name.lower().endswith(".gguf"):
+        raise _http_error(400, "Only .gguf files inside a configured folder can be deleted.")
+    if not is_folder_writable(root) or match.get("writable") is False:
+        raise _http_error(403, READONLY_DELETE_MESSAGE)
+    return {**match, "path": str(path)}
+
+
+def library_delete_payload(deleted, failed=None) -> dict:
+    payload = list_folder_payload()
+    models = scan_all_models()
+    result = {
+        "deleted": deleted,
+        "models": models,
+        "count": len(models),
+        "folders": payload["folders"],
+        "upload_folders": payload["upload_folders"],
+    }
+    if failed is not None:
+        result["failed"] = failed
+    return result
+
+
 @router.get("")
 @router.get("/")
 def list_models() -> dict:
@@ -427,26 +488,33 @@ def scan_models() -> dict:
     }
 
 
+@router.post("/delete-batch")
+def delete_models_batch(body: DeleteBatch) -> dict:
+    ids = [str(item).strip() for item in body.ids if str(item).strip()]
+    if not ids:
+        raise _http_error(400, "At least one model id is required.")
+    catalog = scan_all_models()
+    deleted: list[str] = []
+    failed: list[dict] = []
+    seen: set[str] = set()
+    for model_id in ids:
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        try:
+            match = resolve_deletable_model(model_id, catalog)
+            _unlink_model_file(Path(match["path"]))
+            deleted.append(match["id"])
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+            failed.append({"id": model_id, "reason": detail})
+    payload = library_delete_payload(deleted, failed)
+    return payload
+
+
 @router.delete("/{model_id}")
 def delete_model(model_id: str) -> dict:
-    models = scan_all_models()
-    match = next((item for item in models if item["id"] == model_id), None)
-    if match is None:
-        raise _http_error(404, "Model not found in the configured folders.")
-    path = Path(match["path"]).resolve()
-    allowed = False
-    for folder in get_folders():
-        root = Path(folder["path"])
-        if root.is_dir() and _is_inside(path, root) and path != root.resolve():
-            allowed = True
-            break
-    if not allowed:
-        raise _http_error(403, "Refusing to delete a file outside the configured model folders.")
-    if not path.is_file() or not path.name.lower().endswith(".gguf"):
-        raise _http_error(400, "Only .gguf files inside a configured folder can be deleted.")
-    try:
-        path.unlink()
-    except OSError as exc:
-        raise _http_error(400, f"Could not delete model: {exc}") from exc
-    remaining = scan_all_models()
-    return {"deleted": match["id"], "models": remaining, "count": len(remaining)}
+    match = resolve_deletable_model(model_id)
+    _unlink_model_file(Path(match["path"]))
+    payload = library_delete_payload(match["id"])
+    return payload
