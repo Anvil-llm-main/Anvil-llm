@@ -563,7 +563,7 @@ async function startDownload(repoId, filename, sourceId, destPath) {
       emitDownloadsChange();
       beginDownloadPoll();
     }
-    hooks.showToast?.(`Downloading ${filename.split("/").pop()}…`);
+    hooks.showToast?.(`Downloading ${filename.split("/").pop()}…`, "info", "", { notify: false });
   } catch (error) {
     hooks.showToast?.(error.message || "Could not start the download.", "error");
   }
@@ -585,18 +585,12 @@ function renderDownloads() {
   const list = document.getElementById("market-downloads-list");
   const kicker = document.getElementById("market-downloads-kicker");
   if (!card || !list) return;
-  const jobs = marketState.downloads.filter((item) => item.status !== "canceled");
-  card.hidden = jobs.length === 0;
   const active = activeDownloads();
-  if (kicker) {
-    kicker.textContent = active.length
-      ? `${active.length} in progress`
-      : jobs.length
-        ? "Recent downloads"
-        : "In progress";
-  }
+  // Only running downloads stay in the strip; finished ones move to the Notifications bell.
+  card.hidden = active.length === 0;
+  if (kicker) kicker.textContent = `${active.length} in progress`;
   list.replaceChildren();
-  jobs.slice(0, 8).forEach((job) => {
+  active.slice(0, 8).forEach((job) => {
     const row = document.createElement("div");
     row.className = "market-download-row";
     const meta = document.createElement("div");
@@ -652,7 +646,7 @@ async function cancelDownload(id) {
     if (result?.download) upsertDownload(result.download);
     renderDownloads();
     emitDownloadsChange();
-    hooks.showToast?.("Download cancelled.");
+    hooks.showToast?.("Download cancelled.", "info", "", { notify: false });
   } catch (error) {
     hooks.showToast?.(error.message || "Could not cancel that download.", "error");
   }
@@ -661,7 +655,8 @@ async function cancelDownload(id) {
 async function handleCompleted(job) {
   if (!job || marketState.seenCompleted.has(job.id) || job.status !== "completed") return;
   marketState.seenCompleted.add(job.id);
-  hooks.showBusy?.("Please wait — finalising download & updating model list…");
+  const visible = hooks.isMarketplaceVisible ? hooks.isMarketplaceVisible() : true;
+  if (visible) hooks.showBusy?.("Please wait — finalising download & updating model list…");
   try {
     await hooks.refreshLibrary?.({ scan: true });
   } catch {
@@ -673,7 +668,9 @@ async function handleCompleted(job) {
   } finally {
     hooks.hideBusy?.();
   }
-  hooks.showToast?.("Download finished", "success", job.basename || job.filename);
+  const name = job.basename || String(job.filename || "").split("/").pop();
+  if (visible) hooks.showToast?.("Download finished", "success", name, { notify: true });
+  else hooks.notify?.("Download finished", "success", name);
 }
 
 async function pullDownloads() {

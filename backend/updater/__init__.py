@@ -1,4 +1,4 @@
-"""AnvilLLM + llama.cpp core update endpoints."""
+"""Anvil-LLM + llama.cpp core update endpoints."""
 
 from backend.updater.core import router
 

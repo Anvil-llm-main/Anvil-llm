@@ -1,4 +1,4 @@
-"""Email-free local password reset for the AnvilLLM admin account.
+"""Email-free local password reset for the Anvil-LLM admin account.
 
 Run on the host (from the install directory):
 
@@ -26,7 +26,7 @@ from backend.config import _init_schema, connect, ensure_layout
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Reset the AnvilLLM admin password or disable login on this host.",
+        description="Reset the Anvil-LLM admin password or disable login on this host.",
     )
     parser.add_argument("--username", help="Admin username to reset.")
     parser.add_argument("--new-password", dest="new_password", help="New password for that account.")
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     if not has_account():
-        print("No admin account exists yet. Open AnvilLLM and use Set up login.", file=sys.stderr)
+        print("No admin account exists yet. Open Anvil-LLM and use Set up login.", file=sys.stderr)
         return 1
 
     if not args.username:

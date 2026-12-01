@@ -12,6 +12,6 @@ fetch("/api/health")
   .then((response) => (response.ok ? response.json() : null))
   .then((data) => {
     const label = document.getElementById("licenses-version");
-    if (label && data?.version) label.textContent = `AnvilLLM v${data.version}`;
+    if (label && data?.version) label.textContent = `Anvil-LLM v${data.version}`;
   })
   .catch(() => {});

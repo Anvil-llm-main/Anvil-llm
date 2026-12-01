@@ -1,0 +1,256 @@
+"""Real llama.cpp ``llama-server`` runner (Live inference mode)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shlex
+import signal
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import HTTPException
+
+from backend.runner.base import Runner, ServerRuntime
+
+START_TIMEOUT = float(os.environ.get("LLM_DASH_LLAMA_START_TIMEOUT", "300"))
+STOP_TIMEOUT = 10.0
+MAX_THREADS = 8
+# Flags the dashboard already controls; extra_flags may not override them.
+_RESERVED_FLAGS = {"-m", "--model", "--port", "--host", "-c", "--ctx-size", "-ngl", "--n-gpu-layers", "-t", "--threads"}
+
+
+def find_binary() -> Path | None:
+    override = os.environ.get("LLM_DASH_LLAMA_SERVER")
+    if override:
+        path = Path(override).expanduser()
+        return path if path.is_file() and os.access(path, os.X_OK) else None
+    from backend.updater.core import find_llama_server
+
+    return find_llama_server()
+
+
+def host_has_gpu() -> bool:
+    try:
+        from backend.system import detect_backend
+
+        return str(detect_backend().get("detected_backend") or "cpu").lower() != "cpu"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def default_threads() -> int:
+    return max(1, min(os.cpu_count() or 1, MAX_THREADS))
+
+
+def cpu_safe_defaults() -> dict[str, Any]:
+    gpu = host_has_gpu()
+    return {
+        "context": 4096 if gpu else 2048,
+        "layers": 33 if gpu else 0,
+        "threads": default_threads(),
+        "has_gpu": gpu,
+    }
+
+
+def _extra_args(extra: str) -> list[str]:
+    if not extra or not extra.strip():
+        return []
+    try:
+        parts = shlex.split(extra)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Extra flags could not be parsed: {exc}") from exc
+    for part in parts:
+        flag = part.split("=", 1)[0]
+        if flag in _RESERVED_FLAGS:
+            raise HTTPException(status_code=400, detail=f"{flag} is set by Anvil-LLM; change it in the instance settings instead.")
+    return parts
+
+
+def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
+    layers = int(runtime.layers or 0) if host_has_gpu() else 0
+    threads = int(runtime.config.get("threads") or 0) or default_threads()
+    command = [
+        str(binary),
+        "--model", runtime.model,
+        "--host", "127.0.0.1",
+        "--port", str(int(runtime.port)),
+        "--ctx-size", str(max(256, int(runtime.context or 2048))),
+        "--n-gpu-layers", str(max(0, layers)),
+        "--threads", str(threads),
+        "--alias", runtime.model_name or Path(runtime.model).stem,
+    ]
+    command.extend(_extra_args(runtime.extra_flags))
+    return command
+
+
+def _env_for(binary: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    lib_dir = str(binary.parent)
+    env["LD_LIBRARY_PATH"] = lib_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    return env
+
+
+def _log_level(line: str) -> str:
+    lower = line.lower()
+    if "error" in lower or "failed" in lower:
+        return "ERROR"
+    if "warn" in lower:
+        return "WARN"
+    return "INFO"
+
+
+class LlamaServerRunner(Runner):
+    name = "llama-server"
+
+    def __init__(self) -> None:
+        self._procs: dict[str, asyncio.subprocess.Process] = {}
+        self._readers: dict[str, asyncio.Task] = {}
+
+    async def start(self, runtime: ServerRuntime) -> ServerRuntime:
+        from backend.runner.manager import append_log
+
+        binary = find_binary()
+        if not binary:
+            raise HTTPException(
+                status_code=503,
+                detail="llama-server is not installed. Install the llama.cpp core from Settings → Updates & Core Sync, or switch Inference Mode to Emulated.",
+            )
+        model = Path(runtime.model or "")
+        if not runtime.model or not model.is_file():
+            raise HTTPException(status_code=400, detail="Choose a .gguf model that exists on this host before starting.")
+        runtime.emulated = False
+        command = build_command(binary, runtime)
+        label = runtime.name or runtime.id
+        append_log("INFO", self.name, label, "exec " + " ".join(shlex.quote(part) for part in command))
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=_env_for(binary),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not launch llama-server: {exc}") from exc
+        self._procs[runtime.id] = proc
+        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc))
+
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+        try:
+            await self._wait_healthy(runtime, proc, base)
+        except BaseException:
+            await self._terminate(runtime.id)
+            raise
+        runtime.status = "running"
+        runtime.progress = 100
+        runtime.status_text = "Running"
+        runtime.endpoint = f"{base}/v1"
+        append_log("INFO", self.name, label, f"healthy on {base}")
+        return runtime
+
+    async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str) -> None:
+        deadline = time.monotonic() + START_TIMEOUT
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            while time.monotonic() < deadline:
+                if proc.returncode is not None:
+                    raise HTTPException(status_code=500, detail=f"llama-server exited during startup (code {proc.returncode}). See Live Server Logs.")
+                try:
+                    response = await client.get(f"{base}/health")
+                    if response.status_code == 200:
+                        return
+                except httpx.HTTPError:
+                    pass
+                elapsed = START_TIMEOUT - (deadline - time.monotonic())
+                runtime.progress = min(95, int(elapsed * 4))
+                await asyncio.sleep(0.5)
+        raise HTTPException(status_code=504, detail="llama-server did not become healthy in time.")
+
+    async def _pump(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process) -> None:
+        from backend.runner.manager import append_log
+
+        label = runtime.name or runtime.id
+        assert proc.stdout is not None
+        while True:
+            raw = await proc.stdout.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace").rstrip()
+            if line:
+                append_log(_log_level(line), self.name, label, line[:2000])
+        code = await proc.wait()
+        if self._procs.get(runtime.id) is proc:
+            self._procs.pop(runtime.id, None)
+            if runtime.status == "running":
+                runtime.status = "error"
+                runtime.error = f"llama-server exited unexpectedly (code {code})."
+                runtime.status_text = runtime.error
+                runtime.endpoint = ""
+                append_log("ERROR", self.name, label, runtime.error)
+
+    async def _terminate(self, server_id: str) -> None:
+        proc = self._procs.pop(server_id, None)
+        if not proc or proc.returncode is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        reader = self._readers.pop(server_id, None)
+        if reader:
+            try:
+                await asyncio.wait_for(reader, timeout=2)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001
+                reader.cancel()
+
+    async def stop(self, runtime: ServerRuntime) -> ServerRuntime:
+        await self._terminate(runtime.id)
+        runtime.status = "stopped"
+        runtime.progress = 0
+        runtime.status_text = ""
+        runtime.endpoint = ""
+        runtime.error = ""
+        return runtime
+
+    async def stop_all(self) -> None:
+        for server_id in list(self._procs):
+            await self._terminate(server_id)
+
+    def openai_models(self, runtime: ServerRuntime) -> dict[str, Any]:
+        try:
+            response = httpx.get(f"{runtime.endpoint}/models", timeout=10.0)
+            response.raise_for_status()
+            return response.json()
+        except Exception:  # noqa: BLE001
+            return super().openai_models(runtime)
+
+    def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(body or {})
+        payload["stream"] = False
+        try:
+            response = httpx.post(f"{runtime.endpoint}/chat/completions", json=payload, timeout=300.0)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Could not reach llama-server: {exc}") from exc
+        if response.status_code >= 400:
+            raise HTTPException(status_code=response.status_code, detail=response.text[:500])
+        return response.json()
+
+
+_runner: LlamaServerRunner | None = None
+
+
+def get_runner() -> LlamaServerRunner:
+    global _runner
+    if _runner is None:
+        _runner = LlamaServerRunner()
+    return _runner

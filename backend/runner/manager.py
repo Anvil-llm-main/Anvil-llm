@@ -39,8 +39,9 @@ class ServerStartBody(BaseModel):
     model_name: str = ""
     standby_model: str = ""
     standby_model_name: str = ""
-    context: int = Field(default=4096, ge=1)
-    layers: int = Field(default=33, ge=0)
+    context: int = Field(default=2048, ge=1)
+    layers: int = Field(default=0, ge=0)
+    threads: int = Field(default=0, ge=0, le=256)
     temperature: float = 0.7
     gpu_assignment: str = "auto"
     extra_flags: str = ""
@@ -86,7 +87,23 @@ def active_runner() -> Runner:
     except ImportError:
         pass
     # --- end DEV EMULATOR WIRING ---
-    return NullRunner()
+    from backend.runner.llama import get_runner as llama_runner
+
+    return llama_runner()
+
+
+def runner_for(runtime: ServerRuntime) -> Runner:
+    """Runner that owns an existing runtime, even if the mode changed since it started."""
+    if runtime.emulated:
+        try:
+            from backend.runner import dev_emulator
+
+            return dev_emulator.get_runner()
+        except ImportError:
+            return NullRunner()
+    from backend.runner.llama import get_runner as llama_runner
+
+    return llama_runner()
 
 
 def append_log(level: str, source: str, instance: str, message: str) -> dict[str, Any]:
@@ -177,12 +194,21 @@ def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
 
+@router.get("/api/servers/defaults")
+def read_server_defaults() -> dict:
+    from backend.runner.llama import cpu_safe_defaults, find_binary
+
+    binary = find_binary()
+    return {**cpu_safe_defaults(), "llama_server_installed": bool(binary), "llama_server_path": str(binary) if binary else None}
+
+
 @router.get("/api/servers")
 def read_servers() -> dict:
     runner = active_runner()
     return {
         "servers": list_runtimes(),
         "runner": runner.name,
+        "mode": "emulated" if runner.name == "emulator" else "live",
         # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
         "dev_emulator_enabled": runner.name == "emulator",
         # --- end DEV EMULATOR WIRING ---
@@ -248,19 +274,8 @@ async def stop_server(server_id: str) -> dict:
             await task
         except (asyncio.CancelledError, Exception):
             pass
-    runner = active_runner()
-    # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
-    if runtime.emulated:
-        try:
-            from backend.runner import dev_emulator
-
-            await dev_emulator.get_runner().stop(runtime)
-        except ImportError:
-            await runner.stop(runtime)
-    else:
-        await runner.stop(runtime)
-    # --- end DEV EMULATOR WIRING ---
-    # When the emulator wiring is removed, keep only: await runner.stop(runtime)
+    runner = runner_for(runtime)
+    await runner.stop(runtime)
     runtime.status = "stopped"
     runtime.progress = 0
     runtime.status_text = "Stopped"
@@ -373,7 +388,7 @@ async def patch_capabilities(server_id: str, body: CapabilityPatch) -> dict:
         raise _http_error(404, "Server was not found.")
     changes = apply_capability_patch(runtime, body)
     try:
-        active_runner().apply_capabilities(runtime)
+        runner_for(runtime).apply_capabilities(runtime)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -394,7 +409,7 @@ def proxy_models(server_id: str) -> dict:
     runtime = get_runtime(server_id)
     if not runtime or runtime.status != "running":
         raise _http_error(409, "Server is not running.")
-    return active_runner().openai_models(runtime)
+    return runner_for(runtime).openai_models(runtime)
 
 
 @router.post("/api/servers/{server_id}/v1/chat/completions")
@@ -408,7 +423,7 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
         body = {}
     if not isinstance(body, dict):
         body = {}
-    return active_runner().openai_chat(runtime, body)
+    return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 
 # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---

@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/updates", tags=["updates"])
 GITHUB_DEFAULT = "https://api.github.com"
 REPO = "ggml-org/llama.cpp"
 CACHE_NAME = "latest.json"
-USER_AGENT = f"AnvilLLM/{__version__}"
+USER_AGENT = f"Anvil-LLM/{__version__}"
 
 
 def github_base() -> str:
@@ -178,7 +178,7 @@ def _status_payload(cache: dict[str, Any] | None = None) -> dict[str, Any]:
         core_label = version or str(binary)
     elif emulator:
         core_status = "emulator"
-        core_label = "Not installed yet (Dev Emulator active)"
+        core_label = "Not installed yet (Emulated mode active)"
     else:
         core_status = "missing"
         core_label = "Not installed"
@@ -218,12 +218,14 @@ async def updates_check() -> dict:
             response = await client.get(url)
             response.raise_for_status()
             raw = response.json()
+            raw, asset = await _resolve_build(client, raw if isinstance(raw, dict) else {}, backend)
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not reach GitHub Releases: {exc}") from exc
-    assets = raw.get("assets") if isinstance(raw, dict) else []
-    asset = pick_linux_asset(list(assets or []), backend)
     release = {
         "tag": raw.get("tag_name") or raw.get("name") or "",
+        "stable_tag": raw.get("stable_tag") or "",
         "name": raw.get("name") or raw.get("tag_name") or "",
         "published_at": raw.get("published_at") or "",
         "html_url": raw.get("html_url") or "",
@@ -240,6 +242,42 @@ async def updates_check() -> dict:
     cached = {"checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "release": release}
     _write_cache(cached)
     return _status_payload(cached)
+
+
+async def _resolve_build(client: httpx.AsyncClient, latest: dict[str, Any], backend: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return the release that actually carries binaries for this host.
+
+    Stable llama.cpp releases (e.g. ``v1.1.0``) can ship only a ``nightly-tag.txt``
+    pointing at the ``bNNNN`` build that holds the Linux archives.
+    """
+    assets = list(latest.get("assets") or [])
+    asset = pick_linux_asset(assets, backend)
+    if asset:
+        return latest, asset
+    pointer = next((item for item in assets if str(item.get("name") or "") == "nightly-tag.txt"), None)
+    if pointer and pointer.get("browser_download_url"):
+        try:
+            text = (await client.get(pointer["browser_download_url"])).text.strip()
+        except httpx.HTTPError:
+            text = ""
+        tag = text.split()[0] if text else ""
+        if re.fullmatch(r"b\d+", tag):
+            response = await client.get(f"{github_base()}/repos/{REPO}/releases/tags/{tag}")
+            if response.status_code == 200:
+                build = response.json()
+                asset = pick_linux_asset(list(build.get("assets") or []), backend)
+                if asset:
+                    build = dict(build)
+                    build["stable_tag"] = latest.get("tag_name") or ""
+                    build["body"] = latest.get("body") or build.get("body") or ""
+                    return build, asset
+    response = await client.get(f"{github_base()}/repos/{REPO}/releases", params={"per_page": 10})
+    if response.status_code == 200:
+        for item in response.json() or []:
+            asset = pick_linux_asset(list(item.get("assets") or []), backend)
+            if asset:
+                return item, asset
+    return latest, None
 
 
 class StageBody(BaseModel):

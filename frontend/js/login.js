@@ -1,4 +1,3 @@
-const CLI_HINT = "Lost your recovery key? Run this on the host: cd /opt/llm-dash && python3 -m backend.reset_password --disable-login";
 const THEME_KEY = "llm-dash-theme";
 const THEMES = new Set(["copper", "steel", "emerald", "high-contrast"]);
 
@@ -35,17 +34,12 @@ function showView(mode) {
     reset: "Reset Password",
     recovery: "Save your recovery key",
   };
-  setText("auth-title", titles[mode] || "AnvilLLM");
+  setText("auth-title", titles[mode] || "Anvil-LLM");
   setError("");
   const forgot = $("auth-forgot");
   if (forgot) forgot.hidden = mode !== "login";
   const back = $("auth-back-login");
   if (back) back.hidden = mode !== "reset";
-  const cli = $("auth-cli-hint");
-  if (cli) {
-    cli.textContent = CLI_HINT;
-    cli.hidden = mode !== "reset";
-  }
 }
 
 async function api(path, options = {}) {
@@ -192,8 +186,6 @@ async function initLogin() {
     event.preventDefault();
     goHome();
   });
-  const cli = $("auth-cli-hint");
-  if (cli) cli.textContent = CLI_HINT;
 
   try {
     const status = await api("/api/auth/status");

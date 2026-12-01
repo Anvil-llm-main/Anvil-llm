@@ -1,4 +1,4 @@
-"""AnvilLLM admin authentication, sessions, and login-required guard."""
+"""Anvil-LLM admin authentication, sessions, and login-required guard."""
 
 from __future__ import annotations
 

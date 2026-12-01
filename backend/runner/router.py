@@ -11,7 +11,6 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.config import get_setting
-from backend.runner.dev_emulator import is_enabled as emulator_enabled
 from backend.runner.manager import active_runner, append_log, running_servers
 
 router = APIRouter(tags=["v1-router"])
@@ -74,7 +73,7 @@ def _base_url(runtime) -> str:
     if endpoint.endswith("/v1"):
         return endpoint
     if endpoint:
-        return endpoint
+        return f"{endpoint}/v1"
     return f"http://127.0.0.1:{int(runtime.port)}/v1"
 
 
@@ -183,7 +182,7 @@ async def unified_chat(request: Request):
         body = {}
     runtime = resolve_runtime(body.get("model"))
     stream = bool(body.get("stream"))
-    if runtime.emulated or emulator_enabled():
+    if runtime.emulated:
         payload = _emulated_chat(runtime, body)
         if stream:
             message = ((payload.get("choices") or [{}])[0].get("message") or {})
@@ -210,7 +209,7 @@ async def unified_completions(request: Request):
         body = {}
     runtime = resolve_runtime(body.get("model"))
     stream = bool(body.get("stream"))
-    if runtime.emulated or emulator_enabled():
+    if runtime.emulated:
         payload = _emulated_completion(runtime, body)
         if stream:
             text = ((payload.get("choices") or [{}])[0].get("text") or "")

@@ -1,4 +1,4 @@
-"""Persistent SQLite configuration for AnvilLLM."""
+"""Persistent SQLite configuration for Anvil-LLM."""
 
 from __future__ import annotations
 

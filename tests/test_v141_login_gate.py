@@ -1,4 +1,4 @@
-"""v1.4.1 server-side /login gate, marketplace rows, and settings/auth UI."""
+"""v1.4.2 server-side /login gate, marketplace rows, and settings/auth UI."""
 
 from __future__ import annotations
 
@@ -70,8 +70,8 @@ class FrontendContractTests(unittest.TestCase):
         auth = (ROOT / "frontend/js/auth.js").read_text()
         login_js = (ROOT / "frontend/js/login.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.4.1"', init)
-        self.assertIn('id="footer-version">AnvilLLM v1.4.1', index)
+        self.assertIn('__version__ = "1.4.2"', init)
+        self.assertIn('id="footer-version">Anvil-LLM v1.4.2', index)
         self.assertNotIn('id="auth-screen"', index)
         self.assertNotIn('id="auth-secured-actions"', index)
         self.assertNotIn("Regenerate Recovery Key", index)
@@ -85,7 +85,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn('id="recovery-modal"', index)
         self.assertIn('autocomplete="current-password"', index)
         self.assertIn('autocomplete="new-password"', index)
-        self.assertIn("<title>Sign In · AnvilLLM</title>", login)
+        self.assertIn("<title>Sign In · Anvil-LLM</title>", login)
         self.assertNotIn('id="tab-dashboard"', login)
         self.assertNotIn('id="tab-dashboard"', login)
         self.assertIn('src="/js/login.js"', login)
@@ -102,7 +102,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn('input[type="password"]', css)
         self.assertIn('textContent = "SAVE TO"', market)
         self.assertIn("market-files-body", market)
-        self.assertIn("options?.notify !== false", app)
+        self.assertIn("function shouldNotify(", app)
         self.assertIn('window.location.replace("/login")', auth)
         self.assertIn("notify: false", auth)
 
@@ -164,7 +164,7 @@ class LoginGateTests(unittest.TestCase):
     def test_health_version(self):
         status, payload, _ = _json(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload.get("version"), "1.4.1")
+        self.assertEqual(payload.get("version"), "1.4.2")
 
     def test_login_gate_redirects_and_hides_dashboard(self):
         jar = CookieJar()
@@ -187,7 +187,7 @@ class LoginGateTests(unittest.TestCase):
         status, raw, _ = _request(self.base, "/login", follow=False, opener=bare)
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
-        self.assertIn("AnvilLLM", html)
+        self.assertIn("Anvil-LLM", html)
         self.assertIn("Sign In", html)
         self.assertIn("/js/login.js", html)
         self.assertNotIn('id="tab-dashboard"', html)

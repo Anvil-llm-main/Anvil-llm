@@ -166,7 +166,7 @@ def _is_rate_limited(exc: BaseException) -> bool:
 
 async def _get_json(url: str, *, params: dict | None = None, timeout: float = 10.0) -> Any:
     headers = {
-        "User-Agent": f"{USER_AGENT} (AnvilLLM; +https://github.com/ggml-org/llama.cpp)",
+        "User-Agent": f"{USER_AGENT} (Anvil-LLM; +https://github.com/ggml-org/llama.cpp)",
         "Accept": "application/json",
         "Accept-Language": "en-US,en;q=0.9",
     }

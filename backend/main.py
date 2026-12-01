@@ -1,4 +1,4 @@
-"""AnvilLLM FastAPI entrypoint."""
+"""Anvil-LLM FastAPI entrypoint."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -85,7 +85,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="AnvilLLM",
+    title="Anvil-LLM",
     version=__version__,
     docs_url=None,
     redoc_url=None,

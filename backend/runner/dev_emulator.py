@@ -50,13 +50,13 @@ class _ToggleBody(BaseModel):
 
 @router.get("/api/dev-emulator")
 def read_dev_emulator() -> dict:
-    return {"enabled": is_enabled(), "runner": "emulator" if is_enabled() else "none"}
+    return {"enabled": is_enabled(), "runner": "emulator" if is_enabled() else "llama-server", "mode": "emulated" if is_enabled() else "live"}
 
 
 @router.post("/api/dev-emulator")
 def update_dev_emulator(body: _ToggleBody) -> dict:
     enabled = set_enabled(bool(body.enabled))
-    return {"enabled": enabled, "runner": "emulator" if enabled else "none"}
+    return {"enabled": enabled, "runner": "emulator" if enabled else "llama-server", "mode": "emulated" if enabled else "live"}
 
 
 class DevEmulatorRunner(Runner):
@@ -144,7 +144,7 @@ class DevEmulatorRunner(Runner):
             raise HTTPException(status_code=400, detail="Vision is disabled on this server.")
         prompt = _last_user_message(body)
         text = (
-            f"[emulated] {model} is running in the AnvilLLM Dev Emulator. "
+            f"[emulated] {model} is running in the Anvil-LLM Dev Emulator. "
             f"This is a stand-in reply, not a real model output."
         )
         if prompt:

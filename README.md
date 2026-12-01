@@ -1,4 +1,4 @@
-# AnvilLLM
+# Anvil-LLM
 
 A self-contained control panel for running and managing local `llama.cpp` / `llama-server` inference instances.
 

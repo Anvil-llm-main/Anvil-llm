@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>AnvilLLM</title>
+    <title>Anvil-LLM</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%2316191e'/%3E%3Cpath d='M7 18 A7 7 0 0 1 21 18' fill='none' stroke='%23d97736' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/css/styles.css" />
   </head>
@@ -17,8 +17,8 @@
             <path d="M7 18 A7 7 0 0 1 21 18" />
             <circle cx="14" cy="18" r="1.35" />
           </svg>
-          <span class="brand-name">AnvilLLM</span>
-          <span class="pill version-pill" id="version-pill">v1.4.1</span>
+          <span class="brand-name">Anvil-LLM</span>
+          <span class="pill version-pill" id="version-pill">v1.4.2</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -144,6 +144,30 @@
                     </div>
                   </article>
 
+                  <article class="metric" data-metric="cpu">
+                    <header class="metric-head">
+                      <h3>CPU</h3>
+                      <span class="metric-idle" data-metric-idle="cpu">0% · standby</span>
+                    </header>
+                    <div class="metric-body">
+                      <div class="gauge" data-metric-gauge="cpu" aria-label="CPU utilisation">
+                        <svg viewBox="0 0 140 86" class="gauge-svg">
+                          <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
+                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
+                        </svg>
+                      </div>
+                      <div class="chart-block">
+                        <div class="chart-wrap">
+                          <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="cpu"></canvas>
+                          <span class="chart-scale" data-chart-scale="cpu">scale: 0–10%</span>
+                        </div>
+                        <span class="chart-caption" data-metric-caption="cpu">Connecting…</span>
+                      </div>
+                    </div>
+                  </article>
+
                   <article class="metric" data-metric="vram">
                     <header class="metric-head">
                       <h3>VRAM Usage</h3>
@@ -191,37 +215,13 @@
                       </div>
                     </div>
                   </article>
-
-                  <article class="metric" data-metric="cpu">
-                    <header class="metric-head">
-                      <h3>CPU</h3>
-                      <span class="metric-idle" data-metric-idle="cpu">0% · standby</span>
-                    </header>
-                    <div class="metric-body">
-                      <div class="gauge" data-metric-gauge="cpu" aria-label="CPU utilisation">
-                        <svg viewBox="0 0 140 86" class="gauge-svg">
-                          <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <path class="gauge-fill" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" stroke-dasharray="0 100" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">standby</text>
-                        </svg>
-                      </div>
-                      <div class="chart-block">
-                        <div class="chart-wrap">
-                          <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-series="cpu"></canvas>
-                          <span class="chart-scale" data-chart-scale="cpu">scale: 0–10%</span>
-                        </div>
-                        <span class="chart-caption" data-metric-caption="cpu">Connecting…</span>
-                      </div>
-                    </div>
-                  </article>
                 </div>
               </article>
 
               <article class="card instance-card">
                 <header class="card-head">
                   <div>
-                    <h2>Inference Instances</h2>
+                    <h2>Inference Instances <span class="pill mode-pill" id="instances-mode-pill" title="Inference mode">Emulated</span></h2>
                     <p class="card-kicker">Names, ports, and standby models are saved on this device.</p>
                   </div>
                   <button type="button" class="btn btn-ghost" id="add-server-btn" aria-expanded="false" aria-controls="add-server-drawer">
@@ -314,6 +314,9 @@
                   <p>Multiple concurrent servers are a Pro feature. Extra servers already created stay in the list and stay locked in Free mode.</p>
                   <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
                 </div>
+              </article>
+
+              <article class="card dashboard-logs-card">
                 <section class="dashboard-logs" id="dashboard-logs" aria-label="Live Server Logs">
                   <header class="dashboard-logs-head">
                     <div>
@@ -668,22 +671,20 @@
                 </ul>
               </article>
 
-              <!-- === DEV EMULATOR (remove with backend/runner/dev_emulator.py) === -->
-              <article class="card card-span-2" id="dev-emulator-card">
+              <article class="card card-span-2" id="inference-mode-card">
                 <header class="card-head">
                   <div>
-                    <h2>Dev Emulator</h2>
-                    <p class="card-kicker">Stand-in llama-server for UI and lifecycle testing — not a real model runner</p>
+                    <h2>Inference Mode</h2>
+                    <p class="card-kicker">Emulated runs a stand-in server for testing. Live runs the real llama.cpp llama-server on this host.</p>
                   </div>
-                  <span class="pill" id="dev-emulator-badge">DEV EMULATOR</span>
+                  <span class="pill mode-pill" id="inference-mode-badge">Emulated</span>
                 </header>
-                <label class="check-field" for="dev-emulator-toggle">
-                  <input type="checkbox" id="dev-emulator-toggle" />
-                  <span>Enable Dev Emulator</span>
-                </label>
-                <p class="hint" id="dev-emulator-hint">When enabled, Start on the Dashboard loads an emulated server, streams startup logs, and serves OpenAI-compatible mock replies. Disable or delete this card when a real llama-server runner is connected.</p>
+                <div class="segmented" id="inference-mode-switch" role="radiogroup" aria-label="Inference mode">
+                  <button type="button" class="segment is-active" data-mode="emulated" role="radio" aria-checked="true">Emulated</button>
+                  <button type="button" class="segment" data-mode="live" role="radio" aria-checked="false">Live</button>
+                </div>
+                <p class="hint" id="inference-mode-hint">Emulated mode streams mock startup logs and OpenAI-compatible replies without loading a model.</p>
               </article>
-              <!-- === end DEV EMULATOR === -->
 
               <article class="card card-span-2">
                 <header class="card-head">
@@ -819,7 +820,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Updates &amp; Core Sync</h2>
-                    <p class="card-kicker">AnvilLLM version, llama.cpp core, and official GitHub releases</p>
+                    <p class="card-kicker">Anvil-LLM version, llama.cpp core, and official GitHub releases</p>
                   </div>
                 </header>
                 <p class="hint" id="updates-status-hint">Check GitHub for the latest official llama.cpp release for this GPU backend.</p>
@@ -842,7 +843,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.4.1</dd>
+                    <dd id="dashboard-version">v1.4.2</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -863,7 +864,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">AnvilLLM v1.4.1</span>
+            <span id="footer-version">Anvil-LLM v1.4.2</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

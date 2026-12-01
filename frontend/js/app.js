@@ -519,13 +519,13 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.4.1";
+    const label = data?.version ? `v${data.version}` : "v1.4.2";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
     if (pill) pill.textContent = label;
     if (meta) meta.textContent = label;
-    if (footer) footer.textContent = `AnvilLLM ${label}`;
+    if (footer) footer.textContent = `Anvil-LLM ${label}`;
   } catch {
     /* keep baked-in version */
   }
@@ -1367,6 +1367,18 @@ function hideToast() {
   window.clearTimeout(showToast._timer);
 }
 
+/* Notifications bell allow-list: errors/warnings always; everything else only when
+   the caller opts in (downloads, uploads, server lifecycle, updates). */
+function shouldNotify(kind, options) {
+  if (options?.notify === false) return false;
+  if (options?.notify === true) return true;
+  return kind === "error" || kind === "warning";
+}
+
+function notifyOnly(title, kind = "info", detail = "") {
+  pushNotification({ title, detail, kind });
+}
+
 function showToast(message, kind, detail, options) {
   const toast = document.getElementById("toast");
   const card = document.getElementById("toast-card");
@@ -1394,7 +1406,7 @@ function showToast(message, kind, detail, options) {
   card.focus({ preventScroll: true });
   window.clearTimeout(showToast._timer);
   showToast._timer = window.setTimeout(hideToast, resolved === "error" ? 3000 : 1800);
-  if (options?.notify !== false) {
+  if (shouldNotify(resolved, options)) {
     pushNotification({ title, detail: extra, kind: resolved });
   }
 }
@@ -1414,14 +1426,31 @@ function appendLog(level, source, instance, msg) {
   renderLogs();
 }
 
+const serverDefaults = { context: 2048, layers: 0, threads: 0, has_gpu: false };
+
+async function loadServerDefaults() {
+  const data = await api("/api/servers/defaults");
+  if (!data) return;
+  serverDefaults.context = Number(data.context) || serverDefaults.context;
+  serverDefaults.layers = Number.isFinite(Number(data.layers)) ? Number(data.layers) : serverDefaults.layers;
+  serverDefaults.threads = Number(data.threads) || 0;
+  serverDefaults.has_gpu = Boolean(data.has_gpu);
+}
+
+function numberOr(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && value !== "" && value !== null && value !== undefined ? n : fallback;
+}
+
 function defaultServer() {
   return {
     id: "srv-primary",
     name: "Primary 24/7",
     port: 1234,
     status: "stopped",
-    context: 4096,
-    layers: 33,
+    context: serverDefaults.context,
+    layers: serverDefaults.layers,
+    threads: 0,
     temperature: 0.7,
     powerLimitEnabled: false,
     powerLimit: 100,
@@ -1472,8 +1501,9 @@ function normalizeServer(raw, index = 0) {
     id: String(raw?.id || `srv-${index + 1}`),
     name: String(raw?.name || `Server ${index + 1}`).slice(0, 80),
     port: Number.isFinite(port) && port >= 1 && port <= 65535 ? port : 1234 + index,
-    context: Number(raw?.context) || 4096,
-    layers: Number.isFinite(Number(raw?.layers)) ? Number(raw.layers) : 33,
+    context: Number(raw?.context) || serverDefaults.context,
+    layers: numberOr(raw?.layers, serverDefaults.layers),
+    threads: Math.max(0, Math.min(256, Math.round(numberOr(raw?.threads, 0)))),
     temperature: Number.isFinite(Number(raw?.temperature)) ? Number(raw.temperature) : 0.7,
     powerLimitEnabled: powerEnabled,
     powerLimit: Number.isFinite(storedPower) && storedPower > 0 ? storedPower : fallback.powerLimit,
@@ -1556,7 +1586,7 @@ function switchTab(name, { updateHash = true } = {}) {
   const menuLabel = document.getElementById("tab-menu-current");
   if (menuLabel) menuLabel.textContent = "Menu";
   closeTabMenu();
-  document.title = `${meta.title} · AnvilLLM`;
+  document.title = `${meta.title} · Anvil-LLM`;
 
   if (updateHash) {
     const next = `#${name}`;
@@ -2464,6 +2494,11 @@ function renderInstancePanel(server) {
         </span>
         <input type="range" id="gpu-layers" min="0" max="99" step="1" data-slider="layers" data-readout="layers-readout" />
       </label>
+      <label class="field">
+        <span>CPU Threads</span>
+        <input type="number" id="instance-threads" min="0" max="256" step="1" />
+        <small class="hint">0 = auto (host cores, capped at 8)</small>
+      </label>
       <label class="field field-full field-slider">
         <span class="slider-label">
           <span class="label-slot" data-label="temperature"></span>
@@ -2532,6 +2567,7 @@ function renderInstancePanel(server) {
   const powerWrap = panel.querySelector("#instance-power-wrap");
   const powerHint = panel.querySelector("#instance-power-hint");
   const flags = panel.querySelector("#instance-flags");
+  const threads = panel.querySelector("#instance-threads");
   const standby = panel.querySelector("#instance-standby");
   const standbyWrap = panel.querySelector("#instance-standby-wrap");
   const standbyModel = panel.querySelector("#instance-standby-model");
@@ -2545,6 +2581,7 @@ function renderInstancePanel(server) {
   power.value = String(server.powerLimitEnabled && server.powerLimit > 0 ? server.powerLimit : stockPowerWatts());
   syncPowerLimitControls(powerEnabled, powerWrap, power, powerHint, server);
   flags.value = server.extraFlags;
+  if (threads) threads.value = String(server.threads || 0);
   standby.checked = server.standbyEnabled && isPro();
   standby.disabled = !isPro();
   standbyWrap.hidden = !standby.checked;
@@ -2615,6 +2652,11 @@ function renderInstancePanel(server) {
   });
   flags.addEventListener("input", () => {
     server.extraFlags = flags.value;
+    persistServers();
+  });
+  threads?.addEventListener("change", () => {
+    server.threads = Math.max(0, Math.min(256, Math.round(Number(threads.value) || 0)));
+    threads.value = String(server.threads);
     persistServers();
   });
   standby.addEventListener("change", () => {
@@ -2691,8 +2733,8 @@ function openAddDrawer() {
   const context = document.getElementById("new-context-length");
   const layers = document.getElementById("new-gpu-layers");
   const temp = document.getElementById("new-temperature");
-  if (context) context.value = "4096";
-  if (layers) layers.value = "33";
+  if (context) context.value = String(serverDefaults.context);
+  if (layers) layers.value = String(serverDefaults.layers);
   if (temp) temp.value = "0.7";
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
@@ -2805,8 +2847,8 @@ function addServer(event) {
   const name = document.getElementById("new-server-name")?.value.trim().slice(0, 80);
   const port = Number(document.getElementById("new-server-port")?.value);
   const model = document.getElementById("new-server-model")?.value || "";
-  const context = Number(document.getElementById("new-context-length")?.value) || 4096;
-  const layers = Number(document.getElementById("new-gpu-layers")?.value) || 33;
+  const context = Number(document.getElementById("new-context-length")?.value) || serverDefaults.context;
+  const layers = numberOr(document.getElementById("new-gpu-layers")?.value, serverDefaults.layers);
   const temperature = Number(document.getElementById("new-temperature")?.value);
   const standbyEnabled = isPro() && Boolean(document.getElementById("new-server-standby")?.checked);
   const standbyModel = standbyEnabled
@@ -3192,7 +3234,7 @@ async function uploadGguf(file) {
     }
     const name = completed?.model?.filename || file.name;
     resetUploadPanel();
-    showToast("Upload finished", "success", name);
+    showToast("Upload finished", "success", name, { notify: true });
   } catch (error) {
     hideBusy();
     if (job.cancelled || error?.name === "AbortError") {
@@ -3278,8 +3320,9 @@ function serverStartPayload(server) {
     port: Number(server.port) || 1234,
     model: model?.path || server.model || "",
     model_name: model?.name || server.model || server.name,
-    context: Number(server.context) || 4096,
-    layers: Number(server.layers) || 33,
+    context: Number(server.context) || serverDefaults.context,
+    layers: numberOr(server.layers, serverDefaults.layers),
+    threads: Number(server.threads) || 0,
     temperature: Number(server.temperature) || 0.7,
     gpu_assignment: isPro() ? server.gpuAssignment : String(primaryGpuIndex()),
     extra_flags: server.extraFlags || "",
@@ -3292,10 +3335,26 @@ function serverStartPayload(server) {
   };
 }
 
+const lastRuntimeStatus = {};
+
+function announceRuntimeChange(item) {
+  const prev = lastRuntimeStatus[item.id];
+  const next = item.status || "stopped";
+  lastRuntimeStatus[item.id] = next;
+  if (prev === undefined || prev === next) return;
+  const name = item.name || item.id;
+  if (next === "running") notifyOnly(`${name} started`, "success", item.model_name || "");
+  else if (next === "error") notifyOnly(`${name} stopped with an error`, "error", item.error || "");
+  else if (next === "stopped" && (prev === "running" || prev === "loading")) notifyOnly(`${name} stopped`, "info");
+}
+
 function applyRuntimeMap(payload) {
   const map = {};
   (payload?.servers || []).forEach((item) => {
-    if (item?.id) map[item.id] = item;
+    if (item?.id) {
+      map[item.id] = item;
+      announceRuntimeChange(item);
+    }
     const local = servers.find((server) => server.id === item.id);
     if (local && item.enabled_capabilities) {
       local.enabledCapabilities = {
@@ -3455,25 +3514,45 @@ async function restartServerInstance(server) {
   }
 }
 
-/* === DEV EMULATOR (remove with backend/runner/dev_emulator.py) === */
+/* === INFERENCE MODE (Emulated / Live) === */
 let devEmulatorEnabled = false;
+let llamaInstalled = false;
 
 function syncDevEmulatorUi() {
-  const toggle = document.getElementById("dev-emulator-toggle");
-  const badge = document.getElementById("dev-emulator-badge");
-  if (toggle) toggle.checked = Boolean(devEmulatorEnabled);
-  if (badge) badge.hidden = !devEmulatorEnabled;
+  const mode = devEmulatorEnabled ? "emulated" : "live";
+  const label = devEmulatorEnabled ? "Emulated" : "Live";
+  document.querySelectorAll("#inference-mode-switch [data-mode]").forEach((btn) => {
+    const active = btn.dataset.mode === mode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  ["inference-mode-badge", "instances-mode-pill"].forEach((id) => {
+    const pill = document.getElementById(id);
+    if (!pill) return;
+    pill.textContent = label;
+    pill.classList.toggle("is-live", !devEmulatorEnabled);
+    pill.classList.toggle("is-emulated", devEmulatorEnabled);
+  });
+  const hint = document.getElementById("inference-mode-hint");
+  if (hint) {
+    if (devEmulatorEnabled) {
+      hint.textContent = "Emulated mode streams mock startup logs and OpenAI-compatible replies without loading a model.";
+    } else if (llamaInstalled) {
+      hint.textContent = "Live mode starts the real llama-server on this host. Defaults are CPU-safe when no GPU is detected.";
+    } else {
+      hint.textContent = "Live mode needs llama-server. Install the llama.cpp core in Updates & Core Sync below.";
+    }
+  }
 }
 
 async function loadDevEmulatorSetting() {
-  try {
-    const data = await api("/api/dev-emulator");
-    devEmulatorEnabled = Boolean(data?.enabled);
-    syncDevEmulatorUi();
-  } catch {
-    const card = document.getElementById("dev-emulator-card");
-    if (card) card.hidden = true;
-  }
+  const [data, defaults] = await Promise.all([
+    api("/api/dev-emulator"),
+    api("/api/servers/defaults").catch(() => null),
+  ]);
+  devEmulatorEnabled = Boolean(data?.enabled);
+  llamaInstalled = Boolean(defaults?.llama_server_installed);
+  syncDevEmulatorUi();
 }
 
 async function setDevEmulatorEnabled(enabled) {
@@ -3483,19 +3562,22 @@ async function setDevEmulatorEnabled(enabled) {
   });
   devEmulatorEnabled = Boolean(data?.enabled);
   syncDevEmulatorUi();
-  showToast(devEmulatorEnabled ? "Dev Emulator enabled." : "Dev Emulator disabled.", "success");
+  showToast(devEmulatorEnabled ? "Inference mode: Emulated." : "Inference mode: Live.", "success", "", { notify: false });
 }
 
 function bindDevEmulatorCard() {
-  const toggle = document.getElementById("dev-emulator-toggle");
-  toggle?.addEventListener("change", () => {
-    setDevEmulatorEnabled(toggle.checked).catch((error) => {
-      toggle.checked = devEmulatorEnabled;
-      showToast(error.message || "Could not update the Dev Emulator.", "error");
+  document.querySelectorAll("#inference-mode-switch [data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const wantEmulated = btn.dataset.mode === "emulated";
+      if (wantEmulated === devEmulatorEnabled) return;
+      setDevEmulatorEnabled(wantEmulated).catch((error) => {
+        syncDevEmulatorUi();
+        showToast(error.message || "Could not change the inference mode.", "error");
+      });
     });
   });
 }
-/* === end DEV EMULATOR === */
+/* === end INFERENCE MODE === */
 
 function formatBytesLabel(value) {
   const n = Number(value) || 0;
@@ -3545,7 +3627,7 @@ async function checkUpdates() {
     const data = await api("/api/updates/check", { method: "POST", body: "{}" });
     applyUpdatesStatus(data);
     const tag = data.release?.tag;
-    showToast(tag ? `Latest llama.cpp release is ${tag}.` : "Checked for updates.");
+    showToast(tag ? `Latest llama.cpp release is ${tag}.` : "Checked for updates.", "info", "", { notify: Boolean(tag) });
   } catch (error) {
     showToast(error.message || "Could not check for updates.", "error");
   } finally {
@@ -3559,7 +3641,7 @@ async function rollbackCore() {
   try {
     const data = await api("/api/updates/rollback", { method: "POST", body: "{}" });
     applyUpdatesStatus(data);
-    showToast("Rolled back to the previous llama.cpp core.");
+    showToast("Rolled back to the previous llama.cpp core.", "success", "", { notify: true });
   } catch (error) {
     showToast(error.message || "Could not roll back the core.", "error");
     if (btn) btn.disabled = false;
@@ -4013,6 +4095,8 @@ function init() {
     hideBusy,
     refreshLibrary,
     formatDataSize,
+    notify: notifyOnly,
+    isMarketplaceVisible: () => document.getElementById("view-marketplace")?.hidden === false,
   });
   initNotifications({
     formatDataSize,
@@ -4064,6 +4148,7 @@ function loadDashboardData() {
       setTelemetryStatus("reconnect");
     }),
     loadDevEmulatorSetting().catch(() => {}),
+    loadServerDefaults().catch(() => {}),
     pullServerRuntimes({ render: true }).catch(() => {}),
     pullBackendLogs().catch(() => {}),
     loadUpdatesStatus().catch(() => {}),

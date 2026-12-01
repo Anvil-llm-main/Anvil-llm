@@ -4580,3 +4580,139 @@ input[type="password"] {
     justify-self: stretch;
   }
 }
+
+/* ---- v1.4.2: dashboard full-width rows, 2x2 telemetry, quant rows, compact notifications, mode pill ---- */
+.dash-grid {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  min-height: 0;
+}
+
+.telemetry-card,
+.instance-card,
+.dashboard-logs-card {
+  min-height: 0;
+}
+
+.telemetry-card .metrics,
+.instance-card .instance {
+  flex: 0 0 auto;
+}
+
+/* Left column: GPU Utilisation above VRAM. Right column: CPU above System Memory. */
+.telemetry-card .metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto;
+  column-gap: 20px;
+  row-gap: 6px;
+  align-content: start;
+}
+
+.telemetry-card .metrics .metric:nth-child(-n + 2) {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.dashboard-logs-card .dashboard-logs {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.dashboard-logs-card .dashboard-log-viewer {
+  flex: 0 0 auto;
+  min-height: 120px;
+  max-height: 260px;
+}
+
+@media (max-width: 768px) {
+  .telemetry-card .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .telemetry-card .metrics .metric:nth-child(2) {
+    border-top: var(--border-width) solid var(--border);
+    padding-top: 8px;
+  }
+}
+
+.settings-grid {
+  align-items: stretch;
+}
+
+.market-files-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.market-files-body > .market-quant-dest,
+.market-files-body > .market-quant-list {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.market-quant-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.market-quant-info {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  justify-items: end;
+}
+
+.market-quant-info strong {
+  justify-self: start;
+}
+
+@media (max-width: 720px) {
+  .market-quant-row,
+  .market-quant-info {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+
+.notify-popover {
+  max-height: min(52vh, 22rem);
+  padding: 8px;
+  overflow-x: hidden;
+}
+
+.notify-section {
+  padding: 6px 0;
+}
+
+.notify-active-list,
+.notify-activity-list {
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.notify-job,
+.notify-item {
+  padding: 6px 8px;
+  gap: 2px;
+}
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mode-pill.is-live {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--accent-softer);
+}
+
+.mode-pill.is-emulated {
+  color: var(--text-muted);
+}
+
+#inference-mode-switch {
+  width: fit-content;
+}

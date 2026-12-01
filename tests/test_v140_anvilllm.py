@@ -1,4 +1,4 @@
-"""v1.4.0 AnvilLLM auth, unified /v1 router, updates, marketplace, and branding."""
+"""v1.4.0 Anvil-LLM auth, unified /v1 router, updates, marketplace, and branding."""
 
 from __future__ import annotations
 
@@ -91,10 +91,10 @@ class UnitTests(unittest.TestCase):
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         auth = (ROOT / "frontend/js/auth.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.4.1"', init)
-        self.assertIn("<title>AnvilLLM</title>", index)
-        self.assertIn('brand-name">AnvilLLM</span>', index)
-        self.assertIn('id="footer-version">AnvilLLM v1.4.1', index)
+        self.assertIn('__version__ = "1.4.2"', init)
+        self.assertIn("<title>Anvil-LLM</title>", index)
+        self.assertIn('brand-name">Anvil-LLM</span>', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.4.2', index)
         self.assertNotIn(">LLM Dash<", index)
         self.assertIn('id="password-modal"', index)
         self.assertNotIn('id="auth-screen"', index)
@@ -104,7 +104,7 @@ class UnitTests(unittest.TestCase):
         self.assertIn('id="market-load-more">Load more', index)
         self.assertIn("Unified /v1 API Router", index)
         self.assertIn("Updates &amp; Core Sync", index)
-        self.assertIn("AnvilLLM ${label}", app)
+        self.assertIn("Anvil-LLM ${label}", app)
         self.assertIn("handleUnauthorized", app)
         self.assertIn("limit: String(marketState.pageSize)", market)
         self.assertIn('offset: String(offset)', market)
@@ -252,7 +252,7 @@ class ApiTests(unittest.TestCase):
     def test_health_version(self):
         status, health, _ = _request(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(health.get("version"), "1.4.1")
+        self.assertEqual(health.get("version"), "1.4.2")
 
     def test_auth_setup_login_guard_and_recovery_reset(self):
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
@@ -386,7 +386,7 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, chat)
         content = chat["choices"][0]["message"]["content"]
-        self.assertIn("AnvilLLM Dev Emulator", content)
+        self.assertIn("Anvil-LLM Dev Emulator", content)
         self.assertIn("hello from /v1", content)
         status, logs, _ = _request(self.base, "/api/logs")
         joined = " ".join(item.get("msg") or "" for item in logs.get("logs") or [])
@@ -394,7 +394,7 @@ class ApiTests(unittest.TestCase):
 
         status, updates, _ = _request(self.base, "/api/updates/status")
         self.assertEqual(status, 200, updates)
-        self.assertEqual(updates.get("app_version"), "1.4.1")
+        self.assertEqual(updates.get("app_version"), "1.4.2")
         status, checked, _ = _request(self.base, "/api/updates/check", "POST", {})
         self.assertEqual(status, 200, checked)
         self.assertEqual(checked["release"]["tag"], "b1234")
