@@ -4109,3 +4109,105 @@ button.cap-icon[aria-pressed="false"]:hover {
     max-width: none;
   }
 }
+
+/* ---- v1.3.6: prevent GPU select from overflowing into EMULATED/LIVE ---- */
+.telemetry-card .card-head {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+.telemetry-card .card-head > :first-child {
+  flex: 0 1 auto;
+}
+
+.telemetry-card .telemetry-tools {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  justify-content: end;
+  column-gap: 8px;
+  row-gap: 4px;
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu-field:not([hidden]) {
+  display: contents;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu-field[hidden] {
+  display: none !important;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu-field > span:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  margin-bottom: 0;
+}
+
+.telemetry-card .telemetry-tools .select-with-badge {
+  grid-column: 1;
+  grid-row: 2;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.telemetry-tool-pills {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.telemetry-tool-pills .pill,
+.telemetry-card .telemetry-tools .pill {
+  flex-shrink: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.telemetry-card .telemetry-tools:not(:has(#telemetry-gpu-field:not([hidden]))) {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  width: auto;
+}
+
+@media (min-width: 641px) {
+  .telemetry-card .card-head {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .telemetry-card .card-head {
+    flex-direction: column;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .telemetry-card .telemetry-tools {
+    width: 100%;
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
