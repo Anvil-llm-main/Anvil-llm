@@ -267,10 +267,10 @@ class MarketplaceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.3.6")
+        self.assertEqual(self.health.get("version"), "1.3.7")
 
     def test_search_returns_mocked_cards_and_capabilities(self):
-        status, payload = _request(self.base, "/api/marketplace/search?q=qwen&sort=downloads&limit=5")
+        status, payload = _request(self.base, "/api/marketplace/search?q=qwen&sort=downloads&limit=5&source=huggingface")
         self.assertEqual(status, 200, payload)
         ids = [item["repo_id"] for item in payload["models"]]
         self.assertTrue(ids)
@@ -398,7 +398,7 @@ class MarketplaceApiTests(unittest.TestCase):
         self.assertNotIn("Coming soon", index)
         self.assertIn('id="dashboard-log-viewer"', index)
         self.assertIn("Live Server Logs", index)
-        self.assertIn("Search Hugging Face GGUF models", index)
+        self.assertIn("Search GGUF models", index)
         self.assertIn("Choose Quant & Download", market)
         self.assertIn("initMarketplace", app)
         self.assertIn("serverTagForLog", app)

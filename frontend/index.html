@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.3.6</span>
+          <span class="pill version-pill" id="version-pill">v1.3.7</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -490,20 +490,22 @@
                 <header class="card-head">
                   <div>
                     <h2>Model Marketplace</h2>
-                    <p class="card-kicker">Browse Hugging Face GGUF models and download them into a writable folder.</p>
+                    <p class="card-kicker">Browse GGUF models from Hugging Face, Ollama Library, ModelScope, and your own catalogs, then download them into a writable folder.</p>
                   </div>
                 </header>
                 <form class="market-toolbar" id="market-search-form" action="#" method="get" autocomplete="off">
                   <div class="market-toolbar-fields">
                     <label class="field field-grow">
                       <span>Search models</span>
-                      <input type="search" id="market-search" placeholder="Search Hugging Face GGUF models…" />
+                      <input type="search" id="market-search" placeholder="Search GGUF models…" />
                     </label>
                     <label class="field">
                       <span>Source</span>
                       <select id="market-source" aria-label="Marketplace source">
                         <option value="all">All Sources</option>
                         <option value="huggingface">Hugging Face</option>
+                        <option value="ollama">Ollama Library</option>
+                        <option value="modelscope">ModelScope</option>
                       </select>
                     </label>
                     <label class="field">
@@ -549,7 +551,7 @@
                 <details class="drawer market-sources-drawer" id="market-sources-drawer">
                   <summary>Manage marketplace sources</summary>
                   <div class="drawer-body">
-                    <p class="hint">Hugging Face is built in. Add a JSON catalog URL to search and download from your own repos alongside it.</p>
+                    <p class="hint">Hugging Face, Ollama Library, and ModelScope are built in and cannot be removed. Add a JSON catalog URL to search and download from your own repos alongside them.</p>
                     <div id="market-sources-list" class="market-sources-list"></div>
                     <form class="market-source-form" id="market-source-form" action="#" method="post">
                       <label class="field">
@@ -588,7 +590,7 @@
                     </details>
                   </div>
                 </details>
-                <p class="hint" id="market-status">Loading Hugging Face GGUF models…</p>
+                <p class="hint" id="market-status">Loading GGUF models…</p>
                 <div class="market-grid" id="market-grid"></div>
               </article>
             </div>
@@ -835,7 +837,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.3.6</dd>
+                    <dd id="dashboard-version">v1.3.7</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -851,7 +853,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">LLM Dash v1.3.6</span>
+            <span id="footer-version">LLM Dash v1.3.7</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

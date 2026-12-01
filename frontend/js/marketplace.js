@@ -181,7 +181,7 @@ function renderCards() {
   if (!models.length) {
     const empty = document.createElement("p");
     empty.className = "hint";
-    empty.textContent = "No Hugging Face GGUF models matched that search.";
+    empty.textContent = "No GGUF models matched that search.";
     grid.append(empty);
     return;
   }
@@ -229,10 +229,11 @@ function renderCards() {
 
     const link = document.createElement("a");
     link.className = "market-hf";
-    link.href = model.hf_url;
+    link.href = model.page_url || model.hf_url || "";
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = "HF ↗";
+    const linkLabels = { huggingface: "HF ↗", ollama: "Ollama ↗", modelscope: "ModelScope ↗" };
+    link.textContent = linkLabels[model.source_id] || `${model.source_name || "Source"} ↗`;
 
     const drawer = document.createElement("details");
     drawer.className = "drawer market-files-drawer";
@@ -390,7 +391,7 @@ async function searchMarketplace({ silent = false } = {}) {
     );
     renderCards();
   } catch (error) {
-    setStatus(error.message || "Could not reach the Hugging Face marketplace.");
+    setStatus(error.message || "Could not reach the marketplace.");
     if (!silent) hooks.showToast?.(error.message || "Marketplace search failed.", "error");
   } finally {
     marketState.inflight = Math.max(0, marketState.inflight - 1);

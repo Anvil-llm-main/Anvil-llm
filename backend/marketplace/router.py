@@ -13,6 +13,8 @@ from backend.marketplace.downloads import (
     start_download,
 )
 from backend.marketplace.huggingface import list_repo_files
+from backend.marketplace.modelscope import list_modelscope_files
+from backend.marketplace.ollama import list_ollama_files
 from backend.marketplace.sources import (
     add_source,
     combined_search,
@@ -74,6 +76,10 @@ async def marketplace_files(
         source_key = (source or "huggingface").strip() or "huggingface"
         if source_key in {"huggingface", "hf", "all", ""}:
             return await list_repo_files(repo_id)
+        if source_key == "ollama":
+            return await list_ollama_files(repo_id)
+        if source_key == "modelscope":
+            return await list_modelscope_files(repo_id)
         return await list_custom_files(source_key, repo_id)
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc

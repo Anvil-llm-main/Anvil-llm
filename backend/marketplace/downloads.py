@@ -273,6 +273,16 @@ async def start_download(body: DownloadStart) -> dict[str, Any]:
     if source in {"huggingface", "hf", ""}:
         repo_id = validate_repo_id(body.repo_id)
         url = download_url_for(repo_id, rel_path)
+    elif source == "ollama":
+        from backend.marketplace.ollama import resolve_ollama_download_url, validate_ollama_model
+
+        repo_id = validate_ollama_model(body.repo_id)
+        url = await resolve_ollama_download_url(repo_id, rel_path)
+    elif source == "modelscope":
+        from backend.marketplace.modelscope import resolve_modelscope_download_url, validate_modelscope_repo
+
+        repo_id = validate_modelscope_repo(body.repo_id)
+        url = await resolve_modelscope_download_url(repo_id, rel_path)
     else:
         from backend.marketplace.sources import resolve_custom_download_url, validate_custom_repo_id
 

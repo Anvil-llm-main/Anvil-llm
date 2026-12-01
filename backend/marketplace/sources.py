@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 import time
 import uuid
@@ -25,6 +27,8 @@ from backend.marketplace.huggingface import (
     vram_fit_badge,
     _public_budget,
 )
+from backend.marketplace.modelscope import search_modelscope
+from backend.marketplace.ollama import search_ollama
 from backend.models.scanner import size_human
 
 HF_SOURCE = {
@@ -35,10 +39,28 @@ HF_SOURCE = {
     "builtin": True,
     "created_at": "",
 }
-RESERVED_IDS = {"huggingface", "hf", "all"}
+OLLAMA_SOURCE = {
+    "id": "ollama",
+    "name": "Ollama Library",
+    "url": "https://ollama.com/library",
+    "enabled": True,
+    "builtin": True,
+    "created_at": "",
+}
+MODELSCOPE_SOURCE = {
+    "id": "modelscope",
+    "name": "ModelScope",
+    "url": "https://modelscope.cn",
+    "enabled": True,
+    "builtin": True,
+    "created_at": "",
+}
+BUILTIN_SOURCES = [HF_SOURCE, OLLAMA_SOURCE, MODELSCOPE_SOURCE]
+RESERVED_IDS = {"huggingface", "hf", "ollama", "modelscope", "all"}
 SOURCE_ID_RE = re.compile(r"^src_[a-f0-9]{8,12}$")
 REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,198}[A-Za-z0-9]$|^[A-Za-z0-9]$")
 FEED_TIMEOUT = 8.0
+PROVIDER_TIMEOUT_DEFAULT = 10.0
 
 _FEED_CACHE: dict[str, tuple[float, Any]] = {}
 _FEED_LOCK = Lock()
@@ -89,7 +111,7 @@ def list_custom_sources() -> list[dict[str, Any]]:
 
 
 def list_sources() -> dict[str, Any]:
-    sources = [dict(HF_SOURCE), *list_custom_sources()]
+    sources = [dict(item) for item in BUILTIN_SOURCES] + list_custom_sources()
     return {"sources": sources, "count": len(sources)}
 
 
@@ -109,7 +131,7 @@ def get_custom_source(source_id: str) -> dict[str, Any] | None:
 def patch_source(source_id: str, *, name: str | None = None, enabled: bool | None = None) -> dict[str, Any]:
     sid = str(source_id or "").strip()
     if sid in RESERVED_IDS:
-        raise ValueError("The built-in Hugging Face source cannot be changed.")
+        raise ValueError("Built-in marketplace sources cannot be changed.")
     current = get_custom_source(sid)
     if not current:
         raise KeyError("Source was not found.")
@@ -134,7 +156,7 @@ def patch_source(source_id: str, *, name: str | None = None, enabled: bool | Non
 def delete_source(source_id: str) -> dict[str, Any]:
     sid = str(source_id or "").strip()
     if sid in RESERVED_IDS:
-        raise ValueError("The built-in Hugging Face source cannot be deleted.")
+        raise ValueError("Built-in marketplace sources cannot be deleted.")
     current = get_custom_source(sid)
     if not current:
         raise KeyError("Source was not found.")
@@ -395,6 +417,47 @@ async def resolve_custom_download_url(source_id: str, repo_id: str, filename: st
     raise ValueError("That file is not listed in the selected catalog.")
 
 
+
+def provider_timeout() -> float:
+    try:
+        value = float(os.environ.get("LLM_DASH_PROVIDER_TIMEOUT") or PROVIDER_TIMEOUT_DEFAULT)
+    except (TypeError, ValueError):
+        value = PROVIDER_TIMEOUT_DEFAULT
+    return max(1.0, min(value, 30.0))
+
+
+def _provider_warning(name: str, exc: BaseException) -> str:
+    if isinstance(exc, asyncio.TimeoutError):
+        return f"Could not reach {name} in time."
+    return f"Could not reach {name}: {exc}"
+
+
+async def _run_provider(coro: Any, *, timeout: float) -> list[dict[str, Any]] | Exception:
+    try:
+        result = await asyncio.wait_for(coro, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001
+        return exc
+    if isinstance(result, list):
+        return result
+    if isinstance(result, dict):
+        return list(result.get("models") or [])
+    return []
+
+
+async def _search_custom_source(item: dict[str, Any], query: str, category_key: str) -> list[dict[str, Any]]:
+    from backend.marketplace.huggingface import _matches_category
+
+    cards = await fetch_feed(item)
+    matches: list[dict[str, Any]] = []
+    for card in cards:
+        if not _matches_query(card, query):
+            continue
+        if not _matches_category(card, category_key):
+            continue
+        matches.append(public_card(card))
+    return matches
+
+
 async def combined_search(
     q: str = "",
     sort: str = "downloads",
@@ -429,25 +492,14 @@ async def combined_search(
     warnings: list[dict[str, str]] = []
     models: list[dict[str, Any]] = []
     include_hf = source_key in {"all", "huggingface", "hf"}
+    include_ollama = source_key in {"all", "ollama"}
+    include_modelscope = source_key in {"all", "modelscope"}
     include_custom = source_key == "all" or (source_key not in RESERVED_IDS and source_key != "")
-
-    if include_hf:
-        hf_limit = cap
-        if cap_gb is not None or category_key not in {"", "all"}:
-            hf_limit = min(100, max(cap * 6, 48))
-        try:
-            payload = await search_models(q=query, sort=sort_key, limit=hf_limit, category=category_key)
-            models.extend(payload.get("models") or [])
-        except Exception as exc:  # noqa: BLE001
-            if source_key not in {"all"}:
-                raise
-            warnings.append(
-                {
-                    "source_id": "huggingface",
-                    "source_name": "Hugging Face",
-                    "message": f"Could not reach Hugging Face: {exc}",
-                }
-            )
+    isolated = source_key == "all"
+    timeout = provider_timeout()
+    wide_limit = cap
+    if cap_gb is not None or category_key not in {"", "all"}:
+        wide_limit = min(100, max(cap * 6, 48))
 
     custom_sources: list[dict[str, Any]] = []
     if include_custom:
@@ -461,24 +513,34 @@ async def combined_search(
                 raise ValueError("That source is disabled.")
             custom_sources = [found]
 
+    jobs: list[tuple[str, str, Any]] = []
+    if include_hf:
+        jobs.append(("huggingface", "Hugging Face", search_models(q=query, sort=sort_key, limit=wide_limit, category=category_key)))
+    if include_ollama:
+        jobs.append(("ollama", "Ollama Library", search_ollama(q=query, sort=sort_key, limit=wide_limit, category=category_key)))
+    if include_modelscope:
+        jobs.append(("modelscope", "ModelScope", search_modelscope(q=query, sort=sort_key, limit=wide_limit, category=category_key)))
     for item in custom_sources:
-        try:
-            cards = await fetch_feed(item)
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(
-                {
-                    "source_id": item["id"],
-                    "source_name": item["name"],
-                    "message": str(exc) or "Could not load that JSON feed.",
-                }
-            )
-            continue
-        for card in cards:
-            if not _matches_query(card, query):
+        jobs.append((item["id"], item["name"], _search_custom_source(item, query, category_key)))
+
+    if jobs:
+        results = await asyncio.gather(
+            *[_run_provider(coro, timeout=timeout) for _, _, coro in jobs],
+            return_exceptions=False,
+        )
+        for (source_id, source_name, _), result in zip(jobs, results):
+            if isinstance(result, Exception):
+                if not isolated:
+                    raise result
+                warnings.append(
+                    {
+                        "source_id": source_id,
+                        "source_name": source_name,
+                        "message": _provider_warning(source_name, result),
+                    }
+                )
                 continue
-            if not _matches_category(card, category_key):
-                continue
-            models.append(public_card(card))
+            models.extend(result)
 
     models = _sort_models(models, sort_key)
     models = apply_vram_filter(models, cap_gb, cap)
