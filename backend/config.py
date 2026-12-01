@@ -156,6 +156,11 @@ def ensure_layout() -> list[dict]:
     with connect() as conn:
         _init_schema(conn)
         _migrate_legacy_json(conn)
+        if conn.execute("SELECT value FROM settings WHERE key = ?", ("tier",)).fetchone() is None:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                ("tier", "free"),
+            )
         count = conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0]
         if count == 0:
             models = default_models_dir().resolve()
@@ -169,3 +174,48 @@ def ensure_layout() -> list[dict]:
         ).fetchall()
     _secure_db_files()
     return _rows_to_folders(rows)
+
+
+VALID_TIERS = {"free", "pro"}
+TIER_FEATURES = {
+    "free": {"multi_server": False, "standby_models": False},
+    "pro": {"multi_server": True, "standby_models": True},
+}
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with connect() as conn:
+        _init_schema(conn)
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> str:
+    with connect() as conn:
+        _init_schema(conn)
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+    return value
+
+
+def license_payload(tier: str) -> dict:
+    resolved = "pro" if tier == "pro" else "free"
+    return {
+        "tier": resolved,
+        "features": dict(TIER_FEATURES[resolved]),
+        "mode": "dev-toggle",
+    }
+
+
+def get_license() -> dict:
+    return license_payload(get_setting("tier", "free") or "free")
+
+
+def set_tier(tier: str) -> dict:
+    if tier not in VALID_TIERS:
+        raise ValueError("tier must be 'free' or 'pro'.")
+    set_setting("tier", tier)
+    return get_license()

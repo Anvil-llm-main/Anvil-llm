@@ -17,7 +17,7 @@ const VIEWS = {
   },
   settings: {
     title: "Settings",
-    subtitle: "Appearance, routing, security, logs, and updates.",
+    subtitle: "License, appearance, routing, security, logs, and updates.",
   },
 };
 
@@ -64,6 +64,105 @@ let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
 let browsePath = "/";
+let license = {
+  tier: "free",
+  features: { multi_server: false, standby_models: false },
+  mode: "dev-toggle",
+};
+
+function isPro() {
+  return license.tier === "pro";
+}
+
+function primaryServer() {
+  return servers[0] || null;
+}
+
+function isPrimaryServer(server) {
+  return Boolean(server && primaryServer() && server.id === primaryServer().id);
+}
+
+function isServerLocked(server) {
+  return !isPro() && !isPrimaryServer(server);
+}
+
+function applyLicense(payload) {
+  if (!payload?.tier) return;
+  license = {
+    tier: payload.tier === "pro" ? "pro" : "free",
+    features: {
+      multi_server: Boolean(payload.features?.multi_server),
+      standby_models: Boolean(payload.features?.standby_models),
+    },
+    mode: payload.mode || "dev-toggle",
+  };
+  document.documentElement.dataset.tier = license.tier;
+  const badge = document.getElementById("tier-badge");
+  if (badge) {
+    badge.textContent = license.tier.toUpperCase();
+    badge.classList.toggle("tier-pro", isPro());
+    badge.classList.toggle("tier-free", !isPro());
+  }
+  document.querySelectorAll("[data-tier]").forEach((btn) => {
+    const active = btn.dataset.tier === license.tier;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  const addBadge = document.getElementById("add-server-pro-badge");
+  if (addBadge) addBadge.hidden = isPro();
+  const nudge = document.getElementById("pro-nudge");
+  if (nudge && isPro()) nudge.hidden = true;
+  applyStandbyGate();
+  if (!isPro() && selectedServer() && isServerLocked(selectedServer()) && primaryServer()) {
+    selectedServerId = primaryServer().id;
+    persistServers();
+  }
+  renderInstances();
+  renderLibraryTable();
+}
+
+function applyStandbyGate() {
+  const locked = !isPro();
+  const lock = document.getElementById("standby-pro-lock");
+  const wrap = document.getElementById("standby-table-wrap");
+  const badge = document.getElementById("standby-pro-badge");
+  if (lock) lock.hidden = !locked;
+  if (wrap) wrap.hidden = locked;
+  if (badge) badge.hidden = !locked;
+  const checkbox = document.getElementById("new-server-standby");
+  const label = document.getElementById("new-standby-label");
+  const wrapSelect = document.getElementById("new-standby-wrap");
+  if (checkbox) {
+    checkbox.disabled = locked;
+    if (locked) {
+      checkbox.checked = false;
+      if (wrapSelect) wrapSelect.hidden = true;
+    }
+  }
+  if (label) label.classList.toggle("is-locked", locked);
+}
+
+async function loadLicense() {
+  const data = await api("/api/license");
+  applyLicense(data);
+  return data;
+}
+
+async function setLicenseTier(tier) {
+  const data = await api("/api/license", {
+    method: "POST",
+    body: JSON.stringify({ tier }),
+  });
+  applyLicense(data);
+  showToast(isPro() ? "Pro features unlocked for testing." : "Switched to Free for testing.");
+  return data;
+}
+
+function goToLicenseSettings() {
+  document.getElementById("pro-nudge")?.setAttribute("hidden", "");
+  switchTab("settings");
+  document.getElementById("license-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 
 async function api(url, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -799,6 +898,21 @@ function closeMenu() {
 }
 
 function openLoadMenu(anchor) {
+  const modelId = anchor.dataset.modelId;
+  if (!isPro()) {
+    const primary = primaryServer();
+    if (!modelId) {
+      showToast("Scan a .gguf library first, then load a model into a server.");
+      return;
+    }
+    if (!primary) {
+      showToast("No primary server is configured.");
+      return;
+    }
+    assignModelToServer(modelId, primary.id);
+    return;
+  }
+
   const menu = document.getElementById("app-menu");
   if (!menu) return;
   const already = !menu.hidden && menu.dataset.anchor === "load";
@@ -907,14 +1021,21 @@ function renderInstances() {
     selectedServerId = servers[0].id;
   }
 
+  if (!isPro() && primaryServer()) {
+    selectedServerId = primaryServer().id;
+  }
+
   list.replaceChildren();
   servers.forEach((server) => {
+    const locked = isServerLocked(server);
     const row = document.createElement("div");
-    row.className = `instance-row${server.id === selectedServerId ? " is-selected" : ""}`;
+    row.className = `instance-row${server.id === selectedServerId && !locked ? " is-selected" : ""}${locked ? " is-locked" : ""}`;
     row.dataset.serverId = server.id;
-    row.tabIndex = 0;
-    row.setAttribute("role", "button");
-    row.setAttribute("aria-pressed", server.id === selectedServerId ? "true" : "false");
+    if (!locked) {
+      row.tabIndex = 0;
+      row.setAttribute("role", "button");
+      row.setAttribute("aria-pressed", server.id === selectedServerId ? "true" : "false");
+    }
 
     const identity = document.createElement("div");
     identity.className = "instance-name-edit";
@@ -933,21 +1054,31 @@ function renderInstances() {
     rename.dataset.renameServer = server.id;
     rename.textContent = "Rename";
 
-    identity.append(dot, name, portTag, rename);
+    if (!locked) identity.append(dot, name, portTag, rename);
+    else identity.append(dot, name, portTag);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
     const pill = document.createElement("span");
     pill.className = "pill status-pill";
-    pill.textContent = "Stopped";
-    const start = document.createElement("button");
-    start.type = "button";
-    start.className = "btn btn-accent-outline";
-    start.dataset.toast = "Instance control arrives in v1.3.";
-    start.textContent = "Start";
-    actions.append(pill, start);
+    pill.textContent = locked ? "PRO · Locked" : "Stopped";
+    actions.append(pill);
+    if (!locked) {
+      const start = document.createElement("button");
+      start.type = "button";
+      start.className = "btn btn-accent-outline";
+      start.dataset.toast = "Instance control arrives in v1.3.";
+      start.textContent = "Start";
+      actions.append(start);
+    } else {
+      const pro = document.createElement("span");
+      pro.className = "pro-badge";
+      pro.textContent = "PRO";
+      actions.append(pro);
+    }
     row.append(identity, actions);
 
+    if (!locked) {
     row.addEventListener("click", (event) => {
       if (event.target.closest("button, input")) return;
       if (selectedServerId !== server.id) {
@@ -962,12 +1093,13 @@ function renderInstances() {
         row.click();
       }
     });
+    }
 
     list.append(row);
   });
 
   const current = selectedServer();
-  if (current) list.append(renderInstancePanel(current));
+  if (current && !isServerLocked(current)) list.append(renderInstancePanel(current));
 
   renderLogFilter();
   renderStandbyTable();
@@ -1074,8 +1206,15 @@ function renderInstancePanel(server) {
   temp.value = String(server.temperature);
   power.value = String(server.powerLimit);
   flags.value = server.extraFlags;
-  standby.checked = server.standbyEnabled;
-  standbyWrap.hidden = !server.standbyEnabled;
+  standby.checked = server.standbyEnabled && isPro();
+  standby.disabled = !isPro();
+  standbyWrap.hidden = !server.standbyEnabled || !isPro();
+  if (!isPro()) {
+    const gate = document.createElement("span");
+    gate.className = "pro-badge";
+    gate.textContent = "PRO";
+    standby.closest(".check-field")?.append(" ", gate);
+  }
   const modelSelect = panel.querySelector("#instance-model");
   fillModelSelect(modelSelect, server.model);
   fillStandbySelect(standbyModel, server.standbyModel);
@@ -1185,9 +1324,13 @@ function closeAddModal() {
 
 function addServer(event) {
   event.preventDefault();
+  if (!isPro()) {
+    showToast("Multiple servers are a Pro feature.");
+    return;
+  }
   const name = document.getElementById("new-server-name")?.value.trim().slice(0, 80);
   const port = Number(document.getElementById("new-server-port")?.value);
-  const standbyEnabled = Boolean(document.getElementById("new-server-standby")?.checked);
+  const standbyEnabled = isPro() && Boolean(document.getElementById("new-server-standby")?.checked);
   const standbyModel = standbyEnabled
     ? document.getElementById("new-server-standby-model")?.value || ""
     : "";
@@ -1462,7 +1605,27 @@ function init() {
 
   document.getElementById("add-server-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
+    if (!isPro()) {
+      const nudge = document.getElementById("pro-nudge");
+      if (nudge) nudge.hidden = false;
+      return;
+    }
+    document.getElementById("pro-nudge")?.setAttribute("hidden", "");
     openAddModal();
+  });
+  document.body.addEventListener("click", (event) => {
+    const licenseLink = event.target.closest("[data-open-license]");
+    if (licenseLink) {
+      event.preventDefault();
+      goToLicenseSettings();
+    }
+  });
+  document.getElementById("tier-switch")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-tier]");
+    if (!btn) return;
+    setLicenseTier(btn.dataset.tier).catch((error) => {
+      showToast(error.message || "Could not update the license tier.");
+    });
   });
   document.getElementById("add-server-form")?.addEventListener("submit", addServer);
   document.getElementById("new-server-standby")?.addEventListener("change", (event) => {
@@ -1521,9 +1684,14 @@ function init() {
   renderInstances();
   paintIdleCharts();
   loadVersion();
-  refreshLibrary().catch((error) => {
-    showToast(error.message || "Could not load the model library.");
-  });
+  Promise.all([
+    loadLicense().catch((error) => {
+      showToast(error.message || "Could not load the license state.");
+    }),
+    refreshLibrary().catch((error) => {
+      showToast(error.message || "Could not load the model library.");
+    }),
+  ]);
 }
 
 init();

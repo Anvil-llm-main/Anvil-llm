@@ -18,7 +18,8 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.1.0</span>
+          <span class="pill version-pill" id="version-pill">v1.1.1</span>
+          <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
           <span class="pill host-badge" title="Host platform">
@@ -157,9 +158,16 @@
                     <h2>Inference Instances</h2>
                     <p class="card-kicker">Names, ports, and standby models are saved on this device. Process control arrives in v1.3.</p>
                   </div>
-                  <button type="button" class="btn btn-ghost" id="add-server-btn">+ Add</button>
+                  <button type="button" class="btn btn-ghost" id="add-server-btn">
+                    + Add
+                    <span class="pro-badge" id="add-server-pro-badge" hidden>PRO</span>
+                  </button>
                 </header>
                 <div id="instance-list" class="instance-list"></div>
+                <div class="pro-nudge" id="pro-nudge" hidden>
+                  <p>Multiple concurrent servers are a Pro feature. Extra servers already created stay in the list and stay locked in Free mode.</p>
+                  <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
+                </div>
               </article>
             </div>
           </section>
@@ -256,14 +264,19 @@
                 </div>
               </article>
 
-              <article class="card">
+              <article class="card" id="standby-card">
                 <header class="card-head">
                   <div>
                     <h2>Standby Models</h2>
                     <p class="card-kicker">Fallback model assigned to each server with standby enabled</p>
                   </div>
+                  <span class="pro-badge" id="standby-pro-badge" hidden>PRO</span>
                 </header>
-                <div class="table-wrap">
+                <div class="pro-lock" id="standby-pro-lock" hidden>
+                  <p>Standby and fallback models are part of Pro. Flip the License toggle in Settings to try them.</p>
+                  <button type="button" class="btn btn-ghost" data-open-license>Open License settings</button>
+                </div>
+                <div class="table-wrap" id="standby-table-wrap">
                   <table class="data-table" id="standby-table">
                     <thead>
                       <tr>
@@ -388,6 +401,24 @@
           <!-- Settings -->
           <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
             <div class="settings-grid">
+              <article class="card card-span-2" id="license-card">
+                <header class="card-head">
+                  <div>
+                    <h2>License &amp; Tier</h2>
+                    <p class="card-kicker">Dev test toggle — saved on this host, used to preview Free and Pro gating</p>
+                  </div>
+                  <span class="pill">Dev toggle</span>
+                </header>
+                <div class="segmented" id="tier-switch" role="radiogroup" aria-label="License tier">
+                  <button type="button" class="segment is-active" data-tier="free" aria-checked="true">Free</button>
+                  <button type="button" class="segment" data-tier="pro" aria-checked="false">Pro</button>
+                </div>
+                <ul class="feature-list license-features">
+                  <li>Multiple concurrent server instances <span class="pro-badge">PRO</span></li>
+                  <li>Standby / fallback models <span class="pro-badge">PRO</span></li>
+                </ul>
+              </article>
+
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
@@ -557,7 +588,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.1.0</dd>
+                    <dd id="dashboard-version">v1.1.1</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -595,9 +626,10 @@
             <span>Port</span>
             <input type="number" id="new-server-port" value="1234" min="1" max="65535" required />
           </label>
-          <label class="check-field">
+          <label class="check-field" id="new-standby-label">
             <input type="checkbox" id="new-server-standby" />
             <span>Enable Standby Model</span>
+            <span class="pro-badge">PRO</span>
           </label>
           <p class="hint">When enabled, this server keeps a fallback model assignment for a later swap or warm standby.</p>
           <label class="field" id="new-standby-wrap" hidden>

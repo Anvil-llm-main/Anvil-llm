@@ -3,7 +3,8 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -11,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from backend import __version__
-from backend.config import ensure_layout
+from backend.config import VALID_TIERS, ensure_layout, get_license, set_tier
 from backend.models.scanner import router as models_router
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -55,6 +56,22 @@ app = FastAPI(
 )
 app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(models_router)
+
+
+class LicenseUpdate(BaseModel):
+    tier: str = Field(..., min_length=3, max_length=8)
+
+
+@app.get("/api/license")
+def read_license() -> dict:
+    return get_license()
+
+
+@app.post("/api/license")
+def update_license(body: LicenseUpdate) -> dict:
+    if body.tier not in VALID_TIERS:
+        raise HTTPException(status_code=400, detail="tier must be 'free' or 'pro'.")
+    return set_tier(body.tier)
 
 
 @app.get("/api/health")
