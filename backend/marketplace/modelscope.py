@@ -36,6 +36,20 @@ def modelscope_site() -> str:
     return (os.environ.get("LLM_DASH_MODELSCOPE_SITE") or MODELSCOPE_SITE_DEFAULT).rstrip("/")
 
 
+def modelscope_sites() -> list[str]:
+    extra = os.environ.get("LLM_DASH_MODELSCOPE_SITES")
+    if extra:
+        return [item.strip().rstrip("/") for item in extra.split(",") if item.strip()]
+    primary = modelscope_site()
+    if os.environ.get("LLM_DASH_MODELSCOPE_SITE"):
+        return [primary]
+    sites = [primary]
+    for item in ("https://www.modelscope.ai", "https://modelscope.cn"):
+        if item not in sites:
+            sites.append(item)
+    return sites
+
+
 def validate_modelscope_repo(raw: str) -> str:
     repo = str(raw or "").strip().strip("/")
     if not repo or ".." in repo or "\x00" in repo or not REPO_RE.fullmatch(repo):
@@ -51,13 +65,14 @@ def modelscope_page_url(repo_id: str) -> str:
     return f"{modelscope_site()}/models/{repo_id}"
 
 
-def modelscope_resolve_url(repo_id: str, path: str, revision: str = "master") -> str:
+def modelscope_resolve_url(repo_id: str, path: str, revision: str = "master", site: str | None = None) -> str:
     parts = "/".join(quote(part, safe="") for part in str(path).split("/") if part)
     owner, _, name = repo_id.partition("/")
     owner_q = quote(owner, safe="")
     name_q = quote(name, safe="")
     rev = quote(str(revision or "master"), safe="")
-    return f"{modelscope_site()}/models/{owner_q}/{name_q}/resolve/{rev}/{parts}"
+    base = (site or modelscope_site()).rstrip("/")
+    return f"{base}/models/{owner_q}/{name_q}/resolve/{rev}/{parts}"
 
 
 def _as_int(value: Any) -> int:
@@ -120,11 +135,24 @@ def _model_card(raw: dict[str, Any]) -> dict[str, Any] | None:
     return card
 
 
+def _is_rate_limited(exc: BaseException) -> bool:
+    text = str(exc)
+    return "403" in text or "10013201001" in text or "过于频繁" in text
+
+
 async def _get_json(url: str, *, params: dict | None = None, timeout: float = 10.0) -> Any:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
         response = await client.get(url, params=params)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                payload = response.json()
+                if isinstance(payload, dict):
+                    detail = str(payload.get("Message") or payload.get("message") or payload.get("detail") or "")
+            except Exception:  # noqa: BLE001
+                detail = (response.text or "")[:200]
+            raise RuntimeError(f"ModelScope HTTP {response.status_code} for {url}: {detail}".strip())
         return response.json()
 
 
@@ -157,7 +185,17 @@ async def search_modelscope(
     }
     if query:
         params["search"] = query
-    raw = await _get_json(f"{modelscope_site()}/openapi/v1/models", params=params)
+    raw = None
+    last_error: Exception | None = None
+    for site in modelscope_sites():
+        try:
+            raw = await _get_json(f"{site}/openapi/v1/models", params=params)
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            continue
+    if raw is None:
+        raise last_error or RuntimeError("Could not reach ModelScope.")
     rows: list[Any] = []
     if isinstance(raw, dict):
         data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
@@ -193,7 +231,7 @@ def _file_entries(raw: Any) -> list[dict[str, Any]]:
     return [item for item in files if isinstance(item, dict)] if isinstance(files, list) else []
 
 
-def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, revision: str, budget: dict[str, Any]) -> list[dict[str, Any]]:
+def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, revision: str, budget: dict[str, Any], site: str | None = None) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     for entry in entries:
         path = entry.get("Path") or entry.get("path") or entry.get("Name") or entry.get("name") or ""
@@ -211,7 +249,7 @@ def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, revision: str, bu
                 "size_bytes": size,
                 "size_human": size_human(size),
                 "quant": infer_quant(path),
-                "download_url": modelscope_resolve_url(repo_id, path, revision),
+                "download_url": modelscope_resolve_url(repo_id, path, revision, site=site),
                 "fit": fit["label"],
                 "fit_kind": fit["kind"],
             }
@@ -234,21 +272,32 @@ async def list_modelscope_files(repo_id: str) -> dict[str, Any]:
 
     files: list[dict[str, Any]] = []
     revision = "master"
+    used_site = modelscope_site()
     last_error: Exception | None = None
-    for rev in ("master", "main"):
-        url = f"{modelscope_site()}/api/v1/models/{repo}/repo/files"
-        try:
-            raw = await _get_json(url, params={"Revision": rev, "Recursive": "true"})
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            continue
-        files = _collect_gguf(_file_entries(raw), repo, rev, budget)
+    for site in modelscope_sites():
+        site_failed = False
+        for rev in ("master", "main"):
+            url = f"{site}/api/v1/models/{repo}/repo/files"
+            try:
+                raw = await _get_json(url, params={"Revision": rev, "Recursive": "true"})
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if _is_rate_limited(exc):
+                    site_failed = True
+                    break
+                continue
+            files = _collect_gguf(_file_entries(raw), repo, rev, budget, site=site)
+            if files:
+                revision = rev
+                used_site = site
+                break
         if files:
-            revision = rev
             break
-    if not files and last_error and revision == "master":
+        if site_failed:
+            continue
+    if not files and last_error:
         raise last_error
-    page = modelscope_page_url(repo)
+    page = f"{used_site}/models/{repo}"
     payload = {
         "repo_id": repo,
         "hf_url": page,

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import IsolatedAsyncioTestCase
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +33,8 @@ from backend.marketplace.ollama import (  # noqa: E402
     ollama_filename,
     parse_search_html,
 )
+from backend.marketplace.huggingface import clear_hf_cache  # noqa: E402
+from backend.marketplace.modelscope import list_modelscope_files  # noqa: E402
 from backend.marketplace.sources import RESERVED_IDS  # noqa: E402
 
 
@@ -575,6 +578,65 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
         self.assertIn("Ollama ↗", js)
         self.assertIn("ModelScope ↗", js)
         self.assertIn("page_url || model.hf_url", js)
+
+
+
+class ModelScopeFallbackTests(IsolatedAsyncioTestCase):
+    async def test_files_fall_back_when_primary_site_rate_limits(self):
+        gguf_repo = "unsloth/Qwen3-30B-A3B-GGUF"
+        payload = {
+            "Code": 200,
+            "Data": {
+                "Files": [
+                    {"Path": "model-Q4_K_M.gguf", "Type": "blob", "Size": 1234},
+                ]
+            },
+        }
+
+        class DenyHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"Code": 10013201001, "Message": "操作过于频繁，请稍后再试!", "Success": False}).encode()
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                return
+
+        class OkHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                return
+
+        deny = ThreadingHTTPServer(("127.0.0.1", 18785), DenyHandler)
+        ok = ThreadingHTTPServer(("127.0.0.1", 18786), OkHandler)
+        threading.Thread(target=deny.serve_forever, daemon=True).start()
+        threading.Thread(target=ok.serve_forever, daemon=True).start()
+        old_sites = os.environ.get("LLM_DASH_MODELSCOPE_SITES")
+        os.environ["LLM_DASH_MODELSCOPE_SITES"] = "http://127.0.0.1:18785,http://127.0.0.1:18786"
+        clear_hf_cache()
+        try:
+            result = await list_modelscope_files(gguf_repo)
+        finally:
+            if old_sites is None:
+                os.environ.pop("LLM_DASH_MODELSCOPE_SITES", None)
+            else:
+                os.environ["LLM_DASH_MODELSCOPE_SITES"] = old_sites
+            deny.shutdown()
+            ok.shutdown()
+            clear_hf_cache()
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["files"][0]["filename"], "model-Q4_K_M.gguf")
+        self.assertTrue(result["files"][0]["download_url"].startswith("http://127.0.0.1:18786/models/"))
 
 
 if __name__ == "__main__":
