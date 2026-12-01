@@ -12,7 +12,14 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from backend import __version__
-from backend.config import VALID_TIERS, ensure_layout, get_license, set_tier
+from backend.config import (
+    VALID_TIERS,
+    ensure_layout,
+    get_app_settings,
+    get_license,
+    set_tier,
+    update_app_settings,
+)
 from backend.system import list_gpus
 from backend.models.scanner import router as models_router
 
@@ -63,6 +70,13 @@ class LicenseUpdate(BaseModel):
     tier: str = Field(..., min_length=3, max_length=8)
 
 
+class SettingsUpdate(BaseModel):
+    web_protocol: str | None = None
+    web_port: int | None = None
+    gpu_backend: str | None = None
+    primary_gpu_index: int | None = None
+
+
 @app.get("/api/license")
 def read_license() -> dict:
     return get_license()
@@ -73,6 +87,20 @@ def update_license(body: LicenseUpdate) -> dict:
     if body.tier not in VALID_TIERS:
         raise HTTPException(status_code=400, detail="tier must be 'free' or 'pro'.")
     return set_tier(body.tier)
+
+
+@app.get("/api/settings")
+def read_settings() -> dict:
+    return get_app_settings()
+
+
+@app.post("/api/settings")
+def update_settings(body: SettingsUpdate) -> dict:
+    patch = body.model_dump(exclude_none=True)
+    try:
+        return update_app_settings(patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/system/gpus")
@@ -92,6 +120,11 @@ app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/licenses")
+def licenses() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "licenses.html")
 
 
 def run() -> None:

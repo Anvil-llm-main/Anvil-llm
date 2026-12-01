@@ -1,11 +1,24 @@
-"""Host GPU inventory for telemetry and instance assignment."""
+"""Host GPU inventory, vendor detection, and backend defaults."""
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+from pathlib import Path
 
 FALLBACK_NAME = "Detected GPU (standby)"
+DRM_ROOT = Path("/sys/class/drm")
+VENDOR_MAP = {
+    "0x10de": "nvidia",
+    "0x1002": "amd",
+    "0x8086": "intel",
+}
+BACKEND_LABELS = {
+    "cuda": "CUDA",
+    "rocm": "ROCm",
+    "vulkan": "Vulkan",
+    "cpu": "CPU",
+}
 
 
 def memory_label(memory_mb: int) -> str:
@@ -25,20 +38,81 @@ def gpu_label(index: int, name: str, memory_mb: int) -> str:
     return f"GPU {index} — {name}"
 
 
-def fallback_gpus() -> dict:
-    return {
-        "gpus": [
-            {
-                "index": 0,
-                "id": "0",
-                "name": FALLBACK_NAME,
-                "memory_mb": 0,
-                "label": gpu_label(0, FALLBACK_NAME, 0),
-            }
-        ],
-        "count": 1,
-        "source": "fallback",
-    }
+def _sysfs_vendors() -> list[str]:
+    vendors: list[str] = []
+    if not DRM_ROOT.is_dir():
+        return vendors
+    for card in sorted(DRM_ROOT.glob("card*")):
+        if "-" in card.name:
+            continue
+        vendor_file = card / "device" / "vendor"
+        try:
+            raw = vendor_file.read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        vendor = VENDOR_MAP.get(raw)
+        if vendor and vendor not in vendors:
+            vendors.append(vendor)
+    return vendors
+
+
+def _lspci_vendors() -> list[str]:
+    lspci = shutil.which("lspci")
+    if not lspci:
+        return []
+    try:
+        proc = subprocess.run(
+            [lspci, "-nn"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    vendors: list[str] = []
+    for line in proc.stdout.splitlines():
+        lower = line.lower()
+        if not any(token in lower for token in ("vga", "3d controller", "display controller")):
+            continue
+        if "10de]" in lower or "nvidia" in lower:
+            if "nvidia" not in vendors:
+                vendors.append("nvidia")
+        elif "1002]" in lower or "amd" in lower or "ati" in lower:
+            if "amd" not in vendors:
+                vendors.append("amd")
+        elif "8086]" in lower or "intel" in lower:
+            if "intel" not in vendors:
+                vendors.append("intel")
+    return vendors
+
+
+def _nvidia_smi_gpus() -> list[dict]:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    try:
+        proc = subprocess.run(
+            [
+                smi,
+                "--query-gpu=index,name,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    gpus = []
+    for line in proc.stdout.splitlines():
+        item = _parse_smi_line(line)
+        if item:
+            gpus.append(item)
+    return gpus
 
 
 def _parse_smi_line(line: str) -> dict | None:
@@ -60,34 +134,59 @@ def _parse_smi_line(line: str) -> dict | None:
         "name": name,
         "memory_mb": memory_mb,
         "label": gpu_label(index, name, memory_mb),
+        "vendor": "nvidia",
+    }
+
+
+def detect_backend() -> dict:
+    nvidia = _nvidia_smi_gpus()
+    vendors = _sysfs_vendors() or _lspci_vendors()
+    if nvidia or "nvidia" in vendors:
+        backend = "cuda"
+        vendor = "nvidia"
+    elif shutil.which("rocm-smi") or "amd" in vendors:
+        backend = "rocm"
+        vendor = "amd"
+    elif shutil.which("vulkaninfo") or "intel" in vendors or vendors:
+        backend = "vulkan"
+        vendor = "intel" if "intel" in vendors else (vendors[0] if vendors else "generic")
+    else:
+        backend = "cpu"
+        vendor = "none"
+    return {
+        "detected_backend": backend,
+        "detected_vendor": vendor,
+        "detected_label": BACKEND_LABELS[backend],
+    }
+
+
+def fallback_gpus(detection: dict | None = None) -> dict:
+    info = detection or detect_backend()
+    return {
+        "gpus": [
+            {
+                "index": 0,
+                "id": "0",
+                "name": FALLBACK_NAME,
+                "memory_mb": 0,
+                "label": gpu_label(0, FALLBACK_NAME, 0),
+                "vendor": info["detected_vendor"] if info["detected_vendor"] != "none" else "unknown",
+            }
+        ],
+        "count": 1,
+        "source": "fallback",
+        **info,
     }
 
 
 def list_gpus() -> dict:
-    smi = shutil.which("nvidia-smi")
-    if not smi:
-        return fallback_gpus()
-    try:
-        proc = subprocess.run(
-            [
-                smi,
-                "--query-gpu=index,name,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return fallback_gpus()
-    if proc.returncode != 0 or not (proc.stdout or "").strip():
-        return fallback_gpus()
-    gpus = []
-    for line in proc.stdout.splitlines():
-        item = _parse_smi_line(line)
-        if item:
-            gpus.append(item)
-    if not gpus:
-        return fallback_gpus()
-    return {"gpus": gpus, "count": len(gpus), "source": "nvidia-smi"}
+    info = detect_backend()
+    nvidia = _nvidia_smi_gpus()
+    if nvidia:
+        return {
+            "gpus": nvidia,
+            "count": len(nvidia),
+            "source": "nvidia-smi",
+            **info,
+        }
+    return fallback_gpus(info)

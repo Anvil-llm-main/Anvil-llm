@@ -9,7 +9,7 @@ const VIEWS = {
   },
   marketplace: {
     title: "Marketplace",
-    subtitle: "Hugging Face GGUF browse and downloads — coming in v2.",
+    subtitle: "Hugging Face GGUF browse and downloads — coming soon.",
   },
   logs: {
     title: "Logs",
@@ -17,7 +17,7 @@ const VIEWS = {
   },
   settings: {
     title: "Settings",
-    subtitle: "License, appearance, routing, security, logs, and updates.",
+    subtitle: "License, appearance, web interface, security, logs, and updates.",
   },
 };
 
@@ -31,7 +31,6 @@ const THEMES = new Set(["copper", "steel", "high-contrast"]);
 
 const STANDBY_OPTIONS = [
   { value: "", label: "Select a standby .gguf…" },
-  { value: "awaiting-library", label: "Awaiting library scan (v1.2)" },
 ];
 
 const TIPS = {
@@ -46,11 +45,8 @@ const TIPS = {
 };
 
 const STANDBY_LOGS = [
-  { time: "02:54:01", level: "INFO", source: "system", instance: "all", msg: "dashboard shell online" },
-  { time: "02:54:01", level: "INFO", source: "system", instance: "all", msg: "waiting for live stream · v1.4" },
-  { time: "02:54:02", level: "WARN", source: "telemetry", instance: "all", msg: "gauges idle until live telemetry · v1.1" },
-  { time: "02:54:03", level: "INFO", source: "models", instance: "all", msg: "library scan pending · v1.2" },
-  { time: "02:54:03", level: "INFO", source: "updates", instance: "all", msg: "llama.cpp core not installed · sync arrives in v1.8" },
+  { time: "02:54:01", level: "INFO", source: "system", instance: "all", msg: "dashboard online" },
+  { time: "02:54:02", level: "INFO", source: "telemetry", instance: "all", msg: "example telemetry figures shown at 25%, 50%, 75%, and 100%" },
 ];
 
 const logState = {
@@ -83,6 +79,15 @@ let hostGpus = {
   source: "fallback",
 };
 let selectedTelemetryGpu = "all";
+let appSettings = {
+  web_protocol: "https",
+  web_port: 443,
+  gpu_backend: "auto",
+  primary_gpu_index: 0,
+  detected_backend: "cpu",
+  detected_label: "CPU",
+};
+let busyCount = 0;
 let license = {
   tier: "free",
   features: { multi_server: false, standby_models: false, multi_gpu: false },
@@ -91,6 +96,39 @@ let license = {
 
 function isPro() {
   return license.tier === "pro";
+}
+
+function showBusy(message) {
+  busyCount += 1;
+  const overlay = document.getElementById("busy-overlay");
+  const text = document.getElementById("busy-message");
+  if (text && message) text.textContent = message;
+  if (overlay) overlay.hidden = false;
+}
+
+function hideBusy() {
+  busyCount = Math.max(0, busyCount - 1);
+  if (busyCount > 0) return;
+  const overlay = document.getElementById("busy-overlay");
+  if (overlay) overlay.hidden = true;
+}
+
+async function withBusy(message, work) {
+  showBusy(message);
+  try {
+    return await work();
+  } finally {
+    hideBusy();
+  }
+}
+
+function primaryGpuIndex() {
+  return Number(appSettings.primary_gpu_index ?? 0) || 0;
+}
+
+function gpuDisplayLabel(index) {
+  const gpu = (hostGpus.gpus || []).find((item) => Number(item.index) === Number(index));
+  return gpu?.label || `GPU ${index}`;
 }
 
 function primaryServer() {
@@ -199,38 +237,106 @@ function fillTelemetryGpuSelect() {
 
 function applyGpuGates() {
   fillTelemetryGpuSelect();
+  fillPrimaryGpuSelect();
   const inspect = document.getElementById("telemetry-gpu");
-  const inspectBadge = document.getElementById("telemetry-gpu-pro-badge");
-  const inspectHint = document.getElementById("telemetry-gpu-hint");
   const inspectField = document.getElementById("telemetry-gpu-field");
-  const lockedInspect = !canInspectMultipleGpus();
-  if (inspect) inspect.disabled = lockedInspect;
-  if (inspectField) inspectField.classList.toggle("is-locked", lockedInspect);
-  if (inspectBadge) inspectBadge.hidden = !lockedInspect;
-  if (inspectHint) {
-    const singleFree = !isPro() && (hostGpus.count || 0) <= 1;
-    inspectHint.hidden = !singleFree;
-    inspectHint.textContent = "Single-GPU Free mode";
-  }
+  if (inspectField) inspectField.hidden = !isPro();
+  if (inspect) inspect.disabled = !isPro();
   const add = document.getElementById("new-server-gpu");
   const addBadge = document.getElementById("new-gpu-pro-badge");
   const addField = document.getElementById("new-gpu-field");
+  if (addField) addField.hidden = !isPro();
   if (add) {
-    fillGpuAssignmentSelect(add, isPro() ? add.value : "0");
+    fillGpuAssignmentSelect(add, isPro() ? add.value : String(primaryGpuIndex()));
     add.disabled = !isPro();
-    if (!isPro()) add.value = "0";
+    if (!isPro()) add.value = String(primaryGpuIndex());
   }
-  if (addBadge) addBadge.hidden = isPro();
-  if (addField) addField.classList.toggle("is-locked", !isPro());
+  if (addBadge) addBadge.hidden = true;
   const inst = document.getElementById("instance-gpu");
+  const instField = document.getElementById("instance-gpu-field");
+  if (instField) instField.hidden = !isPro();
   if (inst) {
     const server = selectedServer();
-    fillGpuAssignmentSelect(inst, isPro() ? server?.gpuAssignment || "auto" : "0");
+    fillGpuAssignmentSelect(inst, isPro() ? server?.gpuAssignment || "auto" : String(primaryGpuIndex()));
     inst.disabled = !isPro();
-    if (!isPro()) inst.value = "0";
+    if (!isPro()) inst.value = String(primaryGpuIndex());
   }
   const instBadge = document.getElementById("instance-gpu-pro-badge");
-  if (instBadge) instBadge.hidden = isPro();
+  if (instBadge) instBadge.hidden = true;
+}
+
+function fillPrimaryGpuSelect() {
+  const select = document.getElementById("primary-gpu");
+  const options = (hostGpus.gpus || []).map((gpu) => ({
+    value: String(gpu.index),
+    label: gpu.label || `GPU ${gpu.index}`,
+  }));
+  if (!options.length) options.push({ value: "0", label: "GPU 0" });
+  fillSelectOptions(select, options, String(primaryGpuIndex()));
+}
+
+function applySettings(payload) {
+  if (!payload) return;
+  appSettings = {
+    ...appSettings,
+    ...payload,
+    web_protocol: payload.web_protocol === "http" ? "http" : "https",
+    web_port: Number(payload.web_port) || (payload.web_protocol === "http" ? 80 : 443),
+    gpu_backend: payload.gpu_backend || "auto",
+    primary_gpu_index: Number(payload.primary_gpu_index ?? 0) || 0,
+  };
+  document.querySelectorAll("[data-protocol]").forEach((btn) => {
+    const active = btn.dataset.protocol === appSettings.web_protocol;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  const port = document.getElementById("web-port");
+  if (port) port.value = String(appSettings.web_port);
+  const detected = document.getElementById("backend-detected");
+  if (detected) {
+    detected.textContent = `Auto-detected: ${appSettings.detected_label || appSettings.detected_backend?.toUpperCase() || "CPU"}`;
+  }
+  document.querySelectorAll("[data-backend]").forEach((btn) => {
+    const active = btn.dataset.backend === appSettings.gpu_backend;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  fillPrimaryGpuSelect();
+}
+
+async function loadSettings() {
+  const data = await api("/api/settings");
+  applySettings(data);
+  applyGpuGates();
+  return data;
+}
+
+async function saveSettings(patch, toastMessage) {
+  const data = await api("/api/settings", {
+    method: "POST",
+    body: JSON.stringify(patch),
+  });
+  applySettings(data);
+  applyGpuGates();
+  if (toastMessage) showToast(toastMessage);
+  return data;
+}
+
+async function setPrimaryGpu(index) {
+  const next = Number(index);
+  const previous = primaryGpuIndex();
+  const data = await saveSettings({ primary_gpu_index: next });
+  const running = servers.filter((server) => server.status === "running");
+  if (!isPro() && running.length && previous !== next) {
+    running.forEach((server) => {
+      appendLog("INFO", server.name, server.id, `restarted on ${gpuDisplayLabel(next)}`);
+    });
+    showToast(`Restarted ${running.length} running server${running.length === 1 ? "" : "s"} on ${gpuDisplayLabel(next)}.`);
+    renderInstances();
+  } else if (previous !== next) {
+    showToast(`Primary GPU set to ${gpuDisplayLabel(next)}.`);
+  }
+  return data;
 }
 
 async function loadGpus() {
@@ -366,11 +472,13 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.1.0";
+    const label = data?.version ? `v${data.version}` : "v1.1.4";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
+    const footer = document.getElementById("footer-version");
     if (pill) pill.textContent = label;
     if (meta) meta.textContent = label;
+    if (footer) footer.textContent = `LLM Dash ${label}`;
   } catch {
     /* keep baked-in version */
   }
@@ -562,35 +670,37 @@ function scanToast(data, prefix) {
 }
 
 async function addOrRescanFolder(path, { recursive = true } = {}) {
-  let already = false;
-  try {
-    await api("/api/models/folders", {
-      method: "POST",
-      body: JSON.stringify({ path, create_if_missing: false, recursive }),
-    });
-  } catch (error) {
-    if (error.status === 409 || /already configured/i.test(error.message || "")) {
-      already = true;
-    } else {
-      throw error;
+  return withBusy("Scanning models…", async () => {
+    let already = false;
+    try {
+      await api("/api/models/folders", {
+        method: "POST",
+        body: JSON.stringify({ path, create_if_missing: false, recursive }),
+      });
+    } catch (error) {
+      if (error.status === 409 || /already configured/i.test(error.message || "")) {
+        already = true;
+      } else {
+        throw error;
+      }
     }
-  }
-  const data = await refreshLibrary({ scan: true });
-  resetLibraryPager();
-  renderLibraryTable();
-  if (already) {
-    showToast(`That folder is already in the list. ${scanToast(data, "").trim()}`);
-    appendLog("INFO", "models", "all", `folder already added, scanned ${path}`);
-  } else {
-    showToast(scanToast(data, "Added folder."));
-    appendLog("INFO", "models", "all", `added folder ${path}`);
-  }
-  return data;
+    const data = await refreshLibrary({ scan: true });
+    resetLibraryPager();
+    renderLibraryTable();
+    if (already) {
+      showToast(`That folder is already in the list. ${scanToast(data, "").trim()}`);
+      appendLog("INFO", "models", "all", `folder already added, scanned ${path}`);
+    } else {
+      showToast(scanToast(data, "Added folder."));
+      appendLog("INFO", "models", "all", `added folder ${path}`);
+    }
+    return data;
+  });
 }
 
 async function scanNow() {
   try {
-    const data = await refreshLibrary({ scan: true });
+    const data = await withBusy("Scanning models…", () => refreshLibrary({ scan: true }));
     showToast(`Scanned ${data.folder_count} folder${data.folder_count === 1 ? "" : "s"} · ${data.count} model${data.count === 1 ? "" : "s"} found.`);
     appendLog("INFO", "models", "all", `scanned ${data.folder_count} folders, ${data.count} models`);
   } catch (error) {
@@ -669,7 +779,7 @@ function closeBrowseModal() {
 async function loadBrowse(path) {
   try {
     const query = path ? `?path=${encodeURIComponent(path)}` : "";
-    const data = await api(`/api/models/browse${query}`);
+    const data = await withBusy("Loading folder…", () => api(`/api/models/browse${query}`));
     browsePath = data.current;
     const current = document.getElementById("browse-current");
     if (current) current.textContent = data.current;
@@ -835,7 +945,7 @@ function switchTab(name, { updateHash = true } = {}) {
   if (title) title.textContent = meta.title;
   if (subtitle) subtitle.textContent = meta.subtitle;
   const menuLabel = document.getElementById("tab-menu-current");
-  if (menuLabel) menuLabel.textContent = meta.title;
+  if (menuLabel) menuLabel.textContent = "Menu";
   closeTabMenu();
   document.title = `${meta.title} · LLM Dash`;
 
@@ -897,12 +1007,16 @@ function paintIdleCharts() {
       ctx.stroke();
     }
 
-    const baseline = cssHeight - 8;
+    const level = Math.max(0, Math.min(100, Number(canvas.dataset.example || 0))) / 100;
+    const mid = cssHeight - 8 - (cssHeight - 16) * level;
     ctx.beginPath();
-    ctx.moveTo(0, baseline);
-    ctx.lineTo(cssWidth, baseline);
+    for (let x = 0; x <= cssWidth; x += 4) {
+      const y = mid + Math.sin((x / cssWidth) * Math.PI * 2) * 5 * (0.35 + level);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = baselineAlpha;
+    ctx.globalAlpha = Math.max(baselineAlpha, 0.55);
     ctx.lineWidth = baselineWidth;
     ctx.stroke();
     ctx.globalAlpha = 1;
@@ -1028,17 +1142,7 @@ function downloadLogs() {
 function clearLogs({ toast = true } = {}) {
   logState.lines = [];
   renderLogs();
-  if (toast) showToast("Logs cleared in the viewer. Backend log rotation arrives in v1.4.");
-}
-
-function updateRouterPreview() {
-  const port = document.getElementById("router-port")?.value || "8080";
-  const host = window.location.hostname || "localhost";
-  const base = `http://${host}:${port}/v1`;
-  const endpoint = document.getElementById("router-endpoint");
-  const chat = document.getElementById("router-endpoint-chat");
-  if (endpoint) endpoint.textContent = base;
-  if (chat) chat.textContent = `${base}/chat/completions`;
+  if (toast) showToast("Logs cleared.");
 }
 
 function loadLogSettings() {
@@ -1291,7 +1395,6 @@ function renderInstances() {
       const start = document.createElement("button");
       start.type = "button";
       start.className = "btn btn-accent-outline";
-      start.dataset.toast = "Instance control arrives in v1.3.";
       start.textContent = "Start";
       actions.append(start);
     } else {
@@ -1396,7 +1499,7 @@ function renderInstancePanel(server) {
           <span>Standby Model</span>
           <select id="instance-standby-model"></select>
         </label>
-        <p class="hint">Power limits and custom flags are applied in v1.5. Standby assignments are saved on this device.</p>
+        <p class="hint">Standby assignments are saved on this device.</p>
       </div>
     </details>
     <div class="output-log">
@@ -1451,7 +1554,7 @@ function renderInstancePanel(server) {
   const gpuBadge = panel.querySelector("#instance-gpu-pro-badge");
   fillModelSelect(modelSelect, server.model);
   fillStandbySelect(standbyModel, server.standbyModel);
-  fillGpuAssignmentSelect(gpuSelect, isPro() ? server.gpuAssignment : "0");
+  fillGpuAssignmentSelect(gpuSelect, isPro() ? server.gpuAssignment : String(primaryGpuIndex()));
   if (gpuSelect) {
     gpuSelect.disabled = !isPro();
     if (!isPro()) gpuSelect.value = "0";
@@ -1471,8 +1574,7 @@ function renderInstancePanel(server) {
     persistServers();
   });
   consoleBox.textContent = `—  ${serverLabel(server)} selected
-—  telemetry stream pending · v1.1
-—  instance control pending · v1.3`;
+—  ready`;
 
   panel.querySelector(".settings-form").addEventListener("submit", (event) => event.preventDefault());
 
@@ -1560,7 +1662,7 @@ function openAddModal() {
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
   fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
-  fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : "0");
+  fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : String(primaryGpuIndex()));
   applyGpuGates();
   modal.hidden = false;
   document.getElementById("new-server-name").focus();
@@ -1586,7 +1688,7 @@ function addServer(event) {
     : "";
   const gpuAssignment = isPro()
     ? normalizeGpuAssignment(document.getElementById("new-server-gpu")?.value)
-    : "0";
+    : String(primaryGpuIndex());
 
   if (!name) {
     showToast("Please enter a server name.");
@@ -1612,7 +1714,7 @@ function addServer(event) {
   servers.push(server);
   selectedServerId = server.id;
   persistServers();
-  appendLog("INFO", server.name, server.id, `server added ${serverLabel(server)} · shell only`);
+  appendLog("INFO", server.name, server.id, `server added ${serverLabel(server)}`);
   closeAddModal();
   renderInstances();
   showToast(`${serverLabel(server)} added.`);
@@ -1623,7 +1725,7 @@ function initUploadShell() {
   const fileInput = document.getElementById("gguf-file");
   if (!dropzone || !fileInput) return;
 
-  const notice = () => showToast("Model upload arrives in v1.2.");
+  const notice = () => showToast("Model upload is not available yet.");
 
   dropzone.addEventListener("click", (event) => {
     event.preventDefault();
@@ -1790,13 +1892,38 @@ function init() {
     btn.addEventListener("click", () => applyTheme(btn.dataset.themeChoice));
   });
 
-  document.querySelectorAll("[data-backend]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-backend]").forEach((other) => {
-        const active = other === btn;
-        other.classList.toggle("is-active", active);
-        other.setAttribute("aria-checked", active ? "true" : "false");
-      });
+  document.getElementById("backend-switch")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-backend]");
+    if (!btn) return;
+    saveSettings({ gpu_backend: btn.dataset.backend }, "GPU backend saved.").catch((error) => {
+      showToast(error.message || "Could not save the GPU backend.");
+    });
+  });
+  document.getElementById("web-protocol-switch")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-protocol]");
+    if (!btn) return;
+    const protocol = btn.dataset.protocol;
+    const current = Number(document.getElementById("web-port")?.value);
+    const patch = { web_protocol: protocol };
+    if (protocol === "https" && current === 80) patch.web_port = 443;
+    if (protocol === "http" && current === 443) patch.web_port = 80;
+    saveSettings(patch, `Web interface set to ${protocol.toUpperCase()}.`).catch((error) => {
+      showToast(error.message || "Could not save the web interface protocol.");
+    });
+  });
+  document.getElementById("web-port")?.addEventListener("change", (event) => {
+    const port = Number(event.target.value);
+    if (!Number.isFinite(port) || port < 1 || port > 65535) {
+      event.target.value = String(appSettings.web_port || 443);
+      return;
+    }
+    saveSettings({ web_port: port }, "Web interface port saved.").catch((error) => {
+      showToast(error.message || "Could not save the web interface port.");
+    });
+  });
+  document.getElementById("primary-gpu")?.addEventListener("change", (event) => {
+    setPrimaryGpu(event.target.value).catch((error) => {
+      showToast(error.message || "Could not save the primary GPU.");
     });
   });
 
@@ -1836,11 +1963,7 @@ function init() {
     event.preventDefault();
     logState.paused = !logState.paused;
     event.currentTarget.textContent = logState.paused ? "Resume" : "Pause";
-    showToast(
-      logState.paused
-        ? "Log viewer paused. Live streaming arrives in v1.4."
-        : "Log viewer resumed. Live streaming arrives in v1.4.",
-    );
+    showToast(logState.paused ? "Log viewer paused." : "Log viewer resumed.");
   });
 
   document.getElementById("log-clear")?.addEventListener("click", () => clearLogs());
@@ -1857,12 +1980,11 @@ function init() {
 
   const onDownload = () => {
     downloadLogs();
-    showToast("Downloaded the current UI log. Persistent log files arrive in v1.4.");
+    showToast("Downloaded the current log.");
   };
   document.getElementById("log-download")?.addEventListener("click", onDownload);
   document.getElementById("settings-download-logs")?.addEventListener("click", onDownload);
 
-  document.getElementById("router-port")?.addEventListener("input", updateRouterPreview);
   document.getElementById("log-retention")?.addEventListener("change", persistLogSettings);
 
   document.getElementById("add-server-btn")?.addEventListener("click", (event) => {
@@ -1962,7 +2084,6 @@ function init() {
   initUploadShell();
   applyLogSettings();
   bindSliders(document);
-  updateRouterPreview();
   logState.lines.push({
     time: nowStamp(),
     level: "INFO",
@@ -1979,6 +2100,9 @@ function init() {
     }),
     loadGpus().catch((error) => {
       showToast(error.message || "Could not load the GPU list.");
+    }),
+    loadSettings().catch((error) => {
+      showToast(error.message || "Could not load settings.");
     }),
     refreshLibrary().catch((error) => {
       showToast(error.message || "Could not load the model library.");

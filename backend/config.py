@@ -161,6 +161,12 @@ def ensure_layout() -> list[dict]:
                 "INSERT INTO settings (key, value) VALUES (?, ?)",
                 ("tier", "free"),
             )
+        for key, value in DEFAULT_APP_SETTINGS.items():
+            if conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone() is None:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?)",
+                    (key, value),
+                )
         count = conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0]
         if count == 0:
             models = default_models_dir().resolve()
@@ -219,3 +225,83 @@ def set_tier(tier: str) -> dict:
         raise ValueError("tier must be 'free' or 'pro'.")
     set_setting("tier", tier)
     return get_license()
+
+
+DEFAULT_APP_SETTINGS = {
+    "web_protocol": "https",
+    "web_port": "443",
+    "gpu_backend": "auto",
+    "primary_gpu_index": "0",
+}
+VALID_PROTOCOLS = {"http", "https"}
+VALID_BACKENDS = {"auto", "cuda", "vulkan", "rocm", "cpu"}
+
+
+def _coerce_port(value: object, default: int = 443) -> int:
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return default
+    if 1 <= port <= 65535:
+        return port
+    return default
+
+
+def _coerce_index(value: object, default: int = 0) -> int:
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        return default
+    return index if index >= 0 else default
+
+
+def get_app_settings() -> dict:
+    from backend.system import detect_backend
+
+    protocol = get_setting("web_protocol", "https") or "https"
+    if protocol not in VALID_PROTOCOLS:
+        protocol = "https"
+    default_port = 443 if protocol == "https" else 80
+    port = _coerce_port(get_setting("web_port", str(default_port)), default_port)
+    backend = get_setting("gpu_backend", "auto") or "auto"
+    if backend not in VALID_BACKENDS:
+        backend = "auto"
+    primary = _coerce_index(get_setting("primary_gpu_index", "0"), 0)
+    detection = detect_backend()
+    return {
+        "web_protocol": protocol,
+        "web_port": port,
+        "gpu_backend": backend,
+        "primary_gpu_index": primary,
+        **detection,
+    }
+
+
+def update_app_settings(patch: dict) -> dict:
+    if "web_protocol" in patch:
+        protocol = str(patch["web_protocol"]).strip().lower()
+        if protocol not in VALID_PROTOCOLS:
+            raise ValueError("web_protocol must be 'http' or 'https'.")
+        set_setting("web_protocol", protocol)
+        current_port = _coerce_port(get_setting("web_port", "443"), 443)
+        if "web_port" not in patch:
+            if protocol == "https" and current_port == 80:
+                set_setting("web_port", "443")
+            elif protocol == "http" and current_port == 443:
+                set_setting("web_port", "80")
+    if "web_port" in patch:
+        port = _coerce_port(patch["web_port"], 0)
+        if not 1 <= port <= 65535:
+            raise ValueError("web_port must be between 1 and 65535.")
+        set_setting("web_port", str(port))
+    if "gpu_backend" in patch:
+        backend = str(patch["gpu_backend"]).strip().lower()
+        if backend not in VALID_BACKENDS:
+            raise ValueError("gpu_backend must be auto, cuda, vulkan, rocm, or cpu.")
+        set_setting("gpu_backend", backend)
+    if "primary_gpu_index" in patch:
+        index = _coerce_index(patch["primary_gpu_index"], -1)
+        if index < 0:
+            raise ValueError("primary_gpu_index must be a non-negative integer.")
+        set_setting("primary_gpu_index", str(index))
+    return get_app_settings()

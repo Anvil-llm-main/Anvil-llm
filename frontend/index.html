@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.1.3</span>
+          <span class="pill version-pill" id="version-pill">v1.1.4</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -48,14 +48,14 @@
 
         <div class="tab-nav" id="tab-nav">
           <button type="button" class="tab-menu-toggle" id="tab-menu-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="tab-menu">
-            <span id="tab-menu-current">Dashboard</span>
+            <span id="tab-menu-current">Menu</span>
             <span class="tab-menu-caret" aria-hidden="true">▾</span>
           </button>
           <nav class="tabs" id="tab-menu" role="tablist" aria-label="Main">
             <button type="button" role="tab" id="tab-dashboard" data-tab="dashboard" aria-selected="true" aria-controls="view-dashboard">Dashboard</button>
             <button type="button" role="tab" id="tab-models" data-tab="models" aria-selected="false" aria-controls="view-models">Models</button>
             <button type="button" role="tab" id="tab-marketplace" data-tab="marketplace" aria-selected="false" aria-controls="view-marketplace">
-              Marketplace <span class="tab-badge">v2</span>
+              Marketplace <span class="tab-badge">Soon</span>
             </button>
             <button type="button" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="view-logs">Logs</button>
             <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="false" aria-controls="view-settings">Settings</button>
@@ -70,21 +70,19 @@
                 <header class="card-head">
                   <div>
                     <h2>Telemetry</h2>
-                    <p class="card-kicker">Waiting for v1.1 live telemetry</p>
+                    <p class="card-kicker">Example figures so you can inspect each gauge fill</p>
                   </div>
                   <div class="telemetry-tools">
-                    <label class="field field-compact" id="telemetry-gpu-field">
+                    <label class="field field-compact" id="telemetry-gpu-field" hidden>
                       <span>GPU</span>
                       <span class="select-with-badge">
                         <select id="telemetry-gpu" aria-label="GPU to inspect">
                           <option value="all">All GPUs</option>
                           <option value="0">GPU 0 — Detected GPU (standby)</option>
                         </select>
-                        <span class="pro-badge" id="telemetry-gpu-pro-badge" hidden>PRO</span>
                       </span>
-                      <span class="field-note" id="telemetry-gpu-hint" hidden>Single-GPU Free mode</span>
                     </label>
-                    <span class="pill standby-pill">Standby</span>
+                    <span class="pill example-pill">Example</span>
                   </div>
                 </header>
 
@@ -92,19 +90,20 @@
                   <article class="metric">
                     <header class="metric-head">
                       <h3>GPU Utilisation</h3>
-                      <span class="metric-idle">0% · standby</span>
+                      <span class="metric-idle">25% · example</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="GPU utilisation 0 percent, standby">
+                      <div class="gauge" aria-label="GPU utilisation 25 percent, example">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">idle</text>
+                          <path class="gauge-fill is-25" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">25%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true"></canvas>
-                        <span class="chart-caption">Waiting for live telemetry</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="25"></canvas>
+                        <span class="chart-caption">Example · 25%</span>
                       </div>
                     </div>
                   </article>
@@ -112,19 +111,20 @@
                   <article class="metric">
                     <header class="metric-head">
                       <h3>VRAM Usage</h3>
-                      <span class="metric-idle">0% · standby</span>
+                      <span class="metric-idle">50% · example</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="VRAM usage 0 percent, standby">
+                      <div class="gauge" aria-label="VRAM usage 50 percent, example">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">idle</text>
+                          <path class="gauge-fill is-50" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">50%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true"></canvas>
-                        <span class="chart-caption">Waiting for live telemetry</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="50"></canvas>
+                        <span class="chart-caption">Example · 50%</span>
                       </div>
                     </div>
                   </article>
@@ -132,19 +132,20 @@
                   <article class="metric">
                     <header class="metric-head">
                       <h3>System Memory</h3>
-                      <span class="metric-idle">0% · standby</span>
+                      <span class="metric-idle">75% · example</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="System memory 0 percent, standby">
+                      <div class="gauge" aria-label="System memory 75 percent, example">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0%</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">idle</text>
+                          <path class="gauge-fill is-75" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">75%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true"></canvas>
-                        <span class="chart-caption">Waiting for live telemetry</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="75"></canvas>
+                        <span class="chart-caption">Example · 75%</span>
                       </div>
                     </div>
                   </article>
@@ -152,19 +153,20 @@
                   <article class="metric">
                     <header class="metric-head">
                       <h3>CPU &amp; Temps</h3>
-                      <span class="metric-idle">0°C · standby</span>
+                      <span class="metric-idle">100% · example</span>
                     </header>
                     <div class="metric-body">
-                      <div class="gauge" aria-label="CPU and temperatures, standby">
+                      <div class="gauge" aria-label="CPU and temperatures 100 percent, example">
                         <svg viewBox="0 0 140 86" class="gauge-svg">
                           <path class="gauge-track" d="M 16 70 A 54 54 0 0 1 124 70" />
-                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">0°</text>
-                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">idle</text>
+                          <path class="gauge-fill is-100" pathLength="100" d="M 16 70 A 54 54 0 0 1 124 70" />
+                          <text class="gauge-reading" x="70" y="60" text-anchor="middle">100%</text>
+                          <text class="gauge-sub" x="70" y="76" text-anchor="middle">example</text>
                         </svg>
                       </div>
                       <div class="chart-wrap">
-                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true"></canvas>
-                        <span class="chart-caption">Waiting for live telemetry</span>
+                        <canvas class="idle-chart" width="280" height="86" aria-hidden="true" data-example="100"></canvas>
+                        <span class="chart-caption">Example · 100%</span>
                       </div>
                     </div>
                   </article>
@@ -175,7 +177,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Inference Instances</h2>
-                    <p class="card-kicker">Names, ports, and standby models are saved on this device. Process control arrives in v1.3.</p>
+                    <p class="card-kicker">Names, ports, and standby models are saved on this device.</p>
                   </div>
                   <button type="button" class="btn btn-ghost" id="add-server-btn">
                     + Add
@@ -229,8 +231,8 @@
               <article class="card">
                 <header class="card-head">
                   <div>
-                    <h2>Drag-and-Drop Chunked Upload</h2>
-                    <p class="card-kicker">Multi-gigabyte .gguf transfers with resume arrive in v1.2</p>
+                    <h2>Model Upload</h2>
+                    <p class="card-kicker">Drop a .gguf file to add it to your library</p>
                   </div>
                 </header>
                 <input type="file" id="gguf-file" accept=".gguf,application/octet-stream" hidden />
@@ -240,12 +242,12 @@
                     <path d="M5 16.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
                   </svg>
                   <strong>Drop a .gguf file here</strong>
-                  <span>or click to browse — chunked upload of multi-GB models is reserved for v1.2</span>
+                  <span>or click to browse your files</span>
                 </div>
                 <div class="progress-shell" aria-label="Upload progress, idle">
                   <div class="progress-meta">
                     <span>Upload progress</span>
-                    <span id="upload-progress-label">Idle · waiting for v1.2</span>
+                    <span id="upload-progress-label">Idle</span>
                   </div>
                   <div class="progress-track">
                     <div class="progress-bar" id="upload-progress-bar"></div>
@@ -321,7 +323,7 @@
             <div class="stack">
               <article class="card market-banner">
                 <div>
-                  <span class="pill">Coming in v2</span>
+                  <span class="pill">Coming soon</span>
                   <h2>Model Marketplace</h2>
                   <p>A layout preview of Hugging Face GGUF browse, VRAM fit checks, and the download manager. Cards and filters below are inert previews — nothing is fetched or installed.</p>
                 </div>
@@ -334,12 +336,12 @@
                     <input type="search" id="market-search" placeholder="Search GGUF models…" />
                   </label>
                   <div class="chip-row" role="group" aria-label="Marketplace filters">
-                    <button type="button" class="chip is-active" data-toast="Coming in v2" aria-pressed="true">All</button>
-                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">7B–8B</button>
-                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">14B</button>
-                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Fits 12 GB VRAM</button>
-                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Coding</button>
-                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Chat</button>
+                    <button type="button" class="chip is-active" data-toast="Marketplace downloads are coming soon." aria-pressed="true">All</button>
+                    <button type="button" class="chip" data-toast="Marketplace downloads are coming soon." aria-pressed="false">7B–8B</button>
+                    <button type="button" class="chip" data-toast="Marketplace downloads are coming soon." aria-pressed="false">14B</button>
+                    <button type="button" class="chip" data-toast="Marketplace downloads are coming soon." aria-pressed="false">Fits 12 GB VRAM</button>
+                    <button type="button" class="chip" data-toast="Marketplace downloads are coming soon." aria-pressed="false">Coding</button>
+                    <button type="button" class="chip" data-toast="Marketplace downloads are coming soon." aria-pressed="false">Chat</button>
                   </div>
                 </form>
 
@@ -349,38 +351,38 @@
                   <article class="market-card">
                     <header>
                       <h3>Llama 3.1 8B Instruct</h3>
-                      <span class="pill">v2 preview</span>
+                      <span class="pill">Preview</span>
                     </header>
                     <p class="market-meta">Q4_K_M · 4.9 GB · Chat</p>
                     <span class="fit-badge">Fits 12 GB VRAM</span>
-                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Marketplace downloads are coming soon.">Download</button>
                   </article>
                   <article class="market-card">
                     <header>
                       <h3>Qwen2.5 14B Instruct</h3>
-                      <span class="pill">v2 preview</span>
+                      <span class="pill">Preview</span>
                     </header>
                     <p class="market-meta">Q4_K_M · 8.4 GB · Chat</p>
                     <span class="fit-badge">Fits 12 GB VRAM</span>
-                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Marketplace downloads are coming soon.">Download</button>
                   </article>
                   <article class="market-card">
                     <header>
                       <h3>Qwen2.5-Coder 7B</h3>
-                      <span class="pill">v2 preview</span>
+                      <span class="pill">Preview</span>
                     </header>
                     <p class="market-meta">Q5_K_M · 5.4 GB · Coding</p>
                     <span class="fit-badge">Fits 12 GB VRAM</span>
-                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Marketplace downloads are coming soon.">Download</button>
                   </article>
                   <article class="market-card">
                     <header>
                       <h3>Mistral 7B Instruct</h3>
-                      <span class="pill">v2 preview</span>
+                      <span class="pill">Preview</span>
                     </header>
                     <p class="market-meta">Q4_K_M · 4.4 GB · Chat</p>
                     <span class="fit-badge">Fits 12 GB VRAM</span>
-                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Marketplace downloads are coming soon.">Download</button>
                   </article>
                 </div>
               </article>
@@ -393,7 +395,7 @@
               <header class="card-head logs-toolbar">
                 <div>
                   <h2>Logs</h2>
-                  <p class="card-kicker">Standby boot log — live streaming arrives in v1.4</p>
+                  <p class="card-kicker">Instance output and system events</p>
                 </div>
                 <div class="toolbar-actions">
                   <label class="field field-inline">
@@ -475,32 +477,21 @@
                 </div>
               </article>
 
-              <article class="card">
+              <article class="card" id="web-interface-card">
                 <header class="card-head">
                   <div>
-                    <h2>API Routing</h2>
-                    <p class="card-kicker">Unified OpenAI-compatible /v1 endpoint</p>
+                    <h2>Web Interface</h2>
+                    <p class="card-kicker">Protocol and port used to reach this dashboard</p>
                   </div>
-                  <span class="pill">v1.6</span>
                 </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Unified /v1 Router</strong>
-                    <p>Expose a single stable /v1 endpoint that forwards to the matching running instance by model name.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-router" role="switch" aria-checked="false" data-toast="The unified /v1 router arrives in v1.6.">
-                    <span class="toggle-thumb"></span>
-                  </button>
+                <div class="segmented" id="web-protocol-switch" role="radiogroup" aria-label="Web protocol">
+                  <button type="button" class="segment is-active" data-protocol="https" aria-checked="true">HTTPS</button>
+                  <button type="button" class="segment" data-protocol="http" aria-checked="false">HTTP</button>
                 </div>
                 <label class="field">
-                  <span>Router port</span>
-                  <input type="number" id="router-port" value="8080" min="1" max="65535" />
+                  <span>Web Interface Port</span>
+                  <input type="number" id="web-port" value="443" min="1" max="65535" />
                 </label>
-                <div class="endpoint-preview" aria-live="polite">
-                  <span>Endpoint preview</span>
-                  <code id="router-endpoint">http://localhost:8080/v1</code>
-                  <code id="router-endpoint-chat">http://localhost:8080/v1/chat/completions</code>
-                </div>
               </article>
 
               <article class="card">
@@ -509,14 +500,13 @@
                     <h2>Security &amp; Authentication</h2>
                     <p class="card-kicker">Username and password protection</p>
                   </div>
-                  <span class="pill">v1.7</span>
                 </header>
                 <div class="setting-row">
                   <div>
                     <strong>Username / password</strong>
                     <p>Enabled by default after first-run setup. Can be disabled on a trusted LAN.</p>
                   </div>
-                  <button type="button" class="toggle is-on" id="toggle-auth" role="switch" aria-checked="true" data-toast="Secure authentication arrives in v1.7.">
+                  <button type="button" class="toggle is-on" id="toggle-auth" role="switch" aria-checked="true">
                     <span class="toggle-thumb"></span>
                   </button>
                 </div>
@@ -533,18 +523,17 @@
                     <span>Confirm new password</span>
                     <input type="password" id="password-confirm" placeholder="••••••••" />
                   </label>
-                  <button type="submit" class="btn btn-accent-outline" data-toast="Password changes arrive in v1.7.">Save password</button>
+                  <button type="submit" class="btn btn-accent-outline" data-toast="Password changes are saved when authentication is connected.">Save password</button>
                 </form>
-                <p class="hint twofa-note">2FA (Authenticator / YubiKey) — Coming in v2/v3</p>
+                <p class="hint twofa-note">Two-factor authentication is coming soon.</p>
               </article>
 
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
                     <h2>Log Management</h2>
-                    <p class="card-kicker">Local viewer settings — backend retention arrives in v1.4</p>
+                    <p class="card-kicker">Local viewer settings for size and retention</p>
                   </div>
-                  <span class="pill">v1.4</span>
                 </header>
                 <div class="log-manage-grid">
                   <label class="field field-slider">
@@ -568,16 +557,15 @@
                   <button type="button" class="btn btn-ghost" id="settings-clear-logs">Clear Logs</button>
                   <button type="button" class="btn btn-accent-outline" id="settings-download-logs">Download Logs</button>
                 </div>
-                <p class="hint">Clear and download act on the current UI log viewer. Persistent log rotation is wired in v1.4.</p>
+                <p class="hint">Clear and download act on the current log viewer.</p>
               </article>
 
               <article class="card card-span-2">
                 <header class="card-head">
                   <div>
                     <h2>Updates &amp; llama.cpp Core</h2>
-                    <p class="card-kicker">Dashboard self-update and upstream core sync with rollback</p>
+                    <p class="card-kicker">Dashboard updates, llama.cpp core, and GPU hardware</p>
                   </div>
-                  <span class="pill">v1.8</span>
                 </header>
                 <div class="updates-grid">
                   <div class="setting-row">
@@ -585,7 +573,7 @@
                       <strong>Auto-update dashboard</strong>
                       <p>Check for LLM Dash releases and apply them when idle.</p>
                     </div>
-                    <button type="button" class="toggle" id="toggle-app-update" role="switch" aria-checked="false" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">
+                    <button type="button" class="toggle" id="toggle-app-update" role="switch" aria-checked="false">
                       <span class="toggle-thumb"></span>
                     </button>
                   </div>
@@ -594,25 +582,31 @@
                       <strong>Auto-sync llama.cpp core</strong>
                       <p>Pull official llama.cpp releases for the selected GPU backend, with backup and rollback.</p>
                     </div>
-                    <button type="button" class="toggle" id="toggle-core-update" role="switch" aria-checked="false" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">
+                    <button type="button" class="toggle" id="toggle-core-update" role="switch" aria-checked="false">
                       <span class="toggle-thumb"></span>
                     </button>
                   </div>
                 </div>
                 <div class="backend-picker" role="radiogroup" aria-label="GPU backend">
                   <span class="backend-label">GPU backend</span>
-                  <div class="segmented">
-                    <button type="button" class="segment is-active" data-backend="auto" data-toast="GPU backend selection arrives in v1.8." aria-checked="true">Auto</button>
-                    <button type="button" class="segment" data-backend="cuda" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">CUDA</button>
-                    <button type="button" class="segment" data-backend="vulkan" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">Vulkan</button>
-                    <button type="button" class="segment" data-backend="rocm" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">ROCm</button>
-                    <button type="button" class="segment" data-backend="cpu" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">CPU</button>
+                  <p class="field-note" id="backend-detected">Auto-detected: CPU</p>
+                  <div class="segmented" id="backend-switch">
+                    <button type="button" class="segment is-active" data-backend="auto" aria-checked="true">Auto</button>
+                    <button type="button" class="segment" data-backend="cuda" aria-checked="false">CUDA</button>
+                    <button type="button" class="segment" data-backend="vulkan" aria-checked="false">Vulkan</button>
+                    <button type="button" class="segment" data-backend="rocm" aria-checked="false">ROCm</button>
+                    <button type="button" class="segment" data-backend="cpu" aria-checked="false">CPU</button>
                   </div>
                 </div>
+                <label class="field" id="primary-gpu-field">
+                  <span>Primary GPU (GPU 0)</span>
+                  <select id="primary-gpu" aria-label="Primary GPU"></select>
+                  <span class="hint">In Free mode, every server uses this GPU. Changing it restarts any running servers.</span>
+                </label>
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.1.3</dd>
+                    <dd id="dashboard-version">v1.1.4</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -620,16 +614,26 @@
                   </div>
                 </dl>
                 <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">Check for Updates</button>
-                  <button type="button" class="btn btn-ghost" data-toast="Rollback arrives in v1.8.">Rollback</button>
+                  <button type="button" class="btn btn-accent-outline" data-toast="No updates are available right now.">Check for Updates</button>
+                  <button type="button" class="btn btn-ghost" data-toast="No previous version is available to roll back to.">Rollback</button>
                 </div>
               </article>
             </div>
           </section>
         </main>
+          <footer class="app-footer">
+            <span id="footer-version">LLM Dash v1.1.4</span>
+            <a href="/licenses">Open-Source Licenses</a>
+          </footer>
+        </div>
+      </div>
+
+    <div class="busy-overlay" id="busy-overlay" hidden>
+      <div class="busy-dialog" role="status" aria-live="polite" aria-busy="true">
+        <div class="busy-spinner" aria-hidden="true"></div>
+        <p id="busy-message">Loading…</p>
       </div>
     </div>
-
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     <div class="float-tip" id="float-tip" role="tooltip" hidden></div>
     <div class="menu" id="app-menu" role="menu" hidden></div>
@@ -668,7 +672,6 @@
             <span>Standby Model</span>
             <select id="new-server-standby-model">
               <option value="">Select a standby .gguf…</option>
-              <option value="awaiting-library">Awaiting library scan (v1.2)</option>
             </select>
           </label>
           <div class="btn-row modal-actions">
