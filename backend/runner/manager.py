@@ -15,7 +15,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from backend.config import get_license
-from backend.runner.base import Runner, ServerRuntime
+from backend.runner.base import (
+    KNOWN_CAPABILITIES,
+    Runner,
+    ServerRuntime,
+    normalize_enabled_capabilities,
+)
 
 router = APIRouter(tags=["servers"])
 
@@ -39,6 +44,8 @@ class ServerStartBody(BaseModel):
     extra_flags: str = ""
     power_limit_enabled: bool = False
     power_limit: int = 0
+    detected_capabilities: list[str] = Field(default_factory=list)
+    enabled_capabilities: dict[str, bool] = Field(default_factory=dict)
 
 
 class NullRunner(Runner):
@@ -124,6 +131,13 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.temperature = body.temperature
         current.gpu_assignment = body.gpu_assignment
         current.extra_flags = body.extra_flags
+        current.detected_capabilities = [
+            name for name in (body.detected_capabilities or []) if name in KNOWN_CAPABILITIES
+        ]
+        current.enabled_capabilities = normalize_enabled_capabilities(
+            current.detected_capabilities,
+            body.enabled_capabilities or current.enabled_capabilities,
+        )
         current.config = body.model_dump()
         _RUNTIMES[server_id] = current
         return current
@@ -256,6 +270,55 @@ async def restart_server(server_id: str, body: ServerStartBody) -> dict:
     if get_runtime(server_id):
         await stop_server(server_id)
     return await start_server(server_id, body)
+
+
+class CapabilityPatch(BaseModel):
+    capability: str | None = None
+    enabled: bool | None = None
+    capabilities: dict[str, bool] | None = None
+
+
+def apply_capability_patch(runtime: ServerRuntime, body: CapabilityPatch) -> dict[str, bool]:
+    updates: dict[str, bool] = {}
+    if body.capabilities:
+        updates.update(body.capabilities)
+    if body.capability:
+        if body.enabled is None:
+            raise _http_error(400, "enabled is required when setting a single capability.")
+        updates[body.capability] = bool(body.enabled)
+    if not updates:
+        raise _http_error(400, "Provide capability and enabled, or a capabilities map.")
+    unknown = [name for name in updates if name not in KNOWN_CAPABILITIES]
+    if unknown:
+        raise _http_error(400, f"Unknown capability: {', '.join(unknown)}.")
+    runtime.enabled_capabilities = normalize_enabled_capabilities(
+        runtime.detected_capabilities,
+        {**(runtime.enabled_capabilities or {}), **{key: bool(value) for key, value in updates.items()}},
+    )
+    return {key: bool(updates[key]) for key in updates}
+
+
+@router.patch("/api/servers/{server_id}/capabilities")
+async def patch_capabilities(server_id: str, body: CapabilityPatch) -> dict:
+    runtime = get_runtime(server_id)
+    if not runtime:
+        raise _http_error(404, "Server was not found.")
+    changes = apply_capability_patch(runtime, body)
+    try:
+        active_runner().apply_capabilities(runtime)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(500, f"Could not apply capability changes: {exc}") from exc
+    for name, enabled in changes.items():
+        state = "enabled" if enabled else "disabled"
+        append_log(
+            "INFO",
+            "config",
+            runtime.name or server_id,
+            f"[config] {name} {state} in real time",
+        )
+    return {"ok": True, "server": runtime.public(), "enabled_capabilities": runtime.enabled_capabilities}
 
 
 @router.get("/api/servers/{server_id}/v1/models")

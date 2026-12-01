@@ -490,7 +490,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.6";
+    const label = data?.version ? `v${data.version}` : "v1.2.7";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -785,16 +785,45 @@ function makeCapabilityPills(caps) {
   return wrap;
 }
 
-function makeCapabilityIcons(caps) {
+function normalizeEnabledCapabilities(stored, caps) {
+  const flags = {};
+  const source = stored && typeof stored === "object" ? stored : {};
+  (caps || []).forEach((name) => {
+    flags[name] = source[name] !== false;
+  });
+  Object.keys(source).forEach((name) => {
+    if (!(name in flags) && typeof source[name] === "boolean") flags[name] = source[name];
+  });
+  return flags;
+}
+
+function enabledCapabilitiesFor(server) {
+  return normalizeEnabledCapabilities(server?.enabledCapabilities, capabilitiesForServer(server));
+}
+
+function isCapabilityEnabled(server, name) {
+  const flags = enabledCapabilitiesFor(server);
+  return flags[name] !== false;
+}
+
+function makeCapabilityIcons(caps, server = null) {
   const wrap = document.createElement("span");
   wrap.className = "cap-icons";
   const ns = "http://www.w3.org/2000/svg";
+  const flags = server ? enabledCapabilitiesFor(server) : null;
   caps.forEach((name) => {
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
-    const icon = document.createElement("span");
-    icon.className = "cap-icon";
-    icon.title = spec.label;
-    icon.setAttribute("aria-label", spec.label);
+    const enabled = flags ? flags[name] !== false : true;
+    const icon = document.createElement(server ? "button" : "span");
+    if (server) icon.type = "button";
+    icon.className = `cap-icon${enabled ? " is-enabled" : " is-disabled"}`;
+    icon.dataset.capability = name;
+    const tip = server
+      ? `${name}: ${enabled ? "Enabled (click to disable)" : "Disabled (click to enable)"}`
+      : spec.label;
+    icon.title = tip;
+    icon.setAttribute("aria-label", tip);
+    if (server) icon.setAttribute("aria-pressed", enabled ? "true" : "false");
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("aria-hidden", "true");
@@ -807,9 +836,49 @@ function makeCapabilityIcons(caps) {
     path.setAttribute("stroke-linejoin", "round");
     svg.append(path);
     icon.append(svg);
+    if (server) {
+      icon.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleServerCapability(server, name);
+      });
+    }
     wrap.append(icon);
   });
   return wrap;
+}
+
+async function toggleServerCapability(server, name) {
+  const next = !isCapabilityEnabled(server, name);
+  server.enabledCapabilities = { ...enabledCapabilitiesFor(server), [name]: next };
+  persistServers();
+  refreshServerRowCapabilities(server.id);
+  showToast(`${name} ${next ? "enabled" : "disabled"}`, "success");
+  const runtime = runtimeFor(server.id);
+  const known = Boolean(runtime && (runtime.status || runtime.id));
+  // PATCH when the backend already has this server; otherwise local state rides along on Start.
+  if (known && serverRuntimes[server.id]) {
+    try {
+      const patched = await api(`/api/servers/${encodeURIComponent(server.id)}/capabilities`, {
+        method: "PATCH",
+        body: JSON.stringify({ capability: name, enabled: next }),
+      });
+      if (patched?.enabled_capabilities) {
+        server.enabledCapabilities = {
+          ...enabledCapabilitiesFor(server),
+          ...patched.enabled_capabilities,
+        };
+        persistServers();
+      }
+      if (patched?.server) serverRuntimes[server.id] = patched.server;
+      pullBackendLogs();
+    } catch (error) {
+      server.enabledCapabilities = { ...enabledCapabilitiesFor(server), [name]: !next };
+      persistServers();
+      refreshServerRowCapabilities(server.id);
+      showToast(error.message || "Could not update that capability.", "error");
+    }
+  }
 }
 
 function runtimeFor(serverId) {
@@ -1323,6 +1392,7 @@ function defaultServer() {
     standbyEnabled: false,
     standbyModel: "",
     gpuAssignment: "auto",
+    enabledCapabilities: {},
   };
 }
 
@@ -1373,6 +1443,7 @@ function normalizeServer(raw, index = 0) {
     standbyEnabled: Boolean(raw?.standbyEnabled),
     standbyModel: String(raw?.standbyModel || ""),
     gpuAssignment: normalizeGpuAssignment(raw?.gpuAssignment ?? raw?.gpu_id ?? raw?.gpu_index),
+    enabledCapabilities: normalizeEnabledCapabilities(raw?.enabledCapabilities ?? raw?.enabled_capabilities, []),
   };
 }
 
@@ -2125,7 +2196,7 @@ function renderInstances() {
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(:${server.port})`;
-    const caps = makeCapabilityIcons(capabilitiesForServer(server));
+    const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const rename = document.createElement("button");
     rename.type = "button";
     rename.className = "btn btn-ghost btn-compact";
@@ -2973,6 +3044,8 @@ function serverStartPayload(server) {
     extra_flags: server.extraFlags || "",
     power_limit_enabled: Boolean(server.powerLimitEnabled),
     power_limit: Number(server.powerLimit) || 0,
+    detected_capabilities: capabilitiesForServer(server),
+    enabled_capabilities: enabledCapabilitiesFor(server),
   };
 }
 
@@ -2980,6 +3053,13 @@ function applyRuntimeMap(payload) {
   const map = {};
   (payload?.servers || []).forEach((item) => {
     if (item?.id) map[item.id] = item;
+    const local = servers.find((server) => server.id === item.id);
+    if (local && item.enabled_capabilities) {
+      local.enabledCapabilities = {
+        ...enabledCapabilitiesFor(local),
+        ...item.enabled_capabilities,
+      };
+    }
   });
   serverRuntimes = map;
 }
@@ -3007,7 +3087,7 @@ function refreshServerRowCapabilities(serverId) {
   if (!server || !row) return;
   const identity = row.querySelector(".instance-name-edit");
   const existing = identity?.querySelector(".cap-icons");
-  const next = makeCapabilityIcons(capabilitiesForServer(server));
+  const next = makeCapabilityIcons(capabilitiesForServer(server), server);
   if (existing) existing.replaceWith(next);
   else if (identity) {
     const port = identity.querySelector(".instance-port-tag");

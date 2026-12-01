@@ -137,7 +137,11 @@ class DevEmulatorRunner(Runner):
         }
 
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
+        from backend.runner.base import capability_enabled
+
         model = runtime.model_name or runtime.model or "emulated-model"
+        if not capability_enabled(runtime, "Vision", default=True) and _has_image_input(body):
+            raise HTTPException(status_code=400, detail="Vision is disabled on this server.")
         prompt = _last_user_message(body)
         text = (
             f"[emulated] {model} is running in the LLM Dash Dev Emulator. "
@@ -145,6 +149,14 @@ class DevEmulatorRunner(Runner):
         )
         if prompt:
             text += f" You said: {prompt[:240]}"
+        message: dict[str, Any] = {"role": "assistant", "content": text}
+        if capability_enabled(runtime, "Reasoning", default=False):
+            thinking = (
+                "The user asked for a reply. I will answer from the emulated model "
+                "and keep the reasoning brief."
+            )
+            message["reasoning_content"] = thinking
+            message["reasoning"] = thinking
         return {
             "id": f"chatcmpl-emu-{runtime.id}",
             "object": "chat.completion",
@@ -153,7 +165,7 @@ class DevEmulatorRunner(Runner):
             "choices": [
                 {
                     "index": 0,
-                    "message": {"role": "assistant", "content": text},
+                    "message": message,
                     "finish_reason": "stop",
                 }
             ],
@@ -224,7 +236,12 @@ class DevEmulatorRunner(Runner):
                     data = {}
                 if not isinstance(data, dict):
                     data = {}
-                status, payload = 200, self.openai_chat(runtime, data)
+                try:
+                    status, payload = 200, self.openai_chat(runtime, data)
+                except HTTPException as exc:
+                    status, payload = exc.status_code, {
+                        "error": {"message": exc.detail, "type": "invalid_request_error"}
+                    }
             elif path in {"/health", "/v1/health"}:
                 status, payload = 200, {"status": "ok", "emulated": True}
             raw_body = json.dumps(payload).encode("utf-8")
@@ -243,13 +260,44 @@ class DevEmulatorRunner(Runner):
         return handle
 
 
+def _has_image_input(body: dict[str, Any]) -> bool:
+    if body.get("images") or body.get("image"):
+        return True
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return False
+    for item in messages:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if isinstance(content, dict) and (content.get("image_url") or content.get("image")):
+            return True
+        if isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                typ = str(part.get("type") or "")
+                if typ in {"image_url", "image", "input_image"} or part.get("image_url") or part.get("image"):
+                    return True
+    return False
+
+
 def _last_user_message(body: dict[str, Any]) -> str:
     messages = body.get("messages")
     if isinstance(messages, list):
         for item in reversed(messages):
             if isinstance(item, dict) and item.get("role") == "user":
                 content = item.get("content")
-                return content if isinstance(content, str) else str(content or "")
+                if isinstance(content, str):
+                    return content
+                if isinstance(content, list):
+                    texts = [
+                        str(part.get("text") or "")
+                        for part in content
+                        if isinstance(part, dict) and part.get("type") in {None, "text"} and part.get("text")
+                    ]
+                    return " ".join(texts).strip()
+                return str(content or "")
     if isinstance(body.get("prompt"), str):
         return body["prompt"]
     return ""
@@ -323,5 +371,3 @@ def apply_telemetry_overlay(snapshot: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
-# Silence unused import warning on HTTPException for typo safety
-_ = HTTPException

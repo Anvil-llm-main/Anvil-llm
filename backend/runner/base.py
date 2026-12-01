@@ -12,6 +12,32 @@ from typing import Any
 
 
 STATUSES = ("stopped", "loading", "running", "error")
+KNOWN_CAPABILITIES = ("Chat", "Coding", "Vision", "Reasoning", "Embedding", "Tools")
+
+
+def normalize_enabled_capabilities(
+    detected: list[str] | tuple[str, ...] | None = None,
+    existing: dict[str, Any] | None = None,
+) -> dict[str, bool]:
+    """Default every detected capability to True, then apply any explicit toggles."""
+    flags: dict[str, bool] = {}
+    for name in detected or []:
+        if name in KNOWN_CAPABILITIES:
+            flags[name] = True
+    if existing:
+        for raw_key, value in existing.items():
+            key = str(raw_key)
+            if key not in KNOWN_CAPABILITIES:
+                continue
+            flags[key] = bool(value)
+    return flags
+
+
+def capability_enabled(runtime: "ServerRuntime", name: str, default: bool = True) -> bool:
+    flags = runtime.enabled_capabilities or {}
+    if name in flags:
+        return bool(flags[name])
+    return default
 
 
 @dataclass
@@ -32,6 +58,8 @@ class ServerRuntime:
     error: str = ""
     endpoint: str = ""
     emulated: bool = False
+    detected_capabilities: list[str] = field(default_factory=list)
+    enabled_capabilities: dict[str, bool] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
 
     def public(self) -> dict[str, Any]:
@@ -47,6 +75,8 @@ class ServerRuntime:
             "error": self.error,
             "endpoint": self.endpoint,
             "emulated": self.emulated,
+            "detected_capabilities": list(self.detected_capabilities or []),
+            "enabled_capabilities": dict(self.enabled_capabilities or {}),
         }
 
 
@@ -69,3 +99,13 @@ class Runner(ABC):
 
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
+
+    def apply_capabilities(self, runtime: ServerRuntime) -> None:
+        """Live capability hook for a real llama-server runner.
+
+        Reasoning off maps to ``--reasoning-budget 0`` / per-request
+        ``enable_thinking: false``. Vision and Tools off should gate
+        multimodal and tool-calling parameters. The default is a no-op
+        so flags can change immediately and be read on the next request.
+        """
+        return None
