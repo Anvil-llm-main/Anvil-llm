@@ -14,6 +14,9 @@ from pathlib import Path
 from subprocess import DEVNULL, Popen
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ggufutil import valid_gguf  # noqa: E402
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -142,7 +145,7 @@ class UploadApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.2.4")
+        self.assertEqual(self.health.get("version"), "1.2.5")
 
     def test_folders_report_writable_and_free_space(self):
         status, payload = _request(self.base, "/api/models/folders")
@@ -159,7 +162,7 @@ class UploadApiTests(unittest.TestCase):
         self.assertNotIn(str(self.readonly_dir.resolve()), upload_paths)
 
     def test_multi_chunk_upload_appears_in_library(self):
-        payload = b"GGUF-TEST-CHUNK-ONE-" + b"A" * 20 + b"GGUF-TEST-CHUNK-TWO-" + b"B" * 20
+        payload = valid_gguf(b"GGUF-TEST-CHUNK-ONE-" + b"A" * 20 + b"GGUF-TEST-CHUNK-TWO-" + b"B" * 20)
         mid = len(payload) // 2
         first, second = payload[:mid], payload[mid:]
         status, init = _request(
@@ -213,7 +216,7 @@ class UploadApiTests(unittest.TestCase):
         self.assertFalse(final.exists())
 
     def test_cancel_upload_removes_part_file(self):
-        payload = b"CANCEL-ME-PART-ONE" + b"X" * 32 + b"CANCEL-ME-PART-TWO" + b"Y" * 32
+        payload = valid_gguf(b"CANCEL-ME-PART-ONE" + b"X" * 32 + b"CANCEL-ME-PART-TWO" + b"Y" * 32)
         status, init = _request(
             self.base,
             "/api/models/uploads/init",

@@ -35,6 +35,10 @@ DISK_HEADROOM = 32 * 1024 * 1024
 STALE_SECONDS = 6 * 60 * 60
 UPLOAD_DIR_NAME = ".llm-dash-uploads"
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._+-]+")
+GGUF_MAGIC = b"GGUF"
+GGUF_VERSIONS = {1, 2, 3}
+GGUF_MIN_SIZE = 24
+INVALID_GGUF_MESSAGE = "Invalid GGUF file: header does not match GGUF format."
 
 _SESSIONS: dict[str, dict[str, Any]] = {}
 _LOCK = Lock()
@@ -49,6 +53,48 @@ class UploadInit(BaseModel):
 
 def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
+
+
+def inspect_gguf_header(data: bytes, *, require_full_header: bool = False) -> None:
+    needed = GGUF_MIN_SIZE if require_full_header else 8
+    if not data or len(data) < needed:
+        raise _http_error(400, INVALID_GGUF_MESSAGE)
+    if data[:4] != GGUF_MAGIC:
+        raise _http_error(400, INVALID_GGUF_MESSAGE)
+    version = int.from_bytes(data[4:8], "little", signed=False)
+    if version not in GGUF_VERSIONS:
+        raise _http_error(400, INVALID_GGUF_MESSAGE)
+    if len(data) >= GGUF_MIN_SIZE:
+        tensor_count = int.from_bytes(data[8:16], "little", signed=False)
+        kv_count = int.from_bytes(data[16:24], "little", signed=False)
+        if tensor_count > 10_000_000 or kv_count > 10_000_000:
+            raise _http_error(400, INVALID_GGUF_MESSAGE)
+
+
+def _read_part_prefix(session: dict[str, Any], length: int = GGUF_MIN_SIZE) -> bytes:
+    fd = session.get("fd")
+    if fd is not None:
+        try:
+            return os.pread(fd, length, 0)
+        except OSError:
+            pass
+    path = Path(session["part_path"])
+    with open(path, "rb") as handle:
+        return handle.read(length)
+
+
+def abort_upload_session(upload_id: str) -> None:
+    session = _drop_session(upload_id)
+    if not session:
+        return
+    part_path = Path(session["part_path"])
+    try:
+        part_path.unlink(missing_ok=True)
+        temp_dir = part_path.parent
+        if temp_dir.is_dir() and not any(temp_dir.iterdir()):
+            temp_dir.rmdir()
+    except OSError:
+        pass
 
 
 def sanitize_filename(raw: str) -> str:
@@ -253,8 +299,8 @@ def init_upload(body: UploadInit) -> dict:
     filename = sanitize_filename(body.filename)
     folder = resolve_upload_folder(body.target_folder)
     size_bytes = int(body.size_bytes)
-    if size_bytes <= 0:
-        raise _http_error(400, "File size must be greater than zero.")
+    if size_bytes < GGUF_MIN_SIZE:
+        raise _http_error(400, INVALID_GGUF_MESSAGE)
 
     disk = folder_disk(folder)
     if disk["free_bytes"] < size_bytes + DISK_HEADROOM:
@@ -359,6 +405,14 @@ async def upload_chunk(
     if written == 0:
         raise _http_error(400, "Chunk body was empty.")
 
+    if offset == 0:
+        try:
+            prefix = _read_part_prefix(session, GGUF_MIN_SIZE if written >= GGUF_MIN_SIZE else max(written, 8))
+            inspect_gguf_header(prefix, require_full_header=written >= GGUF_MIN_SIZE)
+        except HTTPException:
+            abort_upload_session(upload_id)
+            raise
+
     with _LOCK:
         current = _SESSIONS.get(upload_id)
         if current is None:
@@ -386,6 +440,11 @@ def complete_upload(upload_id: str) -> dict:
             400,
             f"Upload is incomplete: received {received} bytes, expected {expected}.",
         )
+    try:
+        inspect_gguf_header(_read_part_prefix(session, GGUF_MIN_SIZE), require_full_header=True)
+    except HTTPException:
+        abort_upload_session(upload_id)
+        raise
     if final_path.exists() and not session.get("overwrite"):
         raise HTTPException(
             status_code=409,

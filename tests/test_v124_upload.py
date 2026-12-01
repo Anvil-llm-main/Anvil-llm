@@ -14,6 +14,9 @@ from pathlib import Path
 from subprocess import DEVNULL, Popen
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ggufutil import valid_gguf  # noqa: E402
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -108,7 +111,7 @@ class ParallelUploadTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.2.4")
+        self.assertEqual(self.health.get("version"), "1.2.5")
 
     def test_init_advertises_large_chunks_and_concurrency(self):
         status, init = _request(
@@ -127,9 +130,10 @@ class ParallelUploadTests(unittest.TestCase):
         _request(self.base, f"/api/models/uploads/{init['upload_id']}", method="DELETE")
 
     def test_out_of_order_parallel_chunks_complete(self):
-        payload = (b"HEAD-CHUNK-AAAA" + b"A" * 40) + (b"MIDD-CHUNK-BBBB" + b"B" * 40) + (b"TAIL-CHUNK-CCCC" + b"C" * 40)
-        parts = [payload[0:55], payload[55:110], payload[110:]]
-        offsets = [0, 55, 110]
+        payload = valid_gguf((b"HEAD-CHUNK-AAAA" + b"A" * 40) + (b"MIDD-CHUNK-BBBB" + b"B" * 40) + (b"TAIL-CHUNK-CCCC" + b"C" * 40))
+        one, two = len(payload) // 3, (2 * len(payload)) // 3
+        parts = [payload[0:one], payload[one:two], payload[two:]]
+        offsets = [0, one, two]
         status, init = _request(
             self.base,
             "/api/models/uploads/init",
@@ -161,7 +165,7 @@ class ParallelUploadTests(unittest.TestCase):
         self.assertEqual(status, 200, deleted)
 
     def test_incomplete_ranges_rejected(self):
-        payload = b"ONLY-THE-FIRST-HALF" + b"X" * 40 + b"MISSING-SECOND-HALF" + b"Y" * 40
+        payload = valid_gguf(b"ONLY-THE-FIRST-HALF" + b"X" * 40 + b"MISSING-SECOND-HALF" + b"Y" * 40)
         mid = len(payload) // 2
         status, init = _request(
             self.base,
@@ -189,7 +193,7 @@ class ParallelUploadTests(unittest.TestCase):
         self.assertFalse((self.models_dir / "incomplete.gguf").exists())
 
     def test_cancel_cleans_part_file(self):
-        payload = b"CANCEL-PARALLEL-ONE" + b"X" * 32 + b"CANCEL-PARALLEL-TWO" + b"Y" * 32
+        payload = valid_gguf(b"CANCEL-PARALLEL-ONE" + b"X" * 32 + b"CANCEL-PARALLEL-TWO" + b"Y" * 32)
         status, init = _request(
             self.base,
             "/api/models/uploads/init",

@@ -475,13 +475,29 @@ a {
   display: block;
 }
 
+.chart-scale {
+  position: absolute;
+  right: 6px;
+  top: 4px;
+  color: var(--text-muted);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
 .chart-caption {
   position: absolute;
   right: 6px;
-  top: 6px;
+  bottom: 2px;
   color: var(--text-dim);
   font-size: 10px;
   letter-spacing: 0.02em;
+}
+
+[data-theme="high-contrast"] .chart-scale {
+  color: #ffffff;
+  font-size: 11px;
 }
 
 /* Instance panel */
@@ -1087,23 +1103,92 @@ input:disabled {
   color: #ffffff;
 }
 
-/* Toast */
-.toast {
+/* Centered popout notifications */
+.popout-overlay {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 20;
-  max-width: 360px;
-  padding: 10px 12px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  box-shadow: var(--shadow);
-  color: var(--text);
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
 }
 
-.toast[hidden] {
-  display: none;
+.popout-overlay[hidden] {
+  display: none !important;
+}
+
+.popout-card {
+  --popout-accent: var(--accent);
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-width: 240px;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 22px 26px;
+  background: var(--card);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: center;
+  cursor: pointer;
+}
+
+.popout-card.is-success { --popout-accent: var(--accent); }
+.popout-card.is-info { --popout-accent: var(--accent); }
+.popout-card.is-warning { --popout-accent: #c9922e; }
+.popout-card.is-error { --popout-accent: var(--danger); }
+
+.popout-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--popout-accent);
+  border-radius: 50%;
+  color: var(--popout-accent);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.popout-title,
+.popout-detail {
+  margin: 0;
+}
+
+.popout-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.popout-detail {
+  color: var(--text-dim);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.popout-detail[hidden] {
+  display: none !important;
+}
+
+[data-theme="high-contrast"] .popout-card {
+  border-width: 2px;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .popout-card.is-error {
+  border-color: #ffffff;
+}
+
+[data-theme="high-contrast"] .popout-card.is-warning,
+[data-theme="high-contrast"] .popout-card.is-error {
+  --popout-accent: #ffd400;
+}
+
+[data-theme="high-contrast"] .popout-detail {
+  color: #ffffff;
 }
 
 /* Layout guards — prevent grid/chart overflow */

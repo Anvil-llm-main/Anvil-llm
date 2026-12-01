@@ -487,7 +487,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.4";
+    const label = data?.version ? `v${data.version}` : "v1.2.5";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1160,15 +1160,51 @@ function handleUploadFolderChange(select) {
   }
 }
 
-function showToast(message) {
+function inferToastKind(message, kind) {
+  if (kind) return kind;
+  const text = String(message || "").toLowerCase();
+  if (/(fail|error|invalid|could not|not allowed|already (in use|used|exists)|please enter|choose a writable|only \.gguf|too small|does not match)/.test(text)) {
+    return "error";
+  }
+  if (/(cleared|added|deleted|finished|uploaded|saved|removed|cancelled)/.test(text)) {
+    return "success";
+  }
+  return "info";
+}
+
+function hideToast() {
   const toast = document.getElementById("toast");
-  if (!toast) return;
-  toast.textContent = message;
-  toast.hidden = false;
+  if (toast) toast.hidden = true;
   window.clearTimeout(showToast._timer);
-  showToast._timer = window.setTimeout(() => {
-    toast.hidden = true;
-  }, 2600);
+}
+
+function showToast(message, kind, detail) {
+  const toast = document.getElementById("toast");
+  const card = document.getElementById("toast-card");
+  const icon = document.getElementById("toast-icon");
+  const titleEl = document.getElementById("toast-title");
+  const detailEl = document.getElementById("toast-detail");
+  if (!toast || !card || !titleEl) return;
+  let title = String(message || "");
+  let extra = detail ? String(detail) : "";
+  if (!extra && title.includes("\n")) {
+    const parts = title.split("\n");
+    title = parts[0];
+    extra = parts.slice(1).join("\n");
+  }
+  const resolved = inferToastKind(title, kind);
+  const icons = { success: "✓", error: "!", warning: "!", info: "i" };
+  card.className = `popout-card is-${resolved}`;
+  if (icon) icon.textContent = icons[resolved] || "i";
+  titleEl.textContent = title;
+  if (detailEl) {
+    detailEl.textContent = extra;
+    detailEl.hidden = !extra;
+  }
+  toast.hidden = false;
+  card.focus({ preventScroll: true });
+  window.clearTimeout(showToast._timer);
+  showToast._timer = window.setTimeout(hideToast, 3200);
 }
 
 function nowStamp() {
@@ -1195,6 +1231,7 @@ function defaultServer() {
     context: 4096,
     layers: 33,
     temperature: 0.7,
+    powerLimitEnabled: false,
     powerLimit: 100,
     extraFlags: "",
     model: "",
@@ -1204,9 +1241,38 @@ function defaultServer() {
   };
 }
 
+function stockPowerWatts() {
+  const snapshot = latestTelemetry || {};
+  const gpu = selectedTelemetryGpuView(snapshot) || {};
+  const limit = Number(gpu.power_limit_w);
+  if (Number.isFinite(limit) && limit > 0) return Math.round(limit);
+  if (snapshot.gpu_available) return 170;
+  if (hostGpus.source && hostGpus.source !== "fallback") return 170;
+  return 100;
+}
+
+function syncPowerLimitControls(enabledEl, wrap, input, hint, server) {
+  const enabled = Boolean(enabledEl?.checked);
+  if (wrap) wrap.hidden = !enabled;
+  if (hint) {
+    hint.textContent = "Using card stock default";
+    hint.hidden = enabled;
+  }
+  if (input) {
+    input.disabled = !enabled;
+    const current = Number(input.value);
+    if (enabled && (!Number.isFinite(current) || current <= 0)) {
+      const stored = Number(server?.powerLimit);
+      input.value = String(server?.powerLimitEnabled && stored > 0 ? stored : stockPowerWatts());
+    }
+  }
+}
+
 function normalizeServer(raw, index = 0) {
   const fallback = defaultServer();
   const port = Number(raw?.port);
+  const powerEnabled = Boolean(raw?.powerLimitEnabled ?? raw?.power_limit_enabled);
+  const storedPower = Number(raw?.powerLimit ?? raw?.power_limit);
   return {
     ...fallback,
     ...raw,
@@ -1216,7 +1282,8 @@ function normalizeServer(raw, index = 0) {
     context: Number(raw?.context) || 4096,
     layers: Number.isFinite(Number(raw?.layers)) ? Number(raw.layers) : 33,
     temperature: Number.isFinite(Number(raw?.temperature)) ? Number(raw.temperature) : 0.7,
-    powerLimit: Number(raw?.powerLimit) || 100,
+    powerLimitEnabled: powerEnabled,
+    powerLimit: Number.isFinite(storedPower) && storedPower > 0 ? storedPower : fallback.powerLimit,
     extraFlags: String(raw?.extraFlags || ""),
     standbyEnabled: Boolean(raw?.standbyEnabled),
     standbyModel: String(raw?.standbyModel || ""),
@@ -1546,6 +1613,20 @@ async function startTelemetry() {
   connectTelemetrySocket();
 }
 
+function niceCeiling(value) {
+  if (!(value > 0)) return 10;
+  const exp = 10 ** Math.floor(Math.log10(value));
+  const norm = value / exp;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return nice * exp;
+}
+
+function sparklineMax(values) {
+  const peak = (values || []).reduce((max, value) => Math.max(max, Number(value) || 0), 0);
+  const minFloor = 10;
+  return Math.min(100, Math.max(niceCeiling(peak * 1.25), minFloor));
+}
+
 function paintIdleCharts() {
   const styles = getComputedStyle(document.documentElement);
   const accent = styles.getPropertyValue("--accent").trim() || "#d97736";
@@ -1570,6 +1651,12 @@ function paintIdleCharts() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
+    const series = seriesFromHistory(canvas.dataset.series || "");
+    const values = series.length ? series : [0];
+    const maxVal = sparklineMax(values);
+    const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${canvas.dataset.series}"]`);
+    if (scale) scale.textContent = `scale: 0–${maxVal}%`;
+
     ctx.strokeStyle = grid;
     ctx.lineWidth = gridWidth;
     for (let i = 1; i <= 3; i += 1) {
@@ -1580,13 +1667,11 @@ function paintIdleCharts() {
       ctx.stroke();
     }
 
-    const series = seriesFromHistory(canvas.dataset.series || "");
-    const values = series.length ? series : [0];
     const step = values.length > 1 ? cssWidth / (60 - 1) : cssWidth;
     ctx.beginPath();
     values.forEach((value, index) => {
       const x = values.length === 1 ? 0 : index * step;
-      const y = cssHeight - 8 - (cssHeight - 16) * (Math.max(0, Math.min(100, value)) / 100);
+      const y = cssHeight - 8 - (cssHeight - 16) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
       if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -2055,10 +2140,15 @@ function renderInstancePanel(server) {
     <details class="drawer">
       <summary>Advanced &amp; GPU Settings</summary>
       <div class="drawer-body">
-        <label class="field">
+        <label class="check-field field-full">
+          <input type="checkbox" id="instance-power-enabled" />
+          <span>Enable Custom Power Limit</span>
+        </label>
+        <p class="hint" id="instance-power-hint">Using card stock default</p>
+        <label class="field" id="instance-power-wrap">
           <span class="label-slot" data-label="power"></span>
           <div class="input-suffix">
-            <input type="number" id="instance-power" min="0" />
+            <input type="number" id="instance-power" min="0" step="1" />
             <span>W</span>
           </div>
         </label>
@@ -2103,6 +2193,9 @@ function renderInstancePanel(server) {
   const layers = panel.querySelector("#gpu-layers");
   const temp = panel.querySelector("#temperature");
   const power = panel.querySelector("#instance-power");
+  const powerEnabled = panel.querySelector("#instance-power-enabled");
+  const powerWrap = panel.querySelector("#instance-power-wrap");
+  const powerHint = panel.querySelector("#instance-power-hint");
   const flags = panel.querySelector("#instance-flags");
   const standby = panel.querySelector("#instance-standby");
   const standbyWrap = panel.querySelector("#instance-standby-wrap");
@@ -2113,11 +2206,13 @@ function renderInstancePanel(server) {
   context.value = String(server.context);
   layers.value = String(server.layers);
   temp.value = String(server.temperature);
-  power.value = String(server.powerLimit);
+  if (powerEnabled) powerEnabled.checked = Boolean(server.powerLimitEnabled);
+  power.value = String(server.powerLimitEnabled && server.powerLimit > 0 ? server.powerLimit : stockPowerWatts());
+  syncPowerLimitControls(powerEnabled, powerWrap, power, powerHint, server);
   flags.value = server.extraFlags;
   standby.checked = server.standbyEnabled && isPro();
   standby.disabled = !isPro();
-  standbyWrap.hidden = !server.standbyEnabled || !isPro();
+  standbyWrap.hidden = !standby.checked;
   if (!isPro()) {
     const gate = document.createElement("span");
     gate.className = "pro-badge";
@@ -2169,8 +2264,17 @@ function renderInstancePanel(server) {
     renderInstances();
   });
 
+  powerEnabled?.addEventListener("change", () => {
+    server.powerLimitEnabled = Boolean(powerEnabled.checked);
+    if (server.powerLimitEnabled && !(Number(server.powerLimit) > 0)) {
+      server.powerLimit = stockPowerWatts();
+    }
+    if (power) power.value = String(server.powerLimit || stockPowerWatts());
+    syncPowerLimitControls(powerEnabled, powerWrap, power, powerHint, server);
+    persistServers();
+  });
   power.addEventListener("change", () => {
-    server.powerLimit = Number(power.value) || 0;
+    server.powerLimit = Number(power.value) || stockPowerWatts();
     persistServers();
   });
   flags.addEventListener("input", () => {
@@ -2180,6 +2284,7 @@ function renderInstancePanel(server) {
   standby.addEventListener("change", () => {
     server.standbyEnabled = standby.checked;
     if (!standby.checked) server.standbyModel = "";
+    if (standbyWrap) standbyWrap.hidden = !standby.checked;
     persistServers();
     renderInstances();
   });
@@ -2236,6 +2341,16 @@ function openAddModal() {
   document.getElementById("new-server-port").value = String(nextPort());
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
+  const powerEnabled = document.getElementById("new-server-power-enabled");
+  const powerInput = document.getElementById("new-server-power");
+  if (powerEnabled) powerEnabled.checked = false;
+  if (powerInput) powerInput.value = String(stockPowerWatts());
+  syncPowerLimitControls(
+    powerEnabled,
+    document.getElementById("new-server-power-wrap"),
+    powerInput,
+    document.getElementById("new-server-power-hint"),
+  );
   fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
   fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : String(primaryGpuIndex()));
   applyGpuGates();
@@ -2264,6 +2379,10 @@ function addServer(event) {
   const gpuAssignment = isPro()
     ? normalizeGpuAssignment(document.getElementById("new-server-gpu")?.value)
     : String(primaryGpuIndex());
+  const powerLimitEnabled = Boolean(document.getElementById("new-server-power-enabled")?.checked);
+  const powerLimit = powerLimitEnabled
+    ? (Number(document.getElementById("new-server-power")?.value) || stockPowerWatts())
+    : stockPowerWatts();
 
   if (!name) {
     showToast("Please enter a server name.");
@@ -2285,6 +2404,8 @@ function addServer(event) {
     standbyEnabled,
     standbyModel,
     gpuAssignment,
+    powerLimitEnabled,
+    powerLimit,
   });
   servers.push(server);
   selectedServerId = server.id;
@@ -2318,6 +2439,34 @@ function isGgufFile(file) {
   const name = file.name.split(/[/\\]/).pop() || "";
   if (!name || name.startsWith(".")) return false;
   return name.toLowerCase().endsWith(".gguf");
+}
+
+
+const GGUF_MAGIC = [0x47, 0x47, 0x55, 0x46];
+const GGUF_VERSIONS = new Set([1, 2, 3]);
+
+async function peekGgufHeader(file) {
+  if (!file || file.size < 24) {
+    return { ok: false, reason: "Invalid GGUF file: header does not match GGUF format." };
+  }
+  const buffer = await file.slice(0, 16).arrayBuffer();
+  const view = new DataView(buffer);
+  for (let i = 0; i < 4; i += 1) {
+    if (view.getUint8(i) !== GGUF_MAGIC[i]) {
+      return { ok: false, reason: "Invalid GGUF file: header does not match GGUF format." };
+    }
+  }
+  const version = view.getUint32(4, true);
+  if (!GGUF_VERSIONS.has(version)) {
+    return { ok: false, reason: "Invalid GGUF file: header does not match GGUF format." };
+  }
+  return { ok: true, version };
+}
+
+function resetUploadPanel() {
+  const input = document.getElementById("gguf-file");
+  if (input) input.value = "";
+  setUploadProgress({ idle: true });
 }
 
 function destinationLabel(folder) {
@@ -2520,12 +2669,18 @@ async function uploadGguf(file) {
     return;
   }
   if (!isGgufFile(file)) {
-    showToast("Only .gguf model files can be uploaded.");
+    showToast("Only .gguf model files can be uploaded.", "error");
+    return;
+  }
+  const header = await peekGgufHeader(file);
+  if (!header.ok) {
+    showToast(header.reason, "error");
+    resetUploadPanel();
     return;
   }
   const folder = document.getElementById("upload-folder")?.value;
   if (!folder || folder === CHOOSE_CUSTOM_PATH) {
-    showToast("Choose a writable destination folder first.");
+    showToast("Choose a writable destination folder first.", "error");
     return;
   }
   const job = {
@@ -2554,44 +2709,49 @@ async function uploadGguf(file) {
     const chunkSize = Number(started.chunk_size) || 32 * 1024 * 1024;
     const concurrency = Number(started.concurrency) || 4;
     await uploadChunksInParallel(job, file, chunkSize, concurrency);
-    const completed = await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/complete`, {
-      method: "POST",
-      signal: job.controller.signal,
-    });
     setUploadProgress({ received: file.size, total: file.size, speed: file.size / Math.max(0.001, (Date.now() - job.startedAt) / 1000) });
-    if (completed?.models) libraryModels = completed.models;
-    if (completed?.folders || completed?.upload_folders) {
-      fillUploadDestinations(completed);
-      if (completed.folders) {
-        modelFolders = completed.folders;
-        renderFolderTable();
+    showBusy("Please wait — finalising upload & updating model list…");
+    let completed;
+    try {
+      completed = await api(`/api/models/uploads/${encodeURIComponent(job.uploadId)}/complete`, {
+        method: "POST",
+        signal: job.controller.signal,
+      });
+      if (completed?.models) libraryModels = completed.models;
+      if (completed?.folders || completed?.upload_folders) {
+        fillUploadDestinations(completed);
+        if (completed.folders) {
+          modelFolders = completed.folders;
+          renderFolderTable();
+        }
       }
+      resetLibraryPager();
+      renderLibraryTable();
+      fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
+      const instanceModel = document.getElementById("instance-model");
+      const instanceStandby = document.getElementById("instance-standby-model");
+      if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
+      if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
+      renderStandbyTable();
+      await refreshLibrary();
+    } finally {
+      hideBusy();
     }
-    resetLibraryPager();
-    renderLibraryTable();
-    fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
-    const instanceModel = document.getElementById("instance-model");
-    const instanceStandby = document.getElementById("instance-standby-model");
-    if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
-    if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
-    renderStandbyTable();
     const name = completed?.model?.filename || file.name;
-    showToast(`${name} uploaded.`);
-    await refreshLibrary();
+    resetUploadPanel();
+    showToast("Upload finished", "success", name);
   } catch (error) {
+    hideBusy();
     if (job.cancelled || error?.name === "AbortError") {
-      setUploadProgress({ idle: true });
+      resetUploadPanel();
       showToast("Upload cancelled.");
     } else {
       setUploadProgress({ received: 0, total: file.size, error: "Failed" });
-      showToast(error.message || "Upload failed.");
+      showToast(error.message || "Upload failed.", "error");
     }
   } finally {
     if (uploadJob === job) uploadJob = null;
     setUploadBusy(false);
-    if (!job.cancelled) {
-      /* keep the last completed percentage visible until the next file */
-    }
   }
 }
 
@@ -2778,6 +2938,11 @@ function init() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!document.getElementById("toast")?.hidden) {
+      event.preventDefault();
+      hideToast();
+      return;
+    }
     hideTip();
     closeMenu();
     closeTabMenu();
@@ -2921,7 +3086,19 @@ function init() {
   });
   document.getElementById("add-server-form")?.addEventListener("submit", addServer);
   document.getElementById("new-server-standby")?.addEventListener("change", (event) => {
-    document.getElementById("new-standby-wrap").hidden = !event.target.checked;
+    const wrap = document.getElementById("new-standby-wrap");
+    if (wrap) wrap.hidden = !event.target.checked;
+  });
+  document.getElementById("new-server-power-enabled")?.addEventListener("change", () => {
+    syncPowerLimitControls(
+      document.getElementById("new-server-power-enabled"),
+      document.getElementById("new-server-power-wrap"),
+      document.getElementById("new-server-power"),
+      document.getElementById("new-server-power-hint"),
+    );
+  });
+  document.getElementById("toast")?.addEventListener("click", (event) => {
+    if (event.target.closest("#toast-card") || event.target.id === "toast") hideToast();
   });
 
   document.getElementById("scan-now-btn")?.addEventListener("click", (event) => {

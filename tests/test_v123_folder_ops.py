@@ -14,6 +14,9 @@ from pathlib import Path
 from subprocess import DEVNULL, Popen
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ggufutil import valid_gguf  # noqa: E402
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -117,7 +120,7 @@ class FolderOpsTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.2.4")
+        self.assertEqual(self.health.get("version"), "1.2.5")
 
     def test_browse_reports_writable_and_free_space(self):
         status, payload = _request(self.base, f"/api/models/browse?path={self.models_dir}")
@@ -212,7 +215,7 @@ class FolderOpsTests(unittest.TestCase):
         )
         self.assertIn(status, {200, 409}, created)
         target = self.models_dir / "upload_here"
-        payload = b"CUSTOM-SUB-ONE" + b"A" * 20 + b"CUSTOM-SUB-TWO" + b"B" * 20
+        payload = valid_gguf(b"CUSTOM-SUB-ONE" + b"A" * 20 + b"CUSTOM-SUB-TWO" + b"B" * 20)
         mid = len(payload) // 2
         status, init = _request(
             self.base,
