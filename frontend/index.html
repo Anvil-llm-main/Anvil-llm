@@ -185,17 +185,28 @@
                       <span>Port</span>
                       <input type="number" value="8080" min="1" max="65535" />
                     </label>
-                    <label class="field">
-                      <span>Context Length</span>
-                      <input type="number" value="4096" min="1" />
+                    <div class="field field-spacer" aria-hidden="true"></div>
+
+                    <label class="field field-full field-slider">
+                      <span class="slider-label">
+                        <span>Context Length</span>
+                        <output id="context-readout" for="context-length">4,096</output>
+                      </span>
+                      <input type="range" id="context-length" min="512" max="32768" step="512" value="4096" data-slider="context" data-readout="context-readout" />
                     </label>
-                    <label class="field">
-                      <span>GPU Layers</span>
-                      <input type="number" value="33" min="0" />
+                    <label class="field field-full field-slider">
+                      <span class="slider-label">
+                        <span>GPU Layers</span>
+                        <output id="layers-readout" for="gpu-layers">33</output>
+                      </span>
+                      <input type="range" id="gpu-layers" min="0" max="99" step="1" value="33" data-slider="layers" data-readout="layers-readout" />
                     </label>
-                    <label class="field">
-                      <span>Temperature</span>
-                      <input type="number" value="0.7" min="0" max="2" step="0.1" />
+                    <label class="field field-full field-slider">
+                      <span class="slider-label">
+                        <span>Temperature</span>
+                        <output id="temp-readout" for="temperature">0.70</output>
+                      </span>
+                      <input type="range" id="temperature" min="0" max="2" step="0.05" value="0.70" data-slider="temp" data-readout="temp-readout" />
                     </label>
                   </form>
 
@@ -237,31 +248,30 @@
                     <h2>Configured Model Folders</h2>
                     <p class="card-kicker">Local and NAS paths scanned in v1.2</p>
                   </div>
-                  <button type="button" class="btn btn-accent-outline" data-toast="Folder scanning arrives in v1.2.">Add folder</button>
+                  <span class="pill">Standby · arrives in v1.2</span>
                 </header>
-                <p class="empty-state">No folders configured yet. Add a local or NAS path to populate the library dropdown.</p>
-              </article>
-
-              <article class="card">
-                <header class="card-head">
-                  <div>
-                    <h2>Local .gguf Library</h2>
-                    <p class="card-kicker">Ready for v1.2 folder scanning</p>
+                <form class="folder-add" action="#" method="get" autocomplete="off">
+                  <label class="field field-grow">
+                    <span>Folder path</span>
+                    <input type="text" id="folder-path" placeholder="/models or /mnt/nas/gguf" />
+                  </label>
+                  <div class="folder-actions">
+                    <button type="button" class="btn btn-accent-outline" data-toast="Folder scanning arrives in v1.2.">Add Folder</button>
+                    <button type="button" class="btn btn-ghost" data-toast="Folder scanning arrives in v1.2.">Scan Now</button>
                   </div>
-                </header>
+                </form>
                 <div class="table-wrap">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th>Model</th>
-                        <th>Size</th>
-                        <th>Quant</th>
                         <th>Path</th>
+                        <th>Models</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr>
-                        <td colspan="4" class="empty-cell">No models discovered. Point LLM Dash at a models folder to list .gguf files here.</td>
+                      <tr class="placeholder-row">
+                        <td colspan="3" class="empty-cell">No folders configured yet. Add a local or NAS path — this standby row is ready for v1.2.</td>
                       </tr>
                     </tbody>
                   </table>
@@ -271,34 +281,137 @@
               <article class="card">
                 <header class="card-head">
                   <div>
-                    <h2>Upload</h2>
-                    <p class="card-kicker">Chunked drag-and-drop arrives in v1.2</p>
+                    <h2>Drag-and-Drop Chunked Upload</h2>
+                    <p class="card-kicker">Multi-gigabyte .gguf transfers with resume arrive in v1.2</p>
                   </div>
                 </header>
-                <div class="dropzone" tabindex="0" role="button" data-toast="Model upload arrives in v1.2.">
+                <input type="file" id="gguf-file" accept=".gguf,application/octet-stream" hidden />
+                <div class="dropzone" id="upload-dropzone" tabindex="0" role="button" aria-controls="gguf-file">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 16V5M12 5l-3.5 3.5M12 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                     <path d="M5 16.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
                   </svg>
                   <strong>Drop a .gguf file here</strong>
-                  <span>or click to browse — upload is reserved for v1.2</span>
+                  <span>or click to browse — chunked upload of multi-GB models is reserved for v1.2</span>
                 </div>
+                <div class="progress-shell" aria-label="Upload progress, idle">
+                  <div class="progress-meta">
+                    <span>Upload progress</span>
+                    <span id="upload-progress-label">Idle · waiting for v1.2</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-bar" id="upload-progress-bar" style="width: 0%"></div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="card">
+                <header class="card-head">
+                  <div>
+                    <h2>Local .gguf Library</h2>
+                    <p class="card-kicker">Standby · arrives in v1.2</p>
+                  </div>
+                  <span class="pill">Standby · arrives in v1.2</span>
+                </header>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Model</th>
+                        <th>Quantisation</th>
+                        <th>Size</th>
+                        <th>Folder</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr class="placeholder-row">
+                        <td><span class="placeholder-name">—</span></td>
+                        <td>—</td>
+                        <td>—</td>
+                        <td>—</td>
+                        <td class="row-actions">
+                          <button type="button" class="btn btn-ghost btn-compact" disabled>Load</button>
+                          <button type="button" class="btn btn-ghost btn-compact" disabled>Remove</button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="hint table-hint">No models have been scanned or uploaded. The row above shows the table structure only — it is not a loaded file.</p>
               </article>
             </div>
           </section>
 
           <!-- Marketplace -->
           <section id="view-marketplace" class="view" role="tabpanel" aria-labelledby="tab-marketplace" data-view="marketplace" hidden>
-            <article class="card coming-soon">
-              <span class="pill">Coming in v2</span>
-              <h2>Model Marketplace</h2>
-              <p>A dedicated hub to browse popular Hugging Face GGUF models, check whether they fit your available VRAM before downloading, and follow transfer progress in a built-in download manager.</p>
-              <ul class="feature-list">
-                <li>Browse and search GGUF listings from Hugging Face</li>
-                <li>VRAM compatibility checks against detected GPUs</li>
-                <li>Background download manager with resume support</li>
-              </ul>
-            </article>
+            <div class="stack">
+              <article class="card market-banner">
+                <div>
+                  <span class="pill">Coming in v2</span>
+                  <h2>Model Marketplace</h2>
+                  <p>A layout preview of Hugging Face GGUF browse, VRAM fit checks, and the download manager. Cards and filters below are inert previews — nothing is fetched or installed.</p>
+                </div>
+              </article>
+
+              <article class="card">
+                <form class="market-toolbar" action="#" method="get" autocomplete="off">
+                  <label class="field field-grow">
+                    <span>Search models</span>
+                    <input type="search" id="market-search" placeholder="Search GGUF models…" />
+                  </label>
+                  <div class="chip-row" role="group" aria-label="Marketplace filters">
+                    <button type="button" class="chip is-active" data-toast="Coming in v2" aria-pressed="true">All</button>
+                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">7B–8B</button>
+                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">14B</button>
+                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Fits 12 GB VRAM</button>
+                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Coding</button>
+                    <button type="button" class="chip" data-toast="Coming in v2" aria-pressed="false">Chat</button>
+                  </div>
+                </form>
+
+                <p class="hint market-preview-note">v2 layout preview — sample cards for structure only.</p>
+
+                <div class="market-grid">
+                  <article class="market-card">
+                    <header>
+                      <h3>Llama 3.1 8B Instruct</h3>
+                      <span class="pill">v2 preview</span>
+                    </header>
+                    <p class="market-meta">Q4_K_M · 4.9 GB · Chat</p>
+                    <span class="fit-badge">Fits 12 GB VRAM</span>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                  </article>
+                  <article class="market-card">
+                    <header>
+                      <h3>Qwen2.5 14B Instruct</h3>
+                      <span class="pill">v2 preview</span>
+                    </header>
+                    <p class="market-meta">Q4_K_M · 8.4 GB · Chat</p>
+                    <span class="fit-badge">Fits 12 GB VRAM</span>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                  </article>
+                  <article class="market-card">
+                    <header>
+                      <h3>Qwen2.5-Coder 7B</h3>
+                      <span class="pill">v2 preview</span>
+                    </header>
+                    <p class="market-meta">Q5_K_M · 5.4 GB · Coding</p>
+                    <span class="fit-badge">Fits 12 GB VRAM</span>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                  </article>
+                  <article class="market-card">
+                    <header>
+                      <h3>Mistral 7B Instruct</h3>
+                      <span class="pill">v2 preview</span>
+                    </header>
+                    <p class="market-meta">Q4_K_M · 4.4 GB · Chat</p>
+                    <span class="fit-badge">Fits 12 GB VRAM</span>
+                    <button type="button" class="btn btn-accent-outline" data-toast="Coming in v2">Download</button>
+                  </article>
+                </div>
+              </article>
+            </div>
           </section>
 
           <!-- Logs -->
@@ -307,7 +420,7 @@
               <header class="card-head logs-toolbar">
                 <div>
                   <h2>Logs</h2>
-                  <p class="card-kicker">Live streaming arrives in v1.4</p>
+                  <p class="card-kicker">Standby boot log — live streaming arrives in v1.4</p>
                 </div>
                 <div class="toolbar-actions">
                   <label class="field field-inline">
@@ -317,63 +430,34 @@
                       <option value="default-instance">default-instance</option>
                     </select>
                   </label>
-                  <button type="button" class="btn btn-ghost" id="log-pause" data-toast="Live log streaming arrives in v1.4.">Pause</button>
+                  <div class="chip-row chip-row-levels" role="group" aria-label="Log level">
+                    <button type="button" class="chip is-active" data-level="all" aria-pressed="true">All</button>
+                    <button type="button" class="chip" data-level="INFO" aria-pressed="false">INFO</button>
+                    <button type="button" class="chip" data-level="WARN" aria-pressed="false">WARN</button>
+                    <button type="button" class="chip" data-level="ERROR" aria-pressed="false">ERROR</button>
+                  </div>
+                  <label class="field field-inline field-search">
+                    <span>Search</span>
+                    <input type="search" id="log-search" placeholder="Filter lines…" />
+                  </label>
+                  <button type="button" class="btn btn-ghost" id="log-pause">Pause</button>
                   <button type="button" class="btn btn-ghost" id="log-clear">Clear</button>
                   <button type="button" class="btn btn-ghost" id="log-copy">Copy</button>
+                  <button type="button" class="btn btn-ghost" id="log-download">Download</button>
                 </div>
               </header>
-              <pre class="console log-viewer" id="log-viewer">—  log viewer ready
-—  no instance output yet
-—  start/stop and live stdout land in v1.3 / v1.4</pre>
+              <pre class="console log-viewer" id="log-viewer"></pre>
             </article>
           </section>
 
           <!-- Settings -->
           <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
             <div class="settings-grid">
-              <article class="card">
+              <article class="card card-span-2">
                 <header class="card-head">
                   <div>
-                    <h2>Unified /v1 Router</h2>
-                    <p class="card-kicker">Arrives in v1.6</p>
-                  </div>
-                  <span class="pill">v1.6</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Route by model name</strong>
-                    <p>Expose a single stable OpenAI-compatible /v1 endpoint that forwards to the matching running instance.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-router" role="switch" aria-checked="false" data-toast="The unified /v1 router arrives in v1.6.">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-              </article>
-
-              <article class="card">
-                <header class="card-head">
-                  <div>
-                    <h2>Authentication</h2>
-                    <p class="card-kicker">Arrives in v1.7</p>
-                  </div>
-                  <span class="pill">v1.7</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Username / password</strong>
-                    <p>Enabled by default after first-run setup. Can be disabled on a trusted LAN.</p>
-                  </div>
-                  <button type="button" class="toggle is-on" id="toggle-auth" role="switch" aria-checked="true" data-toast="Secure authentication arrives in v1.7.">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-              </article>
-
-              <article class="card">
-                <header class="card-head">
-                  <div>
-                    <h2>Accent Theme</h2>
-                    <p class="card-kicker">Applied immediately</p>
+                    <h2>Appearance &amp; Accessibility</h2>
+                    <p class="card-kicker">Applied immediately and remembered on this device</p>
                   </div>
                 </header>
                 <div class="theme-picker" role="radiogroup" aria-label="Accent theme">
@@ -394,7 +478,7 @@
                   <button type="button" class="theme-option" data-theme-choice="high-contrast" role="radio" aria-checked="false">
                     <span class="swatch swatch-high-contrast"></span>
                     <span>
-                      <strong>High Contrast (Accessibility)</strong>
+                      <strong>High Contrast (Sight-Impaired)</strong>
                       <small>Yellow on black, larger type</small>
                     </span>
                   </button>
@@ -404,11 +488,104 @@
               <article class="card">
                 <header class="card-head">
                   <div>
-                    <h2>Updates</h2>
-                    <p class="card-kicker">Dashboard and llama.cpp core · v1.8</p>
+                    <h2>API Routing</h2>
+                    <p class="card-kicker">Unified OpenAI-compatible /v1 endpoint</p>
+                  </div>
+                  <span class="pill">v1.6</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Unified /v1 Router</strong>
+                    <p>Expose a single stable /v1 endpoint that forwards to the matching running instance by model name.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-router" role="switch" aria-checked="false" data-toast="The unified /v1 router arrives in v1.6.">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>Router port</span>
+                  <input type="number" id="router-port" value="8080" min="1" max="65535" />
+                </label>
+                <div class="endpoint-preview" aria-live="polite">
+                  <span>Endpoint preview</span>
+                  <code id="router-endpoint">http://localhost:8080/v1</code>
+                  <code id="router-endpoint-chat">http://localhost:8080/v1/chat/completions</code>
+                </div>
+              </article>
+
+              <article class="card">
+                <header class="card-head">
+                  <div>
+                    <h2>Security &amp; Authentication</h2>
+                    <p class="card-kicker">Username and password protection</p>
+                  </div>
+                  <span class="pill">v1.7</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Username / password</strong>
+                    <p>Enabled by default after first-run setup. Can be disabled on a trusted LAN.</p>
+                  </div>
+                  <button type="button" class="toggle is-on" id="toggle-auth" role="switch" aria-checked="true" data-toast="Secure authentication arrives in v1.7.">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <form class="password-form" action="#" method="post" autocomplete="off">
+                  <label class="field">
+                    <span>Current password</span>
+                    <input type="password" id="password-current" placeholder="••••••••" />
+                  </label>
+                  <label class="field">
+                    <span>New password</span>
+                    <input type="password" id="password-new" placeholder="••••••••" />
+                  </label>
+                  <label class="field field-full">
+                    <span>Confirm new password</span>
+                    <input type="password" id="password-confirm" placeholder="••••••••" />
+                  </label>
+                  <button type="submit" class="btn btn-accent-outline" data-toast="Password changes arrive in v1.7.">Save password</button>
+                </form>
+                <p class="hint twofa-note">2FA (Authenticator / YubiKey) — Coming in v2/v3</p>
+              </article>
+
+              <article class="card card-span-2">
+                <header class="card-head">
+                  <div>
+                    <h2>Updates &amp; llama.cpp Core</h2>
+                    <p class="card-kicker">Dashboard self-update and upstream core sync with rollback</p>
                   </div>
                   <span class="pill">v1.8</span>
                 </header>
+                <div class="updates-grid">
+                  <div class="setting-row">
+                    <div>
+                      <strong>Auto-update dashboard</strong>
+                      <p>Check for LLM Dash releases and apply them when idle.</p>
+                    </div>
+                    <button type="button" class="toggle" id="toggle-app-update" role="switch" aria-checked="false" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">
+                      <span class="toggle-thumb"></span>
+                    </button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <strong>Auto-sync llama.cpp core</strong>
+                      <p>Pull official llama.cpp releases for the selected GPU backend, with backup and rollback.</p>
+                    </div>
+                    <button type="button" class="toggle" id="toggle-core-update" role="switch" aria-checked="false" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">
+                      <span class="toggle-thumb"></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="backend-picker" role="radiogroup" aria-label="GPU backend">
+                  <span class="backend-label">GPU backend</span>
+                  <div class="segmented">
+                    <button type="button" class="segment is-active" data-backend="auto" data-toast="GPU backend selection arrives in v1.8." aria-checked="true">Auto</button>
+                    <button type="button" class="segment" data-backend="cuda" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">CUDA</button>
+                    <button type="button" class="segment" data-backend="vulkan" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">Vulkan</button>
+                    <button type="button" class="segment" data-backend="rocm" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">ROCm</button>
+                    <button type="button" class="segment" data-backend="cpu" data-toast="GPU backend selection arrives in v1.8." aria-checked="false">CPU</button>
+                  </div>
+                </div>
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
@@ -419,7 +596,10 @@
                     <dd>Not installed</dd>
                   </div>
                 </dl>
-                <button type="button" class="btn btn-accent-outline" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">Check for updates</button>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" data-toast="Auto-updates and llama.cpp core sync arrive in v1.8.">Check for Updates</button>
+                  <button type="button" class="btn btn-ghost" data-toast="Rollback arrives in v1.8.">Rollback</button>
+                </div>
               </article>
             </div>
           </section>
