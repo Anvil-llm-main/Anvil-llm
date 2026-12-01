@@ -156,6 +156,7 @@ def describe_model(path: Path, configured_folder: str) -> dict | None:
         "size_bytes": stat.st_size,
         "size_human": size_human(stat.st_size),
         "quantisation": parse_quantisation(resolved.name),
+        "mtime": stat.st_mtime,
         "modified_at": modified,
     }
 
@@ -191,7 +192,7 @@ def scan_all_models() -> list[dict]:
                 continue
             seen.add(item["id"])
             models.append(item)
-    models.sort(key=lambda item: item["name"].lower())
+    models.sort(key=lambda item: (-float(item.get("mtime") or 0), item["name"].lower()))
     return models
 
 

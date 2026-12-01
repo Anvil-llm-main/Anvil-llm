@@ -1101,21 +1101,101 @@ input:disabled {
   }
 }
 
-/* Tabs: wrap on narrow screens so they never clip or overflow the page */
+/* Mobile: tab menu dropdown. Desktop/tablet (>768px) keep the full tab bar. */
+.tab-nav {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.tab-nav .tabs {
+  margin-bottom: 0;
+}
+
+.tab-menu-toggle {
+  display: none;
+}
+
 @media (max-width: 768px) {
-  .tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    row-gap: 0;
-  }
-
-  .tabs button {
-    flex: 1 1 auto;
-  }
-
   .page {
     padding: 12px;
   }
+
+  .tab-menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    appearance: none;
+    background: var(--card);
+    color: var(--text);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow);
+    font: inherit;
+    font-weight: 560;
+  }
+
+  .tab-menu-caret {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .tab-nav.is-open .tab-menu-caret {
+    transform: rotate(180deg);
+  }
+
+  .tab-nav .tabs {
+    display: none;
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow: visible;
+    padding: 6px;
+    background: var(--card);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow);
+  }
+
+  .tab-nav.is-open .tabs {
+    display: flex;
+  }
+
+  .tab-nav .tabs button {
+    flex: 0 0 auto;
+    width: 100%;
+    text-align: left;
+    padding: 10px 14px;
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+  }
+
+  .tab-nav .tabs button[aria-selected="true"] {
+    background: var(--bg-raised);
+    color: var(--text);
+  }
+
+  .tab-nav .tabs button[aria-selected="true"]::after {
+    display: none;
+  }
+}
+
+[data-theme="high-contrast"] .tab-menu-toggle,
+[data-theme="high-contrast"] .tab-nav .tabs {
+  border-width: 2px;
+}
+
+[data-theme="high-contrast"] .tab-nav .tabs button[aria-selected="true"] {
+  background: #ffd400;
+  color: #000000;
 }
 
 @media (max-width: 640px) {
@@ -2162,4 +2242,111 @@ input:disabled {
     min-height: 24px;
     padding: 0 8px;
   }
+}
+
+/* v1.1.2: GPU selectors, library pager, pro-mode banner hide */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.telemetry-tools,
+.library-tools {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.field-compact {
+  margin: 0;
+  min-width: 0;
+}
+
+.field-compact > span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.select-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.select-with-badge select,
+.library-search input,
+#telemetry-gpu,
+#new-server-gpu,
+#instance-gpu {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#telemetry-gpu,
+.library-search input {
+  min-width: 180px;
+}
+
+.field-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.library-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+[data-tier="pro"] .pro-lock,
+[data-tier="pro"] .pro-nudge,
+[data-tier="pro"] .pro-badge {
+  display: none !important;
+}
+
+.field.is-locked select,
+select:disabled {
+  opacity: 0.78;
+  cursor: not-allowed;
+}
+
+@media (max-width: 1024px) {
+  .telemetry-tools,
+  .library-tools {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .telemetry-tools .field-compact,
+  .library-search,
+  #telemetry-gpu,
+  .library-search input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+[data-theme="high-contrast"] .tab-menu-toggle:focus-visible,
+[data-theme="high-contrast"] #telemetry-gpu:focus-visible,
+[data-theme="high-contrast"] #library-filter:focus-visible,
+[data-theme="high-contrast"] #new-server-gpu:focus-visible,
+[data-theme="high-contrast"] #instance-gpu:focus-visible {
+  outline: 3px solid #ffd400;
+  outline-offset: 2px;
 }

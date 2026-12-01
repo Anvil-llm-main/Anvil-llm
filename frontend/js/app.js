@@ -25,6 +25,8 @@ const THEME_KEY = "llm-dash-theme";
 const SERVERS_KEY = "llm-dash-servers";
 const SELECTED_KEY = "llm-dash-selected-server";
 const LOG_SETTINGS_KEY = "llm-dash-log-settings";
+const TELEMETRY_GPU_KEY = "llm-dash-telemetry-gpu";
+const LIBRARY_PAGE_SIZE = 5;
 const THEMES = new Set(["copper", "steel", "high-contrast"]);
 
 const STANDBY_OPTIONS = [
@@ -40,6 +42,7 @@ const TIPS = {
   temperature: "How random the model's replies are, from focused (0) to more varied (2).",
   power: "Caps the graphics card's power draw, in watts, to reduce heat and electricity use.",
   flags: "Optional extra llama-server command-line flags passed through when the process starts.",
+  gpu: "Which GPU this server instance should run on. Auto uses GPU 0 unless a later scheduler decides otherwise.",
 };
 
 const STANDBY_LOGS = [
@@ -64,9 +67,25 @@ let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
 let browsePath = "/";
+let libraryFilter = "";
+let libraryVisible = LIBRARY_PAGE_SIZE;
+let hostGpus = {
+  gpus: [
+    {
+      index: 0,
+      id: "0",
+      name: "Detected GPU (standby)",
+      memory_mb: 0,
+      label: "GPU 0 — Detected GPU (standby)",
+    },
+  ],
+  count: 1,
+  source: "fallback",
+};
+let selectedTelemetryGpu = "all";
 let license = {
   tier: "free",
-  features: { multi_server: false, standby_models: false },
+  features: { multi_server: false, standby_models: false, multi_gpu: false },
   mode: "dev-toggle",
 };
 
@@ -93,6 +112,7 @@ function applyLicense(payload) {
     features: {
       multi_server: Boolean(payload.features?.multi_server),
       standby_models: Boolean(payload.features?.standby_models),
+      multi_gpu: Boolean(payload.features?.multi_gpu),
     },
     mode: payload.mode || "dev-toggle",
   };
@@ -113,12 +133,135 @@ function applyLicense(payload) {
   const nudge = document.getElementById("pro-nudge");
   if (nudge && isPro()) nudge.hidden = true;
   applyStandbyGate();
+  applyGpuGates();
   if (!isPro() && selectedServer() && isServerLocked(selectedServer()) && primaryServer()) {
     selectedServerId = primaryServer().id;
     persistServers();
   }
   renderInstances();
   renderLibraryTable();
+}
+
+function canInspectMultipleGpus() {
+  return isPro() || (hostGpus.count || 0) <= 1;
+}
+
+function normalizeGpuAssignment(value) {
+  const raw = String(value ?? "auto");
+  if (raw === "auto" || raw === "split") return raw;
+  if (/^\d+$/.test(raw)) return raw;
+  return "auto";
+}
+
+function gpuAssignmentOptions() {
+  const items = [{ value: "auto", label: "Auto / GPU 0" }];
+  (hostGpus.gpus || []).forEach((gpu) => {
+    items.push({
+      value: String(gpu.index),
+      label: gpu.label || `GPU ${gpu.index}`,
+    });
+  });
+  items.push({ value: "split", label: "Split across GPUs" });
+  return items;
+}
+
+function fillSelectOptions(select, options, current) {
+  if (!select) return;
+  const previous = current ?? select.value;
+  select.replaceChildren();
+  options.forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label;
+    select.append(option);
+  });
+  const valid = options.some((item) => item.value === previous);
+  select.value = valid ? previous : options[0]?.value || "";
+}
+
+function fillGpuAssignmentSelect(select, current) {
+  fillSelectOptions(select, gpuAssignmentOptions(), current);
+}
+
+function fillTelemetryGpuSelect() {
+  const select = document.getElementById("telemetry-gpu");
+  const options = [{ value: "all", label: "All GPUs" }];
+  (hostGpus.gpus || []).forEach((gpu) => {
+    options.push({
+      value: String(gpu.index),
+      label: gpu.label || `GPU ${gpu.index}`,
+    });
+  });
+  const stored = localStorage.getItem(TELEMETRY_GPU_KEY) || selectedTelemetryGpu || "all";
+  fillSelectOptions(select, options, stored);
+  selectedTelemetryGpu = select?.value || "all";
+}
+
+function applyGpuGates() {
+  fillTelemetryGpuSelect();
+  const inspect = document.getElementById("telemetry-gpu");
+  const inspectBadge = document.getElementById("telemetry-gpu-pro-badge");
+  const inspectHint = document.getElementById("telemetry-gpu-hint");
+  const inspectField = document.getElementById("telemetry-gpu-field");
+  const lockedInspect = !canInspectMultipleGpus();
+  if (inspect) inspect.disabled = lockedInspect;
+  if (inspectField) inspectField.classList.toggle("is-locked", lockedInspect);
+  if (inspectBadge) inspectBadge.hidden = !lockedInspect;
+  if (inspectHint) {
+    const singleFree = !isPro() && (hostGpus.count || 0) <= 1;
+    inspectHint.hidden = !singleFree;
+    inspectHint.textContent = "Single-GPU Free mode";
+  }
+  const add = document.getElementById("new-server-gpu");
+  const addBadge = document.getElementById("new-gpu-pro-badge");
+  const addField = document.getElementById("new-gpu-field");
+  if (add) {
+    fillGpuAssignmentSelect(add, isPro() ? add.value : "0");
+    add.disabled = !isPro();
+    if (!isPro()) add.value = "0";
+  }
+  if (addBadge) addBadge.hidden = isPro();
+  if (addField) addField.classList.toggle("is-locked", !isPro());
+  const inst = document.getElementById("instance-gpu");
+  if (inst) {
+    const server = selectedServer();
+    fillGpuAssignmentSelect(inst, isPro() ? server?.gpuAssignment || "auto" : "0");
+    inst.disabled = !isPro();
+    if (!isPro()) inst.value = "0";
+  }
+  const instBadge = document.getElementById("instance-gpu-pro-badge");
+  if (instBadge) instBadge.hidden = isPro();
+}
+
+async function loadGpus() {
+  try {
+    const data = await api("/api/system/gpus");
+    if (data?.gpus?.length) hostGpus = data;
+  } catch {
+    /* keep fallback inventory */
+  }
+  applyGpuGates();
+  return hostGpus;
+}
+
+function closeTabMenu() {
+  const nav = document.getElementById("tab-nav");
+  const toggle = document.getElementById("tab-menu-toggle");
+  if (nav) nav.classList.remove("is-open");
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
+function toggleTabMenu() {
+  const nav = document.getElementById("tab-nav");
+  const toggle = document.getElementById("tab-menu-toggle");
+  if (!nav || !toggle) return;
+  const open = !nav.classList.contains("is-open");
+  nav.classList.toggle("is-open", open);
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function isMobileNav() {
+  return window.matchMedia("(max-width: 768px)").matches;
 }
 
 function applyStandbyGate() {
@@ -184,7 +327,10 @@ async function api(url, options = {}) {
     const message = Array.isArray(detail)
       ? detail.map((item) => item.msg || JSON.stringify(item)).join("; ")
       : detail || data?.message || response.statusText;
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    error.data = data;
+    throw error;
   }
   return data;
 }
@@ -235,6 +381,7 @@ async function refreshLibrary({ scan = false } = {}) {
   const folders = scan ? data.folders : (await api("/api/models/folders")).folders;
   libraryModels = data.models || [];
   modelFolders = folders || [];
+  resetLibraryPager();
   renderFolderTable();
   renderLibraryTable();
   fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
@@ -297,26 +444,79 @@ function renderFolderTable() {
   });
 }
 
+function modelMtime(model) {
+  const raw = Number(model?.mtime);
+  if (Number.isFinite(raw)) return raw;
+  const parsed = Date.parse(model?.modified_at || "");
+  return Number.isFinite(parsed) ? parsed / 1000 : 0;
+}
+
+function filteredLibraryModels() {
+  const query = libraryFilter.trim().toLowerCase();
+  const sorted = [...libraryModels].sort((a, b) => {
+    const delta = modelMtime(b) - modelMtime(a);
+    if (delta) return delta;
+    return String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" });
+  });
+  if (!query) return sorted;
+  return sorted.filter((model) => {
+    const haystack = [model.name, model.filename, model.quantisation, model.folder, model.path]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+function resetLibraryPager() {
+  libraryVisible = LIBRARY_PAGE_SIZE;
+}
+
 function renderLibraryTable() {
   const body = document.getElementById("library-table-body");
   const pill = document.getElementById("library-count-pill");
+  const pager = document.getElementById("library-pager");
+  const moreBtn = document.getElementById("library-show-more");
+  const allBtn = document.getElementById("library-show-all");
+  const lessBtn = document.getElementById("library-show-less");
+  const filtered = filteredLibraryModels();
   if (pill) {
-    const n = libraryModels.length;
-    pill.textContent = `${n} model${n === 1 ? "" : "s"}`;
+    const total = libraryModels.length;
+    if (libraryFilter.trim() && total) {
+      pill.textContent = `${filtered.length} of ${total} model${total === 1 ? "" : "s"}`;
+    } else {
+      pill.textContent = `${total} model${total === 1 ? "" : "s"}`;
+    }
   }
+  if (libraryVisible < LIBRARY_PAGE_SIZE) libraryVisible = LIBRARY_PAGE_SIZE;
+  if (libraryVisible > filtered.length) libraryVisible = Math.max(LIBRARY_PAGE_SIZE, filtered.length);
+  const visible = filtered.slice(0, libraryVisible);
+  const remaining = Math.max(0, filtered.length - visible.length);
+  if (pager) pager.hidden = filtered.length <= LIBRARY_PAGE_SIZE;
+  if (moreBtn) {
+    moreBtn.hidden = remaining <= 0;
+    const next = Math.min(LIBRARY_PAGE_SIZE, remaining);
+    moreBtn.textContent = remaining > 0
+      ? `Show ${next} more (${remaining} remaining)`
+      : "Show more";
+  }
+  if (allBtn) allBtn.hidden = remaining <= 0;
+  if (lessBtn) lessBtn.hidden = libraryVisible <= LIBRARY_PAGE_SIZE || filtered.length <= LIBRARY_PAGE_SIZE;
   if (!body) return;
   body.replaceChildren();
-  if (!libraryModels.length) {
+  if (!filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
     td.colSpan = 5;
     td.className = "empty-cell";
-    td.textContent = "No .gguf files found in your configured folders yet.";
+    td.textContent = libraryModels.length
+      ? "No models match this filter."
+      : "No .gguf files found in your configured folders yet.";
     tr.append(td);
     body.append(tr);
     return;
   }
-  libraryModels.forEach((model) => {
+  visible.forEach((model) => {
     const tr = document.createElement("tr");
     const name = document.createElement("td");
     const strong = document.createElement("strong");
@@ -355,6 +555,41 @@ function renderLibraryTable() {
   });
 }
 
+function scanToast(data, prefix) {
+  const folders = data?.folder_count ?? 0;
+  const models = data?.count ?? 0;
+  return `${prefix} Scanned ${folders} folder${folders === 1 ? "" : "s"} · ${models} model${models === 1 ? "" : "s"} found.`;
+}
+
+async function addOrRescanFolder(path, { recursive = true, clearInput = false } = {}) {
+  let already = false;
+  try {
+    await api("/api/models/folders", {
+      method: "POST",
+      body: JSON.stringify({ path, create_if_missing: false, recursive }),
+    });
+  } catch (error) {
+    if (error.status === 409 || /already configured/i.test(error.message || "")) {
+      already = true;
+    } else {
+      throw error;
+    }
+  }
+  const data = await refreshLibrary({ scan: true });
+  resetLibraryPager();
+  renderLibraryTable();
+  const input = document.getElementById("folder-path");
+  if (clearInput && input) input.value = "";
+  if (already) {
+    showToast(`That folder is already in the list. ${scanToast(data, "").trim()}`);
+    appendLog("INFO", "models", "all", `folder already added, scanned ${path}`);
+  } else {
+    showToast(scanToast(data, "Added folder."));
+    appendLog("INFO", "models", "all", `added folder ${path}`);
+  }
+  return data;
+}
+
 async function addConfiguredFolder(event) {
   event?.preventDefault();
   const input = document.getElementById("folder-path");
@@ -365,14 +600,7 @@ async function addConfiguredFolder(event) {
     return;
   }
   try {
-    await api("/api/models/folders", {
-      method: "POST",
-      body: JSON.stringify({ path, create_if_missing: false, recursive }),
-    });
-    if (input) input.value = "";
-    const data = await refreshLibrary({ scan: true });
-    showToast(`Added folder. Scanned ${data.folder_count} folder${data.folder_count === 1 ? "" : "s"} · ${data.count} model${data.count === 1 ? "" : "s"} found.`);
-    appendLog("INFO", "models", "all", `added folder ${path}`);
+    await addOrRescanFolder(path, { recursive, clearInput: true });
   } catch (error) {
     showToast(error.message || "Could not add that folder.");
   }
@@ -489,10 +717,21 @@ async function loadBrowse(path) {
   }
 }
 
-function selectBrowsedFolder() {
+async function selectBrowsedFolder() {
+  const path = browsePath;
+  const recursive = document.getElementById("folder-recursive")?.checked ?? true;
   const input = document.getElementById("folder-path");
-  if (input) input.value = browsePath;
+  if (input) input.value = path;
   closeBrowseModal();
+  if (!path) {
+    showToast("Choose a folder first.");
+    return;
+  }
+  try {
+    await addOrRescanFolder(path, { recursive, clearInput: true });
+  } catch (error) {
+    showToast(error.message || "Could not add that folder.");
+  }
 }
 
 function showToast(message) {
@@ -535,6 +774,7 @@ function defaultServer() {
     model: "",
     standbyEnabled: false,
     standbyModel: "",
+    gpuAssignment: "auto",
   };
 }
 
@@ -554,6 +794,7 @@ function normalizeServer(raw, index = 0) {
     extraFlags: String(raw?.extraFlags || ""),
     standbyEnabled: Boolean(raw?.standbyEnabled),
     standbyModel: String(raw?.standbyModel || ""),
+    gpuAssignment: normalizeGpuAssignment(raw?.gpuAssignment ?? raw?.gpu_id ?? raw?.gpu_index),
   };
 }
 
@@ -613,6 +854,9 @@ function switchTab(name, { updateHash = true } = {}) {
   const subtitle = document.getElementById("page-subtitle");
   if (title) title.textContent = meta.title;
   if (subtitle) subtitle.textContent = meta.subtitle;
+  const menuLabel = document.getElementById("tab-menu-current");
+  if (menuLabel) menuLabel.textContent = meta.title;
+  closeTabMenu();
   document.title = `${meta.title} · LLM Dash`;
 
   if (updateHash) {
@@ -1121,7 +1365,13 @@ function renderInstancePanel(server) {
         <span class="label-slot" data-label="port"></span>
         <input type="number" id="instance-port" min="1" max="65535" />
       </label>
-      <div class="field field-spacer" aria-hidden="true"></div>
+      <label class="field field-full" id="instance-gpu-field">
+        <span class="label-slot" data-label="gpu"></span>
+        <span class="select-with-badge">
+          <select id="instance-gpu" aria-label="GPU assignment"></select>
+          <span class="pro-badge" id="instance-gpu-pro-badge" hidden>PRO</span>
+        </span>
+      </label>
       <label class="field field-full field-slider">
         <span class="slider-label">
           <span class="label-slot" data-label="context"></span>
@@ -1183,6 +1433,7 @@ function renderInstancePanel(server) {
     temperature: "Temperature",
     power: "GPU Power Limit",
     flags: "Extra llama-server flags",
+    gpu: "GPU Assignment",
   };
   panel.querySelectorAll(".label-slot").forEach((slot) => {
     const key = slot.dataset.label;
@@ -1216,10 +1467,27 @@ function renderInstancePanel(server) {
     standby.closest(".check-field")?.append(" ", gate);
   }
   const modelSelect = panel.querySelector("#instance-model");
+  const gpuSelect = panel.querySelector("#instance-gpu");
+  const gpuBadge = panel.querySelector("#instance-gpu-pro-badge");
   fillModelSelect(modelSelect, server.model);
   fillStandbySelect(standbyModel, server.standbyModel);
+  fillGpuAssignmentSelect(gpuSelect, isPro() ? server.gpuAssignment : "0");
+  if (gpuSelect) {
+    gpuSelect.disabled = !isPro();
+    if (!isPro()) gpuSelect.value = "0";
+  }
+  if (gpuBadge) gpuBadge.hidden = isPro();
+  panel.querySelector("#instance-gpu-field")?.classList.toggle("is-locked", !isPro());
   modelSelect?.addEventListener("change", () => {
     server.model = modelSelect.value;
+    persistServers();
+  });
+  gpuSelect?.addEventListener("change", () => {
+    if (!isPro()) {
+      gpuSelect.value = "0";
+      return;
+    }
+    server.gpuAssignment = normalizeGpuAssignment(gpuSelect.value);
     persistServers();
   });
   consoleBox.textContent = `—  ${serverLabel(server)} selected
@@ -1312,6 +1580,8 @@ function openAddModal() {
   document.getElementById("new-server-standby").checked = false;
   document.getElementById("new-standby-wrap").hidden = true;
   fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
+  fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : "0");
+  applyGpuGates();
   modal.hidden = false;
   document.getElementById("new-server-name").focus();
 }
@@ -1334,6 +1604,9 @@ function addServer(event) {
   const standbyModel = standbyEnabled
     ? document.getElementById("new-server-standby-model")?.value || ""
     : "";
+  const gpuAssignment = isPro()
+    ? normalizeGpuAssignment(document.getElementById("new-server-gpu")?.value)
+    : "0";
 
   if (!name) {
     showToast("Please enter a server name.");
@@ -1354,6 +1627,7 @@ function addServer(event) {
     port,
     standbyEnabled,
     standbyModel,
+    gpuAssignment,
   });
   servers.push(server);
   selectedServerId = server.id;
@@ -1419,6 +1693,11 @@ function init() {
     const btn = event.target.closest("[data-tab]");
     if (btn) switchTab(btn.dataset.tab);
   });
+  document.getElementById("tab-menu-toggle")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleTabMenu();
+  });
 
   window.addEventListener("hashchange", () => {
     switchTab(window.location.hash.replace("#", "") || "dashboard", {
@@ -1444,6 +1723,7 @@ function init() {
     }
 
     if (!event.target.closest("#app-menu")) closeMenu();
+    if (!event.target.closest("#tab-nav")) closeTabMenu();
     if (!event.target.closest(".help-tip, #float-tip")) hideTip();
 
     const closeModal = event.target.closest("[data-close-modal]");
@@ -1511,12 +1791,14 @@ function init() {
     if (event.key !== "Escape") return;
     hideTip();
     closeMenu();
+    closeTabMenu();
     if (!document.getElementById("add-server-modal")?.hidden) closeAddModal();
     if (!document.getElementById("browse-folder-modal")?.hidden) closeBrowseModal();
   });
 
   window.addEventListener("resize", () => {
     if (tipAnchor && !document.getElementById("float-tip")?.hidden) placeTip(tipAnchor);
+    if (!isMobileNav()) closeTabMenu();
     paintIdleCharts();
   });
 
@@ -1669,6 +1951,34 @@ function init() {
       removeModel(remove.dataset.removeModel);
     }
   });
+  document.getElementById("library-filter")?.addEventListener("input", (event) => {
+    libraryFilter = event.target.value || "";
+    resetLibraryPager();
+    renderLibraryTable();
+  });
+  document.getElementById("library-show-more")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    libraryVisible += LIBRARY_PAGE_SIZE;
+    renderLibraryTable();
+  });
+  document.getElementById("library-show-all")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    libraryVisible = Math.max(LIBRARY_PAGE_SIZE, filteredLibraryModels().length);
+    renderLibraryTable();
+  });
+  document.getElementById("library-show-less")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    resetLibraryPager();
+    renderLibraryTable();
+  });
+  document.getElementById("telemetry-gpu")?.addEventListener("change", (event) => {
+    if (!canInspectMultipleGpus()) {
+      fillTelemetryGpuSelect();
+      return;
+    }
+    selectedTelemetryGpu = event.target.value || "all";
+    localStorage.setItem(TELEMETRY_GPU_KEY, selectedTelemetryGpu);
+  });
 
   initUploadShell();
   applyLogSettings();
@@ -1687,6 +1997,9 @@ function init() {
   Promise.all([
     loadLicense().catch((error) => {
       showToast(error.message || "Could not load the license state.");
+    }),
+    loadGpus().catch((error) => {
+      showToast(error.message || "Could not load the GPU list.");
     }),
     refreshLibrary().catch((error) => {
       showToast(error.message || "Could not load the model library.");

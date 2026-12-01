@@ -178,8 +178,8 @@ def ensure_layout() -> list[dict]:
 
 VALID_TIERS = {"free", "pro"}
 TIER_FEATURES = {
-    "free": {"multi_server": False, "standby_models": False},
-    "pro": {"multi_server": True, "standby_models": True},
+    "free": {"multi_server": False, "standby_models": False, "multi_gpu": False},
+    "pro": {"multi_server": True, "standby_models": True, "multi_gpu": True},
 }
 
 

@@ -13,6 +13,7 @@ from starlette.responses import Response
 
 from backend import __version__
 from backend.config import VALID_TIERS, ensure_layout, get_license, set_tier
+from backend.system import list_gpus
 from backend.models.scanner import router as models_router
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -72,6 +73,11 @@ def update_license(body: LicenseUpdate) -> dict:
     if body.tier not in VALID_TIERS:
         raise HTTPException(status_code=400, detail="tier must be 'free' or 'pro'.")
     return set_tier(body.tier)
+
+
+@app.get("/api/system/gpus")
+def read_gpus() -> dict:
+    return list_gpus()
 
 
 @app.get("/api/health")
