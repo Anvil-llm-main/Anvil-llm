@@ -152,6 +152,9 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
     modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
     if writable is None:
         writable = is_folder_writable(parent)
+    from backend.models.gguf_info import describe_info
+
+    info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime)
     return {
         "id": model_id_for(resolved),
         "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
@@ -164,6 +167,8 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "mtime": stat.st_mtime,
         "modified_at": modified,
         "writable": bool(writable),
+        "info_url": info.get("info_url"),
+        "capabilities": list(info.get("capabilities") or []),
     }
 
 

@@ -1,5 +1,5 @@
 const THEME_KEY = "llm-dash-theme";
-const THEMES = new Set(["copper", "steel", "high-contrast"]);
+const THEMES = new Set(["copper", "steel", "emerald", "high-contrast"]);
 
 function applyTheme(theme) {
   const next = THEMES.has(theme) ? theme : "copper";

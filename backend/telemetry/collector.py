@@ -103,14 +103,24 @@ def history_point(snapshot: dict, gpu: str | int | None = "all") -> dict:
 
 def take_snapshot() -> dict:
     gpu = read_gpus()
-    return {
+    snapshot = {
         "ts": time.time(),
         "host": read_host(),
         "gpu_available": bool(gpu.get("gpu_available")),
         "gpu_source": gpu.get("source") or "none",
         "gpus": gpu.get("gpus") or [],
         "gpu": gpu.get("gpu"),
+        "emulated": False,
     }
+    # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
+    try:
+        from backend.runner.dev_emulator import apply_telemetry_overlay
+
+        snapshot = apply_telemetry_overlay(snapshot)
+    except ImportError:
+        pass
+    # --- end DEV EMULATOR WIRING ---
+    return snapshot
 
 
 def get_snapshot(gpu: str | int | None = "all") -> dict:

@@ -59,6 +59,21 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        # --- RUNNER WIRING ---
+        try:
+            from backend.runner.manager import list_runtimes, get_runtime
+            from backend.runner.manager import stop_server as stop_runtime
+
+            for item in list_runtimes():
+                runtime = get_runtime(item["id"])
+                if runtime and runtime.status in {"running", "loading"}:
+                    try:
+                        await stop_runtime(item["id"])
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        # --- end RUNNER WIRING ---
         await stop_collector()
 
 
@@ -72,6 +87,12 @@ app = FastAPI(
 app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(uploads_router)
 app.include_router(models_router)
+
+# --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
+from backend.runner.manager import router as runner_router
+
+app.include_router(runner_router)
+# --- end RUNNER WIRING ---
 
 
 class LicenseUpdate(BaseModel):

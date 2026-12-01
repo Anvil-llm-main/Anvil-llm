@@ -1,0 +1,290 @@
+"""Server lifecycle API and runner selection.
+
+This module stays when the dev emulator is removed. Wire a real llama-server
+Runner in active_runner() and keep the /api/servers and /api/logs routes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from threading import Lock
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from backend.config import get_license
+from backend.runner.base import Runner, ServerRuntime
+
+router = APIRouter(tags=["servers"])
+
+_LOCK = Lock()
+_RUNTIMES: dict[str, ServerRuntime] = {}
+_LOGS: list[dict[str, Any]] = []
+_LOG_LIMIT = 500
+_TASKS: dict[str, asyncio.Task] = {}
+
+
+class ServerStartBody(BaseModel):
+    id: str | None = None
+    name: str = ""
+    port: int = Field(default=1234, ge=1, le=65535)
+    model: str = ""
+    model_name: str = ""
+    context: int = Field(default=4096, ge=1)
+    layers: int = Field(default=33, ge=0)
+    temperature: float = 0.7
+    gpu_assignment: str = "auto"
+    extra_flags: str = ""
+    power_limit_enabled: bool = False
+    power_limit: int = 0
+
+
+class NullRunner(Runner):
+    """Placeholder until a real llama-server runner is connected."""
+
+    name = "none"
+
+    async def start(self, runtime: ServerRuntime) -> ServerRuntime:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "No inference runner is configured. Enable the Dev Emulator in Settings, "
+                "or connect a llama-server runner."
+            ),
+        )
+
+    async def stop(self, runtime: ServerRuntime) -> ServerRuntime:
+        runtime.status = "stopped"
+        runtime.progress = 0
+        runtime.status_text = ""
+        runtime.endpoint = ""
+        runtime.error = ""
+        return runtime
+
+    def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
+        raise HTTPException(status_code=503, detail="No inference runner is configured.")
+
+
+def active_runner() -> Runner:
+    # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
+    try:
+        from backend.runner import dev_emulator
+
+        if dev_emulator.is_enabled():
+            return dev_emulator.get_runner()
+    except ImportError:
+        pass
+    # --- end DEV EMULATOR WIRING ---
+    return NullRunner()
+
+
+def append_log(level: str, source: str, instance: str, message: str) -> dict[str, Any]:
+    entry = {
+        "id": f"log-{time.time_ns()}",
+        "time": time.strftime("%H:%M:%S", time.localtime()),
+        "ts": time.time(),
+        "level": (level or "INFO").upper(),
+        "source": source or "system",
+        "instance": instance or "all",
+        "msg": message,
+    }
+    with _LOCK:
+        _LOGS.append(entry)
+        if len(_LOGS) > _LOG_LIMIT:
+            del _LOGS[: len(_LOGS) - _LOG_LIMIT]
+    return entry
+
+
+def list_logs() -> list[dict[str, Any]]:
+    with _LOCK:
+        return list(_LOGS)
+
+
+def list_runtimes() -> list[dict[str, Any]]:
+    with _LOCK:
+        return [item.public() for item in _RUNTIMES.values()]
+
+
+def get_runtime(server_id: str) -> ServerRuntime | None:
+    with _LOCK:
+        return _RUNTIMES.get(server_id)
+
+
+def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
+    with _LOCK:
+        current = _RUNTIMES.get(server_id) or ServerRuntime(id=server_id)
+        current.name = body.name or current.name or server_id
+        current.port = body.port
+        current.model = body.model
+        current.model_name = body.model_name or _model_label(body.model)
+        current.context = body.context
+        current.layers = body.layers
+        current.temperature = body.temperature
+        current.gpu_assignment = body.gpu_assignment
+        current.extra_flags = body.extra_flags
+        current.config = body.model_dump()
+        _RUNTIMES[server_id] = current
+        return current
+
+
+def running_servers() -> list[ServerRuntime]:
+    with _LOCK:
+        return [item for item in _RUNTIMES.values() if item.status in {"running", "loading"}]
+
+
+def _model_label(model: str) -> str:
+    if not model:
+        return "model"
+    name = model.replace("\\", "/").rstrip("/").split("/")[-1]
+    if name.lower().endswith(".gguf"):
+        name = name[:-5]
+    return name or "model"
+
+
+def _enforce_license(server_id: str) -> None:
+    license_info = get_license()
+    if license_info.get("tier") == "pro" or license_info.get("features", {}).get("multi_server"):
+        return
+    for item in running_servers():
+        if item.id != server_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Multiple servers are a Pro feature. Stop the running server or switch to Pro.",
+            )
+
+
+def _http_error(status: int, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=message)
+
+
+@router.get("/api/servers")
+def read_servers() -> dict:
+    runner = active_runner()
+    return {
+        "servers": list_runtimes(),
+        "runner": runner.name,
+        # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
+        "dev_emulator_enabled": runner.name == "emulator",
+        # --- end DEV EMULATOR WIRING ---
+    }
+
+
+@router.get("/api/logs")
+def read_logs() -> dict:
+    return {"logs": list_logs(), "count": len(list_logs())}
+
+
+@router.post("/api/servers/{server_id}/start")
+async def start_server(server_id: str, body: ServerStartBody) -> dict:
+    sid = (body.id or server_id).strip()
+    if not sid:
+        raise _http_error(400, "Server id is required.")
+    _enforce_license(sid)
+    runtime = upsert_runtime(body, sid)
+    if runtime.status == "running":
+        return {"ok": True, "server": runtime.public(), "already": True}
+    if runtime.status == "loading":
+        return {"ok": True, "server": runtime.public()}
+
+    runner = active_runner()
+    runtime.status = "loading"
+    runtime.progress = 0
+    runtime.error = ""
+    runtime.status_text = f"Loading {runtime.model_name or 'model'}…"
+    runtime.emulated = runner.name == "emulator"
+    append_log("INFO", runner.name, runtime.name or sid, f"starting {runtime.model_name or runtime.model or sid}")
+
+    async def _run() -> None:
+        try:
+            await runner.start(runtime)
+        except HTTPException as exc:
+            runtime.status = "error"
+            runtime.progress = 0
+            runtime.error = str(exc.detail)
+            runtime.status_text = runtime.error
+            append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+        except Exception as exc:  # noqa: BLE001
+            runtime.status = "error"
+            runtime.progress = 0
+            runtime.error = str(exc)
+            runtime.status_text = runtime.error
+            append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+        finally:
+            _TASKS.pop(sid, None)
+
+    _TASKS[sid] = asyncio.create_task(_run())
+    return {"ok": True, "server": runtime.public()}
+
+
+@router.post("/api/servers/{server_id}/stop")
+async def stop_server(server_id: str) -> dict:
+    runtime = get_runtime(server_id)
+    if not runtime:
+        raise _http_error(404, "Server was not found.")
+    task = _TASKS.pop(server_id, None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+    runner = active_runner()
+    # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
+    if runtime.emulated:
+        try:
+            from backend.runner import dev_emulator
+
+            await dev_emulator.get_runner().stop(runtime)
+        except ImportError:
+            await runner.stop(runtime)
+    else:
+        await runner.stop(runtime)
+    # --- end DEV EMULATOR WIRING ---
+    # When the emulator wiring is removed, keep only: await runner.stop(runtime)
+    runtime.status = "stopped"
+    runtime.progress = 0
+    runtime.status_text = "Stopped"
+    runtime.endpoint = ""
+    append_log("INFO", runner.name, runtime.name or server_id, "stopped")
+    return {"ok": True, "server": runtime.public()}
+
+
+@router.post("/api/servers/{server_id}/restart")
+async def restart_server(server_id: str, body: ServerStartBody) -> dict:
+    if get_runtime(server_id):
+        await stop_server(server_id)
+    return await start_server(server_id, body)
+
+
+@router.get("/api/servers/{server_id}/v1/models")
+def proxy_models(server_id: str) -> dict:
+    runtime = get_runtime(server_id)
+    if not runtime or runtime.status != "running":
+        raise _http_error(409, "Server is not running.")
+    return active_runner().openai_models(runtime)
+
+
+@router.post("/api/servers/{server_id}/v1/chat/completions")
+async def proxy_chat(server_id: str, request: Request) -> dict:
+    runtime = get_runtime(server_id)
+    if not runtime or runtime.status != "running":
+        raise _http_error(409, "Server is not running.")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    return active_runner().openai_chat(runtime, body)
+
+
+# --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
+try:
+    from backend.runner.dev_emulator import router as dev_emulator_router
+
+    router.include_router(dev_emulator_router)
+except ImportError:
+    pass
+# --- end DEV EMULATOR WIRING ---

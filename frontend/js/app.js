@@ -27,7 +27,7 @@ const SELECTED_KEY = "llm-dash-selected-server";
 const LOG_SETTINGS_KEY = "llm-dash-log-settings";
 const TELEMETRY_GPU_KEY = "llm-dash-telemetry-gpu";
 const LIBRARY_PAGE_SIZE = 5;
-const THEMES = new Set(["copper", "steel", "high-contrast"]);
+const THEMES = new Set(["copper", "steel", "emerald", "high-contrast"]);
 
 const STANDBY_OPTIONS = [
   { value: "", label: "Select a standby .gguf…" },
@@ -73,6 +73,9 @@ let libraryFilter = "";
 let libraryVisible = LIBRARY_PAGE_SIZE;
 let selectedModelIds = new Set();
 let pendingDeleteIds = [];
+let serverRuntimes = {};
+let runtimePollTimer = null;
+let seenBackendLogIds = new Set();
 let hostGpus = {
   gpus: [
     {
@@ -487,7 +490,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.5";
+    const label = data?.version ? `v${data.version}` : "v1.2.6";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -745,6 +748,79 @@ async function confirmDeleteModels() {
   }
 }
 
+
+const CAPABILITY_ICONS = {
+  Chat: { label: "Chat", path: "M3 3.5h10a1 1 0 0 1 1 1V10a1 1 0 0 1-1 1H8l-3.5 2.5V11H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" },
+  Vision: { label: "Vision / Images", path: "M1.5 8s2.8-4.5 6.5-4.5S14.5 8 14.5 8s-2.8 4.5-6.5 4.5S1.5 8 1.5 8z M8 6.2A1.8 1.8 0 1 1 8 9.8 1.8 1.8 0 0 1 8 6.2z" },
+  Coding: { label: "Coding", path: "M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5" },
+  Reasoning: { label: "Reasoning", path: "M8 2.5a4 4 0 0 1 3.2 6.4V11H4.8V8.9A4 4 0 0 1 8 2.5z M6 13h4" },
+  Embedding: { label: "Embedding", path: "M2.5 5.5 L8 3 L13.5 5.5 L8 8z M2.5 8 L8 10.5 L13.5 8 M2.5 10.5 L8 13 L13.5 10.5" },
+  Tools: { label: "Tools", path: "M10.5 2.8l2.7 2.7-2 1-3.7 3.7-1.7-1.7 3.7-3.7z M4 12.5l2-2" },
+};
+
+function capabilityList(model) {
+  const caps = Array.isArray(model?.capabilities) ? model.capabilities : [];
+  return caps.filter((item) => typeof item === "string" && item.trim());
+}
+
+function modelRecordFor(server) {
+  const key = String(server?.model || "");
+  if (!key) return null;
+  return libraryModels.find((item) => item.path === key || item.filename === key || item.name === key || item.id === key) || null;
+}
+
+function capabilitiesForServer(server) {
+  return capabilityList(modelRecordFor(server));
+}
+
+function makeCapabilityPills(caps) {
+  const wrap = document.createElement("div");
+  wrap.className = "cap-pills";
+  caps.forEach((name) => {
+    const pill = document.createElement("span");
+    pill.className = "cap-pill";
+    pill.textContent = name;
+    wrap.append(pill);
+  });
+  return wrap;
+}
+
+function makeCapabilityIcons(caps) {
+  const wrap = document.createElement("span");
+  wrap.className = "cap-icons";
+  const ns = "http://www.w3.org/2000/svg";
+  caps.forEach((name) => {
+    const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
+    const icon = document.createElement("span");
+    icon.className = "cap-icon";
+    icon.title = spec.label;
+    icon.setAttribute("aria-label", spec.label);
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", spec.path);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.append(path);
+    icon.append(svg);
+    wrap.append(icon);
+  });
+  return wrap;
+}
+
+function runtimeFor(serverId) {
+  return serverRuntimes[serverId] || { status: "stopped", progress: 0, status_text: "" };
+}
+
+function fallbackInfoUrl(model) {
+  const query = encodeURIComponent(model?.name || model?.filename || "gguf");
+  return `https://huggingface.co/models?search=${query}`;
+}
+
 function renderLibraryTable() {
   const body = document.getElementById("library-table-body");
   const pill = document.getElementById("library-count-pill");
@@ -812,6 +888,8 @@ function renderLibraryTable() {
     const strong = document.createElement("strong");
     strong.textContent = model.name;
     name.append(strong);
+    const caps = capabilityList(model);
+    if (caps.length) name.append(makeCapabilityPills(caps));
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
     pillEl.className = "quant-pill";
@@ -845,7 +923,14 @@ function renderLibraryTable() {
       remove.disabled = true;
       remove.title = "Read-only — this model is on a read-only mount";
     }
-    actions.append(load, remove);
+    const info = document.createElement("a");
+    info.className = "btn btn-ghost btn-compact btn-info-link";
+    info.href = model.info_url || fallbackInfoUrl(model);
+    info.target = "_blank";
+    info.rel = "noopener noreferrer";
+    info.textContent = "Info ↗";
+    info.setAttribute("aria-label", `Model info for ${model.name}`);
+    actions.append(load, info, remove);
     tr.append(checkCell, name, quant, size, folder, actions);
     body.append(tr);
   });
@@ -1509,6 +1594,8 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   const cpuSub = host.cpu_count ? `${host.cpu_count} cores` : "CPU";
   const cpuCaption = host.cpu_freq_mhz ? `${Math.round(host.cpu_freq_mhz)} MHz` : (host.uptime_seconds ? `Up ${formatUptime(host.uptime_seconds)}` : "CPU");
   setGauge("cpu", host.cpu_percent, `${Number(host.cpu_percent || 0).toFixed(1)}%`, cpuSub, cpuCaption, `CPU utilisation ${host.cpu_percent || 0} percent`);
+  const emulated = document.getElementById("telemetry-emulated-badge");
+  if (emulated) emulated.hidden = !snapshot.emulated;
   paintIdleCharts();
 }
 
@@ -2025,10 +2112,12 @@ function renderInstances() {
       row.setAttribute("aria-pressed", server.id === selectedServerId ? "true" : "false");
     }
 
+    const runtime = runtimeFor(server.id);
+    const status = locked ? "locked" : (runtime.status || "stopped");
     const identity = document.createElement("div");
     identity.className = "instance-name-edit";
     const dot = document.createElement("span");
-    dot.className = "status-dot";
+    dot.className = `status-dot${status === "running" ? " is-running" : status === "loading" ? " is-loading" : ""}`;
     dot.setAttribute("aria-hidden", "true");
 
     const name = document.createElement("strong");
@@ -2036,27 +2125,60 @@ function renderInstances() {
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(:${server.port})`;
+    const caps = makeCapabilityIcons(capabilitiesForServer(server));
     const rename = document.createElement("button");
     rename.type = "button";
     rename.className = "btn btn-ghost btn-compact";
     rename.dataset.renameServer = server.id;
     rename.textContent = "Rename";
 
-    if (!locked) identity.append(dot, name, portTag, rename);
-    else identity.append(dot, name, portTag);
+    if (!locked) identity.append(dot, name, portTag, caps, rename);
+    else identity.append(dot, name, portTag, caps);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
     const pill = document.createElement("span");
-    pill.className = "pill status-pill";
-    pill.textContent = locked ? "PRO · Locked" : "Stopped";
+    pill.className = `pill status-pill${status === "running" || status === "loading" ? ` is-${status}` : ""}`;
+    pill.dataset.runtimeStatus = "1";
+    if (locked) pill.textContent = "PRO · Locked";
+    else if (status === "running") pill.textContent = runtime.emulated ? "Running · EMU" : "Running";
+    else if (status === "loading") pill.textContent = "Loading";
+    else if (status === "error") pill.textContent = "Error";
+    else pill.textContent = "Stopped";
     actions.append(pill);
     if (!locked) {
-      const start = document.createElement("button");
-      start.type = "button";
-      start.className = "btn btn-accent-outline";
-      start.textContent = "Start";
-      actions.append(start);
+      if (status === "running" || status === "loading") {
+        if (status === "running") {
+          const restart = document.createElement("button");
+          restart.type = "button";
+          restart.className = "btn btn-ghost btn-compact";
+          restart.textContent = "Restart";
+          restart.addEventListener("click", (event) => {
+            event.stopPropagation();
+            restartServerInstance(server);
+          });
+          actions.append(restart);
+        }
+        const stop = document.createElement("button");
+        stop.type = "button";
+        stop.className = "btn btn-ghost";
+        stop.textContent = "Stop";
+        stop.addEventListener("click", (event) => {
+          event.stopPropagation();
+          stopServerInstance(server);
+        });
+        actions.append(stop);
+      } else {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.className = "btn btn-accent-outline";
+        start.textContent = "Start";
+        start.addEventListener("click", (event) => {
+          event.stopPropagation();
+          startServerInstance(server);
+        });
+        actions.append(start);
+      }
     } else {
       const pro = document.createElement("span");
       pro.className = "pro-badge";
@@ -2064,6 +2186,25 @@ function renderInstances() {
       actions.append(pro);
     }
     row.append(identity, actions);
+
+    const block = document.createElement("div");
+    block.className = "instance-block";
+    block.dataset.serverId = server.id;
+    const load = document.createElement("div");
+    load.className = "instance-load";
+    load.hidden = status !== "loading";
+    const track = document.createElement("div");
+    track.className = "instance-load-track";
+    const fill = document.createElement("div");
+    fill.className = "instance-load-fill";
+    const pct = Math.max(0, Math.min(100, Number(runtime.progress) || 0));
+    fill.style.setProperty("--progress", `${pct}%`);
+    track.append(fill);
+    const loadLabel = document.createElement("span");
+    loadLabel.className = "instance-load-label";
+    loadLabel.textContent = runtime.status_text || (status === "loading" ? `Loading ${modelRecordFor(server)?.name || "model"}… ${pct}%` : "");
+    load.append(track, loadLabel);
+    block.append(row, load);
 
     if (!locked) {
     row.addEventListener("click", (event) => {
@@ -2082,7 +2223,7 @@ function renderInstances() {
     });
     }
 
-    list.append(row);
+    list.append(block);
   });
 
   const current = selectedServer();
@@ -2234,6 +2375,7 @@ function renderInstancePanel(server) {
   modelSelect?.addEventListener("change", () => {
     server.model = modelSelect.value;
     persistServers();
+    refreshServerRowCapabilities(server.id);
   });
   gpuSelect?.addEventListener("change", () => {
     if (!isPro()) {
@@ -2815,7 +2957,225 @@ function initUploadShell() {
   });
 }
 
+
+function serverStartPayload(server) {
+  const model = modelRecordFor(server);
+  return {
+    id: server.id,
+    name: server.name,
+    port: Number(server.port) || 1234,
+    model: model?.path || server.model || "",
+    model_name: model?.name || server.model || server.name,
+    context: Number(server.context) || 4096,
+    layers: Number(server.layers) || 33,
+    temperature: Number(server.temperature) || 0.7,
+    gpu_assignment: isPro() ? server.gpuAssignment : String(primaryGpuIndex()),
+    extra_flags: server.extraFlags || "",
+    power_limit_enabled: Boolean(server.powerLimitEnabled),
+    power_limit: Number(server.powerLimit) || 0,
+  };
+}
+
+function applyRuntimeMap(payload) {
+  const map = {};
+  (payload?.servers || []).forEach((item) => {
+    if (item?.id) map[item.id] = item;
+  });
+  serverRuntimes = map;
+}
+
+function updateServerLoadDom(serverId) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  if (!block) return false;
+  const runtime = runtimeFor(serverId);
+  const status = runtime.status || "stopped";
+  const load = block.querySelector(".instance-load");
+  const fill = block.querySelector(".instance-load-fill");
+  const label = block.querySelector(".instance-load-label");
+  const pct = Math.max(0, Math.min(100, Number(runtime.progress) || 0));
+  if (load) load.hidden = status !== "loading";
+  if (fill) fill.style.setProperty("--progress", `${pct}%`);
+  if (label) {
+    label.textContent = runtime.status_text || (status === "loading" ? `Loading… ${pct}%` : "");
+  }
+  return true;
+}
+
+function refreshServerRowCapabilities(serverId) {
+  const server = servers.find((item) => item.id === serverId);
+  const row = document.querySelector(`.instance-row[data-server-id="${CSS.escape(serverId)}"]`);
+  if (!server || !row) return;
+  const identity = row.querySelector(".instance-name-edit");
+  const existing = identity?.querySelector(".cap-icons");
+  const next = makeCapabilityIcons(capabilitiesForServer(server));
+  if (existing) existing.replaceWith(next);
+  else if (identity) {
+    const port = identity.querySelector(".instance-port-tag");
+    if (port) port.after(next);
+    else identity.append(next);
+  }
+}
+
+async function pullServerRuntimes({ render = false } = {}) {
+  const payload = await api("/api/servers");
+  applyRuntimeMap(payload);
+  if (render) {
+    renderInstances();
+    return payload;
+  }
+  Object.keys(serverRuntimes).forEach((id) => updateServerLoadDom(id));
+  return payload;
+}
+
+function anyServerBusy() {
+  return Object.values(serverRuntimes).some((item) => item.status === "loading");
+}
+
+function beginRuntimePoll() {
+  if (runtimePollTimer) return;
+  runtimePollTimer = window.setInterval(async () => {
+    try {
+      const before = JSON.stringify(serverRuntimes);
+      await pullServerRuntimes();
+      await pullBackendLogs();
+      const after = JSON.stringify(serverRuntimes);
+      if (before !== after) {
+        const onlyProgress = Object.keys(serverRuntimes).every((id) => {
+          const prev = JSON.parse(before)[id];
+          const next = serverRuntimes[id];
+          if (!prev || !next) return false;
+          return prev.status === next.status;
+        }) && JSON.parse(before) && true;
+        const prevObj = JSON.parse(before);
+        const statusChanged = Object.keys({ ...prevObj, ...serverRuntimes }).some((id) => (prevObj[id]?.status || "stopped") !== (serverRuntimes[id]?.status || "stopped"));
+        if (statusChanged) renderInstances();
+        else Object.keys(serverRuntimes).forEach((id) => updateServerLoadDom(id));
+      }
+      if (!anyServerBusy()) {
+        window.clearInterval(runtimePollTimer);
+        runtimePollTimer = null;
+      }
+    } catch {
+      /* keep trying briefly */
+    }
+  }, 250);
+}
+
+async function pullBackendLogs() {
+  try {
+    const data = await api("/api/logs");
+    const entries = data?.logs || [];
+    let added = false;
+    entries.forEach((entry) => {
+      if (entry.id && seenBackendLogIds.has(entry.id)) return;
+      if (entry.id) seenBackendLogIds.add(entry.id);
+      logState.lines.push({
+        time: entry.time || nowStamp(),
+        level: entry.level || "INFO",
+        source: entry.source || "system",
+        instance: entry.instance || "all",
+        msg: entry.msg || "",
+        id: entry.id,
+      });
+      added = true;
+    });
+    if (added) renderLogs();
+  } catch {
+    /* logs are best-effort */
+  }
+}
+
+async function startServerInstance(server) {
+  if (!server.model) {
+    showToast("Select a model before starting this server.", "error");
+    return;
+  }
+  try {
+    const started = await api(`/api/servers/${encodeURIComponent(server.id)}/start`, {
+      method: "POST",
+      body: JSON.stringify(serverStartPayload(server)),
+    });
+    if (started?.server) {
+      serverRuntimes[server.id] = started.server;
+      renderInstances();
+    }
+    beginRuntimePoll();
+    pullBackendLogs();
+  } catch (error) {
+    showToast(error.message || "Could not start the server.", "error");
+  }
+}
+
+async function stopServerInstance(server) {
+  try {
+    const stopped = await api(`/api/servers/${encodeURIComponent(server.id)}/stop`, { method: "POST" });
+    if (stopped?.server) serverRuntimes[server.id] = stopped.server;
+    renderInstances();
+    pullBackendLogs();
+  } catch (error) {
+    showToast(error.message || "Could not stop the server.", "error");
+  }
+}
+
+async function restartServerInstance(server) {
+  try {
+    const restarted = await api(`/api/servers/${encodeURIComponent(server.id)}/restart`, {
+      method: "POST",
+      body: JSON.stringify(serverStartPayload(server)),
+    });
+    if (restarted?.server) serverRuntimes[server.id] = restarted.server;
+    renderInstances();
+    beginRuntimePoll();
+    pullBackendLogs();
+  } catch (error) {
+    showToast(error.message || "Could not restart the server.", "error");
+  }
+}
+
+/* === DEV EMULATOR (remove with backend/runner/dev_emulator.py) === */
+let devEmulatorEnabled = false;
+
+function syncDevEmulatorUi() {
+  const toggle = document.getElementById("dev-emulator-toggle");
+  const badge = document.getElementById("dev-emulator-badge");
+  if (toggle) toggle.checked = Boolean(devEmulatorEnabled);
+  if (badge) badge.hidden = !devEmulatorEnabled;
+}
+
+async function loadDevEmulatorSetting() {
+  try {
+    const data = await api("/api/dev-emulator");
+    devEmulatorEnabled = Boolean(data?.enabled);
+    syncDevEmulatorUi();
+  } catch {
+    const card = document.getElementById("dev-emulator-card");
+    if (card) card.hidden = true;
+  }
+}
+
+async function setDevEmulatorEnabled(enabled) {
+  const data = await api("/api/dev-emulator", {
+    method: "POST",
+    body: JSON.stringify({ enabled: Boolean(enabled) }),
+  });
+  devEmulatorEnabled = Boolean(data?.enabled);
+  syncDevEmulatorUi();
+  showToast(devEmulatorEnabled ? "Dev Emulator enabled." : "Dev Emulator disabled.", "success");
+}
+
+function bindDevEmulatorCard() {
+  const toggle = document.getElementById("dev-emulator-toggle");
+  toggle?.addEventListener("change", () => {
+    setDevEmulatorEnabled(toggle.checked).catch((error) => {
+      toggle.checked = devEmulatorEnabled;
+      showToast(error.message || "Could not update the Dev Emulator.", "error");
+    });
+  });
+}
+/* === end DEV EMULATOR === */
+
 function init() {
+
   applyTheme(localStorage.getItem(THEME_KEY) || "copper");
   servers = loadServers();
   selectedServerId = localStorage.getItem(SELECTED_KEY) || servers[0]?.id;
@@ -3243,6 +3603,7 @@ function init() {
   renderInstances();
   paintIdleCharts();
   loadVersion();
+  bindDevEmulatorCard();
   Promise.all([
     loadLicense().catch((error) => {
       showToast(error.message || "Could not load the license state.");
@@ -3259,7 +3620,12 @@ function init() {
     startTelemetry().catch(() => {
       setTelemetryStatus("reconnect");
     }),
-  ]);
+    loadDevEmulatorSetting().catch(() => {}),
+    pullServerRuntimes({ render: true }).catch(() => {}),
+    pullBackendLogs().catch(() => {}),
+  ]).then(() => {
+    renderInstances();
+  });
 }
 
 init();

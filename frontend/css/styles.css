@@ -46,6 +46,15 @@
   --accent-glow: rgba(76, 139, 245, 0.16);
 }
 
+[data-theme="emerald"] {
+  --accent: #2fb37c;
+  --accent-hover: #38c48a;
+  --accent-pressed: #259a69;
+  --accent-soft: rgba(47, 179, 124, 0.16);
+  --accent-softer: rgba(47, 179, 124, 0.07);
+  --accent-glow: rgba(47, 179, 124, 0.16);
+}
+
 [data-theme="high-contrast"] {
   --bg: #000000;
   --bg-raised: #000000;
@@ -266,6 +275,7 @@ a {
   display: flex;
   gap: 4px;
   overflow-x: auto;
+  overflow-y: hidden;
   border-bottom: var(--border-width) solid var(--border);
   margin-bottom: 14px;
 }
@@ -464,9 +474,17 @@ a {
   font-family: var(--font);
 }
 
+.chart-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
 .chart-wrap {
   position: relative;
   height: 72px;
+  overflow: hidden;
 }
 
 .idle-chart {
@@ -487,12 +505,13 @@ a {
 }
 
 .chart-caption {
-  position: absolute;
-  right: 6px;
-  bottom: 2px;
+  display: block;
+  text-align: right;
+  padding: 0 2px;
   color: var(--text-dim);
   font-size: 10px;
   letter-spacing: 0.02em;
+  line-height: 1.3;
 }
 
 [data-theme="high-contrast"] .chart-scale {
@@ -1040,6 +1059,10 @@ input:disabled {
   background: #4c8bf5;
 }
 
+.swatch-emerald {
+  background: #2fb37c;
+}
+
 .swatch-high-contrast {
   background: #ffd400;
   box-shadow: inset 0 0 0 2px #000000, 0 0 0 2px #ffffff;
@@ -1302,6 +1325,18 @@ input:disabled {
 
 .tab-nav .tabs {
   margin-bottom: 0;
+}
+
+@media (min-width: 769px) {
+  .tab-nav,
+  .tab-nav .tabs {
+    overflow-y: hidden;
+    max-height: none;
+  }
+
+  .tabs button[aria-selected="true"]::after {
+    bottom: 0;
+  }
 }
 
 .tab-menu-toggle {
@@ -2935,4 +2970,132 @@ select:disabled {
   color: #000000;
   background: #ffd400;
   border-color: #ffd400;
+}
+
+
+/* v1.2.6 — capability pills/icons, instance load bar, emulated badge */
+.cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.cap-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cap-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  flex: 0 0 auto;
+}
+
+.cap-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  border: var(--border-width) solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 4px;
+  background: var(--accent-softer);
+}
+
+.cap-icon svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.instance-block {
+  display: grid;
+  gap: 0;
+}
+
+.instance-load {
+  margin-top: 6px;
+  padding: 0 2px 2px;
+}
+
+.instance-load[hidden] {
+  display: none !important;
+}
+
+.instance-load-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: var(--border-width) solid var(--border);
+  overflow: hidden;
+}
+
+.instance-load-fill {
+  height: 100%;
+  width: var(--progress, 0%);
+  background: var(--accent);
+  border-radius: inherit;
+}
+
+.instance-load-label {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.telemetry-emulated {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+
+.btn-info-link {
+  text-decoration: none;
+}
+
+.status-dot.is-running {
+  background: var(--ok);
+}
+
+.status-dot.is-loading {
+  background: var(--accent);
+}
+
+.status-pill.is-running,
+.status-pill.is-loading {
+  color: var(--accent);
+}
+
+[data-theme="high-contrast"] .cap-pill,
+[data-theme="high-contrast"] .cap-icon,
+[data-theme="high-contrast"] .instance-load-track {
+  border-width: 2px;
+  border-color: #ffffff;
+}
+
+[data-theme="high-contrast"] .cap-icon,
+[data-theme="high-contrast"] .cap-pill,
+[data-theme="high-contrast"] .telemetry-emulated,
+[data-theme="high-contrast"] .instance-load-label {
+  color: #ffd400;
+}
+
+[data-theme="high-contrast"] .instance-load-fill,
+[data-theme="high-contrast"] .status-dot.is-running,
+[data-theme="high-contrast"] .status-dot.is-loading {
+  background: #ffd400;
 }
