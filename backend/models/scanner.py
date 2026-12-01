@@ -210,14 +210,131 @@ def _can_write_probe(path: Path) -> bool:
         return False
 
 
-def is_folder_writable(path: Path) -> bool:
+def is_folder_writable(path: Path, *, probe: bool = True) -> bool:
     if not path.is_dir():
         return False
     if not os.access(path, os.W_OK | os.X_OK):
         return False
     if _is_readonly_mount(path):
         return False
+    if not probe:
+        return True
     return _can_write_probe(path)
+
+
+PROTECTED_DIRECTORY_PATHS = frozenset({
+    "/",
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/home",
+    "/lib",
+    "/mnt",
+    "/opt",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/srv",
+    "/sys",
+    "/tmp",
+    "/usr",
+    "/var",
+    "/opt/llm-dash",
+    "/opt/llm-dash/data",
+    "/opt/llm-dash/models",
+})
+
+FORBIDDEN_UPLOAD_PREFIXES = (
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/sys",
+)
+
+SAFE_DIR_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]{0,179}$")
+
+
+def resolve_absolute_dir(raw: str, *, must_exist: bool = True) -> Path:
+    if not raw or not str(raw).strip():
+        raise _http_error(400, "Folder path is required.")
+    path = Path(str(raw).strip()).expanduser()
+    if not path.is_absolute():
+        raise _http_error(400, "Folder path must be an absolute path.")
+    try:
+        resolved = path.resolve()
+    except OSError as exc:
+        raise _http_error(400, f"Cannot resolve path: {exc}") from exc
+    if must_exist:
+        if not resolved.exists():
+            raise _http_error(404, f"Path does not exist: {resolved}")
+        if not resolved.is_dir():
+            raise _http_error(400, f"Path is not a directory: {resolved}")
+    return resolved
+
+
+def is_protected_directory(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    key = str(resolved)
+    if key in PROTECTED_DIRECTORY_PATHS:
+        return True
+    for item in PROTECTED_DIRECTORY_PATHS:
+        candidate = Path(item)
+        try:
+            if candidate.exists() and candidate.resolve() == resolved:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def is_forbidden_upload_location(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    key = str(resolved)
+    for prefix in FORBIDDEN_UPLOAD_PREFIXES:
+        if key == prefix or key.startswith(prefix.rstrip("/") + "/"):
+            return True
+    if is_protected_directory(resolved):
+        default = default_models_dir()
+        try:
+            if resolved == default.resolve():
+                return False
+        except OSError:
+            if key == str(default):
+                return False
+        return True
+    return False
+
+
+def sanitize_directory_name(raw: str) -> str:
+    if not raw or not str(raw).strip():
+        raise _http_error(400, "Folder name is required.")
+    text = str(raw).strip()
+    if "\x00" in text:
+        raise _http_error(400, "Folder name is not allowed.")
+    normalized = text.replace(chr(92), "/")
+    if "/" in normalized or normalized in {".", ".."} or ".." in normalized:
+        raise _http_error(400, "Folder name must not contain a path.")
+    if normalized.startswith("."):
+        raise _http_error(400, "Folder name must not start with a dot.")
+    if not SAFE_DIR_NAME_RE.fullmatch(normalized):
+        raise _http_error(400, "Folder name contains characters that are not allowed.")
+    return normalized
 
 
 def folder_disk(path: Path) -> dict:
@@ -377,19 +494,23 @@ def delete_folder(
     return {"folders": [folder_status(entry) for entry in remaining], "models": scan_all_models()}
 
 
+class BrowseMkdir(BaseModel):
+    parent_path: str
+    name: str
+
+
+class BrowseRmdir(BaseModel):
+    path: str
+
+
 @router.get("/browse")
 def browse_folders(path: str | None = Query(default=None)) -> dict:
     current = default_browse_path() if not path or not path.strip() else Path(path).expanduser()
     if not current.is_absolute():
         raise _http_error(400, "Browse path must be absolute.")
-    try:
-        current = current.resolve()
-    except OSError as exc:
-        raise _http_error(400, f"Cannot resolve path: {exc}") from exc
-    if not current.exists():
-        raise _http_error(404, f"Path does not exist: {current}")
-    if not current.is_dir():
-        raise _http_error(400, f"Path is not a directory: {current}")
+    current = resolve_absolute_dir(str(current))
+    writable = is_folder_writable(current)
+    disk = folder_disk(current)
 
     entries: list[dict] = []
     try:
@@ -403,12 +524,80 @@ def browse_folders(path: str | None = Query(default=None)) -> dict:
         try:
             if not child.is_dir():
                 continue
+            child_path = child.resolve() if child.exists() else child
         except OSError:
             continue
-        entries.append({"name": name, "path": str(child.resolve()) if child.exists() else str(child), "is_dir": True})
+        entries.append({
+            "name": name,
+            "path": str(child_path),
+            "is_dir": True,
+            "writable": is_folder_writable(child, probe=False),
+            "deletable": writable and not is_protected_directory(child),
+        })
 
     parent = None if current == current.root or current.parent == current else str(current.parent)
-    return {"current": str(current), "parent": parent, "entries": entries}
+    return {
+        "current": str(current),
+        "parent": parent,
+        "entries": entries,
+        "writable": writable,
+        "free_bytes": disk["free_bytes"],
+        "free_human": disk["free_human"],
+        "total_bytes": disk["total_bytes"],
+    }
+
+
+@router.post("/browse/mkdir")
+def browse_mkdir(body: BrowseMkdir) -> dict:
+    parent = resolve_absolute_dir(body.parent_path)
+    if not is_folder_writable(parent):
+        raise _http_error(403, f"Cannot create a folder on a read-only path: {parent}")
+    name = sanitize_directory_name(body.name)
+    dest = parent / name
+    try:
+        if dest.exists() or dest.is_symlink():
+            raise _http_error(409, f"That folder already exists: {dest}")
+        dest.mkdir(mode=0o755)
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise _http_error(400, f"Could not create folder: {exc}") from exc
+    resolved = dest.resolve()
+    if resolved.parent != parent.resolve():
+        try:
+            dest.rmdir()
+        except OSError:
+            pass
+        raise _http_error(400, "Folder name is not allowed.")
+    return {"path": str(resolved), "name": resolved.name, "writable": True}
+
+
+@router.delete("/browse/rmdir")
+def browse_rmdir(body: BrowseRmdir) -> dict:
+    path = resolve_absolute_dir(body.path)
+    if is_protected_directory(path):
+        raise _http_error(403, f"Refusing to delete a protected system directory: {path}")
+    parent = path.parent
+    if not is_folder_writable(parent) or _is_readonly_mount(path):
+        raise _http_error(403, f"Cannot delete a folder on a read-only path: {path}")
+    try:
+        next(path.iterdir())
+        nonempty = True
+    except StopIteration:
+        nonempty = False
+    except OSError as exc:
+        raise _http_error(400, f"Could not inspect folder: {exc}") from exc
+    if nonempty:
+        raise _http_error(409, f"Folder is not empty: {path}. Delete its contents first.")
+    try:
+        path.rmdir()
+    except OSError as exc:
+        if exc.errno in {errno.ENOTEMPTY, errno.EEXIST}:
+            raise _http_error(409, f"Folder is not empty: {path}. Delete its contents first.") from exc
+        if exc.errno in {errno.EROFS, errno.EACCES, errno.EPERM}:
+            raise _http_error(403, f"Cannot delete a folder on a read-only path: {path}") from exc
+        raise _http_error(400, f"Could not delete folder: {exc}") from exc
+    return {"deleted": str(path)}
 
 
 

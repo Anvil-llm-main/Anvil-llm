@@ -16,13 +16,12 @@ from pydantic import BaseModel, Field
 
 from backend.config import default_models_dir
 from backend.models.scanner import (
-    _folder_key,
     describe_model,
-    ensure_default_upload_dir,
     ensure_folder_registered,
     folder_disk,
     get_folders,
     is_folder_writable,
+    is_forbidden_upload_location,
     list_folder_payload,
     scan_all_models,
 )
@@ -77,26 +76,6 @@ def sanitize_filename(raw: str) -> str:
     return f"{safe_stem}.gguf"
 
 
-def _allowed_upload_roots() -> list[Path]:
-    roots: list[Path] = []
-    seen: set[str] = set()
-    for entry in get_folders():
-        path = Path(entry["path"])
-        if not path.is_dir():
-            continue
-        resolved = path.resolve()
-        key = str(resolved)
-        if key in seen:
-            continue
-        if is_folder_writable(resolved):
-            seen.add(key)
-            roots.append(resolved)
-    default = ensure_default_upload_dir()
-    if is_folder_writable(default) and str(default) not in seen:
-        roots.append(default)
-    return roots
-
-
 def resolve_upload_folder(raw: str) -> Path:
     if not raw or not str(raw).strip():
         raise _http_error(400, "Destination folder is required.")
@@ -111,9 +90,8 @@ def resolve_upload_folder(raw: str) -> Path:
         raise _http_error(400, f"Destination folder does not exist: {resolved}")
     if not is_folder_writable(resolved):
         raise _http_error(400, f"Destination folder is read-only: {resolved}")
-    allowed = {str(item) for item in _allowed_upload_roots()}
-    if str(resolved) not in allowed:
-        raise _http_error(400, "Destination folder is not an allowed upload target.")
+    if is_forbidden_upload_location(resolved):
+        raise _http_error(403, f"Destination folder is a protected system directory: {resolved}")
     return resolved
 
 

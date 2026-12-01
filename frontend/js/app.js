@@ -63,6 +63,12 @@ let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
 let browsePath = "/";
+let browseMode = "library";
+let browseWritable = false;
+let lastBrowseData = null;
+let customUploadFolder = null;
+let pendingBrowseDelete = null;
+const CHOOSE_CUSTOM_PATH = "__choose_custom__";
 let libraryFilter = "";
 let libraryVisible = LIBRARY_PAGE_SIZE;
 let selectedModelIds = new Set();
@@ -481,7 +487,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.2";
+    const label = data?.version ? `v${data.version}` : "v1.2.3";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -935,30 +941,82 @@ function assignModelToServer(modelId, serverId) {
   appendLog("INFO", server.name, server.id, `assigned ${model.name}`);
 }
 
-async function openBrowseModal() {
+function hideBrowseForms() {
+  const mkdir = document.getElementById("browse-mkdir-form");
+  const confirm = document.getElementById("browse-delete-confirm");
+  if (mkdir) mkdir.hidden = true;
+  if (confirm) confirm.hidden = true;
+  const name = document.getElementById("browse-mkdir-name");
+  if (name) name.value = "";
+  pendingBrowseDelete = null;
+}
+
+function setBrowseMode(mode) {
+  browseMode = mode === "upload" ? "upload" : "library";
+  const title = document.getElementById("browse-folder-title");
+  const selectBtn = document.getElementById("browse-select-btn");
+  if (title) {
+    title.textContent = browseMode === "upload" ? "Select Upload Destination" : "Browse folders";
+  }
+  if (selectBtn) {
+    selectBtn.textContent = browseMode === "upload" ? "Use This Folder" : "Select This Folder";
+  }
+}
+
+async function openBrowseModal({ mode = "library", path } = {}) {
   const modal = document.getElementById("browse-folder-modal");
   if (!modal) return;
+  setBrowseMode(mode);
+  hideBrowseForms();
   modal.hidden = false;
-  const start = browsePath || "/";
+  let start = path || browsePath || "/";
+  if (mode === "upload") {
+    start = path || document.getElementById("upload-folder")?.value || customUploadFolder?.path || browsePath || "/";
+    if (start === CHOOSE_CUSTOM_PATH) start = customUploadFolder?.path || browsePath || "/";
+  }
   await loadBrowse(start);
 }
 
 function closeBrowseModal() {
   const modal = document.getElementById("browse-folder-modal");
   if (modal) modal.hidden = true;
-  document.getElementById("browse-folder-btn")?.focus();
+  hideBrowseForms();
+  const focusId = browseMode === "upload" ? "upload-browse-btn" : "browse-folder-btn";
+  document.getElementById(focusId)?.focus();
+}
+
+function updateBrowseWritableState(data) {
+  browseWritable = Boolean(data?.writable);
+  const note = document.getElementById("browse-readonly-note");
+  const mkdirBtn = document.getElementById("browse-mkdir-btn");
+  const selectBtn = document.getElementById("browse-select-btn");
+  if (note) {
+    if (browseWritable) {
+      note.textContent = "";
+      note.hidden = true;
+    } else {
+      note.textContent = "This directory is read-only. You can browse it, but you cannot upload here, create a folder, or delete folders.";
+      note.hidden = false;
+    }
+  }
+  if (mkdirBtn) mkdirBtn.disabled = !browseWritable;
+  if (selectBtn && browseMode === "upload") selectBtn.disabled = !browseWritable;
+  else if (selectBtn) selectBtn.disabled = false;
 }
 
 async function loadBrowse(path) {
   try {
+    hideBrowseForms();
     const query = path ? `?path=${encodeURIComponent(path)}` : "";
     const data = await withBusy("Loading folder…", () => api(`/api/models/browse${query}`));
+    lastBrowseData = data;
     browsePath = data.current;
     const current = document.getElementById("browse-current");
     if (current) current.textContent = data.current;
     const up = document.getElementById("browse-up-btn");
     if (up) up.disabled = !data.parent;
     up && (up.dataset.parent = data.parent || "");
+    updateBrowseWritableState(data);
     const list = document.getElementById("browse-list");
     if (!list) return;
     list.replaceChildren();
@@ -970,12 +1028,26 @@ async function loadBrowse(path) {
       return;
     }
     data.entries.forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = "browse-row";
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "browse-item";
       btn.dataset.browsePath = entry.path;
       btn.textContent = entry.name;
-      list.append(btn);
+      row.append(btn);
+      if (entry.deletable) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "btn btn-ghost btn-compact browse-delete";
+        remove.dataset.deleteBrowse = entry.path;
+        remove.dataset.deleteBrowseName = entry.name;
+        remove.setAttribute("aria-label", `Delete folder ${entry.name}`);
+        remove.title = "Delete folder";
+        remove.textContent = "Delete";
+        row.append(remove);
+      }
+      list.append(row);
     });
   } catch (error) {
     showToast(error.message || "Could not browse that folder.");
@@ -984,16 +1056,107 @@ async function loadBrowse(path) {
 
 async function selectBrowsedFolder() {
   const path = browsePath;
-  const recursive = document.getElementById("folder-recursive")?.checked ?? true;
-  closeBrowseModal();
   if (!path) {
     showToast("Choose a folder first.");
     return;
   }
+  if (browseMode === "upload") {
+    if (!browseWritable) {
+      showToast("Choose a writable folder for uploads.");
+      return;
+    }
+    customUploadFolder = {
+      path,
+      writable: true,
+      free_bytes: lastBrowseData?.free_bytes || 0,
+      free_human: lastBrowseData?.free_human || "",
+    };
+    fillUploadDestinations({ upload_folders: uploadFolders, readonly_folders: readonlyFolders });
+    const select = document.getElementById("upload-folder");
+    if (select) select.value = path;
+    closeBrowseModal();
+    showToast(`Upload destination set to ${path}.`);
+    return;
+  }
+  const recursive = document.getElementById("folder-recursive")?.checked ?? true;
+  closeBrowseModal();
   try {
     await addOrRescanFolder(path, { recursive });
   } catch (error) {
     showToast(error.message || "Could not add that folder.");
+  }
+}
+
+function showBrowseMkdirForm() {
+  if (!browseWritable) return;
+  document.getElementById("browse-delete-confirm") && (document.getElementById("browse-delete-confirm").hidden = true);
+  const form = document.getElementById("browse-mkdir-form");
+  if (!form) return;
+  form.hidden = false;
+  document.getElementById("browse-mkdir-name")?.focus();
+}
+
+function hideBrowseMkdirForm() {
+  const form = document.getElementById("browse-mkdir-form");
+  if (form) form.hidden = true;
+  const name = document.getElementById("browse-mkdir-name");
+  if (name) name.value = "";
+}
+
+async function createBrowsedFolder() {
+  const input = document.getElementById("browse-mkdir-name");
+  const name = (input?.value || "").trim();
+  if (!name) {
+    showToast("Enter a folder name first.");
+    input?.focus();
+    return;
+  }
+  try {
+    const created = await api("/api/models/browse/mkdir", {
+      method: "POST",
+      body: JSON.stringify({ parent_path: browsePath, name }),
+    });
+    hideBrowseMkdirForm();
+    showToast(`Created ${created.name || name}.`);
+    await loadBrowse(browsePath);
+  } catch (error) {
+    showToast(error.message || "Could not create that folder.");
+  }
+}
+
+function requestBrowseDelete(path, name) {
+  pendingBrowseDelete = { path, name };
+  hideBrowseMkdirForm();
+  const box = document.getElementById("browse-delete-confirm");
+  const summary = document.getElementById("browse-delete-summary");
+  if (summary) summary.textContent = `Delete folder “${name}”? It must be empty.`;
+  if (box) box.hidden = false;
+}
+
+async function confirmBrowseDelete() {
+  if (!pendingBrowseDelete) return;
+  const { path, name } = pendingBrowseDelete;
+  try {
+    await api("/api/models/browse/rmdir", {
+      method: "DELETE",
+      body: JSON.stringify({ path }),
+    });
+    pendingBrowseDelete = null;
+    const box = document.getElementById("browse-delete-confirm");
+    if (box) box.hidden = true;
+    showToast(`Deleted ${name}.`);
+    await loadBrowse(browsePath);
+  } catch (error) {
+    showToast(error.message || "Could not delete that folder.");
+  }
+}
+
+function handleUploadFolderChange(select) {
+  if (!select) return;
+  if (select.value === CHOOSE_CUSTOM_PATH) {
+    const fallback = customUploadFolder?.path || uploadFolders.find((folder) => folder.default_upload)?.path || uploadFolders[0]?.path || "";
+    select.value = fallback;
+    openBrowseModal({ mode: "upload", path: fallback || browsePath || "/" });
   }
 }
 
@@ -2157,38 +2320,45 @@ function isGgufFile(file) {
   return name.toLowerCase().endsWith(".gguf");
 }
 
+function destinationLabel(folder) {
+  const free = folder.free_human || (folder.free_bytes ? formatDataSize(folder.free_bytes) : "");
+  return free ? `${folder.path} (${free} free)` : folder.path;
+}
+
 function fillUploadDestinations(payload) {
-  uploadFolders = payload?.upload_folders || [];
-  readonlyFolders = payload?.readonly_folders || [];
+  uploadFolders = payload?.upload_folders || uploadFolders || [];
+  readonlyFolders = payload?.readonly_folders || readonlyFolders || [];
   const select = document.getElementById("upload-folder");
   const note = document.getElementById("upload-readonly-note");
   if (!select) return;
-  const previous = select.value;
-  select.replaceChildren();
-  if (!uploadFolders.length) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "No writable folder available";
-    select.append(option);
-    select.disabled = true;
-  } else {
-    uploadFolders.forEach((folder) => {
-      const option = document.createElement("option");
-      option.value = folder.path;
-      const free = folder.free_human || formatDataSize(folder.free_bytes);
-      option.textContent = `${folder.path} (${free} free)`;
-      select.append(option);
-    });
-    const preferred = uploadFolders.find((folder) => folder.path === previous)
-      || uploadFolders.find((folder) => folder.default_upload)
-      || uploadFolders[0];
-    select.value = preferred?.path || "";
-    select.disabled = Boolean(uploadJob);
+  const previous = select.value === CHOOSE_CUSTOM_PATH ? (customUploadFolder?.path || "") : select.value;
+  const destinations = [...uploadFolders];
+  if (customUploadFolder && !destinations.some((folder) => folder.path === customUploadFolder.path)) {
+    destinations.push(customUploadFolder);
   }
+  select.replaceChildren();
+  destinations.forEach((folder) => {
+    const option = document.createElement("option");
+    option.value = folder.path;
+    option.textContent = destinationLabel(folder);
+    select.append(option);
+  });
+  const choose = document.createElement("option");
+  choose.value = CHOOSE_CUSTOM_PATH;
+  choose.textContent = "Choose custom path…";
+  select.append(choose);
+  const preferred = destinations.find((folder) => folder.path === previous)
+    || destinations.find((folder) => folder.path === customUploadFolder?.path)
+    || destinations.find((folder) => folder.default_upload)
+    || destinations[0];
+  select.value = preferred?.path || CHOOSE_CUSTOM_PATH;
+  if (!preferred) select.value = CHOOSE_CUSTOM_PATH;
+  else select.value = preferred.path;
+  select.disabled = Boolean(uploadJob);
   if (note) {
     if (readonlyFolders.length) {
       const names = readonlyFolders.map((folder) => folder.path).join(", ");
-      note.textContent = `Read-only mounts such as ${names} are excluded from uploads.`;
+      note.textContent = `Read-only mounts such as ${names} are excluded from uploads. Use Browse… to pick a writable folder.`;
       note.hidden = false;
     } else {
       note.textContent = "";
@@ -2230,7 +2400,9 @@ function setUploadBusy(busy) {
   const fileInput = document.getElementById("gguf-file");
   dropzone?.classList.toggle("is-busy", busy);
   if (choose) choose.disabled = busy;
-  if (select) select.disabled = busy || !uploadFolders.length;
+  if (select) select.disabled = busy;
+  const browseBtn = document.getElementById("upload-browse-btn");
+  if (browseBtn) browseBtn.disabled = busy;
   if (fileInput) fileInput.disabled = busy;
   if (cancel) cancel.hidden = !busy;
 }
@@ -2479,6 +2651,14 @@ function init() {
       closeDeleteModal();
     }
 
+    const browseDelete = event.target.closest("[data-delete-browse]");
+    if (browseDelete) {
+      event.preventDefault();
+      event.stopPropagation();
+      requestBrowseDelete(browseDelete.dataset.deleteBrowse, browseDelete.dataset.deleteBrowseName || "folder");
+      return;
+    }
+
     const browseItem = event.target.closest("[data-browse-path]");
     if (browseItem) {
       event.preventDefault();
@@ -2682,7 +2862,45 @@ function init() {
   });
   document.getElementById("browse-folder-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
-    openBrowseModal();
+    openBrowseModal({ mode: "library" });
+  });
+  document.getElementById("upload-browse-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    openBrowseModal({ mode: "upload" });
+  });
+  document.getElementById("upload-folder")?.addEventListener("change", (event) => {
+    handleUploadFolderChange(event.currentTarget);
+  });
+  document.getElementById("browse-mkdir-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    showBrowseMkdirForm();
+  });
+  document.getElementById("browse-mkdir-cancel")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    hideBrowseMkdirForm();
+  });
+  document.getElementById("browse-mkdir-create")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    createBrowsedFolder();
+  });
+  document.getElementById("browse-mkdir-name")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      createBrowsedFolder();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      hideBrowseMkdirForm();
+    }
+  });
+  document.getElementById("browse-delete-cancel-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const box = document.getElementById("browse-delete-confirm");
+    if (box) box.hidden = true;
+    pendingBrowseDelete = null;
+  });
+  document.getElementById("browse-delete-confirm-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    confirmBrowseDelete();
   });
   document.getElementById("browse-up-btn")?.addEventListener("click", (event) => {
     event.preventDefault();

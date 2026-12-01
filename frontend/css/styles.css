@@ -820,7 +820,21 @@ input:disabled {
 }
 
 .upload-dest {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   margin: 0 0 10px;
+  flex-wrap: wrap;
+}
+
+.upload-dest-field {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+#upload-browse-btn {
+  flex: 0 0 auto;
+  margin-bottom: 0;
 }
 
 .upload-note {
@@ -2209,6 +2223,71 @@ input:disabled {
   padding: 16px 10px;
   color: var(--text-muted);
   text-align: center;
+}
+
+.browse-note {
+  margin: 0 0 10px;
+}
+
+.browse-mkdir,
+.browse-delete-confirm {
+  margin: 0 0 12px;
+  padding: 10px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-muted);
+}
+
+.browse-mkdir[hidden],
+.browse-delete-confirm[hidden] {
+  display: none;
+}
+
+.browse-mkdir .field {
+  margin-bottom: 8px;
+}
+
+.browse-mkdir-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.browse-delete-confirm p {
+  margin: 0 0 10px;
+  color: var(--text);
+}
+
+.browse-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.browse-row .browse-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.browse-row .browse-delete {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+[data-theme="high-contrast"] .browse-mkdir,
+[data-theme="high-contrast"] .browse-delete-confirm {
+  border-width: 2px;
+}
+
+@media (max-width: 768px) {
+  .upload-dest {
+    align-items: stretch;
+  }
+
+  #upload-browse-btn {
+    width: 100%;
+  }
 }
 
 #browse-current {
