@@ -23,6 +23,7 @@ from backend.config import (
 from backend.system import list_gpus
 from backend.models.scanner import router as models_router
 from backend.models.uploader import cleanup_stale_uploads, router as uploads_router
+from backend.marketplace import router as marketplace_router
 from backend.telemetry import get_payload, start_collector, stop_collector, subscribe, unsubscribe
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -74,6 +75,12 @@ async def lifespan(_app: FastAPI):
         except Exception:
             pass
         # --- end RUNNER WIRING ---
+        try:
+            from backend.marketplace.downloads import shutdown_downloads
+
+            await shutdown_downloads()
+        except Exception:
+            pass
         await stop_collector()
 
 
@@ -87,6 +94,7 @@ app = FastAPI(
 app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(uploads_router)
 app.include_router(models_router)
+app.include_router(marketplace_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router

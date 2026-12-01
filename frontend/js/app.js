@@ -1,3 +1,5 @@
+import { initMarketplace, refreshMarketplace } from "./marketplace.js";
+
 const VIEWS = {
   dashboard: {
     title: "Dashboard",
@@ -9,7 +11,7 @@ const VIEWS = {
   },
   marketplace: {
     title: "Marketplace",
-    subtitle: "Hugging Face GGUF browse and downloads — coming soon.",
+    subtitle: "Browse and download Hugging Face GGUF models.",
   },
   logs: {
     title: "Logs",
@@ -491,7 +493,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.2.8";
+    const label = data?.version ? `v${data.version}` : "v1.3.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1360,7 +1362,7 @@ function showToast(message, kind, detail) {
   toast.hidden = false;
   card.focus({ preventScroll: true });
   window.clearTimeout(showToast._timer);
-  showToast._timer = window.setTimeout(hideToast, 3200);
+  showToast._timer = window.setTimeout(hideToast, resolved === "error" ? 3000 : 1800);
 }
 
 function nowStamp() {
@@ -1530,6 +1532,11 @@ function switchTab(name, { updateHash = true } = {}) {
   }
 
   if (name === "dashboard") paintIdleCharts();
+  if (name === "marketplace") {
+    refreshMarketplace().catch((error) => {
+      showToast(error.message || "Could not load the marketplace.", "error");
+    });
+  }
 }
 
 function applyTheme(theme) {
@@ -1925,38 +1932,57 @@ function visibleLogs() {
   });
 }
 
-function renderLogs() {
-  const viewer = document.getElementById("log-viewer");
+function serverTagForLog(line) {
+  const raw = line?.instance || "";
+  if (!raw || raw === "all") return "[system]";
+  const server = servers.find((item) => item.id === raw || item.name === raw);
+  return `[${server?.name || raw}]`;
+}
+
+function paintLogViewer(viewer, { tagged = false } = {}) {
   if (!viewer) return;
+  const pinned = viewer.scrollHeight - viewer.scrollTop - viewer.clientHeight <= 24;
   const lines = visibleLogs();
   if (!lines.length) {
-    viewer.textContent = logState.lines.length ? "—  no lines match the current filters" : "—  log cleared";
+    viewer.textContent = logState.lines.length ? "—  no lines match the current filters" : "—  waiting for server logs";
     return;
   }
   viewer.replaceChildren(
     ...lines.map((line) => {
       const row = document.createElement("span");
-      row.className = `log-line is-${line.level.toLowerCase()}`;
+      row.className = `log-line is-${(line.level || "INFO").toLowerCase()}`;
       const time = document.createElement("span");
       time.className = "log-time";
       time.textContent = line.time;
       const level = document.createElement("span");
       level.className = "log-level";
-      level.textContent = line.level.padEnd(5, " ");
-      const source = document.createElement("span");
-      source.className = "log-source";
-      source.textContent = line.source.padEnd(18, " ");
-      row.append(time, "  ", level, "  ", source, "  ", document.createTextNode(line.msg));
+      level.textContent = String(line.level || "INFO").padEnd(5, " ");
+      const tag = document.createElement("span");
+      tag.className = "log-server";
+      tag.textContent = serverTagForLog(line);
+      row.append(time, "  ", level, "  ", tag, "  ", document.createTextNode(line.msg));
+      if (!tagged) {
+        const source = document.createElement("span");
+        source.className = "log-source";
+        source.textContent = `  ${line.source}`;
+        tag.after(source);
+      }
       return row;
     }),
   );
+  if (pinned) viewer.scrollTop = viewer.scrollHeight;
+}
+
+function renderLogs() {
+  paintLogViewer(document.getElementById("log-viewer"), { tagged: false });
+  paintLogViewer(document.getElementById("dashboard-log-viewer"), { tagged: true });
 }
 
 function logPlainText() {
   const lines = visibleLogs();
   if (!lines.length) return document.getElementById("log-viewer")?.textContent?.trim() || "";
   return lines
-    .map((line) => `${line.time}  ${line.level.padEnd(5, " ")}  ${line.source.padEnd(18, " ")}  ${line.msg}`)
+    .map((line) => `${line.time}  ${String(line.level || "INFO").padEnd(5, " ")}  ${serverTagForLog(line)}  ${line.msg}`)
     .join("\n");
 }
 
@@ -2234,11 +2260,14 @@ function renderInstances() {
     dot.className = `status-dot${status === "running" ? " is-running" : status === "loading" ? " is-loading" : ""}`;
     dot.setAttribute("aria-hidden", "true");
 
+    const title = document.createElement("span");
+    title.className = "instance-title";
     const name = document.createElement("strong");
     name.textContent = server.name;
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(:${server.port})`;
+    title.append(name, portTag);
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const rename = document.createElement("button");
     rename.type = "button";
@@ -2246,8 +2275,8 @@ function renderInstances() {
     rename.dataset.renameServer = server.id;
     rename.textContent = "Rename";
 
-    if (!locked) identity.append(dot, name, portTag, caps, rename);
-    else identity.append(dot, name, portTag, caps);
+    if (!locked) identity.append(dot, title, caps, rename);
+    else identity.append(dot, title, caps);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
@@ -2694,9 +2723,19 @@ async function swapServerModels(server) {
   server.standbyModel = originalModel;
   server.standbyEnabled = true;
   server.enabledCapabilities = enabledCapabilitiesFor(server);
+  serverRuntimes[server.id] = {
+    ...(serverRuntimes[server.id] || {}),
+    id: server.id,
+    name: server.name,
+    status: "loading",
+    progress: 0,
+    status_text: `Loading ${standbyName || "model"}…`,
+  };
   persistServers();
   renderInstances();
   renderStandbyTable();
+  updateServerLoadDom(server.id);
+  beginRuntimePoll();
   showToast(`Swapped models on ${server.name} — loading ${standbyName || "the swapped model"}…`);
 
   try {
@@ -3640,6 +3679,7 @@ function init() {
   });
 
   document.getElementById("log-clear")?.addEventListener("click", () => clearLogs());
+  document.getElementById("dashboard-log-clear")?.addEventListener("click", () => clearLogs());
   document.getElementById("settings-clear-logs")?.addEventListener("click", () => clearLogs());
 
   document.getElementById("log-copy")?.addEventListener("click", async () => {
@@ -3831,6 +3871,14 @@ function init() {
   });
 
   initUploadShell();
+  initMarketplace({
+    api,
+    showToast,
+    showBusy,
+    hideBusy,
+    refreshLibrary,
+    formatDataSize,
+  });
   applyLogSettings();
   bindSliders(document);
   logState.lines.push({

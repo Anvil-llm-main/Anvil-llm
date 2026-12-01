@@ -2008,9 +2008,19 @@ input:disabled {
 .instance-name-edit {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.instance-title {
+  display: inline-flex;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
-  flex: 1 1 160px;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 .instance-name-edit strong,
@@ -2018,6 +2028,12 @@ input:disabled {
   font-size: 13px;
   font-weight: 560;
   min-width: 0;
+  white-space: nowrap;
+}
+
+.instance-name-edit strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .instance-name-edit input {
@@ -2033,6 +2049,54 @@ input:disabled {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 400;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.instance-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.instance-actions .status-pill,
+.instance-actions .btn,
+.instance-name-edit .btn,
+.instance-name-edit .cap-icons {
+  flex: 0 0 auto;
+}
+
+.dashboard-logs {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: var(--border-width) solid var(--border);
+}
+
+.dashboard-logs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.dashboard-logs-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+}
+
+.dashboard-log-viewer {
+  max-height: 220px;
+  min-height: 120px;
+  overflow: auto;
+}
+
+.log-server {
+  color: var(--accent);
+  font-weight: 560;
 }
 
 .instance-panel {
@@ -3195,4 +3259,125 @@ button.cap-icon[aria-pressed="false"]:hover {
 [data-theme="high-contrast"] .status-dot.is-running,
 [data-theme="high-contrast"] .status-dot.is-loading {
   background: #ffd400;
+}
+
+
+/* ---- v1.3.0: marketplace and dashboard log refinements ---- */
+
+.market-toolbar {
+  align-items: flex-end;
+}
+
+.market-downloads-list {
+  display: grid;
+  gap: 10px;
+}
+
+.market-download-row {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.market-download-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.market-download-meta strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-quant-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.market-quant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.market-quant-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.market-card .market-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.market-card .pill {
+  width: fit-content;
+}
+
+.market-card a.market-hf {
+  width: fit-content;
+}
+
+.fit-badge.is-fit {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--accent-softer);
+}
+
+.fit-badge.is-offload {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--card-muted);
+}
+
+.fit-badge.is-large {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--card));
+}
+
+.fit-badge.is-ram {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--bg);
+}
+
+[data-theme="high-contrast"] .fit-badge.is-large {
+  color: #ffd400;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .log-server {
+  color: #ffd400;
+}
+
+@media (max-width: 720px) {
+  .market-quant-row,
+  .market-download-meta {
+    align-items: stretch;
+  }
+
+  .market-quant-row .btn,
+  .market-download-meta .btn {
+    width: 100%;
+  }
 }

@@ -1,0 +1,344 @@
+"""Public Hugging Face Hub client, GGUF file listing, and VRAM fit badges."""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from threading import Lock
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+import psutil
+
+from backend import __version__
+from backend.models.gguf_info import detect_capabilities
+from backend.models.scanner import size_human
+from backend.system import list_gpus
+
+HF_API_DEFAULT = "https://huggingface.co/api"
+HF_SITE = "https://huggingface.co"
+
+
+def hf_api_base() -> str:
+    import os
+
+    return os.environ.get("LLM_DASH_HF_BASE") or HF_API_DEFAULT
+CACHE_TTL = 60.0
+USER_AGENT = f"llm-dash/{__version__}"
+VALID_SORTS = {"downloads", "likes", "lastModified"}
+REPO_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
+)
+QUANT_RE = re.compile(
+    r"(?i)(?<![\w])("
+    r"IQ[1-8](?:_[A-Z]{1,3})?"
+    r"|Q[2-8](?:_[KSM](?:_[KSMXL]+)?)?"
+    r"|[QF][248](?:_0)?"
+    r"|F16|F32|BF16|FP16|FP32"
+    r")(?![\w])"
+)
+SMALL_RE = re.compile(
+    r"(?i)(?:^|[-_\s.])(?:0\.5|0\.6|1(?:\.5)?|2|3|4|7|8)[bB](?:$|[-_\s.])|tiny|mini|small|phi-?3|gemma-?2-?2b"
+)
+LARGE_RE = re.compile(r"(?i)(?:^|[-_\s.])(?:13|14|22|27|32|34|70|72|405)[bB](?:$|[-_\s.])")
+
+_CACHE: dict[tuple[Any, ...], tuple[float, Any]] = {}
+_CACHE_LOCK = Lock()
+
+# Tests may replace this.
+hf_get = None
+
+
+def validate_repo_id(raw: str) -> str:
+    repo_id = str(raw or "").strip().strip("/")
+    if not repo_id or not REPO_RE.fullmatch(repo_id):
+        raise ValueError("repo_id must look like 'author/model'.")
+    return repo_id
+
+
+def infer_quant(filename: str) -> str:
+    name = Path(filename).name
+    match = QUANT_RE.search(name.replace("-", "_"))
+    if not match:
+        match = QUANT_RE.search(name)
+    if not match:
+        return ""
+    token = match.group(1).upper().replace("FP16", "F16").replace("FP32", "F32")
+    return token
+
+
+def marketplace_capabilities(repo_id: str, tags: list[str] | None = None, pipeline_tag: str = "") -> list[str]:
+    hay = " ".join([repo_id, pipeline_tag or "", *(tags or [])])
+    return detect_capabilities(
+        Path(repo_id),
+        {
+            "general.name": repo_id,
+            "general.tags": hay,
+            "general.architecture": pipeline_tag or "",
+        },
+        filename=repo_id,
+    )
+
+
+def host_memory_budget() -> dict[str, Any]:
+    import os
+
+    if os.environ.get("LLM_DASH_TEST_VRAM_BYTES") is not None or os.environ.get("LLM_DASH_TEST_RAM_BYTES") is not None:
+        vram = int(os.environ.get("LLM_DASH_TEST_VRAM_BYTES") or 0)
+        ram = int(os.environ.get("LLM_DASH_TEST_RAM_BYTES") or psutil.virtual_memory().total)
+        return {
+            "has_gpu": vram > 0,
+            "vram_bytes": vram,
+            "ram_bytes": ram,
+            "source": "test",
+        }
+    info = list_gpus()
+    vram_bytes = 0
+    source = info.get("source") or ""
+    for gpu in info.get("gpus") or []:
+        mb = int(gpu.get("memory_mb") or 0)
+        if mb > 0:
+            vram_bytes = max(vram_bytes, mb * 1024 * 1024)
+    if vram_bytes <= 0:
+        try:
+            from backend.telemetry.gpu import read_nvidia_gpus
+
+            for gpu in read_nvidia_gpus() or []:
+                mb = int((gpu.get("memory") or {}).get("total_mb") or gpu.get("memory_mb") or 0)
+                if mb > 0:
+                    vram_bytes = max(vram_bytes, mb * 1024 * 1024)
+        except Exception:
+            pass
+    ram_bytes = int(psutil.virtual_memory().total)
+    has_gpu = source != "fallback" and vram_bytes > 0
+    return {
+        "has_gpu": has_gpu,
+        "vram_bytes": vram_bytes,
+        "ram_bytes": ram_bytes,
+        "source": source,
+    }
+
+
+def vram_fit_badge(size_bytes: int, budget: dict[str, Any] | None = None) -> dict[str, Any]:
+    info = budget or host_memory_budget()
+    size = max(0, int(size_bytes or 0))
+    if not info.get("has_gpu") or int(info.get("vram_bytes") or 0) <= 0:
+        ram = int(info.get("ram_bytes") or 0)
+        fits = bool(ram and size * 1.15 <= ram)
+        label = "CPU/RAM fit" if fits else "Too Large for RAM"
+        kind = "ram" if fits else "large"
+        return {"label": label, "kind": kind, "budget": "ram"}
+    vram = int(info["vram_bytes"])
+    if size * 1.15 <= vram:
+        return {"label": "Fits in VRAM", "kind": "fit", "budget": "vram"}
+    if size <= vram * 1.85:
+        return {"label": "Partial Offload", "kind": "offload", "budget": "vram"}
+    return {"label": "Too Large for VRAM", "kind": "large", "budget": "vram"}
+
+
+def hf_resolve_url(repo_id: str, filename: str, revision: str = "main") -> str:
+    parts = "/".join(quote(part, safe="") for part in filename.split("/"))
+    return f"{HF_SITE}/{repo_id}/resolve/{revision}/{parts}"
+
+
+async def request_hf(url: str, *, params: dict | None = None, timeout: float = 20.0) -> Any:
+    if hf_get is not None:
+        return await hf_get(url, params=params)
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
+        response = await client.get(url, params=params)
+        response.raise_for_status()
+        return response.json()
+
+
+def _cache_get(key: tuple[Any, ...]):
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if not hit:
+            return None
+        expires, value = hit
+        if expires < time.time():
+            _CACHE.pop(key, None)
+            return None
+        return value
+
+
+def _cache_set(key: tuple[Any, ...], value: Any, ttl: float = CACHE_TTL) -> Any:
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.time() + ttl, value)
+    return value
+
+
+def clear_hf_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _model_card(raw: dict[str, Any]) -> dict[str, Any]:
+    repo_id = raw.get("id") or raw.get("modelId") or ""
+    author, _, name = repo_id.partition("/")
+    tags = list(raw.get("tags") or [])
+    pipeline = raw.get("pipeline_tag") or ""
+    return {
+        "repo_id": repo_id,
+        "author": author or (raw.get("author") or ""),
+        "name": name or repo_id,
+        "downloads": int(raw.get("downloads") or 0),
+        "likes": int(raw.get("likes") or 0),
+        "last_modified": raw.get("lastModified") or raw.get("last_modified") or "",
+        "tags": tags,
+        "pipeline_tag": pipeline,
+        "capabilities": marketplace_capabilities(repo_id, tags, pipeline),
+        "hf_url": f"{HF_SITE}/{repo_id}",
+    }
+
+
+def _matches_category(card: dict[str, Any], category: str) -> bool:
+    if not category or category in {"all", ""}:
+        return True
+    caps = {item.lower() for item in card.get("capabilities") or []}
+    hay = f"{card.get('repo_id') or ''} {' '.join(card.get('tags') or [])}".lower()
+    if category == "coding":
+        return "coding" in caps
+    if category == "vision":
+        return "vision" in caps
+    if category == "reasoning":
+        return "reasoning" in caps
+    if category in {"small", "small / fast", "small-fast"}:
+        return bool(SMALL_RE.search(hay)) and not LARGE_RE.search(hay)
+    return True
+
+
+async def search_models(q: str = "", sort: str = "downloads", limit: int = 12, category: str = "") -> dict[str, Any]:
+    query = str(q or "").strip()
+    sort_key = sort if sort in VALID_SORTS else "downloads"
+    try:
+        cap = max(1, min(int(limit or 12), 48))
+    except (TypeError, ValueError):
+        cap = 12
+    category_key = str(category or "all").strip().lower()
+    cache_key = ("search", query, sort_key, cap, category_key)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return {**cached, "cached": True}
+
+    fetch_limit = cap
+    if category_key not in {"", "all"}:
+        fetch_limit = min(48, max(cap * 3, 24))
+    params = {
+        "filter": "gguf",
+        "sort": sort_key,
+        "direction": "-1",
+        "limit": str(fetch_limit),
+    }
+    if query:
+        params["search"] = query
+    raw = await request_hf(f"{hf_api_base()}/models", params=params)
+    rows = raw if isinstance(raw, list) else []
+    models = [_model_card(item) for item in rows if item.get("id") or item.get("modelId")]
+    models = [item for item in models if _matches_category(item, category_key)][:cap]
+    payload = {
+        "models": models,
+        "count": len(models),
+        "q": query,
+        "sort": sort_key,
+        "limit": cap,
+        "category": category_key or "all",
+        "cached": False,
+    }
+    return _cache_set(cache_key, payload)
+
+
+def _file_size(entry: dict[str, Any]) -> int:
+    lfs = entry.get("lfs") or {}
+    for key in ("size", "size_bytes"):
+        if entry.get(key):
+            try:
+                return int(entry[key])
+            except (TypeError, ValueError):
+                pass
+        if lfs.get(key):
+            try:
+                return int(lfs[key])
+            except (TypeError, ValueError):
+                pass
+    return 0
+
+
+def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, budget: dict[str, Any]) -> list[dict[str, Any]]:
+    files: list[dict[str, Any]] = []
+    for entry in entries:
+        path = entry.get("path") or entry.get("rfilename") or entry.get("filename") or ""
+        kind = entry.get("type") or "file"
+        if kind not in {"file", "blob", ""} or not path or not str(path).lower().endswith(".gguf"):
+            continue
+        if Path(str(path)).name.startswith("."):
+            continue
+        size = _file_size(entry)
+        fit = vram_fit_badge(size, budget)
+        files.append(
+            {
+                "filename": path,
+                "basename": Path(path).name,
+                "size_bytes": size,
+                "size_human": size_human(size),
+                "quant": infer_quant(path),
+                "download_url": hf_resolve_url(repo_id, path),
+                "fit": fit["label"],
+                "fit_kind": fit["kind"],
+            }
+        )
+    files.sort(key=lambda item: (item["size_bytes"] or 10**18, item["filename"]))
+    return files
+
+
+async def list_repo_files(repo_id: str) -> dict[str, Any]:
+    repo = validate_repo_id(repo_id)
+    cache_key = ("files", repo)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        # Recompute fit against current budget, but reuse file list.
+        budget = host_memory_budget()
+        files = []
+        for item in cached["files"]:
+            fit = vram_fit_badge(item["size_bytes"], budget)
+            files.append({**item, "fit": fit["label"], "fit_kind": fit["kind"]})
+        return {**cached, "files": files, "cached": True, "budget": _public_budget(budget)}
+
+    budget = host_memory_budget()
+    entries: list[dict[str, Any]] = []
+    try:
+        raw = await request_hf(f"{hf_api_base()}/models/{repo}/tree/main", params={"recursive": "1"})
+        if isinstance(raw, list):
+            entries = raw
+    except Exception:
+        entries = []
+    if not entries:
+        try:
+            info = await request_hf(f"{hf_api_base()}/models/{repo}")
+            if isinstance(info, dict) and info.get("siblings"):
+                entries = list(info["siblings"])
+        except Exception:
+            entries = []
+    files = _collect_gguf(entries, repo, budget)
+    payload = {
+        "repo_id": repo,
+        "hf_url": f"{HF_SITE}/{repo}",
+        "files": files,
+        "count": len(files),
+        "budget": _public_budget(budget),
+        "cached": False,
+    }
+    return _cache_set(cache_key, payload)
+
+
+def _public_budget(budget: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "has_gpu": bool(budget.get("has_gpu")),
+        "vram_bytes": int(budget.get("vram_bytes") or 0),
+        "ram_bytes": int(budget.get("ram_bytes") or 0),
+        "vram_human": size_human(int(budget.get("vram_bytes") or 0)),
+        "ram_human": size_human(int(budget.get("ram_bytes") or 0)),
+    }
