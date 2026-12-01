@@ -1642,17 +1642,6 @@ input:disabled {
     margin-inline: auto;
   }
 
-  .topbar {
-    padding: 8px 12px;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .brand,
-  .topbar-right {
-    flex-wrap: wrap;
-  }
-
   .instance-actions {
     width: 100%;
     justify-content: flex-start;
@@ -3736,5 +3725,76 @@ button.cap-icon[aria-pressed="false"]:hover {
   .market-toolbar select {
     height: 44px;
     min-height: 44px;
+  }
+}
+
+
+/* ---- v1.3.3: single-row mobile top bar ---- */
+@media (max-width: 768px) {
+  .topbar {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+    height: 52px;
+    min-height: 52px;
+    max-height: 52px;
+    padding: 0 12px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  .brand,
+  .topbar-right {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .brand {
+    flex: 1 1 auto;
+  }
+
+  .topbar-right,
+  .notify-wrap,
+  .brand-mark,
+  .brand-name,
+  .tier-badge,
+  .version-pill,
+  .topbar .avatar,
+  .topbar .notify-btn {
+    flex-shrink: 0;
+  }
+
+  .brand-name,
+  .tier-badge,
+  .version-pill {
+    white-space: nowrap;
+  }
+
+  .topbar .host-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar .version-pill {
+    display: none;
+  }
+
+  .topbar .avatar,
+  .topbar .notify-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .topbar .tier-badge {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 10px;
   }
 }

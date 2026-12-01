@@ -111,7 +111,7 @@ class TelemetryApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.3.2")
+        self.assertEqual(self.health.get("version"), "1.3.3")
 
     def test_telemetry_rest(self):
         status, payload = _request(self.base, "/api/telemetry")
