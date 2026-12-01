@@ -20,7 +20,10 @@ let marketState = {
   filesCache: new Map(),
   searchTimer: 0,
   pollTimer: 0,
+  pollMs: 0,
+  pollKeepAlive: false,
   bound: false,
+  listeners: [],
 };
 
 function api(path, options) {
@@ -264,6 +267,7 @@ async function startDownload(repoId, filename) {
     if (result?.download) {
       upsertDownload(result.download);
       renderDownloads();
+      emitDownloadsChange();
       beginDownloadPoll();
     }
     hooks.showToast?.(`Downloading ${filename.split("/").pop()}…`);
@@ -354,6 +358,7 @@ async function cancelDownload(id) {
     const result = await api(`/api/marketplace/downloads/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (result?.download) upsertDownload(result.download);
     renderDownloads();
+    emitDownloadsChange();
     hooks.showToast?.("Download cancelled.");
   } catch (error) {
     hooks.showToast?.(error.message || "Could not cancel that download.", "error");
@@ -384,6 +389,7 @@ async function pullDownloads() {
     const jobs = data.downloads || [];
     marketState.downloads = jobs;
     renderDownloads();
+    emitDownloadsChange();
     for (const job of jobs) {
       if (job.status === "completed") await handleCompleted(job);
       if (job.status === "error" && !marketState.seenCompleted.has(`err-${job.id}`)) {
@@ -391,20 +397,69 @@ async function pullDownloads() {
         hooks.showToast?.(job.error || "Download failed.", "error");
       }
     }
-    if (!activeDownloads().length) {
-      window.clearInterval(marketState.pollTimer);
-      marketState.pollTimer = 0;
-    }
+    syncDownloadPoll();
   } catch {
     /* polling is best-effort */
   }
 }
 
+function emitDownloadsChange() {
+  marketState.listeners.forEach((fn) => {
+    try {
+      fn(marketState.downloads);
+    } catch {
+      /* ignore listener errors */
+    }
+  });
+}
+
+function desiredPollInterval() {
+  if (activeDownloads().length) return 1000;
+  if (marketState.pollKeepAlive) return 1500;
+  return 0;
+}
+
+function syncDownloadPoll() {
+  const interval = desiredPollInterval();
+  if (!interval) {
+    window.clearInterval(marketState.pollTimer);
+    marketState.pollTimer = 0;
+    marketState.pollMs = 0;
+    return;
+  }
+  if (marketState.pollTimer && marketState.pollMs === interval) return;
+  window.clearInterval(marketState.pollTimer);
+  marketState.pollMs = interval;
+  marketState.pollTimer = window.setInterval(pullDownloads, interval);
+}
+
 function beginDownloadPoll() {
-  if (marketState.pollTimer) return;
-  marketState.pollTimer = window.setInterval(pullDownloads, 400);
+  syncDownloadPoll();
   pullDownloads();
 }
+
+export function setDownloadPollKeepAlive(on) {
+  marketState.pollKeepAlive = Boolean(on);
+  syncDownloadPoll();
+}
+
+export function onDownloadsChange(fn) {
+  if (typeof fn === "function") marketState.listeners.push(fn);
+}
+
+export function getDownloadJobs() {
+  return marketState.downloads.slice();
+}
+
+export function getActiveDownloads() {
+  return activeDownloads();
+}
+
+export function cancelMarketplaceDownload(id) {
+  return cancelDownload(id);
+}
+
+export { beginDownloadPoll, pullDownloads };
 
 function bindMarketplace() {
   if (marketState.bound) return;

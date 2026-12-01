@@ -244,6 +244,189 @@ a {
   height: 16px;
 }
 
+.avatar:hover,
+.notify-btn:hover,
+.notify-btn[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+}
+
+.notify-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.notify-btn {
+  position: relative;
+  appearance: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text-muted);
+  font: inherit;
+}
+
+.notify-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  border: var(--border-width) solid var(--card);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.notify-badge.is-active {
+  animation: notify-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes notify-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent); }
+}
+
+.notify-popover {
+  position: fixed;
+  z-index: 90;
+  top: var(--notify-top, 52px);
+  left: var(--notify-left, auto);
+  width: min(22.5rem, calc(100vw - 16px));
+  max-height: min(70vh, 32rem);
+  overflow: auto;
+  padding: 10px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+
+.notify-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.notify-head h2,
+.notify-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.notify-section {
+  padding: 8px 0;
+  border-top: var(--border-width) solid var(--border);
+}
+
+.notify-section:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.notify-active-list,
+.notify-activity-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.notify-job,
+.notify-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.notify-job-head,
+.notify-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notify-job-head strong,
+.notify-item-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notify-meta,
+.notify-time {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.notify-item-msg {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.notify-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.notify-dot.is-success { background: var(--accent); }
+.notify-dot.is-error { background: var(--danger); }
+.notify-dot.is-warning { background: var(--accent); }
+.notify-item-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notify-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+[data-theme="high-contrast"] .notify-badge {
+  background: #ffd400;
+  color: #000;
+  border-color: #fff;
+}
+
+[data-theme="high-contrast"] .notify-btn[aria-expanded="true"],
+[data-theme="high-contrast"] .notify-btn:hover,
+[data-theme="high-contrast"] .avatar:hover {
+  color: #ffd400;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .notify-dot.is-success,
+[data-theme="high-contrast"] .notify-dot.is-warning {
+  background: #ffd400;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notify-badge.is-active {
+    animation: none;
+  }
+}
+
 /* Page + tabs */
 .page {
   padding: 16px 18px 22px;
@@ -603,7 +786,8 @@ select:focus,
 .toggle:focus-visible,
 .theme-option:focus-visible,
 .drawer summary:focus-visible,
-.avatar:focus-visible {
+.avatar:focus-visible,
+.notify-btn:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   box-shadow: var(--focus-ring);
   outline: var(--focus-outline);
@@ -1267,7 +1451,8 @@ input:disabled {
   .theme-option,
   .drawer summary,
   .dropzone,
-  .avatar {
+  .avatar,
+  .notify-btn {
     min-height: 44px;
   }
 
@@ -1306,7 +1491,8 @@ input:disabled {
     transform: translateX(20px);
   }
 
-  .avatar {
+  .avatar,
+  .notify-btn {
     width: 44px;
     height: 44px;
   }

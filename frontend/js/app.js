@@ -1,4 +1,5 @@
 import { initMarketplace, refreshMarketplace } from "./marketplace.js";
+import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 
 const VIEWS = {
   dashboard: {
@@ -493,7 +494,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.3.0";
+    const label = data?.version ? `v${data.version}` : "v1.3.1";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1363,6 +1364,7 @@ function showToast(message, kind, detail) {
   card.focus({ preventScroll: true });
   window.clearTimeout(showToast._timer);
   showToast._timer = window.setTimeout(hideToast, resolved === "error" ? 3000 : 1800);
+  pushNotification({ title, detail: extra, kind: resolved });
 }
 
 function nowStamp() {
@@ -2945,6 +2947,13 @@ function setUploadProgress({ received = 0, total = 0, speed = 0, idle = false, e
     shell.setAttribute("aria-label", `Upload progress, ${state}`);
     shell.classList.toggle("is-active", !idle);
   }
+  if (uploadJob && !idle) {
+    uploadJob.received = received;
+    uploadJob.total = total;
+    uploadJob.speed = speed;
+    if (error) uploadJob.error = error;
+  }
+  refreshNotifications();
 }
 
 function setUploadBusy(busy) {
@@ -3097,8 +3106,14 @@ async function uploadGguf(file) {
     xhrs: [],
     inflight: [],
     committedBytes: 0,
+    filename: file.name,
+    folder,
+    received: 0,
+    total: file.size,
+    speed: 0,
   };
   uploadJob = job;
+  refreshNotifications();
   setUploadBusy(true);
   setUploadProgress({ received: 0, total: file.size });
   try {
@@ -3158,6 +3173,7 @@ async function uploadGguf(file) {
   } finally {
     if (uploadJob === job) uploadJob = null;
     setUploadBusy(false);
+    refreshNotifications();
   }
 }
 
@@ -3581,6 +3597,7 @@ function init() {
     hideTip();
     closeMenu();
     closeTabMenu();
+    closeNotifications();
     if (isAddDrawerOpen()) closeAddDrawer();
     if (settingsOpenServerId) {
       settingsOpenServerId = null;
@@ -3878,6 +3895,11 @@ function init() {
     hideBusy,
     refreshLibrary,
     formatDataSize,
+  });
+  initNotifications({
+    formatDataSize,
+    getUploadJob: () => uploadJob,
+    cancelUpload: cancelActiveUpload,
   });
   applyLogSettings();
   bindSliders(document);

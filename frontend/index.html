@@ -18,7 +18,7 @@
             <circle cx="14" cy="18" r="1.35" />
           </svg>
           <span class="brand-name">LLM Dash</span>
-          <span class="pill version-pill" id="version-pill">v1.3.0</span>
+          <span class="pill version-pill" id="version-pill">v1.3.1</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -29,6 +29,29 @@
             </svg>
             Linux · Local
           </span>
+          <div class="notify-wrap" id="notify-wrap">
+            <button type="button" class="avatar notify-btn" id="notify-btn" aria-label="Notifications" aria-expanded="false" aria-controls="notify-popover" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6.2 16.5h11.6M12 3.8a.9.9 0 0 1 .9.9v.5a6.1 6.1 0 0 1 4.4 5.9v2.4c0 .9.4 1.8 1.1 2.4l.4.3H5.2l.4-.3a3.2 3.2 0 0 0 1.1-2.4V11.1A6.1 6.1 0 0 1 11.1 5.2v-.5a.9.9 0 0 1 .9-.9Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M10 16.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span class="notify-badge" id="notify-badge" hidden>0</span>
+            </button>
+            <div class="notify-popover" id="notify-popover" role="dialog" aria-labelledby="notify-title" hidden>
+              <header class="notify-head">
+                <h2 id="notify-title">Notifications</h2>
+                <button type="button" class="btn btn-ghost btn-compact" id="notify-clear">Clear</button>
+              </header>
+              <section class="notify-section" id="notify-active-section" hidden>
+                <h3>Active Downloads</h3>
+                <div id="notify-active-list" class="notify-active-list"></div>
+              </section>
+              <section class="notify-section">
+                <h3>Recent Activity</h3>
+                <div id="notify-activity-list" class="notify-activity-list"></div>
+              </section>
+            </div>
+          </div>
           <span class="avatar" title="Signed-in user" aria-label="User">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6" />
@@ -740,7 +763,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.3.0</dd>
+                    <dd id="dashboard-version">v1.3.1</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -756,7 +779,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">LLM Dash v1.3.0</span>
+            <span id="footer-version">LLM Dash v1.3.1</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

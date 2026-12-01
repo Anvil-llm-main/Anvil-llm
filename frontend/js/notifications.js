@@ -1,0 +1,304 @@
+import {
+  beginDownloadPoll,
+  cancelMarketplaceDownload,
+  getActiveDownloads,
+  getDownloadJobs,
+  onDownloadsChange,
+  setDownloadPollKeepAlive,
+} from "./marketplace.js";
+
+let hooks = {};
+let activity = [];
+let unread = 0;
+let open = false;
+let bound = false;
+let nextId = 1;
+const MAX_ITEMS = 50;
+
+function formatBytes(value) {
+  const fn = hooks.formatDataSize || ((n) => `${n} B`);
+  return fn(Number(value) || 0);
+}
+
+function formatSpeed(bps) {
+  return `${formatBytes(Number(bps) || 0)}/s`;
+}
+
+function nowLabel() {
+  return new Date().toLocaleTimeString(undefined, { hour12: false });
+}
+
+function isOpen() {
+  const pop = document.getElementById("notify-popover");
+  return Boolean(pop && !pop.hidden);
+}
+
+function positionPopover() {
+  const btn = document.getElementById("notify-btn");
+  const pop = document.getElementById("notify-popover");
+  if (!btn || !pop || pop.hidden) return;
+  const rect = btn.getBoundingClientRect();
+  const width = Math.min(360, window.innerWidth - 16);
+  let left = Math.round(rect.right - width);
+  if (left < 8) left = 8;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+  pop.style.setProperty("--notify-top", `${Math.round(rect.bottom + 8)}px`);
+  pop.style.setProperty("--notify-left", `${left}px`);
+}
+
+function activeJobs() {
+  const downloads = getActiveDownloads();
+  const upload = hooks.getUploadJob?.();
+  return { downloads, upload: upload || null };
+}
+
+function activeCount() {
+  const jobs = activeJobs();
+  return jobs.downloads.length + (jobs.upload ? 1 : 0);
+}
+
+function updateBadge() {
+  const badge = document.getElementById("notify-badge");
+  const btn = document.getElementById("notify-btn");
+  if (!badge || !btn) return;
+  const running = activeCount();
+  badge.classList.toggle("is-active", running > 0);
+  if (running > 0) {
+    badge.hidden = false;
+    badge.textContent = String(running);
+    btn.setAttribute("aria-label", `Notifications, ${running} active download${running === 1 ? "" : "s"}`);
+    return;
+  }
+  if (unread > 0) {
+    badge.hidden = false;
+    badge.textContent = String(unread);
+    btn.setAttribute("aria-label", `Notifications, ${unread} unread`);
+    return;
+  }
+  badge.hidden = true;
+  badge.textContent = "0";
+  btn.setAttribute("aria-label", "Notifications");
+}
+
+function renderActiveList() {
+  const section = document.getElementById("notify-active-section");
+  const list = document.getElementById("notify-active-list");
+  if (!section || !list) return;
+  const { downloads, upload } = activeJobs();
+  section.hidden = downloads.length === 0 && !upload;
+  list.replaceChildren();
+  downloads.forEach((job) => {
+    list.append(renderDownloadRow(job));
+  });
+  if (upload) list.append(renderUploadRow(upload));
+}
+
+function renderDownloadRow(job) {
+  const row = document.createElement("div");
+  row.className = "notify-job";
+  const head = document.createElement("div");
+  head.className = "notify-job-head";
+  const title = document.createElement("strong");
+  title.textContent = job.basename || job.filename || "Download";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-compact";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cancelMarketplaceDownload(job.id);
+  });
+  head.append(title, cancel);
+  const meta = document.createElement("div");
+  meta.className = "notify-meta";
+  const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
+  const speed = job.status === "downloading" ? ` · ${formatSpeed(job.speed_bps)}` : "";
+  const status = job.status === "finalising" ? "Finalising" : "Downloading";
+  const dest = job.target_folder ? ` · ${job.target_folder}` : "";
+  const repo = job.repo_id ? `${job.repo_id} · ` : "";
+  meta.textContent = `${repo}${status} · ${formatBytes(job.downloaded_bytes)} / ${total}${speed}${dest}`;
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const bar = document.createElement("div");
+  bar.className = "progress-bar";
+  bar.style.setProperty("--progress", `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`);
+  track.append(bar);
+  row.append(head, meta, track);
+  return row;
+}
+
+function renderUploadRow(job) {
+  const row = document.createElement("div");
+  row.className = "notify-job";
+  const head = document.createElement("div");
+  head.className = "notify-job-head";
+  const title = document.createElement("strong");
+  title.textContent = job.filename || "Upload";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-compact";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    hooks.cancelUpload?.();
+  });
+  head.append(title, cancel);
+  const received = Number(job.received) || 0;
+  const total = Number(job.total) || 0;
+  const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+  const meta = document.createElement("div");
+  meta.className = "notify-meta";
+  const speed = job.speed > 0 ? ` · ${formatSpeed(job.speed)}` : "";
+  const dest = job.folder ? ` · ${job.folder}` : "";
+  meta.textContent = `Uploading · ${formatBytes(received)} / ${total ? formatBytes(total) : "unknown size"}${speed}${dest}`;
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const bar = document.createElement("div");
+  bar.className = "progress-bar";
+  bar.style.setProperty("--progress", `${percent}%`);
+  track.append(bar);
+  row.append(head, meta, track);
+  return row;
+}
+
+function renderActivityList() {
+  const list = document.getElementById("notify-activity-list");
+  if (!list) return;
+  list.replaceChildren();
+  if (!activity.length) {
+    const empty = document.createElement("p");
+    empty.className = "notify-empty";
+    empty.textContent = "No recent notifications";
+    list.append(empty);
+    return;
+  }
+  activity.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "notify-item";
+    const head = document.createElement("div");
+    head.className = "notify-item-head";
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "notify-item-title";
+    const dot = document.createElement("span");
+    dot.className = `notify-dot is-${item.kind || "info"}`;
+    const title = document.createElement("strong");
+    title.textContent = item.title;
+    titleWrap.append(dot, title);
+    const time = document.createElement("span");
+    time.className = "notify-time";
+    time.textContent = item.time;
+    head.append(titleWrap, time);
+    row.append(head);
+    if (item.detail) {
+      const detail = document.createElement("div");
+      detail.className = "notify-item-msg";
+      detail.textContent = item.detail;
+      row.append(detail);
+    }
+    list.append(row);
+  });
+}
+
+export function renderNotifications() {
+  updateBadge();
+  if (!isOpen()) return;
+  renderActiveList();
+  renderActivityList();
+  positionPopover();
+}
+
+export function pushNotification({ title, detail = "", kind = "info" } = {}) {
+  const text = String(title || "").trim();
+  if (!text) return;
+  activity.unshift({
+    id: `n-${nextId}`,
+    time: nowLabel(),
+    kind: kind || "info",
+    title: text,
+    detail: detail ? String(detail) : "",
+  });
+  nextId += 1;
+  if (activity.length > MAX_ITEMS) activity.length = MAX_ITEMS;
+  if (!isOpen()) unread += 1;
+  renderNotifications();
+}
+
+export function closeNotifications() {
+  const pop = document.getElementById("notify-popover");
+  const btn = document.getElementById("notify-btn");
+  if (pop) pop.hidden = true;
+  if (btn) {
+    btn.setAttribute("aria-expanded", "false");
+    if (open) btn.focus();
+  }
+  open = false;
+  setDownloadPollKeepAlive(false);
+}
+
+export function openNotifications() {
+  const pop = document.getElementById("notify-popover");
+  const btn = document.getElementById("notify-btn");
+  if (!pop || !btn) return;
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  open = true;
+  unread = 0;
+  setDownloadPollKeepAlive(true);
+  beginDownloadPoll();
+  renderNotifications();
+  positionPopover();
+}
+
+export function toggleNotifications() {
+  if (isOpen()) closeNotifications();
+  else openNotifications();
+}
+
+function clearActivity() {
+  activity = [];
+  unread = 0;
+  renderNotifications();
+}
+
+function bindNotifications() {
+  if (bound) return;
+  bound = true;
+  document.getElementById("notify-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleNotifications();
+  });
+  document.getElementById("notify-clear")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearActivity();
+  });
+  document.addEventListener("click", (event) => {
+    if (!isOpen()) return;
+    if (event.target.closest("#notify-wrap")) return;
+    closeNotifications();
+  });
+  window.addEventListener("resize", () => {
+    if (isOpen()) positionPopover();
+  });
+}
+
+export function initNotifications(nextHooks) {
+  hooks = nextHooks || {};
+  bindNotifications();
+  onDownloadsChange(() => {
+    if (activeCount()) beginDownloadPoll();
+    renderNotifications();
+  });
+  beginDownloadPoll();
+  renderNotifications();
+}
+
+export function refreshNotifications() {
+  updateBadge();
+  if (isOpen()) {
+    renderActiveList();
+  }
+}
