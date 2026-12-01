@@ -578,6 +578,17 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
         self.assertIn("Ollama ↗", js)
         self.assertIn("ModelScope ↗", js)
         self.assertIn("page_url || model.hf_url", js)
+        css = (ROOT / "frontend/css/styles.css").read_text()
+        self.assertIn("data.folders", js)
+        self.assertIn("data.upload_folders", js)
+        self.assertIn("(read-only)", js)
+        self.assertIn("option.disabled = !folder.writable", js)
+        self.assertIn("Save to", js)
+        self.assertIn("renderQuantDestination", js)
+        self.assertIn("syncDestinationSelects", js)
+        self.assertIn('select[data-market-dest]', js)
+        self.assertIn('data-market-dest="1"', index)
+        self.assertIn(".market-quant-dest", css)
 
 
 

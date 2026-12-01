@@ -136,41 +136,110 @@ function viewingMultipleSources() {
   return marketState.source === "all" && (marketState.sources || []).filter((item) => item.enabled).length > 1;
 }
 
+function collectDestinationFolders(data) {
+  const seen = new Set();
+  const folders = [];
+  for (const item of [...(data.folders || []), ...(data.upload_folders || []), ...(data.readonly_folders || [])]) {
+    const path = item?.path;
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    folders.push(item);
+  }
+  return folders;
+}
+
+function folderOptionLabel(folder) {
+  if (!folder.writable) return `${folder.path} (read-only)`;
+  const free = folder.free_human ? ` · ${folder.free_human} free` : "";
+  return `${folder.path}${free}`;
+}
+
+function writableDestinations() {
+  return (marketState.folders || []).filter((item) => item.writable);
+}
+
+function fillDestinationSelect(select) {
+  const folders = marketState.folders || [];
+  const previous = marketState.dest || select.value;
+  select.replaceChildren();
+  if (!folders.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No model folders";
+    select.append(option);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  folders.forEach((folder) => {
+    const option = document.createElement("option");
+    option.value = folder.path;
+    option.disabled = !folder.writable;
+    option.textContent = folderOptionLabel(folder);
+    select.append(option);
+  });
+  const writables = writableDestinations();
+  const preferred = writables.find((item) => item.path === previous) || writables.find((item) => item.default_upload) || writables[0];
+  if (preferred) {
+    select.value = preferred.path;
+    return;
+  }
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "No writable folders";
+  select.insertBefore(placeholder, select.firstChild);
+  select.value = "";
+}
+
+function syncDestinationSelects(origin) {
+  const next = origin?.value || marketState.dest;
+  if (writableDestinations().some((item) => item.path === next)) {
+    marketState.dest = next;
+  }
+  document.querySelectorAll("#market-dest, select[data-market-dest]").forEach((select) => {
+    if (select === origin) return;
+    if (marketState.dest && [...select.options].some((opt) => opt.value === marketState.dest && !opt.disabled)) {
+      select.value = marketState.dest;
+    }
+  });
+}
+
 async function loadDestinations() {
   const select = document.getElementById("market-dest");
   if (!select) return;
   try {
     const data = await api("/api/models/folders");
-    const folders = data.upload_folders || [];
-    marketState.folders = folders;
-    const previous = marketState.dest || select.value;
-    select.replaceChildren();
-    if (!folders.length) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "No writable folders";
-      select.append(option);
-      select.disabled = true;
-      return;
-    }
-    select.disabled = false;
-    folders.forEach((folder) => {
-      const option = document.createElement("option");
-      option.value = folder.path;
-      const free = folder.free_human ? ` · ${folder.free_human} free` : "";
-      option.textContent = `${folder.path}${free}`;
-      select.append(option);
-    });
-    const preferred = folders.find((item) => item.path === previous) || folders.find((item) => item.default_upload) || folders[0];
-    select.value = preferred.path;
-    marketState.dest = select.value;
+    marketState.folders = collectDestinationFolders(data);
+    fillDestinationSelect(select);
+    if (select.value) marketState.dest = select.value;
+    syncDestinationSelects(select);
   } catch (error) {
     select.replaceChildren();
     const option = document.createElement("option");
     option.value = "";
     option.textContent = error.message || "Could not load folders";
     select.append(option);
+    select.disabled = true;
   }
+}
+
+function renderQuantDestination(body) {
+  const header = document.createElement("div");
+  header.className = "market-quant-dest";
+  const label = document.createElement("label");
+  label.className = "field";
+  const span = document.createElement("span");
+  span.textContent = "Save to";
+  const select = document.createElement("select");
+  select.dataset.marketDest = "1";
+  select.setAttribute("aria-label", "Save to folder");
+  fillDestinationSelect(select);
+  select.addEventListener("change", () => {
+    syncDestinationSelects(select);
+  });
+  label.append(span, select);
+  header.append(label);
+  body.append(header);
 }
 
 function renderCards() {
@@ -289,6 +358,7 @@ async function loadRepoFiles(drawer, repoId, sourceId) {
 
 function renderFileList(body, repoId, data, sourceId) {
   body.replaceChildren();
+  renderQuantDestination(body);
   const files = data.files || [];
   if (!files.length) {
     const hint = document.createElement("p");
@@ -341,7 +411,8 @@ function renderFileList(body, repoId, data, sourceId) {
     button.textContent = "Download";
     button.addEventListener("click", (event) => {
       event.preventDefault();
-      startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface");
+      const localDest = row.closest(".market-files-drawer")?.querySelector("select[data-market-dest]")?.value;
+      startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface", localDest);
     });
     row.append(info, button);
     body.append(row);
@@ -403,8 +474,8 @@ function scheduleSearch() {
   marketState.searchTimer = window.setTimeout(() => searchMarketplace(), 250);
 }
 
-async function startDownload(repoId, filename, sourceId) {
-  const dest = document.getElementById("market-dest")?.value || marketState.dest;
+async function startDownload(repoId, filename, sourceId, destPath) {
+  const dest = destPath || marketState.dest || document.getElementById("market-dest")?.value;
   if (!dest) {
     hooks.showToast?.("Choose a writable destination folder first.", "error");
     return;
@@ -634,7 +705,7 @@ function bindMarketplace() {
     searchMarketplace();
   });
   document.getElementById("market-dest")?.addEventListener("change", (event) => {
-    marketState.dest = event.target.value || "";
+    syncDestinationSelects(event.target);
   });
   document.getElementById("market-source")?.addEventListener("change", (event) => {
     marketState.source = event.target.value || "all";
