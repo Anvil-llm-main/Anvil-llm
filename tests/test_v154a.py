@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4i: visible Multi-Modal Install & Configure buttons."""
+"""Anvil-LLM v1.5.4j: visible Multi-Modal Install & Configure buttons."""
 
 import re
 import subprocess
@@ -23,22 +23,22 @@ def _engines_card():
 
 
 def test_version_154a():
-    assert __version__ == "1.5.4i"
-    assert 'version = "1.5.4i"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4i' in INDEX
-    assert 'id="dashboard-version">v1.5.4i' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4i' in INDEX
-    assert "Anvil-LLM v1.5.4i" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4i"' in APP
-    assert 'href="/css/styles.css?v=1.5.4i"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4i">' in INDEX
+    assert __version__ == "1.5.4j"
+    assert 'version = "1.5.4j"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.4j' in INDEX
+    assert 'id="dashboard-version">v1.5.4j' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.4j' in INDEX
+    assert "Anvil-LLM v1.5.4j" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.4j"' in APP
+    assert 'href="/css/styles.css?v=1.5.4j"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4j">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4i" in changelog
-    assert changelog.index("## v1.5.4i\n") < changelog.index("## v1.5.4\n")
-    assert anvil.parse_version("1.5.4i") > anvil.parse_version("1.5.4")
-    assert anvil.parse_version("1.5.4i") > anvil.parse_version("1.5.3d")
+    assert "## v1.5.4j" in changelog
+    assert changelog.index("## v1.5.4j\n") < changelog.index("## v1.5.4\n")
+    assert anvil.parse_version("1.5.4j") > anvil.parse_version("1.5.4")
+    assert anvil.parse_version("1.5.4j") > anvil.parse_version("1.5.3d")
     health = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4i"' in health
+    assert '"version": "1.5.4j"' in health
 
 
 def test_install_buttons_in_engines_collapse_body():

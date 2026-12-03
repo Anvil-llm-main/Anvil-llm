@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import tarfile
 import time
 import zipfile
@@ -207,6 +208,15 @@ def _addon_public(engine: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------------------------
 # install helpers
 # --------------------------------------------------------------------------------------------
+RELEASES_PAGE_SIZE = 30
+RELEASES_MAX_PAGES = 10
+
+_GLIBC_MISSING_RE = re.compile(
+    r"version `GLIBC_[^']+' not found|GLIBC_[\d.]+[^\n]*not found",
+    re.IGNORECASE,
+)
+
+
 def pick_engine_asset(
     assets: list[dict[str, Any]],
     engine: str,
@@ -214,12 +224,16 @@ def pick_engine_asset(
     *,
     os_name: str | None = None,
     arch: str | None = None,
+    host_ubuntu: tuple[int, int] | None = None,
+    host_glibc: tuple[int, int] | None = None,
+    check_os_version: bool = True,
 ) -> dict[str, Any] | None:
     """Pick a prebuilt engine binary that strictly matches this host.
 
     ``engine`` is kept in the signature for callers; matching is by OS, CPU
-    arch and GPU/CPU backend so a CPU-only x86_64 host never receives a CUDA,
-    OpenVINO, ROCm or ARM64 build.
+    arch, GPU/CPU backend and (on Linux) Ubuntu/glibc compatibility, so a
+    CPU-only Ubuntu 24.04 x86_64 host never receives a CUDA, OpenVINO, ROCm,
+    ARM64 or Ubuntu-26.04 (GLIBC_2.43) build.
     """
     from backend.updater.platform import detect_host_platform, pick_release_asset
 
@@ -230,7 +244,98 @@ def pick_engine_asset(
         os_name=os_name or host["os"],
         arch=arch or host["arch"],
         backend=backend or host["backend"],
+        host_ubuntu=host_ubuntu,
+        host_glibc=host_glibc,
+        check_os_version=check_os_version,
     )
+
+
+def pick_compatible_release(
+    releases: list[dict[str, Any]],
+    engine: str,
+    backend: str = "cpu",
+    *,
+    os_name: str | None = None,
+    arch: str | None = None,
+    host_ubuntu: tuple[int, int] | None = None,
+    host_glibc: tuple[int, int] | None = None,
+    check_os_version: bool = True,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return ``(release, asset)`` for the newest release with a compatible asset.
+
+    ``releases`` should be in GitHub's newest-first order (as returned by
+    ``GET /repos/.../releases?per_page=30``).
+    """
+    for release in releases or []:
+        asset = pick_engine_asset(
+            list(release.get("assets") or []),
+            engine,
+            backend,
+            os_name=os_name,
+            arch=arch,
+            host_ubuntu=host_ubuntu,
+            host_glibc=host_glibc,
+            check_os_version=check_os_version,
+        )
+        if asset:
+            return release, asset
+    return None, None
+
+
+def _glibc_incompatibility_text(*chunks: str) -> str | None:
+    text = "\n".join(chunk or "" for chunk in chunks)
+    if not text:
+        return None
+    if _GLIBC_MISSING_RE.search(text) or ("GLIBC_" in text and "not found" in text):
+        return text.strip()[:400]
+    return None
+
+
+def smoke_check_extracted_binary(engine: str, root: Path) -> Path:
+    """Run ``ldd`` and ``--help`` so a too-new glibc binary is rejected immediately."""
+    names = BINARY_NAMES["image" if engine == "image" else "stt" if engine == "stt" else get_config("tts")["backend"]]
+    binary: Path | None = None
+    for name in names:
+        for candidate in sorted(root.rglob(name)):
+            if _executable(candidate):
+                binary = candidate
+                break
+        if binary:
+            break
+    if not binary:
+        raise ValueError(f"Archive extracted but no {engine} binary ({', '.join(names)}) was found.")
+    env = os.environ.copy()
+    libdir = str(binary.parent)
+    existing = env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = libdir if not existing else f"{libdir}:{existing}"
+
+    ldd = shutil.which("ldd")
+    if ldd:
+        try:
+            proc = subprocess.run([ldd, str(binary)], capture_output=True, text=True, env=env, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            proc = None
+        if proc is not None:
+            bad = _glibc_incompatibility_text(proc.stdout, proc.stderr)
+            if bad:
+                raise ValueError(
+                    f"Installed {binary.name} is incompatible with this OS "
+                    f"(needs a newer glibc than the host provides). {bad}"
+                )
+
+    try:
+        proc = subprocess.run([str(binary), "--help"], capture_output=True, text=True, env=env, timeout=20)
+    except OSError as exc:
+        raise ValueError(f"Could not start {binary.name}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"{binary.name} --help timed out.") from exc
+    bad = _glibc_incompatibility_text(proc.stdout, proc.stderr)
+    if bad:
+        raise ValueError(
+            f"Installed {binary.name} is incompatible with this OS "
+            f"(needs a newer glibc than the host provides). {bad}"
+        )
+    return binary
 
 
 def _extract(archive: Path, dest: Path) -> None:
@@ -266,29 +371,94 @@ async def _download(client: httpx.AsyncClient, url: str, dest: Path, engine: str
     tmp.replace(dest)
 
 
+def _set_install_message(engine: str, message: str) -> None:
+    state = _install_state.get(engine)
+    if state is not None:
+        state["message"] = message
+
+
+async def _fetch_compatible_release(
+    client: httpx.AsyncClient,
+    repo: str,
+    engine: str,
+    backend: str,
+    host: dict[str, str],
+    *,
+    host_ubuntu: tuple[int, int] | None = None,
+    host_glibc: tuple[int, int] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Pick a compatible asset from ``/releases/latest``, else scan recent releases."""
+    from backend.updater.core import github_base
+
+    base = github_base()
+    _set_install_message(engine, "Checking latest release…")
+    resp = await client.get(f"{base}/repos/{repo}/releases/latest")
+    resp.raise_for_status()
+    latest = resp.json() or {}
+    kwargs = dict(
+        os_name=host["os"],
+        arch=host["arch"],
+        host_ubuntu=host_ubuntu,
+        host_glibc=host_glibc,
+    )
+    asset = pick_engine_asset(list(latest.get("assets") or []), engine, backend, **kwargs)
+    if asset:
+        return latest, asset
+
+    tag = latest.get("tag_name") or "latest"
+    _set_install_message(
+        engine,
+        f"Latest {repo} build ({tag}) is not compatible with this OS/glibc; "
+        "searching recent releases for a matching binary…",
+    )
+    scanned = 0
+    for page in range(1, RELEASES_MAX_PAGES + 1):
+        resp = await client.get(
+            f"{base}/repos/{repo}/releases",
+            params={"per_page": RELEASES_PAGE_SIZE, "page": page},
+        )
+        resp.raise_for_status()
+        batch = resp.json() or []
+        if not isinstance(batch, list) or not batch:
+            break
+        scanned += len(batch)
+        release, asset = pick_compatible_release(batch, engine, backend, **kwargs)
+        if asset and release:
+            return release, asset
+        if len(batch) < RELEASES_PAGE_SIZE:
+            break
+    raise ValueError(
+        f"No {host['os']}/{host['arch']}/{backend} build compatible with this OS/glibc found in "
+        f"{repo} (checked {tag} and {scanned} recent releases). {MANUAL_HELP[engine]}"
+    )
+
+
 async def _install_binary(engine: str) -> str:
-    from backend.updater.core import github_base, resolve_gpu_backend, USER_AGENT
+    from backend.updater.core import resolve_gpu_backend, USER_AGENT
+    from backend.updater.platform import detect_host_platform, host_glibc_version, host_ubuntu_version
 
     source_key = "image" if engine == "image" else get_config("tts")["backend"]
     source = INSTALL_SOURCES.get(source_key)
     if not source:
         raise ValueError(MANUAL_HELP[engine])
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    try:
+        backend = resolve_gpu_backend()
+    except Exception:  # noqa: BLE001
+        backend = "cpu"
+    host = detect_host_platform(backend)
+    host_ubuntu = host_ubuntu_version()
+    host_glibc = host_glibc_version()
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=300.0), follow_redirects=True, headers=headers) as client:
-        resp = await client.get(f"{github_base()}/repos/{source['repo']}/releases/latest")
-        resp.raise_for_status()
-        release = resp.json() or {}
-        try:
-            backend = resolve_gpu_backend()
-        except Exception:  # noqa: BLE001
-            backend = "cpu"
-        from backend.updater.platform import detect_host_platform
-        host = detect_host_platform(backend)
-        asset = pick_engine_asset(list(release.get("assets") or []), engine, host["backend"], os_name=host["os"], arch=host["arch"])
-        if not asset:
-            raise ValueError(
-                f"No {host['os']}/{host['arch']}/{host['backend']} build found in {source['repo']} {release.get('tag_name') or ''}. {MANUAL_HELP[engine]}"
-            )
+        release, asset = await _fetch_compatible_release(
+            client,
+            source["repo"],
+            engine,
+            host["backend"],
+            host,
+            host_ubuntu=host_ubuntu,
+            host_glibc=host_glibc,
+        )
         url = asset.get("browser_download_url") or asset.get("url")
         work = engine_dir(engine)
         archive = work / Path(str(asset.get("name"))).name
@@ -298,6 +468,11 @@ async def _install_binary(engine: str) -> str:
     shutil.rmtree(staged, ignore_errors=True)
     _extract(archive, staged)
     archive.unlink(missing_ok=True)
+    try:
+        smoke_check_extracted_binary(engine, staged)
+    except Exception:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
     if current.exists():
         shutil.rmtree(current, ignore_errors=True)
     staged.replace(current)

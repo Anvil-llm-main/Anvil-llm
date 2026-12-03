@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4i"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4j"}`.
+
+## v1.5.4j highlights
+
+- **Compatible Image Generation binaries:** the `stable-diffusion.cpp` installer rejects Linux assets built for a newer Ubuntu/glibc than the host (so Ubuntu 24.04 is never given a 26.04 `GLIBC_2.43` build) and automatically searches recent GitHub releases for a matching CPU zip. A post-extract `sd-cli --help` / `ldd` smoke check catches an incompatible binary before it goes live.
 
 ## v1.5.4i highlights
 

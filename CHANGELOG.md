@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4j
+
+- **glibc-safe Image Generation downloads:** Linux `stable-diffusion.cpp` (and other engine) release assets that embed an Ubuntu version (`Ubuntu-26.04`, `Ubuntu-24.04`, `Ubuntu-22.04`) are matched against the host's Ubuntu `VERSION_ID` from `/etc/os-release`, or the host glibc via `os.confstr("CS_GNU_LIBC_VERSION")`. A build targeting a newer Ubuntu/glibc than the host is rejected, so Ubuntu 24.04 (glibc 2.39) is never handed a 26.04 binary that needs `GLIBC_2.43`.
+- **Automatic release fallback:** if `/releases/latest` has no compatible asset, the installer scans `GET /releases?per_page=30` (up to 10 pages) and installs the newest release that does.
+- **Install smoke check:** after extracting the archive, Anvil-LLM runs `ldd` and `sd-cli --help` (with the bundled libraries on `LD_LIBRARY_PATH`) and aborts with a clear error if the binary is glibc-incompatible, leaving any previously working engine in place.
+
 ## v1.5.4i
 
 - **Speech-to-Text auto-installs build tools:** when `whisper.cpp` is installed and `git`, `cmake` or a C++ compiler is missing, Anvil-LLM tries to install `git`, `cmake` and `build-essential` automatically (`apt-get` as root, or `sudo -n apt-get` otherwise). It only asks you to run `sudo apt install -y git cmake build-essential` if that auto-install fails or passwordless sudo is not available.
