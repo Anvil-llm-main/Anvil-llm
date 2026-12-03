@@ -52,6 +52,21 @@ function formatSpeed(bps) {
   return `${fn(Number(bps) || 0)}/s`;
 }
 
+/* v1.5.1: download bar ETA from the backend's rolling transfer rate. */
+function formatEta(seconds) {
+  const n = Number(seconds);
+  if (seconds === null || seconds === undefined || !Number.isFinite(n) || n < 0) return "";
+  if (n < 60) return ` · ${Math.max(1, Math.round(n))}s left`;
+  if (n < 3600) {
+    const m = Math.floor(n / 60);
+    const sec = Math.round(n % 60);
+    return ` · ${m}m ${String(sec).padStart(2, "0")}s left`;
+  }
+  const h = Math.floor(n / 3600);
+  const m = Math.round((n % 3600) / 60);
+  return ` · ${h}h ${String(m).padStart(2, "0")}m left`;
+}
+
 function formatBytes(value) {
   const fn = hooks.formatDataSize || ((n) => `${n} B`);
   return fn(Number(value) || 0);
@@ -666,7 +681,7 @@ function renderDownloads() {
     title.textContent = job.basename || job.filename;
     const stats = document.createElement("span");
     const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
-    const speed = job.status === "downloading" ? ` · ${formatSpeed(job.speed_bps)}` : "";
+    const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
     stats.textContent = `${formatBytes(job.downloaded_bytes)} / ${total}${speed}`;
     meta.append(title, stats);
     if (job.radar?.verdict) meta.append(radarVerdictBadge(job.radar));
@@ -697,6 +712,9 @@ function renderDownloads() {
     bar.className = "progress-bar";
     bar.style.setProperty("--progress", `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`);
     track.append(bar);
+    const eta = formatEta(job.status === "downloading" ? job.eta_seconds : null).replace(/^ · /, "");
+    track.dataset.eta = eta;
+    track.title = `${Number(job.percent || 0).toFixed(1)}%${eta ? ` · ${eta}` : ""}`;
     row.append(meta, track);
     if (job.error) {
       const hint = document.createElement("p");

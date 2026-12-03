@@ -23,6 +23,16 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 `GET /api/health` should return `{"status": "ok", "version": "1.0.0"}`.
 
+## v1.5.1 highlights
+
+- **Vision projectors (`mmproj`):** projector GGUFs get a `Projector` badge, a matching `mmproj*.gguf` in the model's folder is auto-paired (size-checked) and passed with `--mmproj`; per-server *Vision Projector* selector (Auto / None / a specific file).
+- **Capability badges** detected from GGUF metadata, the chat template and the filename: `Chat`, `Vision`, `Tools`, `Thinking`, `Code`, `Embedding`, `MoE`, `Uncensored`.
+- **Thinking / Reasoning toggle** per server (off passes `--reasoning-budget 0`).
+- **Test Server** button (`POST /api/servers/{id}/test`): health, latency, `pp tok/s` and `tg tok/s`; Dashboard shows **Prompt Processing (`pp tok/s`)** above Token Throughput.
+- **RAM card breakdown** (Used / Cached / Model mmap / Available) and a **download ETA** on Marketplace downloads.
+- **Built-in presets:** Coding, Creative, Low VRAM / Fast.
+- Library table rows keep one continuous divider under the Actions buttons.
+
 ## v1.5.0 highlights
 
 - **GGUF-Radar** static scanner (ported from [Root0ne/gguf-radar](https://github.com/Root0ne/gguf-radar), MIT): pre-download HTTP Range header check (CLEAN / WARNING / MALICIOUS, malicious downloads blocked unless overridden), Library scan with a SQLite cache, and one-click Sanitize for writable local folders only (read-only mounts such as `/mnt/models` are never touched).

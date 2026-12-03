@@ -85,11 +85,11 @@ class GgufInfoUnitTests(unittest.TestCase):
         self.assertIn("SomeLocalModel", fallback)
 
     def test_capability_tags(self):
-        self.assertIn("Coding", detect_capabilities(Path("Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf")))
+        self.assertIn("Code", detect_capabilities(Path("Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf")))
         self.assertIn("Chat", detect_capabilities(Path("Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf")))
         self.assertIn("Vision", detect_capabilities(Path("mmproj-mlabonne_gemma-3-12b-it-abliterated-f16.gguf")))
         self.assertIn("Vision", detect_capabilities(Path("gemma-3-12b-it-Q4_K_M.gguf")))
-        self.assertIn("Reasoning", detect_capabilities(Path("DeepSeek-R1-Distill-Qwen-Q4_K_M.gguf")))
+        self.assertIn("Thinking", detect_capabilities(Path("DeepSeek-R1-Distill-Qwen-Q4_K_M.gguf")))
         self.assertIn("Embedding", detect_capabilities(Path("nomic-embed-text-v1.5.gguf")))
         self.assertIn("Chat", detect_capabilities(Path("Llama-3.1-8B-Instruct-Q6_K.gguf")))
 
@@ -181,7 +181,7 @@ class EmulatorApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.0")
+        self.assertEqual(self.health.get("version"), "1.5.1")
 
     def test_models_include_info_and_capabilities(self):
         status, payload = _request(self.base, "/api/models")
@@ -192,7 +192,7 @@ class EmulatorApiTests(unittest.TestCase):
         self.assertIn("info_url", item)
         self.assertTrue(item["info_url"].startswith("https://huggingface.co/"))
         self.assertIn("capabilities", item)
-        self.assertIn("Coding", item["capabilities"])
+        self.assertIn("Code", item["capabilities"])
         self.assertIn("Chat", item["capabilities"])
 
     def test_emulator_start_loading_running_openai_and_stop(self):

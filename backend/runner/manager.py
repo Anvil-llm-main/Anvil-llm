@@ -20,6 +20,7 @@ from backend.runner.base import (
     KNOWN_CAPABILITIES,
     Runner,
     ServerRuntime,
+    canonical_capability,
     normalize_enabled_capabilities,
 )
 
@@ -51,6 +52,10 @@ class ServerStartBody(BaseModel):
     detected_capabilities: list[str] = Field(default_factory=list)
     enabled_capabilities: dict[str, bool] = Field(default_factory=dict)
     lan_bind: bool = False
+    # v1.5.1: "auto" pairs a matching mmproj in the model's folder, "none" disables, or a path.
+    mmproj: str = "auto"
+    # v1.5.1: False passes --reasoning-budget 0 (Qwen 3 / Gemma 4 / R1 style models).
+    thinking: bool = True
 
 
 class NullRunner(Runner):
@@ -158,7 +163,9 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.gpu_assignment = body.gpu_assignment
         current.extra_flags = body.extra_flags
         current.detected_capabilities = [
-            name for name in (body.detected_capabilities or []) if name in KNOWN_CAPABILITIES
+            canonical_capability(name)
+            for name in (body.detected_capabilities or [])
+            if canonical_capability(name) in KNOWN_CAPABILITIES
         ]
         current.enabled_capabilities = normalize_enabled_capabilities(
             current.detected_capabilities,
@@ -166,6 +173,8 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         )
         current.config = body.model_dump()
         current.lan_bind = bool(body.lan_bind)
+        current.mmproj = str(body.mmproj or "auto")
+        current.thinking = bool(body.thinking)
         _RUNTIMES[server_id] = current
         return current
 
@@ -718,6 +727,7 @@ def apply_capability_patch(runtime: ServerRuntime, body: CapabilityPatch) -> dic
         updates[body.capability] = bool(body.enabled)
     if not updates:
         raise _http_error(400, "Provide capability and enabled, or a capabilities map.")
+    updates = {canonical_capability(name): value for name, value in updates.items()}
     unknown = [name for name in updates if name not in KNOWN_CAPABILITIES]
     if unknown:
         raise _http_error(400, f"Unknown capability: {', '.join(unknown)}.")
@@ -749,6 +759,101 @@ async def patch_capabilities(server_id: str, body: CapabilityPatch) -> dict:
             f"[config] {name} {state} in real time",
         )
     return {"ok": True, "server": runtime.public(), "enabled_capabilities": runtime.enabled_capabilities}
+
+
+TEST_PROMPT = "Reply with exactly the word OK."
+
+
+def _test_result_from(data: dict[str, Any], latency: float, healthy: bool) -> dict[str, Any]:
+    from backend import throughput
+
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    tg, pp = throughput.timings_from_response(data)
+    completion = int(throughput._num(usage.get("completion_tokens")) or throughput._num(timings.get("predicted_n")))
+    prompt_tokens = int(throughput._num(usage.get("prompt_tokens")) or throughput._num(timings.get("prompt_n")))
+    if tg <= 0 and completion > 0 and latency > 0:
+        tg = completion / latency
+    choice = ((data.get("choices") or [{}])[0] or {}) if isinstance(data.get("choices"), list) else {}
+    message = choice.get("message") or {}
+    reply = str(message.get("content") or choice.get("text") or "").strip()
+    return {
+        "ok": True,
+        "healthy": healthy,
+        "latency_ms": round(latency * 1000.0, 1),
+        "pp_tps": round(pp, 1),
+        "tg_tps": round(tg, 1),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion,
+        "reply": reply[:200],
+    }
+
+
+@router.post("/api/servers/{server_id}/test")
+async def test_server(server_id: str) -> dict:
+    """One-click health + speed test: short deterministic prompt, reports latency, pp and tg tok/s."""
+    import httpx
+
+    runtime = get_runtime(server_id)
+    if not runtime:
+        raise _http_error(404, "Server was not found.")
+    if runtime.status != "running":
+        raise _http_error(409, "Start the server before testing it.")
+    label = runtime.name or server_id
+    body = {
+        "model": runtime.model_name or "model",
+        "messages": [{"role": "user", "content": TEST_PROMPT}],
+        "temperature": 0,
+        "seed": 42,
+        "max_tokens": 16,
+        "stream": False,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    started = time.perf_counter()
+    if runtime.emulated:
+        try:
+            data = await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
+        except HTTPException as exc:
+            raise _http_error(502, f"Test failed: {exc.detail}") from exc
+        result = _test_result_from(data, time.perf_counter() - started, True)
+    else:
+        from backend import throughput
+        from backend.runner.llama import get_runner as llama_runner
+
+        headers = llama_runner().upstream_headers(runtime)
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+        healthy = False
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                health = await client.get(f"{base}/health", headers=headers)
+                healthy = health.status_code == 200
+        except httpx.HTTPError:
+            healthy = False
+        if not healthy:
+            append_log("WARN", "test", label, "server test: /health did not answer")
+            raise _http_error(502, "Server did not answer its health check.")
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                response = await client.post(f"{base}/v1/chat/completions", json=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise _http_error(502, f"Test request failed: {exc}") from exc
+        latency = time.perf_counter() - started
+        if response.status_code >= 400:
+            raise _http_error(502, f"Test request failed ({response.status_code}): {response.text[:200]}")
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise _http_error(502, "Server returned a non-JSON reply.") from exc
+        throughput.record_from_response(runtime.id, data, latency)
+        result = _test_result_from(data, latency, healthy)
+    append_log(
+        "INFO",
+        "test",
+        label,
+        f"server test OK · {result['latency_ms']:.0f} ms · pp {result['pp_tps']:.1f} tok/s · tg {result['tg_tps']:.1f} tok/s",
+    )
+    result["server"] = runtime.public()
+    return result
 
 
 @router.get("/api/servers/{server_id}/v1/models")

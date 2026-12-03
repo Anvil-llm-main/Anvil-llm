@@ -267,7 +267,7 @@ class MarketplaceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.0")
+        self.assertEqual(self.health.get("version"), "1.5.1")
 
     def test_search_returns_mocked_cards_and_capabilities(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&sort=downloads&limit=5&source=huggingface")
@@ -276,7 +276,7 @@ class MarketplaceApiTests(unittest.TestCase):
         self.assertTrue(ids)
         self.assertTrue(all("Qwen/" in repo or "qwen" in repo.lower() for repo in ids))
         coder = next(item for item in payload["models"] if "Coder" in item["repo_id"])
-        self.assertIn("Coding", coder["capabilities"])
+        self.assertIn("Code", coder["capabilities"])
         self.assertTrue(coder["hf_url"].startswith("https://huggingface.co/"))
         self.assertIn("downloads", coder)
 

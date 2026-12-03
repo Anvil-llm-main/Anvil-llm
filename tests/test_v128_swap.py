@@ -106,7 +106,7 @@ class StandbySwapAndUxTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.0")
+        self.assertEqual(self.health.get("version"), "1.5.1")
 
     def _wait_running(self, server_id: str):
         deadline = time.time() + 8
@@ -189,10 +189,10 @@ class StandbySwapAndUxTests(unittest.TestCase):
         self.assertEqual(runtime["standby_model"], str(self.chat_model))
         caps = runtime.get("detected_capabilities") or []
         self.assertIn("Chat", caps)
-        self.assertIn("Reasoning", caps)
+        self.assertIn("Thinking", caps)
         self.assertIn("Vision", caps)
         enabled = runtime.get("enabled_capabilities") or {}
-        self.assertTrue(enabled.get("Reasoning"))
+        self.assertTrue(enabled.get("Thinking"))
         self.assertTrue(enabled.get("Vision"))
 
         status, logs = _request(self.base, "/api/logs")

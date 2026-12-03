@@ -151,7 +151,7 @@ class DevEmulatorRunner(Runner):
         if prompt:
             text += f" You said: {prompt[:240]}"
         message: dict[str, Any] = {"role": "assistant", "content": text}
-        if capability_enabled(runtime, "Reasoning", default=False):
+        if runtime.thinking and capability_enabled(runtime, "Thinking", default=False):
             thinking = (
                 "The user asked for a reply. I will answer from the emulated model "
                 "and keep the reasoning brief."
@@ -183,7 +183,12 @@ class DevEmulatorRunner(Runner):
                 }
             ],
             "usage": {"prompt_tokens": 16, "completion_tokens": completion_tokens, "total_tokens": 48},
-            "timings": {"predicted_per_second": round(tps, 2), "predicted_n": completion_tokens},
+            "timings": {
+                "predicted_per_second": round(tps, 2),
+                "predicted_n": completion_tokens,
+                "prompt_per_second": round(tps * 6.5, 2),
+                "prompt_n": 16,
+            },
         }
 
     async def _bind(self, runtime: ServerRuntime) -> str:

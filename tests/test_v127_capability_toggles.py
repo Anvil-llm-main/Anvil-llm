@@ -103,7 +103,7 @@ class CapabilityToggleTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.0")
+        self.assertEqual(self.health.get("version"), "1.5.1")
 
     def _wait_running(self, server_id: str):
         deadline = time.time() + 8
@@ -137,7 +137,7 @@ class CapabilityToggleTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, started)
         runtime = self._wait_running("srv-caps")
-        self.assertTrue(runtime["enabled_capabilities"].get("Reasoning"))
+        self.assertTrue(runtime["enabled_capabilities"].get("Thinking"))
         self.assertTrue(runtime["enabled_capabilities"].get("Vision"))
 
         status, chat = _request(
@@ -157,13 +157,13 @@ class CapabilityToggleTests(unittest.TestCase):
             payload={"capability": "Reasoning", "enabled": False},
         )
         self.assertEqual(status, 200, patched)
-        self.assertFalse(patched["enabled_capabilities"]["Reasoning"])
+        self.assertFalse(patched["enabled_capabilities"]["Thinking"])
         self.assertTrue(patched["enabled_capabilities"]["Vision"])
 
         status, logs = _request(self.base, "/api/logs")
         self.assertEqual(status, 200)
         messages = [item["msg"] for item in logs["logs"]]
-        self.assertTrue(any("[config] Reasoning disabled in real time" in msg for msg in messages), messages)
+        self.assertTrue(any("[config] Thinking disabled in real time" in msg for msg in messages), messages)
 
         status, chat = _request(
             self.base,
@@ -196,7 +196,7 @@ class CapabilityToggleTests(unittest.TestCase):
             payload={"capabilities": {"Reasoning": True}},
         )
         self.assertEqual(status, 200, patched)
-        self.assertTrue(patched["enabled_capabilities"]["Reasoning"])
+        self.assertTrue(patched["enabled_capabilities"]["Thinking"])
         status, chat = _request(
             self.base,
             "/api/servers/srv-caps/v1/chat/completions",

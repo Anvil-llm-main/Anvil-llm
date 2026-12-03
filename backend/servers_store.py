@@ -30,12 +30,36 @@ CREATE TABLE IF NOT EXISTS server_configs (
 );
 """
 
+# v1.5.1 columns, added in place on existing databases.
+_V151_COLUMNS = {
+    "mmproj": "TEXT NOT NULL DEFAULT 'auto'",
+    "thinking_enabled": "INTEGER NOT NULL DEFAULT 1",
+    "preset": "TEXT NOT NULL DEFAULT ''",
+}
+
 MIGRATED_KEY = "servers_localstorage_migrated"
 _CARD_LIMIT = 64 * 1024
 
 
 def init_schema(conn) -> None:
     conn.executescript(SCHEMA)
+    have = {row[1] for row in conn.execute("PRAGMA table_info(server_configs)").fetchall()}
+    for name, decl in _V151_COLUMNS.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE server_configs ADD COLUMN {name} {decl}")
+
+
+def normalize_mmproj(value: Any) -> str:
+    """'auto' (default), 'none', or an absolute .gguf path."""
+    text = str(value if value is not None else "auto").strip()
+    lowered = text.lower()
+    if lowered in {"", "auto"}:
+        return "auto"
+    if lowered in {"none", "off", "false", "0"}:
+        return "none"
+    if text.startswith("/") and lowered.endswith(".gguf") and "\x00" not in text:
+        return text[:4096]
+    return "auto"
 
 
 def _num(value: Any, default: float, cast=int):
@@ -61,6 +85,9 @@ def _columns_from_card(card: dict[str, Any]) -> dict[str, Any]:
         "extra_flags": str(card.get("extraFlags", card.get("extra_flags")) or "")[:2000],
         "lan_bind": 1 if _as_bool(card.get("lanBind", card.get("lan_bind")), False) else 0,
         "enabled_capabilities": json.dumps({str(k): bool(v) for k, v in caps.items()}),
+        "mmproj": normalize_mmproj(card.get("mmproj")),
+        "thinking_enabled": 0 if not _as_bool(card.get("thinking", card.get("thinking_enabled")), True) else 1,
+        "preset": str(card.get("preset") or "")[:40],
     }
 
 
@@ -83,6 +110,9 @@ def _row_to_dict(row) -> dict[str, Any]:
         "name": row["name"] or card.get("name") or row["id"],
         "port": row["port"],
         "lanBind": bool(row["lan_bind"]),
+        "mmproj": row["mmproj"],
+        "thinking": bool(row["thinking_enabled"]),
+        "preset": row["preset"],
     })
     return {
         "id": row["id"],
@@ -97,6 +127,9 @@ def _row_to_dict(row) -> dict[str, Any]:
         "temp": row["temp"],
         "extra_flags": row["extra_flags"],
         "lan_bind": bool(row["lan_bind"]),
+        "mmproj": row["mmproj"],
+        "thinking": bool(row["thinking_enabled"]),
+        "preset": row["preset"],
         "enabled_capabilities": caps if isinstance(caps, dict) else {},
         "desired_running": bool(row["desired_running"]),
         "updated_at": row["updated_at"],
@@ -154,14 +187,16 @@ def upsert_card(card: dict[str, Any], *, position: int | None = None) -> dict[st
         conn.execute(
             """
             INSERT INTO server_configs (id, position, name, port, model, standby_model, ctx_size, gpu_layers, threads, temp,
-                extra_flags, lan_bind, enabled_capabilities, card, updated_at)
+                extra_flags, lan_bind, enabled_capabilities, mmproj, thinking_enabled, preset, card, updated_at)
             VALUES (:id, :position, :name, :port, :model, :standby_model, :ctx_size, :gpu_layers, :threads, :temp,
-                :extra_flags, :lan_bind, :enabled_capabilities, :card, :updated_at)
+                :extra_flags, :lan_bind, :enabled_capabilities, :mmproj, :thinking_enabled, :preset, :card, :updated_at)
             ON CONFLICT(id) DO UPDATE SET position = excluded.position, name = excluded.name, port = excluded.port,
                 model = excluded.model, standby_model = excluded.standby_model, ctx_size = excluded.ctx_size,
                 gpu_layers = excluded.gpu_layers, threads = excluded.threads, temp = excluded.temp,
                 extra_flags = excluded.extra_flags, lan_bind = excluded.lan_bind,
-                enabled_capabilities = excluded.enabled_capabilities, card = excluded.card, updated_at = excluded.updated_at
+                enabled_capabilities = excluded.enabled_capabilities, mmproj = excluded.mmproj,
+                thinking_enabled = excluded.thinking_enabled, preset = excluded.preset,
+                card = excluded.card, updated_at = excluded.updated_at
             """,
             {"id": server_id, "position": position, **cols, "card": blob, "updated_at": now},
         )
@@ -199,6 +234,8 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
             "lanBind": bool(payload.get("lan_bind")),
             "standbyModel": payload.get("standby_model") or "",
             "enabledCapabilities": payload.get("enabled_capabilities") or {},
+            "mmproj": payload.get("mmproj") or "auto",
+            "thinking": payload.get("thinking", True) is not False,
             # A browser's richer card replaces this stub during the one-time migration.
             "autoCreated": True,
         }
@@ -206,8 +243,14 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
     with connect() as conn:
         init_schema(conn)
         conn.execute(
-            "UPDATE server_configs SET desired_running = 1, start_payload = ?, lan_bind = ? WHERE id = ?",
-            (json.dumps(payload), 1 if payload.get("lan_bind") else 0, server_id),
+            "UPDATE server_configs SET desired_running = 1, start_payload = ?, lan_bind = ?, mmproj = ?, thinking_enabled = ? WHERE id = ?",
+            (
+                json.dumps(payload),
+                1 if payload.get("lan_bind") else 0,
+                normalize_mmproj(payload.get("mmproj")),
+                0 if payload.get("thinking") is False else 1,
+                server_id,
+            ),
         )
 
 

@@ -267,12 +267,12 @@ def _matches_category(card: dict[str, Any], category: str) -> bool:
         return True
     caps = {item.lower() for item in card.get("capabilities") or []}
     hay = f"{card.get('repo_id') or ''} {' '.join(card.get('tags') or [])}".lower()
-    if category == "coding":
-        return "coding" in caps
+    if category in {"coding", "code"}:
+        return bool(caps & {"code", "coding"})
     if category == "vision":
         return "vision" in caps
-    if category == "reasoning":
-        return "reasoning" in caps
+    if category in {"reasoning", "thinking"}:
+        return bool(caps & {"thinking", "reasoning"})
     if category in {"small", "small / fast", "small-fast"}:
         return bool(SMALL_RE.search(hay)) and not LARGE_RE.search(hay)
     return True

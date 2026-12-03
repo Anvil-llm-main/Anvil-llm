@@ -46,6 +46,14 @@ const TIPS = {
   power: "Caps the graphics card's power draw, in watts, to reduce heat and electricity use.",
   flags: "Optional extra llama-server command-line flags passed through when the process starts.",
   gpu: "Which GPU this server instance should run on. Auto uses GPU 0 unless a later scheduler decides otherwise.",
+  mmproj: "The vision projector (mmproj .gguf) passed with --mmproj so the model can read images. Auto pairs a matching file in the model's folder.",
+};
+
+/* v1.5.1: built-in one-click presets (Free & Pro). Context is clamped to the slider and model. */
+const MODEL_PRESETS = {
+  coding: { label: "Coding", hint: "Focused, deterministic code (temp 0.2, larger context)", temperature: 0.2, context: 16384 },
+  creative: { label: "Creative", hint: "Looser, more varied writing (temp 0.85)", temperature: 0.85, context: 8192 },
+  "low-vram": { label: "Low VRAM / Fast", hint: "Modest 4K context, conservative settings for speed", temperature: 0.7, context: 4096 },
 };
 
 const STANDBY_LOGS = [
@@ -511,6 +519,8 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
   empty.textContent = emptyLabel;
   select.append(empty);
   libraryModels.forEach((model) => {
+    // v1.5.1: mmproj projector files are paired automatically, never loaded on their own.
+    if (model.is_projector) return;
     const option = document.createElement("option");
     option.value = model.id;
     option.textContent = `${model.name} (${model.quantisation} · ${model.size_human})`;
@@ -529,7 +539,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.0";
+    const label = data?.version ? `v${data.version}` : "v1.5.1";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -797,15 +807,36 @@ async function confirmDeleteModels() {
 const CAPABILITY_ICONS = {
   Chat: { label: "Chat", path: "M3 3.5h10a1 1 0 0 1 1 1V10a1 1 0 0 1-1 1H8l-3.5 2.5V11H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" },
   Vision: { label: "Vision / Images", path: "M1.5 8s2.8-4.5 6.5-4.5S14.5 8 14.5 8s-2.8 4.5-6.5 4.5S1.5 8 1.5 8z M8 6.2A1.8 1.8 0 1 1 8 9.8 1.8 1.8 0 0 1 8 6.2z" },
-  Coding: { label: "Coding", path: "M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5" },
-  Reasoning: { label: "Reasoning", path: "M8 2.5a4 4 0 0 1 3.2 6.4V11H4.8V8.9A4 4 0 0 1 8 2.5z M6 13h4" },
+  Tools: { label: "Tools / function calling", path: "M10.5 2.8l2.7 2.7-2 1-3.7 3.7-1.7-1.7 3.7-3.7z M4 12.5l2-2" },
+  Thinking: { label: "Thinking / reasoning", path: "M8 2.5a4 4 0 0 1 3.2 6.4V11H4.8V8.9A4 4 0 0 1 8 2.5z M6 13h4" },
+  Code: { label: "Code", path: "M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5" },
   Embedding: { label: "Embedding", path: "M2.5 5.5 L8 3 L13.5 5.5 L8 8z M2.5 8 L8 10.5 L13.5 8 M2.5 10.5 L8 13 L13.5 10.5" },
-  Tools: { label: "Tools", path: "M10.5 2.8l2.7 2.7-2 1-3.7 3.7-1.7-1.7 3.7-3.7z M4 12.5l2-2" },
+  MoE: { label: "Mixture of Experts", path: "M3 4h3v3H3z M10 4h3v3h-3z M6.5 9.5h3v3h-3z M4.5 7 L8 9.5 M11.5 7 L8 9.5" },
+  Uncensored: { label: "Uncensored / abliterated", path: "M8 2.5 L13 4.5V8c0 3-2.2 5-5 5.5C5.2 13 3 11 3 8V4.5z M5.5 10.5 L10.5 5.5" },
+  Projector: { label: "Vision projector (mmproj)", path: "M2.5 5h7v6h-7z M9.5 7 L13.5 5v6L9.5 9" },
 };
+/* v1.5.1: older builds called these Coding / Reasoning. */
+const CAPABILITY_ALIASES = { Coding: "Code", Reasoning: "Thinking" };
+const CAPABILITY_ORDER = ["Chat", "Vision", "Tools", "Thinking", "Code", "Embedding", "MoE", "Uncensored", "Projector"];
+/* Badges that are facts about the weights, not features you can switch off per server. */
+const INFO_ONLY_CAPABILITIES = new Set(["MoE", "Uncensored", "Projector"]);
+
+function canonicalCapability(name) {
+  const text = String(name || "").trim();
+  return CAPABILITY_ALIASES[text] || text;
+}
 
 function capabilityList(model) {
   const caps = Array.isArray(model?.capabilities) ? model.capabilities : [];
-  return caps.filter((item) => typeof item === "string" && item.trim());
+  const seen = new Set();
+  caps.forEach((item) => {
+    if (typeof item === "string" && item.trim()) seen.add(canonicalCapability(item));
+  });
+  return [...seen].sort((a, b) => {
+    const ia = CAPABILITY_ORDER.indexOf(a);
+    const ib = CAPABILITY_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
 }
 
 function modelRecordFor(server) {
@@ -823,8 +854,11 @@ function makeCapabilityPills(caps) {
   wrap.className = "cap-pills";
   caps.forEach((name) => {
     const pill = document.createElement("span");
-    pill.className = "cap-pill";
-    pill.textContent = name;
+    const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    pill.className = `cap-pill cap-pill--${slug}`;
+    pill.dataset.cap = name;
+    pill.textContent = name === "Projector" ? "Projector · mmproj" : name;
+    pill.title = CAPABILITY_ICONS[name]?.label || name;
     wrap.append(pill);
   });
   return wrap;
@@ -832,12 +866,17 @@ function makeCapabilityPills(caps) {
 
 function normalizeEnabledCapabilities(stored, caps) {
   const flags = {};
-  const source = stored && typeof stored === "object" ? stored : {};
+  const raw = stored && typeof stored === "object" ? stored : {};
+  const source = {};
+  Object.keys(raw).forEach((key) => {
+    if (typeof raw[key] === "boolean") source[canonicalCapability(key)] = raw[key];
+  });
   (caps || []).forEach((name) => {
+    if (INFO_ONLY_CAPABILITIES.has(name)) return;
     flags[name] = source[name] !== false;
   });
   Object.keys(source).forEach((name) => {
-    if (!(name in flags) && typeof source[name] === "boolean") flags[name] = source[name];
+    if (!(name in flags) && !INFO_ONLY_CAPABILITIES.has(name)) flags[name] = source[name];
   });
   return flags;
 }
@@ -858,17 +897,18 @@ function makeCapabilityIcons(caps, server = null) {
   const flags = server ? enabledCapabilitiesFor(server) : null;
   caps.forEach((name) => {
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
-    const enabled = flags ? flags[name] !== false : true;
-    const icon = document.createElement(server ? "button" : "span");
-    if (server) icon.type = "button";
-    icon.className = `cap-icon${enabled ? " is-enabled" : " is-disabled"}`;
+    const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
+    const enabled = flags && toggleable ? flags[name] !== false : true;
+    const icon = document.createElement(toggleable ? "button" : "span");
+    if (toggleable) icon.type = "button";
+    icon.className = `cap-icon cap-icon--${String(name).toLowerCase()}${enabled ? " is-enabled" : " is-disabled"}${toggleable ? "" : " is-info"}`;
     icon.dataset.capability = name;
-    const tip = server
+    const tip = toggleable
       ? `${name}: ${enabled ? "Enabled (click to disable)" : "Disabled (click to enable)"}`
       : spec.label;
     icon.title = tip;
     icon.setAttribute("aria-label", tip);
-    if (server) icon.setAttribute("aria-pressed", enabled ? "true" : "false");
+    if (toggleable) icon.setAttribute("aria-pressed", enabled ? "true" : "false");
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("aria-hidden", "true");
@@ -881,7 +921,7 @@ function makeCapabilityIcons(caps, server = null) {
     path.setAttribute("stroke-linejoin", "round");
     svg.append(path);
     icon.append(svg);
-    if (server) {
+    if (toggleable) {
       icon.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -896,6 +936,7 @@ function makeCapabilityIcons(caps, server = null) {
 async function toggleServerCapability(server, name) {
   const next = !isCapabilityEnabled(server, name);
   server.enabledCapabilities = { ...enabledCapabilitiesFor(server), [name]: next };
+  if (name === "Thinking") server.thinking = next;
   persistServers();
   refreshServerRowCapabilities(server.id);
   showToast(`${name} ${next ? "enabled" : "disabled"}`, "success");
@@ -1144,6 +1185,13 @@ function renderLibraryTable() {
     name.append(strong);
     const caps = capabilityList(model);
     if (caps.length) name.append(makeCapabilityPills(caps));
+    if (!model.is_projector && model.mmproj) {
+      const paired = document.createElement("span");
+      paired.className = "mmproj-note";
+      paired.textContent = `Vision projector: ${String(model.mmproj).split("/").pop()}`;
+      paired.title = model.mmproj;
+      name.append(paired);
+    }
     name.append(radarDetails(model.radar));
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
@@ -1154,8 +1202,13 @@ function renderLibraryTable() {
     size.textContent = model.size_human;
     const folder = document.createElement("td");
     folder.textContent = model.folder;
-    const actions = document.createElement("td");
-    actions.className = "row-actions";
+    // v1.5.1: the <td> stays a normal table cell (one continuous row divider); the flex
+    // layout lives on an inner wrapper so the buttons centre vertically.
+    const actionsCell = document.createElement("td");
+    actionsCell.className = "actions-cell";
+    const actions = document.createElement("div");
+    actions.className = "row-actions actions-wrap";
+    actionsCell.append(actions);
     const load = document.createElement("button");
     load.type = "button";
     load.className = "btn btn-ghost btn-compact load-into-btn";
@@ -1167,6 +1220,10 @@ function renderLibraryTable() {
     caret.setAttribute("aria-hidden", "true");
     caret.textContent = "▾";
     load.append("Load into ", caret);
+    if (model.is_projector) {
+      load.disabled = true;
+      load.title = "Vision projector — paired automatically with its model (Server Settings → Vision Projector)";
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "btn btn-danger btn-compact";
@@ -1215,7 +1272,7 @@ function renderLibraryTable() {
       actions.append(sanitize);
     }
     actions.append(remove);
-    tr.append(checkCell, name, quant, size, folder, actions);
+    tr.append(checkCell, name, quant, size, folder, actionsCell);
     body.append(tr);
   });
   renderLibraryBulkBar();
@@ -1641,6 +1698,9 @@ function defaultServer() {
     gpuAssignment: "auto",
     enabledCapabilities: {},
     lanBind: false,
+    mmproj: "auto",
+    thinking: true,
+    preset: "",
   };
 }
 
@@ -1694,7 +1754,60 @@ function normalizeServer(raw, index = 0) {
     gpuAssignment: normalizeGpuAssignment(raw?.gpuAssignment ?? raw?.gpu_id ?? raw?.gpu_index),
     enabledCapabilities: normalizeEnabledCapabilities(raw?.enabledCapabilities ?? raw?.enabled_capabilities, []),
     lanBind: Boolean(raw?.lanBind ?? raw?.lan_bind),
+    mmproj: normalizeMmprojChoice(raw?.mmproj),
+    thinking: (raw?.thinking ?? raw?.thinking_enabled) !== false,
+    preset: MODEL_PRESETS[raw?.preset] ? String(raw.preset) : "",
   };
+}
+
+function normalizeMmprojChoice(value) {
+  const text = String(value ?? "auto").trim();
+  const lower = text.toLowerCase();
+  if (!text || lower === "auto") return "auto";
+  if (["none", "off", "false"].includes(lower)) return "none";
+  return text.startsWith("/") && lower.endsWith(".gguf") ? text : "auto";
+}
+
+
+
+function presetValues(key, server) {
+  const preset = MODEL_PRESETS[key];
+  if (!preset) return null;
+  const model = modelRecordFor(server);
+  const trained = Number(model?.context_length) || 0;
+  let context = preset.context;
+  if (trained > 0) context = Math.min(context, trained);
+  context = Math.max(512, Math.min(32768, Math.round(context / 512) * 512));
+  const values = { temperature: preset.temperature, context };
+  if (key === "low-vram") {
+    values.layers = serverDefaults.has_gpu ? Math.min(numberOr(server?.layers, serverDefaults.layers), 33) : 0;
+  }
+  return values;
+}
+
+function applyModelPreset(server, key, panel = null) {
+  const values = presetValues(key, server);
+  if (!server || !values) return false;
+  server.temperature = values.temperature;
+  server.context = values.context;
+  if (values.layers !== undefined) server.layers = values.layers;
+  server.preset = key;
+  persistServers();
+  const root = panel || document;
+  const sliders = { "#context-length": server.context, "#temperature": server.temperature, "#gpu-layers": server.layers };
+  Object.entries(sliders).forEach(([selector, value]) => {
+    const input = root.querySelector(selector);
+    if (input) {
+      input.value = String(value);
+      updateSlider(input);
+    }
+  });
+  root.querySelectorAll("[data-preset]").forEach((chip) => {
+    const active = chip.dataset.preset === key;
+    chip.classList.toggle("is-active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  return true;
 }
 
 function loadServers() {
@@ -2045,7 +2158,13 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     setGauge("vram", mem.percent, `${Math.round(Number(mem.percent) || 0)}%`, vramSub, power, `VRAM usage ${Math.round(Number(mem.percent) || 0)} percent`);
   }
   const ramSub = `${formatGb(ram.used_gb)} / ${formatGb(ram.total_gb)}`;
-  setGauge("ram", ram.percent, `${Number(ram.percent || 0).toFixed(1)}%`, ramSub, disk.total_gb ? `Disk ${disk.percent}% of ${formatGb(disk.total_gb)}` : "System memory", `System memory ${ram.percent || 0} percent`);
+  const mmapGb = Number(ram.model_mmap_gb) || 0;
+  const cachedGb = Number(ram.cached_gb) || 0;
+  const ramCaption = mmapGb > 0
+    ? `Model mmap ${formatGb(mmapGb)} · Cached ${formatGb(cachedGb)}`
+    : (cachedGb > 0 ? `Cached ${formatGb(cachedGb)} · Free ${formatGb(ram.available_gb)}` : (disk.total_gb ? `Disk ${disk.percent}% of ${formatGb(disk.total_gb)}` : "System memory"));
+  setGauge("ram", ram.percent, `${Number(ram.percent || 0).toFixed(1)}%`, ramSub, ramCaption, `System memory ${ram.percent || 0} percent`);
+  applyRamBreakdown(ram);
   const cpuSub = host.cpu_count ? `${host.cpu_count} cores` : "CPU";
   const cpuCaption = host.cpu_freq_mhz ? `${Math.round(host.cpu_freq_mhz)} MHz` : (host.uptime_seconds ? `Up ${formatUptime(host.uptime_seconds)}` : "CPU");
   setGauge("cpu", host.cpu_percent, `${Number(host.cpu_percent || 0).toFixed(1)}%`, cpuSub, cpuCaption, `CPU utilisation ${host.cpu_percent || 0} percent`);
@@ -2053,6 +2172,21 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   if (emulated) emulated.hidden = !snapshot.emulated;
   applyThroughput(snapshot);
   paintIdleCharts();
+}
+
+/* v1.5.1: memory-mapped GGUF weights live in the page cache, so show it next to "used". */
+function applyRamBreakdown(ram) {
+  const set = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  const has = (key) => ram && ram[key] !== undefined && ram[key] !== null;
+  set("ram-used", has("used_gb") ? formatGb(ram.used_gb) : "—");
+  set("ram-cached", has("cached_gb") ? formatGb(ram.cached_gb) : "—");
+  set("ram-mmap", has("model_mmap_gb") ? formatGb(ram.model_mmap_gb) : "—");
+  set("ram-available", has("available_gb") ? formatGb(ram.available_gb) : "—");
+  const box = document.getElementById("ram-breakdown");
+  if (box) box.title = "Cached = Linux page cache + buffers (includes memory-mapped model weights). Model mmap = resident GGUF pages of running llama-server processes.";
 }
 
 function formatTps(value) {
@@ -2097,6 +2231,35 @@ function applyThroughput(snapshot) {
   if (promptEl) promptEl.textContent = formatTps(tp.prompt_tokens_per_sec);
   const activeEl = document.getElementById("throughput-active");
   if (activeEl) activeEl.textContent = String(active);
+  applyPromptThroughput(tp, generating);
+}
+
+function applyPromptThroughput(tp, generating) {
+  const strip = document.getElementById("pp-strip");
+  if (!strip) return;
+  const current = Number(tp.prompt_tokens_per_sec) || 0;
+  const last = Number(tp.last_prompt_tokens_per_sec) || 0;
+  const series = seriesFromHistory("pp");
+  const peak = series.reduce((max, value) => Math.max(max, Number(value) || 0), current);
+  const busy = current > 0;
+  strip.classList.toggle("is-active", busy);
+  const value = document.getElementById("pp-value");
+  if (value) value.textContent = formatTps(current);
+  const state = document.getElementById("pp-state");
+  if (state) {
+    state.textContent = busy ? "Processing" : (generating ? "Generating" : "Idle");
+    state.classList.toggle("is-live", busy);
+  }
+  const sub = document.getElementById("pp-sub");
+  if (sub) {
+    if (busy) sub.textContent = "Prompt evaluation speed of the latest request";
+    else if (last > 0) sub.textContent = `Last: ${formatTps(last)} pp tok/s`;
+    else sub.textContent = "No prompt processed yet";
+  }
+  const peakEl = document.getElementById("pp-peak");
+  if (peakEl) peakEl.textContent = formatTps(peak);
+  const lastEl = document.getElementById("pp-last");
+  if (lastEl) lastEl.textContent = formatTps(last);
 }
 
 function ingestTelemetryPayload(payload) {
@@ -2124,6 +2287,7 @@ function seriesFromHistory(key) {
     if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
     if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
+    if (key === "pp") return Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
     return 0;
   });
 }
@@ -2227,7 +2391,7 @@ function paintIdleCharts() {
     const parent = canvas.parentElement;
     const cssWidth = Math.max(parent?.clientWidth || canvas.clientWidth || 200, 80);
     const cssHeight = Number(canvas.dataset.height) || 72;
-    const isTps = canvas.dataset.series === "tps";
+    const isTps = canvas.dataset.series === "tps" || canvas.dataset.series === "pp";
     const dpr = window.devicePixelRatio || 1;
 
     canvas.width = Math.round(cssWidth * dpr);
@@ -2290,7 +2454,12 @@ function updateSlider(input) {
   const val = Number(input.value);
   const pct = max === min ? 0 : ((val - min) / (max - min)) * 100;
   input.style.setProperty("--slider-fill", `${pct}%`);
-  const readout = document.getElementById(input.dataset.readout);
+  // v1.5.1: look inside the slider's own field first so a panel that is not attached yet
+  // (server settings drawer) still shows the saved value instead of the HTML default.
+  const readoutId = input.dataset.readout || "";
+  const readout = readoutId
+    ? (input.closest(".field")?.querySelector(`#${CSS.escape(readoutId)}`) || document.getElementById(readoutId))
+    : null;
   if (readout) readout.textContent = formatSliderValue(input.dataset.slider, val);
 }
 
@@ -2307,6 +2476,13 @@ function bindSliders(root = document, server = null) {
       if (input.dataset.slider === "context") current.context = Number(input.value);
       if (input.dataset.slider === "layers") current.layers = Number(input.value);
       if (input.dataset.slider === "temp") current.temperature = Number(input.value);
+      if (["context", "layers", "temp"].includes(input.dataset.slider) && current.preset) {
+        current.preset = "";
+        root.querySelectorAll("[data-preset]").forEach((chip) => {
+          chip.classList.remove("is-active");
+          chip.setAttribute("aria-pressed", "false");
+        });
+      }
       if (input.dataset.slider === "logsize") {
         persistLogSettings();
         return;
@@ -2720,6 +2896,21 @@ function renderInstances() {
       actions.append(settings);
       if (status === "running" || status === "loading") {
         if (status === "running") {
+          const test = document.createElement("button");
+          test.type = "button";
+          test.className = "btn btn-accent-outline btn-compact server-test-btn";
+          test.dataset.testServer = server.id;
+          test.textContent = serverTestState[server.id]?.busy ? "Testing…" : "Test";
+          test.disabled = Boolean(serverTestState[server.id]?.busy);
+          test.title = "Send a short prompt and measure latency, pp tok/s and tg tok/s";
+          test.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            testServerInstance(server);
+          });
+          actions.append(test);
+          const result = serverTestState[server.id]?.result;
+          if (result) actions.prepend(makeServerTestPill(result));
           const restart = document.createElement("button");
           restart.type = "button";
           restart.className = "btn btn-ghost btn-compact";
@@ -2823,6 +3014,40 @@ function renderInstances() {
   renderLogs();
 }
 
+function fillMmprojSelect(select, hint, server) {
+  if (!select) return;
+  const model = modelRecordFor(server);
+  const candidates = Array.isArray(model?.mmproj_candidates) ? model.mmproj_candidates : [];
+  const choice = normalizeMmprojChoice(server.mmproj);
+  select.replaceChildren();
+  const autoLabel = model?.mmproj ? `Auto (${String(model.mmproj).split("/").pop()})` : "Auto (none found in folder)";
+  [["auto", autoLabel], ["none", "None (text only)"]].forEach(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  });
+  candidates.forEach((path) => {
+    const option = document.createElement("option");
+    option.value = path;
+    option.textContent = String(path).split("/").pop();
+    select.append(option);
+  });
+  if (choice !== "auto" && choice !== "none" && !candidates.includes(choice)) {
+    const orphan = document.createElement("option");
+    orphan.value = choice;
+    orphan.textContent = `${String(choice).split("/").pop()} (not in model folder)`;
+    select.append(orphan);
+  }
+  select.value = choice;
+  if (hint) {
+    if (!model) hint.textContent = "Pick a model first; Auto pairs a matching mmproj*.gguf from its folder.";
+    else if (choice === "none") hint.textContent = "Vision off — the model loads text-only.";
+    else if (choice === "auto") hint.textContent = model.mmproj ? "Vision on — the paired projector is passed with --mmproj." : "No projector in this model's folder; the model loads text-only.";
+    else hint.textContent = "Vision on — this projector is passed with --mmproj.";
+  }
+}
+
 function renderInstancePanel(server) {
   const panel = document.createElement("div");
   panel.className = "instance instance-panel";
@@ -2834,6 +3059,15 @@ function renderInstancePanel(server) {
           <option value="">Select a .gguf model…</option>
         </select>
       </label>
+      <div class="field field-full preset-field">
+        <span>Model Preset</span>
+        <div class="preset-chips" role="group" aria-label="Built-in model presets">
+          <button type="button" class="chip preset-chip" data-preset="coding" aria-pressed="false">Coding</button>
+          <button type="button" class="chip preset-chip" data-preset="creative" aria-pressed="false">Creative</button>
+          <button type="button" class="chip preset-chip" data-preset="low-vram" aria-pressed="false">Low VRAM / Fast</button>
+        </div>
+        <small class="hint" id="instance-preset-hint">One click sets temperature and context; saved on this host.</small>
+      </div>
       <label class="field">
         <span class="label-slot" data-label="port"></span>
         <input type="number" id="instance-port" min="1" max="65535" />
@@ -2871,6 +3105,16 @@ function renderInstancePanel(server) {
         </span>
         <input type="range" id="temperature" min="0" max="2" step="0.05" data-slider="temp" data-readout="temp-readout" />
       </label>
+      <label class="field field-full" id="instance-mmproj-field">
+        <span class="label-slot" data-label="mmproj"></span>
+        <select id="instance-mmproj" aria-label="Vision projector (mmproj)"></select>
+        <small class="hint" id="instance-mmproj-hint">Auto pairs a matching mmproj*.gguf from the model's folder.</small>
+      </label>
+      <label class="check-field field-full thinking-toggle">
+        <input type="checkbox" id="instance-thinking" />
+        <span>Thinking / Reasoning</span>
+      </label>
+      <p class="hint thinking-hint">On = model default. Off passes <code>--reasoning-budget 0</code> (Qwen 3, Gemma 4, R1-style). Applies on next start.</p>
     </form>
     <details class="drawer">
       <summary>Advanced &amp; GPU Settings</summary>
@@ -2922,6 +3166,7 @@ function renderInstancePanel(server) {
     power: "GPU Power Limit",
     flags: "Extra llama-server flags",
     gpu: "GPU Assignment",
+    mmproj: "Vision Projector (mmproj)",
   };
   panel.querySelectorAll(".label-slot").forEach((slot) => {
     const key = slot.dataset.label;
@@ -2955,6 +3200,46 @@ function renderInstancePanel(server) {
     });
   }
 
+  const mmprojSelect = panel.querySelector("#instance-mmproj");
+  const mmprojHint = panel.querySelector("#instance-mmproj-hint");
+  const syncMmproj = () => fillMmprojSelect(mmprojSelect, mmprojHint, server);
+  syncMmproj();
+  mmprojSelect?.addEventListener("change", () => {
+    server.mmproj = normalizeMmprojChoice(mmprojSelect.value);
+    persistServers();
+    syncMmproj();
+    const status = runtimeFor(server.id).status;
+    if (status === "running" || status === "loading") {
+      showToast(`Restart ${server.name} to apply the vision projector.`, "info", "", { notify: false });
+    }
+  });
+  const thinking = panel.querySelector("#instance-thinking");
+  if (thinking) {
+    thinking.checked = server.thinking !== false;
+    thinking.addEventListener("change", () => {
+      server.thinking = Boolean(thinking.checked);
+      server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
+      persistServers();
+      refreshServerRowCapabilities(server.id);
+      const status = runtimeFor(server.id).status;
+      if (status === "running" || status === "loading") {
+        showToast(`Restart ${server.name} to apply Thinking ${server.thinking ? "on" : "off"}.`, "info", "", { notify: false });
+      }
+    });
+  }
+  panel.querySelectorAll("[data-preset]").forEach((chip) => {
+    const active = chip.dataset.preset === server.preset;
+    chip.classList.toggle("is-active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+    chip.title = MODEL_PRESETS[chip.dataset.preset]?.hint || "";
+    chip.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (applyModelPreset(server, chip.dataset.preset, panel)) {
+        showToast(`${MODEL_PRESETS[chip.dataset.preset].label} preset applied`, "success", "", { notify: false });
+      }
+    });
+  });
+
   port.value = String(server.port);
   context.value = String(server.context);
   layers.value = String(server.layers);
@@ -2987,8 +3272,10 @@ function renderInstancePanel(server) {
   panel.querySelector("#instance-gpu-field")?.classList.toggle("is-locked", !isPro());
   modelSelect?.addEventListener("change", () => {
     server.model = modelSelect.value;
+    if (server.mmproj && server.mmproj !== "auto" && server.mmproj !== "none") server.mmproj = "auto";
     persistServers();
     refreshServerRowCapabilities(server.id);
+    syncMmproj();
   });
   gpuSelect?.addEventListener("change", () => {
     if (!isPro()) {
@@ -3715,6 +4002,8 @@ function serverStartPayload(server) {
     standby_model: modelPathFor(server.standbyModel),
     standby_model_name: modelDisplayName(server.standbyModel),
     lan_bind: Boolean(server.lanBind),
+    mmproj: normalizeMmprojChoice(server.mmproj),
+    thinking: server.thinking !== false,
   };
 }
 
@@ -3849,6 +4138,44 @@ async function pullBackendLogs() {
     if (added) renderLogs();
   } catch {
     /* logs are best-effort */
+  }
+}
+
+/* === v1.5.1: one-click Test Server (health, latency, pp tok/s, tg tok/s) === */
+const serverTestState = {};
+
+function makeServerTestPill(result) {
+  const pill = document.createElement("span");
+  pill.className = `pill server-test-pill${result.ok ? " is-ok" : " is-fail"}`;
+  pill.dataset.serverTestResult = "1";
+  if (result.ok) {
+    pill.textContent = `✓ ${Math.round(Number(result.latency_ms) || 0)} ms · pp ${formatTps(result.pp_tps)} · tg ${formatTps(result.tg_tps)} tok/s`;
+    pill.title = `Healthy · ${result.prompt_tokens || 0} prompt / ${result.completion_tokens || 0} completion tokens${result.reply ? ` · reply: ${result.reply}` : ""}`;
+  } else {
+    pill.textContent = "✕ Test failed";
+    pill.title = result.error || "Test failed";
+  }
+  return pill;
+}
+
+async function testServerInstance(server) {
+  if (!server || serverTestState[server.id]?.busy) return;
+  serverTestState[server.id] = { ...(serverTestState[server.id] || {}), busy: true };
+  renderInstances();
+  try {
+    const result = await api(`/api/servers/${encodeURIComponent(server.id)}/test`, { method: "POST" });
+    serverTestState[server.id] = { busy: false, result: { ...result, ok: true } };
+    showToast(
+      `${server.name}: ${Math.round(Number(result.latency_ms) || 0)} ms · pp ${formatTps(result.pp_tps)} tok/s · tg ${formatTps(result.tg_tps)} tok/s`,
+      "success",
+      result.reply ? `Reply: ${String(result.reply).slice(0, 80)}${String(result.reply).length > 80 ? "…" : ""}` : "",
+      { notify: false },
+    );
+  } catch (error) {
+    serverTestState[server.id] = { busy: false, result: { ok: false, error: error.message || "Test failed" } };
+    showToast(error.message || "Server test failed.", "error", "", { notify: false });
+  } finally {
+    renderInstances();
   }
 }
 

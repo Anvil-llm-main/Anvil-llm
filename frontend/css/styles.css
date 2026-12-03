@@ -5107,3 +5107,213 @@ input[type="password"] {
     align-items: flex-start;
   }
 }
+
+/* ---- v1.5.1: Library Actions cell, capability badges, presets, vision projector, test pill, pp strip, RAM breakdown ---- */
+
+/* The Actions <td> stays a real table cell so every row has one continuous bottom divider;
+   the flex layout lives on the inner .actions-wrap. */
+.library-table td.actions-cell {
+  display: table-cell;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.library-table td {
+  vertical-align: middle;
+}
+
+.library-table .actions-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.library-table .actions-wrap > .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.mmproj-note {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* Capability badges: one muted tint per badge, readable in every theme. */
+.cap-pill {
+  --cap-tint: var(--text-muted);
+  color: color-mix(in srgb, var(--cap-tint) 85%, var(--text));
+  border-color: color-mix(in srgb, var(--cap-tint) 45%, var(--border));
+  background: color-mix(in srgb, var(--cap-tint) 10%, var(--bg));
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.cap-pill--chat { --cap-tint: var(--text-muted); }
+.cap-pill--vision { --cap-tint: #4aa3df; }
+.cap-pill--tools { --cap-tint: #c9a227; }
+.cap-pill--thinking { --cap-tint: #a777e3; }
+.cap-pill--code { --cap-tint: #3fb68b; }
+.cap-pill--embedding { --cap-tint: #7f8ea3; }
+.cap-pill--moe { --cap-tint: #e07a5f; }
+.cap-pill--uncensored { --cap-tint: #d4566b; }
+.cap-pill--projector { --cap-tint: var(--accent); font-weight: 600; }
+
+.cap-icon.is-info {
+  cursor: default;
+  opacity: 0.85;
+}
+
+[data-theme="high-contrast"] .cap-pill {
+  color: #ffd400;
+  background: #000000;
+  border-color: #ffffff;
+}
+
+[data-theme="high-contrast"] .cap-pill--projector,
+[data-theme="high-contrast"] .cap-pill--uncensored {
+  color: #000000;
+  background: #ffd400;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .cap-icon.is-info {
+  color: #ffffff;
+  background: #000000;
+  border-color: #ffffff;
+  opacity: 1;
+}
+
+/* Built-in presets */
+.preset-field > span:first-child {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-chip.is-active,
+.preset-chip[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-theme="high-contrast"] .preset-chip.is-active,
+[data-theme="high-contrast"] .preset-chip[aria-pressed="true"] {
+  color: #000000;
+  background: #ffd400;
+  border-color: #ffd400;
+}
+
+.thinking-hint code {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* Test Server result pill */
+.server-test-pill {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.server-test-pill.is-ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
+  background: color-mix(in srgb, var(--ok) 10%, var(--card-muted));
+}
+
+.server-test-pill.is-fail {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--card-muted));
+}
+
+[data-theme="high-contrast"] .server-test-pill.is-ok,
+[data-theme="high-contrast"] .server-test-pill.is-fail {
+  color: #ffffff;
+  background: #000000;
+  border: 2px solid #ffffff;
+}
+
+/* Prompt processing strip sits directly above Token Throughput */
+.throughput-strip--pp + .throughput-strip {
+  margin-top: 4px;
+}
+
+/* RAM card: Used / Cached / Model mmap / Available */
+.ram-breakdown {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 10px;
+  margin: 6px 0 0;
+}
+
+.ram-breakdown div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ram-breakdown dt {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ram-breakdown dd {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+#ram-mmap {
+  color: var(--accent);
+}
+
+[data-theme="high-contrast"] .ram-breakdown dt {
+  color: #ffffff;
+}
+
+[data-theme="high-contrast"] #ram-mmap {
+  color: #ffd400;
+}
+
+@media (max-width: 900px) {
+  .library-table td.actions-cell {
+    white-space: normal;
+  }
+
+  .ram-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .server-test-pill {
+    flex-basis: 100%;
+    text-align: center;
+  }
+
+  .preset-chips .chip {
+    flex: 1 1 auto;
+  }
+}

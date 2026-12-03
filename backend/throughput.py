@@ -1,5 +1,7 @@
 """Live token throughput (tok/s) for the Dashboard telemetry.
 
+Both generation (``tg tok/s``) and prompt processing (``pp tok/s``) are tracked.
+
 Sources, merged per instance:
 * llama-server ``/metrics`` (needs ``--metrics``), polled by the telemetry loop.
 * Completion responses and SSE streams that pass through Anvil-LLM
@@ -310,6 +312,7 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
     active = total = 0
     emulated_active = False
     last_tps = 0.0
+    last_prompt = 0.0
     last_at = 0.0
     for item in list(_STATE.values()):
         view = _instance_view(item, stamp)
@@ -320,7 +323,7 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
         if (view["tps"] > 0 or view["active"] > 0) and item.emulated:
             emulated_active = True
         if item.last_at > last_at:
-            last_at, last_tps = item.last_at, item.last_tps
+            last_at, last_tps, last_prompt = item.last_at, item.last_tps, item.last_prompt_tps
     busy = tps > 0 or active > 0
     source = "idle" if not busy else ("emulated" if emulated_active else "live")
     return {
@@ -329,6 +332,8 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
         "active_requests": int(active),
         "total_tokens": int(total),
         "last_tokens_per_sec": round(last_tps, 1),
+        # v1.5.1: prompt processing (pp tok/s) of the most recent finished generation.
+        "last_prompt_tokens_per_sec": round(last_prompt, 1),
         "last_at": last_at or None,
         "source": source,
         "last_updated": stamp,

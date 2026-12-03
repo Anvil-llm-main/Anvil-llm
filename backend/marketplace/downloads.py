@@ -99,6 +99,28 @@ def resolve_download_folder(raw: str | None) -> Path:
     return resolved
 
 
+ETA_SMOOTHING = 0.2  # weight of the newest 0.25 s sample in the rolling transfer rate
+
+
+def rolling_rate(previous: Any, sample: float) -> float:
+    """Exponentially-weighted transfer rate so the ETA does not jump on every chunk."""
+    try:
+        prev = float(previous or 0)
+    except (TypeError, ValueError):
+        prev = 0.0
+    sample = max(0.0, float(sample or 0))
+    if prev <= 0:
+        return sample
+    return prev + ETA_SMOOTHING * (sample - prev)
+
+
+def estimate_eta(total: int, done: int, rate_bps: float) -> int | None:
+    """Seconds remaining, or None while the size or rate is unknown."""
+    if total <= 0 or rate_bps <= 1 or done >= total:
+        return None if done < total or total <= 0 else 0
+    return int(round((total - done) / rate_bps))
+
+
 def _public_job(job: dict[str, Any]) -> dict[str, Any]:
     total = int(job.get("total_bytes") or 0)
     done = int(job.get("downloaded_bytes") or 0)
@@ -116,6 +138,8 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "total_bytes": total,
         "percent": percent,
         "speed_bps": int(job.get("speed_bps") or 0),
+        "avg_bps": int(job.get("avg_bps") or 0),
+        "eta_seconds": estimate_eta(total, done, float(job.get("avg_bps") or 0)) if job["status"] == "downloading" else None,
         "status": job["status"],
         "error": job.get("error") or "",
         "started_at": job.get("started_at") or 0,
@@ -228,6 +252,7 @@ async def _run_download(download_id: str) -> None:
                             if now - last_tick >= 0.25:
                                 delta = current["downloaded_bytes"] - last_bytes
                                 current["speed_bps"] = int(delta / elapsed)
+                                current["avg_bps"] = rolling_rate(current.get("avg_bps"), current["speed_bps"])
                                 last_tick = now
                                 last_bytes = current["downloaded_bytes"]
                             current["updated_at"] = now

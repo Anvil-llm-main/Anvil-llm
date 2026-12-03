@@ -74,6 +74,75 @@ def bind_host(runtime: ServerRuntime) -> str:
     return "0.0.0.0" if (runtime.lan_bind or runtime.config.get("lan_bind")) else "127.0.0.1"
 
 
+_MMPROJ_FLAGS = {"--mmproj", "-mm", "--no-mmproj", "--mmproj-url", "-mmu"}
+_REASONING_FLAGS = {"--reasoning-budget", "--reasoning-format"}
+
+
+def _user_flags(extra: str) -> set[str]:
+    try:
+        return {part.split("=", 1)[0] for part in shlex.split(extra or "")}
+    except ValueError:
+        return set()
+
+
+def _inside_model_folders(path: Path, model: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    try:
+        if resolved.parent == model.resolve().parent:
+            return True
+    except OSError:
+        pass
+    try:
+        from backend.config import get_folders
+
+        for folder in get_folders():
+            root = Path(folder["path"]).expanduser()
+            try:
+                resolved.relative_to(root.resolve())
+                return True
+            except (ValueError, OSError):
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def resolve_mmproj(runtime: ServerRuntime) -> Path | None:
+    """The projector to pass with --mmproj for this runtime, or None.
+
+    ``auto`` pairs a matching mmproj*.gguf in the model's folder, ``none`` disables it and an
+    absolute path picks one explicitly (must be a projector inside a model folder).
+    Turning the Vision capability off also skips the projector (saves RAM).
+    """
+    from backend.models.gguf_info import find_mmproj, is_projector_file
+
+    choice = str(runtime.mmproj or runtime.config.get("mmproj") or "auto").strip()
+    if choice.lower() in {"none", "off"}:
+        return None
+    if _user_flags(runtime.extra_flags) & _MMPROJ_FLAGS:
+        return None
+    flags = runtime.enabled_capabilities or {}
+    if flags.get("Vision") is False:
+        return None
+    model = Path(runtime.model or "")
+    if choice.lower() in {"", "auto"}:
+        return find_mmproj(model) if model.is_file() else None
+    candidate = Path(choice).expanduser()
+    if not candidate.is_absolute() or not candidate.is_file() or not is_projector_file(candidate):
+        raise HTTPException(status_code=400, detail=f"Vision projector not found or not an mmproj GGUF: {choice}")
+    if not _inside_model_folders(candidate, model):
+        raise HTTPException(status_code=400, detail="Vision projector must be in the model's folder or a configured model folder.")
+    return candidate
+
+
+def thinking_disabled(runtime: ServerRuntime) -> bool:
+    flags = runtime.enabled_capabilities or {}
+    return (not runtime.thinking) or flags.get("Thinking") is False
+
+
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
     threads = int(runtime.config.get("threads") or 0) or default_threads()
@@ -88,6 +157,12 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         "--alias", runtime.model_name or Path(runtime.model).stem,
         "--metrics",
     ]
+    projector = resolve_mmproj(runtime)
+    runtime.mmproj_path = str(projector) if projector else ""
+    if projector:
+        command.extend(["--mmproj", str(projector)])
+    if thinking_disabled(runtime) and not (_user_flags(runtime.extra_flags) & {"--reasoning-budget"}):
+        command.extend(["--reasoning-budget", "0"])
     command.extend(_extra_args(runtime.extra_flags))
     return command
 

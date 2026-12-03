@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.0</span>
+          <span class="pill version-pill" id="version-pill">v1.5.1</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -211,17 +211,45 @@
                           <span class="chart-scale" data-chart-scale="ram">scale: 0–10%</span>
                         </div>
                         <span class="chart-caption" data-metric-caption="ram">Connecting…</span>
+                        <dl class="ram-breakdown" id="ram-breakdown" aria-label="Memory breakdown">
+                          <div><dt>Used</dt><dd id="ram-used">—</dd></div>
+                          <div><dt>Cached</dt><dd id="ram-cached">—</dd></div>
+                          <div><dt>Model mmap</dt><dd id="ram-mmap">—</dd></div>
+                          <div><dt>Available</dt><dd id="ram-available">—</dd></div>
+                        </dl>
                       </div>
                     </div>
                   </article>
                 </div>
+
+                <section class="throughput-strip throughput-strip--pp" id="pp-strip" data-throughput-pp aria-label="Prompt processing throughput">
+                  <div class="throughput-main">
+                    <h3>Prompt Processing</h3>
+                    <div class="throughput-reading">
+                      <strong id="pp-value">0.0</strong>
+                      <span class="throughput-unit">pp tok/s</span>
+                      <span class="pill throughput-state" id="pp-state">Idle</span>
+                    </div>
+                    <span class="throughput-sub" id="pp-sub">No prompt processed yet</span>
+                  </div>
+                  <div class="throughput-chart">
+                    <div class="chart-wrap">
+                      <canvas class="idle-chart" width="280" height="44" aria-hidden="true" data-series="pp" data-height="44" data-unit="tok/s"></canvas>
+                      <span class="chart-scale" data-chart-scale="pp">scale: 0–10 tok/s</span>
+                    </div>
+                  </div>
+                  <dl class="throughput-stats">
+                    <div><dt>Peak</dt><dd id="pp-peak">0.0</dd></div>
+                    <div><dt>Last</dt><dd id="pp-last">0.0</dd></div>
+                  </dl>
+                </section>
 
                 <section class="throughput-strip" id="throughput-strip" data-throughput aria-label="Token throughput">
                   <div class="throughput-main">
                     <h3>Token Throughput</h3>
                     <div class="throughput-reading">
                       <strong id="throughput-value">0.0</strong>
-                      <span class="throughput-unit">tok/s</span>
+                      <span class="throughput-unit">tg tok/s</span>
                       <span class="pill throughput-state" id="throughput-state">Idle</span>
                     </div>
                     <span class="throughput-sub" id="throughput-sub">No generation running</span>
@@ -951,7 +979,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.5.0</dd>
+                    <dd id="dashboard-version">v1.5.1</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -972,7 +1000,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.0</span>
+            <span id="footer-version">Anvil-LLM v1.5.1</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

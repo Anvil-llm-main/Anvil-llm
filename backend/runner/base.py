@@ -12,7 +12,14 @@ from typing import Any
 
 
 STATUSES = ("stopped", "loading", "running", "error")
-KNOWN_CAPABILITIES = ("Chat", "Coding", "Vision", "Reasoning", "Embedding", "Tools")
+KNOWN_CAPABILITIES = ("Chat", "Vision", "Tools", "Thinking", "Code", "Embedding", "MoE", "Uncensored")
+# v1.5.1 renamed two badges; old saved cards/requests still use these names.
+CAPABILITY_ALIASES = {"Coding": "Code", "Reasoning": "Thinking"}
+
+
+def canonical_capability(name: Any) -> str:
+    text = str(name or "").strip()
+    return CAPABILITY_ALIASES.get(text, text)
 
 
 def normalize_enabled_capabilities(
@@ -21,12 +28,13 @@ def normalize_enabled_capabilities(
 ) -> dict[str, bool]:
     """Default every detected capability to True, then apply any explicit toggles."""
     flags: dict[str, bool] = {}
-    for name in detected or []:
+    for raw_name in detected or []:
+        name = canonical_capability(raw_name)
         if name in KNOWN_CAPABILITIES:
             flags[name] = True
     if existing:
         for raw_key, value in existing.items():
-            key = str(raw_key)
+            key = canonical_capability(raw_key)
             if key not in KNOWN_CAPABILITIES:
                 continue
             flags[key] = bool(value)
@@ -35,6 +43,7 @@ def normalize_enabled_capabilities(
 
 def capability_enabled(runtime: "ServerRuntime", name: str, default: bool = True) -> bool:
     flags = runtime.enabled_capabilities or {}
+    name = canonical_capability(name)
     if name in flags:
         return bool(flags[name])
     return default
@@ -65,6 +74,10 @@ class ServerRuntime:
     config: dict[str, Any] = field(default_factory=dict)
     lan_bind: bool = False
     restart_count: int = 0
+    # v1.5.1: vision projector + thinking toggle
+    mmproj: str = "auto"
+    mmproj_path: str = ""
+    thinking: bool = True
 
     def public(self) -> dict[str, Any]:
         return {
@@ -85,6 +98,9 @@ class ServerRuntime:
             "enabled_capabilities": dict(self.enabled_capabilities or {}),
             "lan_bind": bool(self.lan_bind),
             "restart_count": int(self.restart_count or 0),
+            "mmproj": self.mmproj or "auto",
+            "mmproj_path": self.mmproj_path or "",
+            "thinking": bool(self.thinking),
         }
 
 
@@ -111,7 +127,7 @@ class Runner(ABC):
     def apply_capabilities(self, runtime: ServerRuntime) -> None:
         """Live capability hook for a real llama-server runner.
 
-        Reasoning off maps to ``--reasoning-budget 0`` / per-request
+        Thinking off maps to ``--reasoning-budget 0`` / per-request
         ``enable_thinking: false``. Vision and Tools off should gate
         multimodal and tool-calling parameters. The default is a no-op
         so flags can change immediately and be read on the next request.

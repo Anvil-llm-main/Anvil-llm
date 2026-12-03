@@ -155,6 +155,21 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
     from backend.models.gguf_info import describe_info
 
     info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime)
+    capabilities = list(info.get("capabilities") or [])
+    is_projector = bool(info.get("is_projector"))
+    mmproj_path = ""
+    mmproj_candidates: list[str] = []
+    if not is_projector:
+        from backend.models.gguf_info import find_mmproj, projector_candidates
+
+        mmproj_candidates = [str(item) for item in projector_candidates(resolved)]
+        if mmproj_candidates:
+            paired = find_mmproj(resolved)
+            mmproj_path = str(paired) if paired else ""
+            if paired and "Vision" not in capabilities:
+                from backend.models.gguf_info import _CAP_ORDER
+
+                capabilities = [tag for tag in _CAP_ORDER if tag in {*capabilities, "Vision"}]
     return {
         "id": model_id_for(resolved),
         "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
@@ -168,7 +183,13 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "modified_at": modified,
         "writable": bool(writable),
         "info_url": info.get("info_url"),
-        "capabilities": list(info.get("capabilities") or []),
+        "capabilities": capabilities,
+        "is_projector": is_projector,
+        "mmproj": mmproj_path,
+        "mmproj_candidates": mmproj_candidates,
+        "architecture": info.get("architecture") or "",
+        "expert_count": int(info.get("expert_count") or 0),
+        "context_length": int(info.get("context_length") or 0),
     }
 
 
@@ -434,6 +455,12 @@ def scan_all_models() -> list[dict]:
             seen.add(item["id"])
             models.append(item)
     models.sort(key=lambda item: (-float(item.get("mtime") or 0), item["name"].lower()))
+    try:
+        from backend.models.gguf_info import flush_disk_cache
+
+        flush_disk_cache()
+    except Exception:  # noqa: BLE001
+        pass
     return models
 
 

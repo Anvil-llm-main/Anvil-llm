@@ -100,6 +100,9 @@ def history_point(snapshot: dict, gpu: str | int | None = "all") -> dict:
         "gpu_temp_c": selected.get("temperature_c"),
         "gpu_power_w": selected.get("power_w"),
         "tokens_per_sec": (filtered.get("throughput") or {}).get("tokens_per_sec", 0.0),
+        "prompt_tokens_per_sec": (filtered.get("throughput") or {}).get("prompt_tokens_per_sec", 0.0),
+        "memory_cached_gb": ram.get("cached_gb", 0.0),
+        "memory_model_mmap_gb": ram.get("model_mmap_gb", 0.0),
     }
 
 
