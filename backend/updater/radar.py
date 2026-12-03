@@ -63,6 +63,25 @@ def _headers() -> dict[str, str]:
     return {"User-Agent": core.USER_AGENT, "Accept": "application/vnd.github+json"}
 
 
+def source_tarball_url(ref: str) -> str:
+    """GitHub source tarball for ``ref`` — never a platform-specific release binary or wheel."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", str(ref or "")):
+        raise ValueError("Invalid GGUF-Radar ref.")
+    return f"{core.github_base()}/repos/{UPSTREAM_REPO}/tarball/{ref}"
+
+
+def pick_radar_asset(assets: list[dict[str, object]]) -> dict[str, object] | None:
+    """If a release lists mixed files, keep only a platform-independent source archive.
+
+    GGUF-Radar is installed as a source tree (rules + Python package). Prebuilt
+    Linux/Windows/ARM wheels and accelerator binaries are rejected so a CPU-only
+    x86_64 host cannot be handed a CUDA or aarch64 build.
+    """
+    from backend.updater.platform import pick_source_asset
+
+    return pick_source_asset(assets)  # type: ignore[arg-type]
+
+
 def _builtin() -> dict[str, Any]:
     from backend.radar.engine import ATTRIBUTION, ENGINE_NAME, ENGINE_VERSION
 
@@ -196,7 +215,7 @@ async def apply() -> dict[str, Any]:
         ref = latest.get("tag") or latest.get("commit")
         if not ref or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", str(ref)):
             raise HTTPException(status_code=502, detail="No GGUF-Radar release found upstream.")
-        url = f"{core.github_base()}/repos/{UPSTREAM_REPO}/tarball/{ref}"
+        url = source_tarball_url(str(ref))
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as client:
                 resp = await client.get(url, headers=_headers())

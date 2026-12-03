@@ -1,5 +1,6 @@
 import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
+import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.js";
 import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
@@ -543,7 +544,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.3a";
+    const label = data?.version ? `v${data.version}` : "v1.5.3b";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1289,6 +1290,19 @@ function renderLibraryTable() {
       radarScanModel(model);
     });
     actions.append(load, info, scan);
+    if (canCopyToLocal(model)) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-accent-outline btn-compact copy-local-btn";
+      copyBtn.textContent = "Copy to Local";
+      copyBtn.title = "Copy this model from remote / NAS storage to a local disk folder. The original is left untouched.";
+      copyBtn.setAttribute("aria-label", `Copy ${model.name} to local disk`);
+      copyBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        openCopyLocalModal(model);
+      });
+      actions.append(copyBtn);
+    }
     const verdict = model.radar?.verdict;
     if (verdict === "WARNING" || verdict === "MALICIOUS") {
       const sanitize = document.createElement("button");
@@ -5402,6 +5416,13 @@ function init() {
     formatDataSize,
     getUploadJob: () => uploadJob,
     cancelUpload: cancelActiveUpload,
+  });
+  initCopyLocal({
+    api,
+    formatDataSize,
+    showToast,
+    refreshLibrary,
+    pushNotification,
   });
   applyLogSettings();
   bindSliders(document);

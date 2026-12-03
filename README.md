@@ -21,7 +21,14 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.0.0"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.3b"}`.
+
+## v1.5.3b highlights
+
+- **Updater matching:** llama.cpp, GGUF-Radar and engine installers strictly match the host OS, CPU architecture and GPU/CPU backend, so a CPU-only Linux x86_64 host is never given an OpenVINO, CUDA, Vulkan, ROCm or ARM build.
+- **CPU-safe GPU pinning:** device-visibility variables such as `CUDA_VISIBLE_DEVICES` are not set on CPU-only hosts.
+- **Copy to Local:** copy a NAS / remote model (and an optional matching `mmproj`) to a writable local folder, with a live progress bar in Notifications. The original on the share is never deleted.
+- **llama-server start timeout:** defaults to 10 minutes, overridable with `LLM_DASH_LLAMA_START_TIMEOUT` (60–3600 seconds) for large NAS + vision models.
 
 ## v1.5.2 highlights
 

@@ -207,31 +207,30 @@ def _addon_public(engine: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------------------------
 # install helpers
 # --------------------------------------------------------------------------------------------
-def pick_engine_asset(assets: list[dict[str, Any]], engine: str, backend: str = "cpu") -> dict[str, Any] | None:
-    ranked: list[tuple[int, dict[str, Any]]] = []
-    for item in assets or []:
-        name = str(item.get("name") or "").lower()
-        if not name.endswith((".zip", ".tar.gz", ".tgz")):
-            continue
-        if any(token in name for token in ("win", "macos", "darwin", "osx", "android", "arm64", "aarch64")):
-            continue
-        if "linux" not in name and "ubuntu" not in name:
-            continue
-        score = 1
-        if engine == "image":
-            if backend == "cuda" and "cuda" in name:
-                score = 4
-            elif backend == "vulkan" and "vulkan" in name:
-                score = 4
-            elif not any(tok in name for tok in ("cuda", "vulkan", "rocm", "hip", "sycl")):
-                score = 3 if backend in {"cpu", "auto"} else 2
-            if "avx512" in name:
-                score -= 1
-        elif "x86_64" in name or "amd64" in name:
-            score = 3
-        ranked.append((score, item))
-    ranked.sort(key=lambda pair: pair[0], reverse=True)
-    return ranked[0][1] if ranked else None
+def pick_engine_asset(
+    assets: list[dict[str, Any]],
+    engine: str,
+    backend: str = "cpu",
+    *,
+    os_name: str | None = None,
+    arch: str | None = None,
+) -> dict[str, Any] | None:
+    """Pick a prebuilt engine binary that strictly matches this host.
+
+    ``engine`` is kept in the signature for callers; matching is by OS, CPU
+    arch and GPU/CPU backend so a CPU-only x86_64 host never receives a CUDA,
+    OpenVINO, ROCm or ARM64 build.
+    """
+    from backend.updater.platform import detect_host_platform, pick_release_asset
+
+    host = detect_host_platform(backend)
+    _ = engine  # reserved for engine-specific tie-breaks
+    return pick_release_asset(
+        assets,
+        os_name=os_name or host["os"],
+        arch=arch or host["arch"],
+        backend=backend or host["backend"],
+    )
 
 
 def _extract(archive: Path, dest: Path) -> None:
@@ -283,9 +282,13 @@ async def _install_binary(engine: str) -> str:
             backend = resolve_gpu_backend()
         except Exception:  # noqa: BLE001
             backend = "cpu"
-        asset = pick_engine_asset(list(release.get("assets") or []), engine, backend)
+        from backend.updater.platform import detect_host_platform
+        host = detect_host_platform(backend)
+        asset = pick_engine_asset(list(release.get("assets") or []), engine, host["backend"], os_name=host["os"], arch=host["arch"])
         if not asset:
-            raise ValueError(f"No Linux build found in {source['repo']} {release.get('tag_name') or ''}. {MANUAL_HELP[engine]}")
+            raise ValueError(
+                f"No {host['os']}/{host['arch']}/{host['backend']} build found in {source['repo']} {release.get('tag_name') or ''}. {MANUAL_HELP[engine]}"
+            )
         url = asset.get("browser_download_url") or asset.get("url")
         work = engine_dir(engine)
         archive = work / Path(str(asset.get("name"))).name

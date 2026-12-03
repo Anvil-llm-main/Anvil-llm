@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.3a</span>
+          <span class="pill version-pill" id="version-pill">v1.5.3b</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -46,7 +46,7 @@
                 <div id="notify-updates-list" class="notify-updates-list"></div>
               </section>
               <section class="notify-section" id="notify-active-section" hidden>
-                <h3>Active Downloads</h3>
+                <h3>Active Transfers</h3>
                 <div id="notify-active-list" class="notify-active-list"></div>
               </section>
               <section class="notify-section">
@@ -987,7 +987,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.5.3a</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.5.3b</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1410,7 +1410,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.3a</span>
+            <span id="footer-version">Anvil-LLM v1.5.3b</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -1503,6 +1503,47 @@
         <div class="btn-row modal-actions">
           <button type="button" class="btn btn-ghost" data-close-delete>Cancel</button>
           <button type="button" class="btn btn-danger" id="delete-models-confirm">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="copy-local-modal" hidden>
+      <div class="modal-backdrop" data-close-copy-local></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="copy-local-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="copy-local-title">Copy to Local</h2>
+            <p class="card-kicker">Copy this model from remote / NAS storage onto a local disk folder</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-copy-local aria-label="Close">Close</button>
+        </header>
+        <div id="copy-local-form">
+          <dl class="copy-local-facts">
+            <div><dt>Model</dt><dd id="copy-local-name"></dd></div>
+            <div><dt>Size</dt><dd id="copy-local-size"></dd></div>
+            <div><dt>Source</dt><dd class="mono" id="copy-local-source"></dd></div>
+            <div><dt>Destination</dt><dd class="mono" id="copy-local-dest"></dd></div>
+            <div><dt>Free space</dt><dd id="copy-local-free"></dd></div>
+          </dl>
+          <label class="check-field copy-local-mmproj-row" id="copy-local-mmproj-row" hidden>
+            <input type="checkbox" id="copy-local-mmproj" checked />
+            <span id="copy-local-mmproj-label">Also copy matching vision projector (mmproj) file?</span>
+          </label>
+          <p class="hint" id="copy-local-note">This is a copy. The original file on the NAS / remote storage is left untouched and is never deleted.</p>
+          <p class="hint copy-local-warning" id="copy-local-warning" hidden></p>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-copy-local>Cancel</button>
+            <button type="button" class="btn btn-accent" id="copy-local-confirm">Copy to Local</button>
+          </div>
+        </div>
+        <div id="copy-local-progress" hidden>
+          <p class="hint" id="copy-local-progress-file">Copying…</p>
+          <div class="progress-track" aria-hidden="true"><div class="progress-bar" id="copy-local-bar"></div></div>
+          <p class="copy-local-progress-label" id="copy-local-progress-label">0%</p>
+          <div class="btn-row modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-copy-local>Hide</button>
+            <button type="button" class="btn btn-ghost" id="copy-local-cancel-job">Cancel</button>
+          </div>
         </div>
       </div>
     </div>

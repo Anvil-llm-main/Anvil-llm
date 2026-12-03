@@ -184,6 +184,8 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "writable": bool(writable),
         # v1.5.2: LOCAL / NAS pill in the Library (full path stays in the tooltip).
         "location": _model_location(parent),
+        # v1.5.3b: Copy to Local is offered only for remote / NAS models.
+        "can_copy_to_local": _model_location(parent) in {"NAS", "REMOTE"},
         "info_url": info.get("info_url"),
         "capabilities": capabilities,
         "is_projector": is_projector,

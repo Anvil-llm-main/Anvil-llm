@@ -14,10 +14,10 @@ class NotificationUxTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
-        self.assertIn('__version__ = "1.5.3a"', init)
-        self.assertIn('version = "1.5.3a"', pyproject)
-        self.assertIn("v1.5.3a", index)
-        self.assertIn('"v1.5.3a"', app)
+        self.assertIn('__version__ = "1.5.3b"', init)
+        self.assertIn('version = "1.5.3b"', pyproject)
+        self.assertIn("v1.5.3b", index)
+        self.assertIn('"v1.5.3b"', app)
 
     def test_bell_and_popover_markup(self):
         index = (ROOT / "frontend/index.html").read_text()
@@ -30,7 +30,7 @@ class NotificationUxTests(unittest.TestCase):
         self.assertIn('id="notify-popover"', index)
         self.assertIn('id="notify-badge"', index)
         self.assertIn('id="notify-clear"', index)
-        self.assertIn("Active Downloads", index)
+        self.assertIn("Active Transfers", index)
         self.assertIn("Recent Activity", index)
         self.assertIn("notify-btn", index.split('id="notify-wrap"')[1].split('aria-label="User"')[0])
         self.assertIn('class="avatar notify-btn"', index)
@@ -61,7 +61,13 @@ class NotificationUxTests(unittest.TestCase):
         self.assertIn("beginDownloadPoll", js)
         self.assertIn("setDownloadPollKeepAlive", js)
         self.assertIn("getActiveDownloads", js)
+        self.assertIn("getActiveCopies", js)
+        self.assertIn("beginCopyPoll", js)
+        self.assertIn("cancelCopy", js)
+        self.assertIn("Copying to local disk", js)
         self.assertIn("encodeURIComponent(id)", market)
+        self.assertIn("Copy to Local", (ROOT / "frontend/index.html").read_text())
+        self.assertIn('id="copy-local-modal"', (ROOT / "frontend/index.html").read_text())
 
 
 if __name__ == "__main__":

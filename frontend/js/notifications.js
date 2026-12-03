@@ -6,6 +6,13 @@ import {
   onDownloadsChange,
   setDownloadPollKeepAlive,
 } from "./marketplace.js";
+import {
+  beginCopyPoll,
+  cancelCopy,
+  getActiveCopies,
+  onCopiesChange,
+  setCopyPollKeepAlive,
+} from "./copy_local.js";
 
 let hooks = {};
 let activity = [];
@@ -70,13 +77,14 @@ function positionPopover() {
 
 function activeJobs() {
   const downloads = getActiveDownloads();
+  const copies = getActiveCopies();
   const upload = hooks.getUploadJob?.();
-  return { downloads, upload: upload || null };
+  return { downloads, copies, upload: upload || null };
 }
 
 function activeCount() {
   const jobs = activeJobs();
-  return jobs.downloads.length + (jobs.upload ? 1 : 0);
+  return jobs.downloads.length + jobs.copies.length + (jobs.upload ? 1 : 0);
 }
 
 function updateBadge() {
@@ -89,7 +97,7 @@ function updateBadge() {
   if (running > 0) {
     badge.hidden = false;
     badge.textContent = String(running);
-    btn.setAttribute("aria-label", `Notifications, ${running} active download${running === 1 ? "" : "s"}`);
+    btn.setAttribute("aria-label", `Notifications, ${running} active transfer${running === 1 ? "" : "s"}`);
     return;
   }
   if (unread > 0 || updateNotices.length > 0) {
@@ -114,13 +122,54 @@ function renderActiveList() {
   const section = document.getElementById("notify-active-section");
   const list = document.getElementById("notify-active-list");
   if (!section || !list) return;
-  const { downloads, upload } = activeJobs();
-  section.hidden = downloads.length === 0 && !upload;
+  const { downloads, copies, upload } = activeJobs();
+  const heading = section.querySelector("h3");
+  if (heading) heading.textContent = copies.length && !downloads.length && !upload ? "Active Copies" : "Active Transfers";
+  section.hidden = downloads.length === 0 && copies.length === 0 && !upload;
   list.replaceChildren();
+  copies.forEach((job) => {
+    list.append(renderCopyRow(job));
+  });
   downloads.forEach((job) => {
     list.append(renderDownloadRow(job));
   });
   if (upload) list.append(renderUploadRow(upload));
+}
+
+function renderCopyRow(job) {
+  const row = document.createElement("div");
+  row.className = "notify-job notify-copy";
+  const head = document.createElement("div");
+  head.className = "notify-job-head";
+  const title = document.createElement("strong");
+  title.textContent = job.name || job.current_file || "Copy to Local";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-compact";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cancelCopy(job.id);
+  });
+  head.append(title, cancel);
+  const meta = document.createElement("div");
+  meta.className = "notify-meta";
+  const percent = `${Number(job.percent) || 0}%`;
+  const copied = formatBytes(job.bytes_copied);
+  const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
+  const speed = job.status === "copying" && job.speed_mb_s ? ` · ${Number(job.speed_mb_s).toFixed(Number(job.speed_mb_s) >= 10 ? 1 : 2)} MB/s` : "";
+  const current = job.current_file ? ` · ${job.current_file}` : "";
+  const status = job.status === "finalising" ? "Finalising" : "Copying to local disk";
+  meta.textContent = `${status} · ${percent} · ${copied} / ${total}${speed}${current}`;
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const bar = document.createElement("div");
+  bar.className = "progress-bar";
+  bar.style.setProperty("--progress", `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`);
+  track.append(bar);
+  row.append(head, meta, track);
+  return row;
 }
 
 function renderDownloadRow(job) {
@@ -316,6 +365,7 @@ export function closeNotifications() {
   }
   open = false;
   setDownloadPollKeepAlive(false);
+  setCopyPollKeepAlive(false);
 }
 
 export function openNotifications() {
@@ -329,6 +379,8 @@ export function openNotifications() {
   unread = 0;
   setDownloadPollKeepAlive(true);
   beginDownloadPoll();
+  setCopyPollKeepAlive(true);
+  beginCopyPoll();
   renderNotifications();
   positionPopover();
 }
@@ -375,7 +427,12 @@ export function initNotifications(nextHooks) {
     if (activeCount()) beginDownloadPoll();
     renderNotifications();
   });
+  onCopiesChange(() => {
+    if (activeCount()) beginCopyPoll();
+    renderNotifications();
+  });
   beginDownloadPoll();
+  beginCopyPoll();
   renderNotifications();
 }
 

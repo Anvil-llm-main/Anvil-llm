@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS storage_mounts (
 );
 """
 
-NETWORK_FS = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "fuse.sshfs", "sshfs", "9p", "fuse.rclone", "davfs", "glusterfs", "ceph"}
+NETWORK_FS = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "fuse.sshfs", "sshfs", "9p", "virtiofs", "fuse.virtiofs", "fuse.rclone", "davfs", "glusterfs", "ceph"}
 VALID_PROTOCOLS = {"smb", "nfs"}
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-:\[\]]{0,252}$")

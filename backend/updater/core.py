@@ -20,6 +20,7 @@ from backend.config import default_data_dir, get_app_settings
 from backend.runner.dev_emulator import is_enabled as emulator_enabled
 from backend.runner.manager import running_servers
 from backend.system import detect_backend
+from backend.updater.platform import detect_host_platform, pick_release_asset
 
 router = APIRouter(prefix="/api/updates", tags=["updates"])
 GITHUB_DEFAULT = "https://api.github.com"
@@ -59,9 +60,14 @@ def _ensure_root() -> dict[str, Path]:
 def resolve_gpu_backend() -> str:
     settings = get_app_settings()
     chosen = str(settings.get("gpu_backend") or "auto").lower()
-    if chosen in {"cuda", "vulkan", "rocm", "cpu"}:
-        return chosen
+    if chosen in {"cuda", "vulkan", "rocm", "hip", "cpu", "metal", "sycl", "openvino"}:
+        return "rocm" if chosen == "hip" else chosen
     return str(settings.get("detected_backend") or detect_backend().get("detected_backend") or "cpu")
+
+
+def host_update_platform(backend: str | None = None) -> dict[str, str]:
+    """Detected ``(os, arch, backend)`` used to pick updater / installer assets."""
+    return detect_host_platform(backend or resolve_gpu_backend())
 
 
 def find_llama_server() -> Path | None:
@@ -120,37 +126,29 @@ def _write_cache(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def pick_linux_asset(assets: list[dict[str, Any]], backend: str) -> dict[str, Any] | None:
-    wanted = (backend or "cpu").lower()
-    linux: list[dict[str, Any]] = []
-    for raw in assets or []:
-        name = str(raw.get("name") or "")
-        lower = name.lower()
-        if not name or not lower.endswith((".tar.gz", ".tgz", ".zip")):
-            continue
-        if any(token in lower for token in ("win", "macos", "darwin", "android")):
-            continue
-        if "ubuntu" not in lower and "linux" not in lower:
-            continue
-        linux.append(raw)
+def pick_linux_asset(
+    assets: list[dict[str, Any]],
+    backend: str,
+    arch: str | None = None,
+) -> dict[str, Any] | None:
+    """Pick a Linux llama.cpp build that strictly matches ``backend`` and CPU arch.
 
-    def score(item: dict[str, Any]) -> tuple[int, int]:
-        name = str(item.get("name") or "").lower()
-        size = int(item.get("size") or 0)
-        if wanted == "cuda" and "cuda" in name:
-            return (3, size)
-        if wanted == "vulkan" and "vulkan" in name:
-            return (3, size)
-        if wanted in {"rocm", "hip"} and ("rocm" in name or "hip" in name):
-            return (3, size)
-        if wanted == "cpu" and "cuda" not in name and "vulkan" not in name and "rocm" not in name and "hip" not in name:
-            return (3, size)
-        if wanted != "cpu" and "cuda" not in name and "vulkan" not in name and "rocm" not in name:
-            return (1, size)
-        return (0, size)
+    ``arch`` defaults to this host. Size is never used as a primary key (the
+    larger OpenVINO archive used to beat the plain CPU ``ubuntu-x64`` build).
+    """
+    host = host_update_platform(backend)
+    return pick_release_asset(
+        assets,
+        os_name="linux",
+        arch=arch or host["arch"],
+        backend=host["backend"],
+    )
 
-    ranked = sorted((item for item in linux if score(item)[0] > 0), key=score, reverse=True)
-    return ranked[0] if ranked else None
+
+def pick_host_asset(assets: list[dict[str, Any]], backend: str | None = None) -> dict[str, Any] | None:
+    """Pick a llama.cpp release asset for this host's OS, arch and GPU/CPU backend."""
+    host = host_update_platform(backend)
+    return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"])
 
 
 def summarize_notes(body: str, *, limit: int = 600) -> str:
@@ -214,6 +212,7 @@ def updates_status() -> dict:
 @router.post("/check")
 async def updates_check() -> dict:
     backend = resolve_gpu_backend()
+    host = host_update_platform(backend)
     url = f"{github_base()}/repos/{REPO}/releases/latest"
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
     try:
@@ -221,7 +220,7 @@ async def updates_check() -> dict:
             response = await client.get(url)
             response.raise_for_status()
             raw = response.json()
-            raw, asset = await _resolve_build(client, raw if isinstance(raw, dict) else {}, backend)
+            raw, asset = await _resolve_build(client, raw if isinstance(raw, dict) else {}, backend, host=host)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -235,6 +234,7 @@ async def updates_check() -> dict:
         "notes": summarize_notes(raw.get("body") or ""),
         "asset": None,
         "backend": backend,
+        "host": host,
     }
     if asset:
         release["asset"] = {
@@ -247,14 +247,24 @@ async def updates_check() -> dict:
     return _status_payload(cached)
 
 
-async def _resolve_build(client: httpx.AsyncClient, latest: dict[str, Any], backend: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+async def _resolve_build(
+    client: httpx.AsyncClient,
+    latest: dict[str, Any],
+    backend: str,
+    host: dict[str, str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the release that actually carries binaries for this host.
 
     Stable llama.cpp releases (e.g. ``v1.1.0``) can ship only a ``nightly-tag.txt``
-    pointing at the ``bNNNN`` build that holds the Linux archives.
+    pointing at the ``bNNNN`` build that holds the platform archives.
     """
+    host = host or host_update_platform(backend)
+
+    def _pick(assets: list[dict[str, Any]]) -> dict[str, Any] | None:
+        return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"])
+
     assets = list(latest.get("assets") or [])
-    asset = pick_linux_asset(assets, backend)
+    asset = _pick(assets)
     if asset:
         return latest, asset
     pointer = next((item for item in assets if str(item.get("name") or "") == "nightly-tag.txt"), None)
@@ -268,7 +278,7 @@ async def _resolve_build(client: httpx.AsyncClient, latest: dict[str, Any], back
             response = await client.get(f"{github_base()}/repos/{REPO}/releases/tags/{tag}")
             if response.status_code == 200:
                 build = response.json()
-                asset = pick_linux_asset(list(build.get("assets") or []), backend)
+                asset = _pick(list(build.get("assets") or []))
                 if asset:
                     build = dict(build)
                     build["stable_tag"] = latest.get("tag_name") or ""
@@ -277,7 +287,7 @@ async def _resolve_build(client: httpx.AsyncClient, latest: dict[str, Any], back
     response = await client.get(f"{github_base()}/repos/{REPO}/releases", params={"per_page": 10})
     if response.status_code == 200:
         for item in response.json() or []:
-            asset = pick_linux_asset(list(item.get("assets") or []), backend)
+            asset = _pick(list(item.get("assets") or []))
             if asset:
                 return item, asset
     return latest, None
@@ -305,7 +315,7 @@ async def updates_stage(body: StageBody | None = None) -> dict:
     asset = (release or {}).get("asset") if isinstance(release, dict) else None
     url = (body.url if body else None) or (asset or {}).get("url")
     if not url or not str(url).startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="Check for updates first so a Linux asset can be selected.")
+        raise HTTPException(status_code=400, detail="Check for updates first so a matching OS/arch/backend asset can be selected.")
     paths = _ensure_root()
     if paths["staged"].exists():
         shutil.rmtree(paths["staged"], ignore_errors=True)

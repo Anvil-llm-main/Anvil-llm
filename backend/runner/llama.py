@@ -15,8 +15,30 @@ from fastapi import HTTPException
 
 from backend.runner.base import Runner, ServerRuntime
 
-START_TIMEOUT = float(os.environ.get("LLM_DASH_LLAMA_START_TIMEOUT", "300"))
+DEFAULT_START_TIMEOUT = 600.0
+MIN_START_TIMEOUT = 60.0
+MAX_START_TIMEOUT = 3600.0
 STOP_TIMEOUT = 10.0
+
+
+def start_timeout() -> float:
+    """Seconds to wait for llama-server to become healthy.
+
+    Default is 10 minutes so large NAS + vision (mmproj) models can finish
+    loading on a 1 Gb link. Override with ``LLM_DASH_LLAMA_START_TIMEOUT``
+    (clamped to 60–3600 seconds). Invalid values fall back to the default.
+    """
+    raw = os.environ.get("LLM_DASH_LLAMA_START_TIMEOUT", str(int(DEFAULT_START_TIMEOUT)))
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = DEFAULT_START_TIMEOUT
+    return max(MIN_START_TIMEOUT, min(MAX_START_TIMEOUT, value))
+
+
+# Back-compat alias; prefer :func:`start_timeout` so env changes are honoured at
+# launch time rather than at import time.
+START_TIMEOUT = DEFAULT_START_TIMEOUT
 MAX_THREADS = 8
 # Flags the dashboard already controls; extra_flags may not override them.
 _RESERVED_FLAGS = {"-m", "--model", "--port", "--host", "-c", "--ctx-size", "-ngl", "--n-gpu-layers", "-t", "--threads"}
@@ -223,7 +245,13 @@ def gpu_args(runtime: ServerRuntime) -> list[str]:
 
 
 def gpu_env(runtime: ServerRuntime) -> dict[str, str]:
-    """Pin an instance to specific GPUs (CUDA / ROCm / Vulkan device visibility)."""
+    """Pin an instance to specific GPUs (CUDA / ROCm / Vulkan device visibility).
+
+    CPU-only hosts always get an empty env: setting ``CUDA_VISIBLE_DEVICES=0``
+    when ``host_has_gpu()`` is false is misleading and can confuse backends.
+    """
+    if not host_has_gpu():
+        return {}
     assignment = str(runtime.gpu_assignment or (runtime.config or {}).get("gpu_assignment") or "auto").strip().lower().replace(" ", "")
     if assignment in {"", "auto", "split", "all"}:
         return {}
@@ -323,7 +351,8 @@ class LlamaServerRunner(Runner):
         return runtime
 
     async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str) -> None:
-        deadline = time.monotonic() + START_TIMEOUT
+        timeout = start_timeout()
+        deadline = time.monotonic() + timeout
         async with httpx.AsyncClient(timeout=3.0) as client:
             while time.monotonic() < deadline:
                 if proc.returncode is not None:
@@ -334,7 +363,7 @@ class LlamaServerRunner(Runner):
                         return
                 except httpx.HTTPError:
                     pass
-                elapsed = START_TIMEOUT - (deadline - time.monotonic())
+                elapsed = timeout - (deadline - time.monotonic())
                 runtime.progress = min(95, int(elapsed * 4))
                 await asyncio.sleep(0.5)
         raise HTTPException(status_code=504, detail="llama-server did not become healthy in time.")

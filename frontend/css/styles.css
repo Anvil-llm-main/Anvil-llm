@@ -3002,6 +3002,54 @@ input:disabled {
   border-width: 2px;
 }
 
+
+/* v1.5.3b — Copy to Local                                                          */
+.copy-local-facts {
+  display: grid;
+  gap: 0.65rem 1rem;
+  margin: 0 0 1rem;
+}
+.copy-local-facts > div {
+  display: grid;
+  gap: 0.15rem;
+}
+.copy-local-facts dt {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.copy-local-facts dd {
+  margin: 0;
+  word-break: break-word;
+}
+.copy-local-facts dd.mono,
+#copy-local-source,
+#copy-local-dest {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.85rem;
+}
+.copy-local-mmproj-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0 0 0.85rem;
+}
+.copy-local-warning {
+  color: var(--accent);
+}
+.copy-local-warning.is-error {
+  color: var(--danger);
+}
+.copy-local-progress-label {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+#copy-local-progress .progress-track {
+  margin-top: 0.4rem;
+}
+
+
 @media (max-width: 768px) {
   .library-bulk-bar {
     align-items: stretch;

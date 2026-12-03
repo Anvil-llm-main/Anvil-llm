@@ -23,6 +23,7 @@ from backend.config import (
 )
 from backend.system import list_gpus
 from backend.models.scanner import router as models_router
+from backend.models.copy_local import router as copy_local_router
 from backend.models.uploader import cleanup_stale_uploads, router as uploads_router
 from backend.marketplace import router as marketplace_router
 from backend.telemetry import get_payload, start_collector, stop_collector, subscribe, unsubscribe
@@ -209,6 +210,7 @@ app.add_middleware(AuthGuardMiddleware)
 app.add_middleware(V1CorsMiddleware)  # outermost: answers /v1 preflight before auth
 app.include_router(uploads_router)
 app.include_router(models_router)
+app.include_router(copy_local_router)
 app.include_router(marketplace_router)
 app.include_router(auth_router)
 app.include_router(updates_router)

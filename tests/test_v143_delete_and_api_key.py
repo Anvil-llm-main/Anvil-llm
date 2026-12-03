@@ -111,8 +111,8 @@ class UnitTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.3a"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn("Anvil-LLM v1.5.3a", index)
+        self.assertIn('__version__ = "1.5.3b"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn("Anvil-LLM v1.5.3b", index)
         for needle in (
             'id="inference-key-card"', 'id="toggle-inference-key"', 'id="inference-key-value"',
             'id="inference-key-show"', 'id="inference-key-copy"', 'id="inference-key-regenerate"',
