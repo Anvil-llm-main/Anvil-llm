@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4a
+
+- **Visible Multi-Modal Install & Configure buttons:** Image Generation, Speech-to-Text and Text-to-Speech show a clearly styled **Install & Configure** button in each engine panel header as soon as the Multi-Modal Engines card is expanded (or **Configure** / **Manage** when the engine is already installed). `.btn-accent` is now actually defined — the class was used in the HTML but missing from the stylesheet, so the buttons inherited the same `--card-muted` fill as the engine panels and visually disappeared. The engines card body is wrapped in `.card-collapse-body` so expanding the Advanced card reliably reveals the full panel, including those buttons. Stage 4 addon JS is initialised on load and again when opening Settings / Advanced. Cache-bust query is `?v=1.5.4a`.
+
 ## v1.5.4
 
 - **Settings General / Advanced tabs:** General holds License & Tier, Appearance, Access & Security, Inference Mode, Server Persistence, Updates & Core Sync and Backup & Restore. Advanced holds Web Interface, /v1 Router, Inference API Key, Dynamic Model Switching, Storage, GGUF-Radar scanner, Log Management, Home Assistant · MQTT, SSL/TLS, Setup & Danger Zone and the add-on engines. The chosen tab is remembered.

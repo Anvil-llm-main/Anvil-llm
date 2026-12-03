@@ -851,6 +851,31 @@ input:disabled {
   background: transparent;
 }
 
+/* v1.5.4: primary CTA — was referenced in HTML but never styled, so Install buttons
+   inherited .btn (same --card-muted fill as .engine-panel) and visually disappeared. */
+.btn-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a120c;
+  font-weight: 650;
+}
+.btn-accent:hover,
+.btn-accent:focus-visible {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #1a120c;
+}
+.btn-accent:disabled {
+  opacity: 0.7;
+}
+[data-theme="high-contrast"] .btn-accent,
+[data-theme="high-contrast"] .btn-accent:hover,
+[data-theme="high-contrast"] .btn-accent:focus-visible {
+  background: #ffd400;
+  border-color: #ffffff;
+  color: #000000;
+}
+
 .btn-accent-outline {
   border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
   color: var(--accent);
@@ -5872,11 +5897,41 @@ input[type="password"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .engine-head h3 {
   margin: 0;
 }
+
+.engine-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.engine-panel [data-addon-install] {
+  visibility: visible;
+  flex: 0 0 auto;
+  display: inline-flex;
+}
+
+@media (max-width: 640px) {
+  .engine-head,
+  .engine-head-actions {
+    width: 100%;
+  }
+  .engine-head-actions {
+    justify-content: flex-start;
+  }
+  .engine-panel [data-addon-install] {
+    min-height: 32px;
+  }
+}
+
 
 .engine-panel .hint {
   margin: 0;
@@ -6523,7 +6578,20 @@ a.btn[hidden] {
 .settings-collapsible .card-chevron svg { transition: transform 0.2s ease; }
 .settings-collapsible:not(.is-collapsed) .card-chevron svg { transform: rotate(180deg); }
 .settings-collapsible.is-collapsed .card-collapse-body { display: none; }
+.settings-collapsible:not(.is-collapsed) > .card-collapse-body {
+  display: block;
+  overflow: visible;
+}
 .settings-collapsible.is-collapsed > .card-head { margin-bottom: 0; }
+#engines-card,
+#engines-card .card-collapse-body,
+#engines-card .engine-grid {
+  overflow: visible;
+}
+#engines-card [data-addon-install] {
+  visibility: visible;
+  min-height: 28px;
+}
 .settings-collapsible > .card-head:hover .card-chevron {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));

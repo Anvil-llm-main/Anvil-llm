@@ -4,7 +4,7 @@ import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.
 import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
-import { initStage4 } from "./stage4.js";
+import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { applyServerLeds, initSettingsTabs, openSettingsCard } from "./settings_tabs.js";
 
 const VIEWS = {
@@ -545,7 +545,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.4";
+    const label = data?.version ? `v${data.version}` : "v1.5.4a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2201,6 +2201,7 @@ function switchTab(name, { updateHash = true } = {}) {
   }
 
   if (name === "dashboard") paintIdleCharts();
+  if (name === "settings") ensureEngineInstallButtons();
   if (name === "marketplace") {
     refreshMarketplace().catch((error) => {
       showToast(error.message || "Could not load the marketplace.", "error");
@@ -4981,6 +4982,12 @@ function init() {
   switchTab(initial, { updateHash: false });
   initSettingsTabs({ goToServers: () => switchTab("dashboard") });
   window.addEventListener("anvil:goto-view", (event) => switchTab(event.detail?.view || "dashboard"));
+  window.addEventListener("anvil:settings-tab", (event) => {
+    if (event.detail?.tab === "advanced") {
+      ensureEngineInstallButtons();
+      refreshEngines().catch(() => {});
+    }
+  });
   if (initial === "settings" && initialHash[1]) openSettingsCard(initialHash[1]);
 
   document.querySelector(".tabs")?.addEventListener("click", (event) => {

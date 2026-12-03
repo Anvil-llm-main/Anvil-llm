@@ -537,12 +537,21 @@ function applyAddons(data) {
     const running = install.state === "running";
     const isJob = install.action === "install-configure";
     if (btn) {
+      btn.hidden = false;
+      btn.removeAttribute("hidden");
+      btn.setAttribute("aria-hidden", "false");
       btn.disabled = running;
-      btn.textContent = running ? "Installing…" : info.ready ? "Reinstall & Configure" : "Install & Configure";
-      btn.classList.toggle("btn-accent", !info.ready);
-      btn.classList.toggle("btn-ghost", Boolean(info.ready));
-      btn.title = addon.description || "";
+      btn.classList.add("btn-accent");
+      btn.classList.remove("btn-ghost");
+      btn.classList.toggle("is-installed", Boolean(info.installed || info.ready));
+      let label = "Install & Configure";
+      if (running) label = "Installing…";
+      else if (info.ready) label = "Manage";
+      else if (info.installed) label = "Configure";
+      btn.textContent = label;
+      btn.title = addon.description || label;
     }
+    document.querySelector(`[data-addon="${engine}"]`)?.removeAttribute("hidden");
     if (meta) {
       const sizes = (addon.starter_assets || []).filter((a) => a.size_hint).map((a) => a.size_hint).join(" + ");
       const missing = (addon.missing_tools || []).length ? ` · needs ${addon.missing_tools.join(", ")}` : "";
@@ -566,14 +575,25 @@ function applyAddons(data) {
 
 function bindAddons() {
   document.querySelectorAll("[data-addon-install]").forEach((btn) => {
+    btn.hidden = false;
+    btn.removeAttribute("hidden");
     btn.addEventListener("click", async () => {
       const engine = btn.dataset.addonInstall;
+      const panel = document.querySelector(`[data-engine-panel="${engine}"]`);
+      const manage = btn.textContent === "Manage";
+      if (manage || btn.textContent === "Configure") {
+        const cfg = panel?.querySelector("[data-engine-config]");
+        cfg?.classList.add("is-open");
+        cfg?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (manage) return;
+      }
+      if (btn.textContent === "Installing…") return;
       btn.disabled = true;
       try {
         const info = await ctx.api(`/api/engines/${engine}/install-configure`, { method: "POST", body: "{}" });
         applyAddons({ [engine]: info });
         toast(`Installing ${info.addon?.name || engine}…`, "info", "Binary → starter model → configure. Progress shows on the engine card.");
-        ctx.refreshEngines();
+        ctx.refreshEngines?.();
       } catch (error) {
         toast(error.message || "Could not start the install.", "error");
         btn.disabled = false;
@@ -581,6 +601,17 @@ function bindAddons() {
     });
   });
   window.addEventListener("anvil:engines", (event) => applyAddons(event.detail));
+}
+
+export function ensureEngineInstallButtons() {
+  ["image", "stt", "tts"].forEach((engine) => {
+    const btn = document.querySelector(`[data-addon-install="${engine}"]`);
+    if (!btn) return;
+    btn.hidden = false;
+    btn.removeAttribute("hidden");
+    if (!btn.textContent.trim()) btn.textContent = "Install & Configure";
+    btn.classList.add("btn-accent");
+  });
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -595,6 +626,7 @@ export function initStage4(nextCtx) {
     bindRadar();
     bindAddons();
   }
+  ensureEngineInstallButtons();
   loadSwitching();
   loadMqtt();
   loadTls();

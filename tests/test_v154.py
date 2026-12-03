@@ -23,10 +23,11 @@ def card_ids(html):
 
 
 def test_version():
-    assert '__version__ = "1.5.4"' in (ROOT / "backend/__init__.py").read_text()
-    assert 'version = "1.5.4"' in (ROOT / "pyproject.toml").read_text()
-    assert "v1.5.4" in INDEX and '"v1.5.4"' in APP
-    assert "v1.5.4" in (ROOT / "frontend/licenses.html").read_text()
+    assert '__version__ = "1.5.4a"' in (ROOT / "backend/__init__.py").read_text()
+    assert 'version = "1.5.4a"' in (ROOT / "pyproject.toml").read_text()
+    assert "v1.5.4a" in INDEX and '"v1.5.4a"' in APP
+    assert "v1.5.4a" in (ROOT / "frontend/licenses.html").read_text()
+    assert "## v1.5.4a" in (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.4" in (ROOT / "CHANGELOG.md").read_text()
 
 
@@ -38,7 +39,7 @@ def test_general_advanced_split():
     ]
     adv = card_ids(panel("advanced"))
     for cid in ["web-interface-card", "unified-router-card", "inference-key-card", "switching-card",
-                "storage-card", "radar-card", "log-management-card", "mqtt-card", "tls-card", "danger-card"]:
+                "storage-card", "radar-card", "log-management-card", "mqtt-card", "tls-card", "danger-card", "engines-card"]:
         assert cid in adv
 
 
@@ -69,8 +70,8 @@ def test_cache_headers():
         r = client.get(path)
         if r.status_code == 200:
             assert r.headers.get("cache-control") == "no-cache", path
-    assert 'href="/css/styles.css?v=1.5.4"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4">' in INDEX
+    assert 'href="/css/styles.css?v=1.5.4a"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4a">' in INDEX
 
 
 def test_led_pill():
@@ -104,3 +105,32 @@ def test_js_syntax_and_imports():
         for grp, mod in re.findall(r'import \{([^}]*)\} from "\./([\w.]+)"', f.read_text()):
             for n in [x.split(" as ")[0].strip() for x in grp.split(",") if x.strip()]:
                 assert n in exports[mod], f"{f.name}: {n} not exported by {mod}"
+
+
+def test_engine_install_buttons():
+    """Image / STT / TTS always expose a visible Install & Configure (or Configure) button."""
+    stage4 = (JS / "stage4.js").read_text()
+    for engine, title in (("image", "Image Generation"), ("stt", "Speech-to-Text"), ("tts", "Text-to-Speech")):
+        assert f'data-engine-panel="{engine}"' in INDEX
+        assert title in INDEX
+        assert INDEX.count(f'data-addon-install="{engine}"') == 1
+        panel = INDEX.split(f'data-engine-panel="{engine}"', 1)[1].split("</section>", 1)[0]
+        assert f'data-addon-install="{engine}"' in panel
+        assert "engine-head-actions" in panel
+        assert "hidden" not in panel.split(f'data-addon-install="{engine}"')[0][-80:]
+        assert "Install &amp; Configure" in panel
+    assert ".btn-accent {" in CSS
+    assert "background: var(--accent)" in CSS
+    # The previous bug: .btn filled with --card-muted, same as .engine-panel.
+    accent = CSS.split(".btn-accent {", 1)[1].split("}", 1)[0]
+    assert "--accent" in accent
+    assert "--card-muted" not in accent
+    assert "btn.hidden = false" in stage4
+    assert "removeAttribute(\"hidden\")" in stage4
+    assert 'btn.textContent = label' in stage4
+    assert '"Configure"' in stage4 and '"Install & Configure"' in stage4
+    assert "ensureEngineInstallButtons" in stage4
+    assert "ensureEngineInstallButtons" in APP
+    assert "/api/engines/${engine}/install-configure" in stage4 or "/api/engines/" in stage4
+    assert "bindAddons" in stage4
+    assert 'data-addon-install="embeddings"' not in INDEX

@@ -31,6 +31,7 @@ export function setSettingsTab(name, { persist = true, focus = false } = {}) {
       /* private mode */
     }
   }
+  window.dispatchEvent(new CustomEvent("anvil:settings-tab", { detail: { tab } }));
 }
 
 function readOpenSet() {
@@ -83,13 +84,19 @@ function bindCollapsible(card) {
   chevron.className = "server-chevron card-chevron";
   chevron.setAttribute("aria-label", "Expand or collapse section");
   chevron.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  // Everything after the header becomes the collapsible body.
-  const wrap = document.createElement("div");
-  wrap.className = "card-collapse-body";
-  if (body) wrap.id = body;
-  while (head.nextSibling) wrap.append(head.nextSibling);
-  card.append(wrap);
-  if (body) chevron.setAttribute("aria-controls", body);
+  // Prefer a static wrapper (engines-card) so the body is present even before JS runs;
+  // otherwise wrap everything after the header.
+  let wrap = card.querySelector(":scope > .card-collapse-body");
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "card-collapse-body";
+    while (head.nextSibling) wrap.append(head.nextSibling);
+    card.append(wrap);
+  }
+  if (body) {
+    wrap.id = body;
+    chevron.setAttribute("aria-controls", body);
+  }
   head.append(chevron);
   head.classList.add("is-clickable");
   head.tabIndex = 0;

@@ -21,7 +21,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4a"}`.
+
+## v1.5.4a highlights
+
+- **Visible Multi-Modal Install & Configure buttons** for Image Generation, Speech-to-Text and Text-to-Speech: a styled accent CTA in each engine header, shown as soon as the Multi-Modal Engines card is expanded.
 
 ## v1.5.4 highlights
 
