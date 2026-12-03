@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4i
+
+- **Speech-to-Text auto-installs build tools:** when `whisper.cpp` is installed and `git`, `cmake` or a C++ compiler is missing, Anvil-LLM tries to install `git`, `cmake` and `build-essential` automatically (`apt-get` as root, or `sudo -n apt-get` otherwise). It only asks you to run `sudo apt install -y git cmake build-essential` if that auto-install fails or passwordless sudo is not available.
+
 ## v1.5.4h
 
 - **Image Generation Setup popup:** clicking **Install & Configure**, **Configure**, or **Manage** on the Image Generation engine opens a setup modal to pick a starter model before the install job starts (live progress still shows on the engine card).

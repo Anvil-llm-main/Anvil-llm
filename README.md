@@ -8,6 +8,7 @@ v1.0 is the application shell and main layout only. Live telemetry, process cont
 
 - Python 3.11+
 - Linux host (Proxmox VM or bare metal)
+- `git`, `cmake` and `build-essential` for Speech-to-Text (`whisper.cpp` source builds); Anvil-LLM installs these automatically on Debian/Ubuntu during **Install & Configure** when possible
 
 ## Run
 
@@ -21,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4h"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4i"}`.
+
+## v1.5.4i highlights
+
+- **Speech-to-Text Install & Configure auto-installs build tools** (`git`, `cmake`, `build-essential`) when they are missing, so `whisper.cpp` can build from source without a manual `apt install`. If auto-install cannot run (for example no passwordless sudo), the existing install hint is still shown.
 
 ## v1.5.4h highlights
 

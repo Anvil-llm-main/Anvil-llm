@@ -90,10 +90,10 @@ class _IsolatedData(unittest.TestCase):
 # =============================================================================================
 class VersionTests(unittest.TestCase):
     def test_version_is_153c(self):
-        self.assertEqual(__version__, "1.5.4h")
-        self.assertIn('version = "1.5.4h"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.4i")
+        self.assertIn('version = "1.5.4i"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.4h", index)
+        self.assertIn("v1.5.4i", index)
         self.assertNotIn("v1.5.2<", index)
 
     def test_new_parser_orders_letter_suffix(self):
@@ -586,7 +586,7 @@ class MqttTests(_IsolatedData):
         self.assertEqual(select["options"], ["Qwen3 8B", "Llama 3.1"])
         self.assertEqual(select["device"]["name"], "Anvil-LLM")
         state = ha.state_payload()
-        self.assertEqual(state["version"], "1.5.4h")
+        self.assertEqual(state["version"], "1.5.4i")
 
     def test_command_handler(self):
         saved = {"id": "srv-1", "name": "Primary", "start_payload": {"model": "/m/a.gguf", "port": 4000, "name": "Primary"}}
@@ -882,7 +882,7 @@ class RollbackTests(_IsolatedData):
         self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
         meta = anvil.rollback_meta()
         self.assertEqual(meta["status"], "auto-rolled-back")
-        self.assertEqual(meta["previous_version"], "1.5.4h")
+        self.assertEqual(meta["previous_version"], "1.5.4i")
         self.assertIn("auto-rollback", json.dumps(meta["history"]))
         self.assertEqual(stat.S_IMODE(anvil._meta_path().stat().st_mode), 0o600)
 
@@ -896,7 +896,7 @@ class RollbackTests(_IsolatedData):
             self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
             info = anvil.rollback_info()
             self.assertTrue(info["available"])
-            self.assertEqual(info["version"], "1.5.4h")
+            self.assertEqual(info["version"], "1.5.4i")
             done = _run(anvil.rollback_anvil(restart=False))
             self.assertEqual(done["to_version"], "1.5.4")
         finally:
@@ -975,6 +975,7 @@ class AddonTests(_IsolatedData):
 
     def test_whisper_missing_tools_clear_error(self):
         with mock.patch.object(addons, "missing_build_tools", return_value=["cmake"]), \
+             mock.patch.object(addons, "try_install_build_tools", return_value=False), \
              mock.patch.object(registry, "find_binary", return_value=None):
             _run(addons.run_install_configure("stt"))
         state = registry._install_state["stt"]

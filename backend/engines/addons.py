@@ -270,6 +270,66 @@ def missing_build_tools() -> list[str]:
     return missing
 
 
+BUILD_TOOL_PACKAGES = ("git", "cmake", "build-essential")
+MANUAL_BUILD_TOOLS_HINT = "sudo apt install -y git cmake build-essential"
+
+
+def _apt_build_tool_commands() -> list[list[str]] | None:
+    """Return apt-get update + install argv lists, or None if auto-install is unavailable."""
+    if not shutil.which("apt-get"):
+        return None
+    try:
+        is_root = os.geteuid() == 0
+    except AttributeError:
+        return None
+    if is_root:
+        prefix: list[str] = []
+    else:
+        if not shutil.which("sudo"):
+            return None
+        prefix = ["sudo", "-n"]
+    return [
+        [*prefix, "apt-get", "update"],
+        [*prefix, "apt-get", "install", "-y", *BUILD_TOOL_PACKAGES],
+    ]
+
+
+async def try_install_build_tools() -> bool:
+    """Best-effort install of git, cmake and build-essential via apt-get.
+
+    Uses ``apt-get`` directly when running as root, otherwise ``sudo -n``.
+    Returns True only if the tools are present afterwards.
+    """
+    if not missing_build_tools():
+        return True
+    commands = _apt_build_tool_commands()
+    if not commands:
+        return False
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    try:
+        for argv in commands:
+            await _proc(argv, timeout=600.0, env=env)
+    except (RuntimeError, OSError, asyncio.TimeoutError):
+        return False
+    return not missing_build_tools()
+
+
+async def ensure_build_tools(engine: str | None = None) -> None:
+    """Install missing build tools automatically; raise a clear error if that fails."""
+    missing = missing_build_tools()
+    if not missing:
+        return
+    if engine:
+        _set(engine, message="Installing build tools (cmake, build-essential)…")
+    await try_install_build_tools()
+    missing = missing_build_tools()
+    if missing:
+        raise RuntimeError(
+            "whisper.cpp is built from source but this host is missing " + ", ".join(missing)
+            + f". Install them ({MANUAL_BUILD_TOOLS_HINT}) and click Install & Configure again."
+        )
+
+
 async def _latest_tag(repo: str) -> str | None:
     from backend.updater.core import USER_AGENT, github_base
 
@@ -287,12 +347,7 @@ async def _latest_tag(repo: str) -> str | None:
 
 async def build_whisper(engine: str = "stt") -> str:
     """Shallow-clone whisper.cpp at the latest release tag and build ``whisper-cli``."""
-    missing = missing_build_tools()
-    if missing:
-        raise RuntimeError(
-            "whisper.cpp is built from source but this host is missing " + ", ".join(missing)
-            + ". Install them (sudo apt install -y git cmake build-essential) and click Install & Configure again."
-        )
+    await ensure_build_tools(engine)
     addon = ADDONS["whisper.cpp"]
     work = registry.engine_dir(engine)
     src = work / "src"

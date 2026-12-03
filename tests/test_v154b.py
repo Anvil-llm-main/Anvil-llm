@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4h: full-width Settings cards, update overlay, Inference Mode removal."""
+"""Anvil-LLM v1.5.4i: full-width Settings cards, update overlay, Inference Mode removal."""
 
 import re
 import subprocess
@@ -37,27 +37,27 @@ def _settings_grid_rule() -> str:
 
 
 def test_version_154b():
-    assert __version__ == "1.5.4h"
-    assert 'version = "1.5.4h"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4h' in INDEX
-    assert 'id="dashboard-version">v1.5.4h' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4h' in INDEX
-    assert "Anvil-LLM v1.5.4h" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4h"' in APP
-    assert 'href="/css/styles.css?v=1.5.4h"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4h">' in INDEX
+    assert __version__ == "1.5.4i"
+    assert 'version = "1.5.4i"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.4i' in INDEX
+    assert 'id="dashboard-version">v1.5.4i' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.4i' in INDEX
+    assert "Anvil-LLM v1.5.4i" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.4i"' in APP
+    assert 'href="/css/styles.css?v=1.5.4i"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4i">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4h" in changelog
-    assert changelog.index("## v1.5.4h\n") < changelog.index("## v1.5.4a\n")
+    assert "## v1.5.4i" in changelog
+    assert changelog.index("## v1.5.4i\n") < changelog.index("## v1.5.4a\n")
     assert changelog.index("## v1.5.4a\n") < changelog.index("## v1.5.4\n")
     assert "Inference Mode card removed" in changelog
     assert "Uniform full-width Settings cards" in changelog
     assert "Update-in-progress popout" in changelog
-    assert anvil.parse_version("1.5.4h") > anvil.parse_version("1.5.4a")
-    assert anvil.parse_version("1.5.4h") > anvil.parse_version("1.5.4")
+    assert anvil.parse_version("1.5.4i") > anvil.parse_version("1.5.4a")
+    assert anvil.parse_version("1.5.4i") > anvil.parse_version("1.5.4")
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4h"' in readme
-    assert "## v1.5.4h highlights" in readme
+    assert '"version": "1.5.4i"' in readme
+    assert "## v1.5.4i highlights" in readme
 
 
 def test_settings_grid_is_uniform_single_column():
