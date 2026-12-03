@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4f
+
+- **Settings cards auto-collapse when you leave the page:** opening a Settings popdown and then navigating to Dashboard, Models, Marketplace, Logs, or another view now collapses every Settings card and clears the remembered open-card list, so they stay closed when you come back. Switching between the **General** and **Advanced** sub-tabs does the same. Deep links (`#settings/updates-card` and notification `anvil:open-settings-card` events) still switch to the right tab and expand the target card.
+- **Local / Remote labels on Select Model:** each model in the server-settings (and Add Server / standby) picker is tagged `[Local]` or `[Remote]` in the option list, and a styled Local/Remote pill sits beside the control for the currently selected model. Detection reuses the same remote-storage signals as Copy to Local (`can_copy_to_local`, `is_remote`, `storage === "remote"`, NAS/REMOTE location).
+
 ## v1.5.4e
 
 - **Zero-downtime Anvil-LLM updates:** `llama-server` now runs in its own session with output going to `data/runtime-logs/`, and its PID, port, model, binary and start time are persisted to `data/runtime_pids.json`. A dashboard restart (including the in-app self-update) no longer kills running servers; on startup auto-restore re-attaches to a live, healthy (or still loading) `llama-server` instead of reloading the model, with a PID/health monitor. Stopping a re-attached server terminates it by PID (SIGTERM, then SIGKILL). Set `ANVIL_STOP_SERVERS_ON_EXIT=1` to stop servers on exit (pytest/emulated servers always stop).

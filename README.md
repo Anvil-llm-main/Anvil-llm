@@ -21,7 +21,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4e"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4f"}`.
+
+## v1.5.4f highlights
+
+- **Settings cards auto-collapse when you leave the page:** every Settings popdown closes (and stays closed when you return) if you navigate to another view or switch between General and Advanced. Deep links from notifications still open the target card.
+- **Local / Remote labels on Select Model** in server settings and standby pickers, with a storage pill beside the current selection.
 
 ## v1.5.4e highlights
 

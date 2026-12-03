@@ -5,7 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
-import { applyServerLeds, initSettingsTabs, openSettingsCard } from "./settings_tabs.js";
+import { applyServerLeds, collapseAllSettingsCards, initSettingsTabs, openSettingsCard } from "./settings_tabs.js";
 
 const VIEWS = {
   dashboard: {
@@ -516,6 +516,64 @@ function modelById(id) {
   return libraryModels.find((model) => model.id === id);
 }
 
+function isRemoteModel(model) {
+  if (!model) return false;
+  if (model.can_copy_to_local === true || model.is_remote === true) return true;
+  if (String(model.storage || "").toLowerCase() === "remote") return true;
+  if (canCopyToLocal(model)) return true;
+  const where = modelLocation(model);
+  return where === "NAS" || where === "REMOTE";
+}
+
+function modelStorageLabel(model) {
+  return isRemoteModel(model) ? "Remote" : "Local";
+}
+
+function ensureModelSelectLocationWrap(select) {
+  let wrap = select.closest(".select-with-location");
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "select-with-location";
+    if (select.parentNode) select.replaceWith(wrap);
+    wrap.append(select);
+  }
+  let pill = wrap.querySelector(":scope > .model-storage-pill");
+  if (!pill) {
+    pill = document.createElement("span");
+    pill.className = "location-pill model-storage-pill";
+    pill.hidden = true;
+    wrap.append(pill);
+  }
+  if (!select.dataset.storagePillBound) {
+    select.dataset.storagePillBound = "1";
+    select.addEventListener("change", () => updateModelSelectStoragePill(select));
+  }
+  return pill;
+}
+
+function updateModelSelectStoragePill(select) {
+  if (!select) return;
+  const pill = ensureModelSelectLocationWrap(select);
+  const value = select.value;
+  const model = value ? (modelById(value) || modelRecordFor({ model: value })) : null;
+  if (!model) {
+    pill.hidden = true;
+    pill.textContent = "";
+    pill.className = "location-pill model-storage-pill";
+    pill.removeAttribute("title");
+    pill.removeAttribute("aria-label");
+    return;
+  }
+  const label = modelStorageLabel(model);
+  const remote = label === "Remote";
+  pill.hidden = false;
+  pill.textContent = label;
+  pill.className = `location-pill model-storage-pill is-${label.toLowerCase()}`;
+  const title = `${remote ? "Remote / NAS storage" : "Local disk"}: ${model.path || model.folder || ""}`;
+  pill.title = title;
+  pill.setAttribute("aria-label", `${label} model. ${title}`);
+}
+
 function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…") {
   if (!select) return;
   const previous = current ?? select.value;
@@ -529,7 +587,9 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
     if (model.is_projector) return;
     const option = document.createElement("option");
     option.value = model.id;
-    option.textContent = `${model.name} (${model.quantisation} · ${model.size_human})`;
+    const storage = modelStorageLabel(model);
+    option.dataset.storage = storage.toLowerCase();
+    option.textContent = `${model.name} (${model.quantisation} · ${model.size_human}) [${storage}]`;
     select.append(option);
   });
   if (previous && ![...select.options].some((option) => option.value === previous)) {
@@ -540,12 +600,13 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
   }
   select.value = previous || "";
   select.disabled = false;
+  updateModelSelectStoragePill(select);
 }
 
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.4e";
+    const label = data?.version ? `v${data.version}` : "v1.5.4f";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2174,6 +2235,9 @@ function modelPathFor(value) {
 function switchTab(name, { updateHash = true } = {}) {
   if (!VIEWS[name]) name = "dashboard";
 
+  const current = document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab;
+  if (current === "settings" && name !== "settings") collapseAllSettingsCards();
+
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     const selected = btn.dataset.tab === name;
     btn.setAttribute("aria-selected", selected ? "true" : "false");
@@ -2983,7 +3047,7 @@ function renderStandbyTable() {
       const label = modelDisplayName(select.value) || "the selected model";
       showToast(select.value ? `Standby model on ${server.name} set to ${label}.` : `Standby model cleared on ${server.name}.`);
     });
-    model.append(select);
+    model.append(select.closest(".select-with-location") || select);
     const assigned = document.createElement("td");
     assigned.textContent = server.name;
     const port = document.createElement("td");
@@ -3233,9 +3297,12 @@ function renderInstancePanel(server) {
     <form class="settings-form" action="#" method="get" autocomplete="off">
       <label class="field field-full">
         <span class="label-slot" data-label="model"></span>
-        <select id="instance-model">
-          <option value="">Select a .gguf model…</option>
-        </select>
+        <div class="select-with-location">
+          <select id="instance-model">
+            <option value="">Select a .gguf model…</option>
+          </select>
+          <span class="location-pill model-storage-pill" hidden></span>
+        </div>
       </label>
       <div class="field field-full preset-field">
         <span>Model Preset</span>
@@ -3343,7 +3410,10 @@ function renderInstancePanel(server) {
         </label>
         <label class="field field-full" id="instance-standby-wrap">
           <span>Standby Model</span>
-          <select id="instance-standby-model"></select>
+          <div class="select-with-location">
+            <select id="instance-standby-model"></select>
+            <span class="location-pill model-storage-pill" hidden></span>
+          </div>
         </label>
         <p class="hint">Server settings are saved on this host and shared with every device.</p>
       </div>

@@ -5651,10 +5651,47 @@ input[type="password"] {
   background: #000000;
 }
 
-[data-theme="high-contrast"] .location-pill.is-nas {
+[data-theme="high-contrast"] .location-pill.is-nas,
+[data-theme="high-contrast"] .location-pill.is-remote {
   color: #000000;
   background: #ffd400;
   border-color: #ffd400;
+}
+
+/* v1.5.4f: Local / Remote pill beside Select Model (and standby) pickers. */
+.select-with-location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.select-with-location select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.select-with-location .model-storage-pill {
+  flex: 0 0 auto;
+}
+
+.standby-table .select-with-location {
+  min-width: 10rem;
+  max-width: 28rem;
+}
+
+.standby-table .select-with-location select {
+  min-width: 0;
+  max-width: none;
+}
+
+@media (max-width: 720px) {
+  .standby-table .select-with-location {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 /* Updates card: breathing room on phones / iPad. */

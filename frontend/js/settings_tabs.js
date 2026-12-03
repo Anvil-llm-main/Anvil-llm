@@ -1,5 +1,6 @@
-/* Anvil-LLM v1.5.4 — Settings General / Advanced sub-tabs, collapsible cards, deep links,
-   and the top-header server status LED pill. No inline scripts (CSP: script-src 'self'). */
+/* Anvil-LLM v1.5.4f — Settings General / Advanced sub-tabs, collapsible cards, deep links,
+   auto-collapse when leaving Settings or switching General/Advanced, and the top-header
+   server status LED pill. No inline scripts (CSP: script-src 'self'). */
 
 const TAB_KEY = "llm-dash-settings-tab";
 const COLLAPSE_KEY = "llm-dash-settings-open";
@@ -15,6 +16,8 @@ export function settingsTabForCard(cardId) {
 
 export function setSettingsTab(name, { persist = true, focus = false } = {}) {
   const tab = TABS.includes(name) ? name : "general";
+  const current = document.querySelector("[data-settings-tab][aria-selected='true']")?.dataset.settingsTab;
+  if (current && current !== tab) collapseAllSettingsCards();
   document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     const selected = btn.dataset.settingsTab === tab;
     btn.setAttribute("aria-selected", selected ? "true" : "false");
@@ -49,6 +52,14 @@ function writeOpenSet(set) {
   } catch {
     /* private mode */
   }
+}
+
+/** Collapse every Settings card and forget which ones were open. */
+export function collapseAllSettingsCards() {
+  document.querySelectorAll(".settings-collapsible").forEach((card) => {
+    setCardOpen(card, false, { remember: false });
+  });
+  writeOpenSet(new Set());
 }
 
 export function setCardOpen(card, open, { remember = true } = {}) {
