@@ -369,6 +369,12 @@ function renderUpdatesList() {
     head.className = "notify-job-head";
     const title = document.createElement("strong");
     title.textContent = notice.title || "Update available";
+    title.classList.add("notify-update-title");
+    title.title = "Open in Settings";
+    title.addEventListener("click", () => {
+      closeNotifications();
+      window.dispatchEvent(new CustomEvent("anvil:open-settings-card", { detail: { card: "updates-card" } }));
+    });
     const actions = document.createElement("div");
     actions.className = "notify-update-actions";
     const info = document.createElement("button");

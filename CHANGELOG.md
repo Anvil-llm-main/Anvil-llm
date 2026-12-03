@@ -2,6 +2,16 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4
+
+- **Settings General / Advanced tabs:** General holds License & Tier, Appearance, Access & Security, Inference Mode, Server Persistence, Updates & Core Sync and Backup & Restore. Advanced holds Web Interface, /v1 Router, Inference API Key, Dynamic Model Switching, Storage, GGUF-Radar scanner, Log Management, Home Assistant · MQTT, SSL/TLS, Setup & Danger Zone and the add-on engines. The chosen tab is remembered.
+- **Collapsible Settings cards:** Advanced cards and the lower General cards are click-to-expand accordions (collapsed by default). Deep links (`#settings/updates-card`) and notification clicks switch to the right tab and expand the card.
+- **GitHub token field hidden** from Auto-Updates; backend token storage and API are unchanged.
+- **Live server runtime sync:** status, model and loading progress follow the backend continuously without a refresh.
+- **Active Requests accordion:** full-width bar under Token Throughput replaces the small Active box.
+- **Header LED pill:** green/red running vs not-running server counts next to FREE/PRO; click opens the Dashboard servers.
+- **Cache safety:** `?v=1.5.4` on CSS/JS and `Cache-Control: no-cache` on `.html`/`.js`/`.css`.
+
 ## v1.5.3d
 
 - **Unified built-in GGUF-Radar updater:** the Settings → Auto-Updates → GGUF-Radar card no longer shows a separate "Built-in engine" vs "Installed upstream: Not installed (built-in rules in use)" vs "Latest upstream: Update available" trio. The built-in scanner is tracked as the real installed version, starting at **v0.1.8 (built-in)** (the Root0ne/gguf-radar baseline the shipped rules match). **Latest available** shows an **Up to date** badge when installed equals latest, and **Update available** only when latest is a newer semver. The action button is **Update GGUF-Radar** (hidden when already up to date) and updates the built-in rules/engine in place, with an automatic backup of the previous built-in copy (including the shipped baseline) and Rollback. `GET /api/updates/radar` (and page load) returns the current built-in version immediately, without a manual Check. Notifications only emit a GGUF-Radar notice when `update_available` is genuinely true.

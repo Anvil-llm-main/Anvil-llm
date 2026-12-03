@@ -64,19 +64,19 @@ class VersionTests(unittest.TestCase):
         from backend import __version__
         from backend.updater import anvil
 
-        self.assertEqual(__version__, "1.5.3d")
-        self.assertIn('version = "1.5.3d"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.4")
+        self.assertIn('version = "1.5.4"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn('id="version-pill">v1.5.3d', index)
-        self.assertIn('id="dashboard-version">v1.5.3d', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.3d', index)
-        self.assertIn("Anvil-LLM v1.5.3d", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.3d"', (ROOT / "frontend/js/app.js").read_text())
-        self.assertGreater(anvil.parse_version("1.5.3d"), anvil.parse_version("1.5.3c"))
-        self.assertGreater(anvil.parse_version("1.5.3d"), anvil.parse_version("1.5.3b"))
+        self.assertIn('id="version-pill">v1.5.4', index)
+        self.assertIn('id="dashboard-version">v1.5.4', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4', index)
+        self.assertIn("Anvil-LLM v1.5.4", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.4"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3c"))
+        self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3b"))
         self.assertGreater(anvil.parse_version("1.5.3c"), anvil.parse_version("1.5.3a"))
         changelog = (ROOT / "CHANGELOG.md").read_text()
-        self.assertIn("## v1.5.3d", changelog)
+        self.assertIn("## v1.5.4", changelog)
         self.assertIn("## v1.5.3c", changelog)
         self.assertIn("llm-dash-dismissed-updates", changelog)
         self.assertIn("anvil:1.5.3c", changelog)
@@ -113,7 +113,7 @@ const dismissed = ["anvil:1.5.3c", "llama:b12775"];
 const hidden = filterVisibleUpdateNotices(incoming, dismissed);
 const newer = filterVisibleUpdateNotices(
   [
-    {component: "Anvil-LLM", key: "anvil:1.5.3d", latest_version: "1.5.3d"},
+    {component: "Anvil-LLM", key: "anvil:1.5.4", latest_version: "1.5.4"},
     {component: "llama.cpp", key: "llama:b12776", latest: "b12776"},
     {component: "GGUF-Radar", key: "radar:1.3.0", version: "1.3.0"},
   ],
@@ -126,7 +126,7 @@ console.log(JSON.stringify({
 """
         result = _run_notice_js(script)
         self.assertEqual(result["hidden"], ["radar:1.2.0"])
-        self.assertEqual(result["newer"], ["anvil:1.5.3d", "llama:b12776", "radar:1.3.0"])
+        self.assertEqual(result["newer"], ["anvil:1.5.4", "llama:b12776", "radar:1.3.0"])
 
     def test_persistence_roundtrip_and_poll_replay(self):
         """Dismissed keys survive a localStorage reload and still filter a later poll."""
@@ -151,7 +151,7 @@ rememberDismissedKey(noticeDismissKey(notice));
 const stored = JSON.parse(localStorage.getItem(DISMISSED_UPDATES_KEY));
 const afterPoll = filterVisibleUpdateNotices([
   notice,
-  {{component: "Anvil-LLM", key: "anvil:1.5.3d", latest_version: "1.5.3d"}},
+  {{component: "Anvil-LLM", key: "anvil:1.5.4", latest_version: "1.5.4"}},
 ]);
 console.log(JSON.stringify({{ stored, afterPoll: afterPoll.map(noticeDismissKey) }}));
 """
@@ -163,7 +163,7 @@ console.log(JSON.stringify({{ stored, afterPoll: afterPoll.map(noticeDismissKey)
             raise AssertionError(f"node failed:\n{result.stderr or result.stdout}")
         payload = json.loads(result.stdout)
         self.assertEqual(payload["stored"], ["anvil:1.5.3c"])
-        self.assertEqual(payload["afterPoll"], ["anvil:1.5.3d"])
+        self.assertEqual(payload["afterPoll"], ["anvil:1.5.4"])
 
 
 class NotificationWiringTests(unittest.TestCase):

@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.5.4" />
   </head>
   <body>
     <div class="app">
@@ -17,8 +17,12 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.3d</span>
+          <span class="pill version-pill" id="version-pill">v1.5.4</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
+          <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
+            <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
+            <span class="led-group" title="Not running"><span class="led led-red" aria-hidden="true"></span><span id="led-stopped-count">0</span></span>
+          </button>
         </div>
         <div class="topbar-right">
           <span class="pill host-badge" title="Host platform">
@@ -267,14 +271,20 @@
                   <dl class="throughput-stats">
                     <div><dt>Peak</dt><dd id="throughput-peak">0.0</dd></div>
                     <div><dt>Prompt</dt><dd id="throughput-prompt">0.0</dd></div>
-                    <div class="inflight-stat"><dt>Active</dt><dd><button type="button" class="inflight-toggle" id="inflight-toggle" aria-expanded="false" aria-controls="inflight-panel" title="Show in-flight requests"><span id="throughput-active">0</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></dd></div>
                   </dl>
+                </section>
+              <div class="inflight-accordion" id="inflight-accordion">
+                <button type="button" class="inflight-bar" id="inflight-toggle" aria-expanded="false" aria-controls="inflight-panel">
+                  <span class="inflight-bar-label">Active Requests</span>
+                  <span class="pill inflight-count" id="throughput-active">0</span>
+                  <svg class="inflight-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
                   <div class="inflight-panel" id="inflight-panel" role="region" aria-label="In-flight requests" hidden>
                     <div class="inflight-head"><strong>In-flight requests</strong><span class="hint" id="inflight-summary">Live</span></div>
                     <ul class="inflight-list" id="inflight-list"></ul>
                     <p class="inflight-empty" id="inflight-empty">No requests in flight. Send a chat completion to <code>/v1</code> to see it here live.</p>
                   </div>
-                </section>
+              </div>
               </article>
 
               <article class="card instance-card">
@@ -711,8 +721,12 @@
 
           <!-- Settings -->
           <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
-            <div class="settings-grid">
-              <article class="card card-span-2" id="license-card">
+            <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-settings-tab="general" aria-selected="true" aria-controls="settings-panel-general">General</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-advanced" data-settings-tab="advanced" aria-selected="false" aria-controls="settings-panel-advanced" tabindex="-1">Advanced</button>
+            </div>
+            <div class="settings-grid" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-panel="general">
+              <article class="card settings-collapsible card-span-2" id="license-card">
                 <header class="card-head">
                   <div>
                     <h2>License &amp; Tier</h2>
@@ -729,23 +743,7 @@
                   <li>Standby / fallback models <span class="pro-badge">PRO</span></li>
                 </ul>
               </article>
-
-              <article class="card card-span-2" id="inference-mode-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Inference Mode</h2>
-                    <p class="card-kicker">Emulated runs a stand-in server for testing. Live runs the real llama.cpp llama-server on this host.</p>
-                  </div>
-                  <span class="pill mode-pill" id="inference-mode-badge">Emulated</span>
-                </header>
-                <div class="segmented" id="inference-mode-switch" role="radiogroup" aria-label="Inference mode">
-                  <button type="button" class="segment is-active" data-mode="emulated" role="radio" aria-checked="true">Emulated</button>
-                  <button type="button" class="segment" data-mode="live" role="radio" aria-checked="false">Live</button>
-                </div>
-                <p class="hint" id="inference-mode-hint">Emulated mode streams mock startup logs and OpenAI-compatible replies without loading a model.</p>
-              </article>
-
-              <article class="card card-span-2">
+              <article id="appearance-card" class="card settings-collapsible card-span-2">
                 <header class="card-head">
                   <div>
                     <h2>Appearance &amp; Accessibility</h2>
@@ -783,25 +781,7 @@
                   </button>
                 </div>
               </article>
-
-              <article class="card" id="web-interface-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Web Interface</h2>
-                    <p class="card-kicker">Protocol and port used to reach this dashboard</p>
-                  </div>
-                </header>
-                <div class="segmented" id="web-protocol-switch" role="radiogroup" aria-label="Web protocol">
-                  <button type="button" class="segment is-active" data-protocol="https" aria-checked="true">HTTPS</button>
-                  <button type="button" class="segment" data-protocol="http" aria-checked="false">HTTP</button>
-                </div>
-                <label class="field">
-                  <span>Web Interface Port</span>
-                  <input type="number" id="web-port" value="443" min="1" max="65535" />
-                </label>
-              </article>
-
-              <article class="card" id="access-security-card">
+              <article class="card settings-collapsible" id="access-security-card">
                 <header class="card-head">
                   <div>
                     <h2>Access &amp; Security</h2>
@@ -819,61 +799,21 @@
                   </button>
                 </div>
               </article>
-
-              <article class="card" id="unified-router-card">
+              <article class="card settings-collapsible card-span-2" id="inference-mode-card">
                 <header class="card-head">
                   <div>
-                    <h2>Unified /v1 API Router</h2>
-                    <p class="card-kicker">Optional OpenAI-compatible endpoint that routes to a running instance</p>
+                    <h2>Inference Mode</h2>
+                    <p class="card-kicker">Emulated runs a stand-in server for testing. Live runs the real llama.cpp llama-server on this host.</p>
                   </div>
+                  <span class="pill mode-pill" id="inference-mode-badge">Emulated</span>
                 </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Enable unified router</strong>
-                    <p>When on, clients can call the shared endpoint below instead of a single instance port.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-unified-router" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
+                <div class="segmented" id="inference-mode-switch" role="radiogroup" aria-label="Inference mode">
+                  <button type="button" class="segment is-active" data-mode="emulated" role="radio" aria-checked="true">Emulated</button>
+                  <button type="button" class="segment" data-mode="live" role="radio" aria-checked="false">Live</button>
                 </div>
-                <label class="field">
-                  <span>Endpoint</span>
-                  <input type="text" id="unified-router-url" readonly value="" />
-                </label>
-                <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
-                <p class="hint">CORS is enabled on /v1/*, so browser and mobile clients (e.g. Chatbox) can call it directly over your LAN.</p>
+                <p class="hint" id="inference-mode-hint">Emulated mode streams mock startup logs and OpenAI-compatible replies without loading a model.</p>
               </article>
-
-              <article class="card" id="inference-key-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Inference API Key</h2>
-                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
-                  </div>
-                  <span class="pill" id="inference-key-badge">Off</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Require API key</strong>
-                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <label class="field">
-                  <span>API key</span>
-                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
-                </label>
-                <div class="btn-row key-actions">
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
-                </div>
-                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
-              </article>
-
-              <article class="card" id="supervision-card">
+              <article class="card settings-collapsible is-collapsed" id="supervision-card">
                 <header class="card-head">
                   <div>
                     <h2>Server Persistence &amp; Recovery</h2>
@@ -904,63 +844,7 @@
                   <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
                 </label>
               </article>
-
-              <article class="card" id="radar-card">
-                <header class="card-head">
-                  <div>
-                    <h2>GGUF-Radar Integrity Scanner</h2>
-                    <p class="card-kicker">Static checks for poisoned chat templates and hidden payloads — models are never executed</p>
-                  </div>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Check Marketplace downloads first</strong>
-                    <p>Inspects only the GGUF header over HTTP Range before downloading. MALICIOUS files are blocked unless you override.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-radar-predownload" role="switch" aria-checked="true">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="radar-settings-scan">Scan Library</button>
-                </div>
-                <p class="hint" id="radar-settings-summary">No library scan yet.</p>
-                <p class="hint radar-attribution">Built-in scanner rules adapted from <a href="https://github.com/Root0ne/gguf-radar" target="_blank" rel="noopener noreferrer">GGUF Radar by @Root0ne</a> (MIT License). <a href="/licenses#license-gguf-radar">Licence</a></p>
-              </article>
-
-              <article class="card card-span-2">
-                <header class="card-head">
-                  <div>
-                    <h2>Log Management</h2>
-                    <p class="card-kicker">Local viewer settings for size and retention</p>
-                  </div>
-                </header>
-                <div class="log-manage-grid">
-                  <label class="field field-slider">
-                    <span class="slider-label">
-                      <span>Max Log Size</span>
-                      <output id="log-size-readout" for="log-max-size">50 MB</output>
-                    </span>
-                    <input type="range" id="log-max-size" min="1" max="500" step="1" value="50" data-slider="logsize" data-readout="log-size-readout" />
-                  </label>
-                  <label class="field">
-                    <span>Retention</span>
-                    <select id="log-retention">
-                      <option value="7">7 days</option>
-                      <option value="14">14 days</option>
-                      <option value="30">30 days</option>
-                      <option value="forever">Keep forever</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-ghost" id="settings-clear-logs">Clear Logs</button>
-                  <button type="button" class="btn btn-accent-outline" id="settings-download-logs">Download Logs</button>
-                </div>
-                <p class="hint">Clear and download act on the current log viewer.</p>
-              </article>
-
-              <article class="card card-span-2 updates-card" id="updates-card">
+              <article class="card settings-collapsible is-collapsed card-span-2 updates-card" id="updates-card">
                 <header class="card-head">
                   <div>
                     <h2>Updates &amp; Core Sync</h2>
@@ -987,7 +871,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.5.3d</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.5.4</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1067,19 +951,143 @@
                     <label class="check-field"><input type="checkbox" id="auto-update-radar" checked /><span>GGUF-Radar</span></label>
                   </div>
                   <p class="hint" id="auto-update-next"></p>
-                  <details class="token-details">
-                    <summary>GitHub token for private Anvil-LLM repo</summary>
-                    <p class="hint">Stored in a 0600 file on the server and never shown again. Use a fine-grained, read-only (Contents) token.</p>
-                    <div class="inline-form">
-                      <input type="password" id="anvil-token" autocomplete="off" maxlength="400" placeholder="github_pat_…" aria-label="GitHub token" />
-                      <button type="button" class="btn btn-ghost btn-compact" id="anvil-token-save">Save token</button>
-                      <button type="button" class="btn btn-ghost btn-compact" id="anvil-token-clear">Remove</button>
-                    </div>
-                  </details>
+                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
                 </section>
               </article>
+              <article class="card settings-collapsible is-collapsed" id="backup-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Backup &amp; Restore</h2>
+                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
+                  </div>
+                </header>
+                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
+                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
+                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
+                </div>
+                <p class="hint" id="backup-status" aria-live="polite"></p>
+              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" data-settings-panel="advanced" hidden>
+              <article class="card settings-collapsible is-collapsed" id="web-interface-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Web Interface</h2>
+                    <p class="card-kicker">Protocol and port used to reach this dashboard</p>
+                  </div>
+                </header>
+                <div class="segmented" id="web-protocol-switch" role="radiogroup" aria-label="Web protocol">
+                  <button type="button" class="segment is-active" data-protocol="https" aria-checked="true">HTTPS</button>
+                  <button type="button" class="segment" data-protocol="http" aria-checked="false">HTTP</button>
+                </div>
+                <label class="field">
+                  <span>Web Interface Port</span>
+                  <input type="number" id="web-port" value="443" min="1" max="65535" />
+                </label>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="unified-router-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Unified /v1 API Router</h2>
+                    <p class="card-kicker">Optional OpenAI-compatible endpoint that routes to a running instance</p>
+                  </div>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Enable unified router</strong>
+                    <p>When on, clients can call the shared endpoint below instead of a single instance port.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-unified-router" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>Endpoint</span>
+                  <input type="text" id="unified-router-url" readonly value="" />
+                </label>
+                <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
+                <p class="hint">CORS is enabled on /v1/*, so browser and mobile clients (e.g. Chatbox) can call it directly over your LAN.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="inference-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Inference API Key</h2>
+                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
+                  </div>
+                  <span class="pill" id="inference-key-badge">Off</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Require API key</strong>
+                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>API key</span>
+                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Dynamic Model Switching <span class="pro-badge">PRO</span></h2>
+                    <p class="card-kicker">Requests to <code>/v1</code> can name any Library model — Anvil-LLM swaps it in, then answers</p>
+                  </div>
+                  <span class="pill" id="switch-state-pill">Checking…</span>
+                </header>
+                <p class="hint">Send <code>"model": "&lt;any library model&gt;"</code>, optionally <code>"anvil": {"ctx_size": 32768}</code> or the header <code>X-Anvil-Ctx-Size</code>. Streaming clients get <code>: anvil-swapping</code> keep-alives while it loads. Explicit swaps: <code>POST /v1/anvil/switch</code>. Tag a client with <code>X-Anvil-Client</code>.</p>
+                <label class="check-field"><input type="checkbox" id="switch-enabled" /><span>Auto-swap models on /v1 requests</span></label>
+                <div class="switch-grid">
+                  <label class="field"><span>Default context (0 = keep)</span><input type="number" id="switch-default-ctx" min="0" max="1048576" step="256" /></label>
+                  <label class="field"><span>Max loaded (0 = no limit)</span><input type="number" id="switch-max-loaded" min="0" max="256" /></label>
+                  <label class="field"><span>Memory headroom (MB)</span><input type="number" id="switch-headroom" min="0" max="1048576" step="256" /></label>
+                  <label class="field"><span>Keep-alive every (s)</span><input type="number" id="switch-keepalive" min="1" max="60" /></label>
+                  <label class="field"><span>Swap timeout (s)</span><input type="number" id="switch-timeout" min="10" max="3600" /></label>
+                </div>
+                <div class="mount-toggles">
+                  <label class="check-field"><input type="checkbox" id="switch-lru" /><span>Evict least-recently-used idle instances when memory is short</span></label>
+                  <label class="check-field"><input type="checkbox" id="switch-memcheck" /><span>Check free RAM + VRAM before loading (507 if it will not fit)</span></label>
+                </div>
+                <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="switch-save">Save Switching Settings</button></div>
 
-              <article class="card card-span-2" id="storage-card">
+                <section class="settings-subsection" aria-labelledby="switch-clients-title">
+                  <h3 id="switch-clients-title">Per-client defaults</h3>
+                  <p class="hint">When a request matches, its default model / context / instance applies (an explicit <code>model</code> in the request still wins).</p>
+                  <ul class="switch-list" id="switch-clients"></ul>
+                  <form class="switch-client-form" id="switch-client-form" action="#" autocomplete="off">
+                    <label class="field"><span>Match</span><select id="switch-client-type"><option value="client">Client name</option><option value="user_agent">User-Agent contains</option><option value="ip">IP / CIDR</option></select></label>
+                    <label class="field"><span>Pattern</span><input type="text" id="switch-client-pattern" maxlength="120" placeholder="open-webui" required /></label>
+                    <label class="field"><span>Default model</span><select id="switch-client-model"><option value="">— none —</option></select></label>
+                    <label class="field"><span>Context</span><input type="number" id="switch-client-ctx" min="0" max="1048576" step="256" placeholder="0" /></label>
+                    <label class="field"><span>Instance</span><select id="switch-client-server"><option value="">Any</option></select></label>
+                    <div class="btn-row"><button type="submit" class="btn btn-ghost">Add Default</button></div>
+                  </form>
+                </section>
+
+                <section class="settings-subsection" aria-labelledby="switch-hooks-title">
+                  <h3 id="switch-hooks-title">Swap webhooks</h3>
+                  <p class="hint">POSTs JSON on <code>swap_start</code>, <code>swap_complete</code>, <code>swap_failed</code> and <code>failover</code>. URLs are never logged in full and are excluded from backups.</p>
+                  <ul class="switch-list" id="switch-webhooks"></ul>
+                  <div class="inline-form">
+                    <input type="url" id="switch-webhook-url" maxlength="500" placeholder="https://homeassistant.local:8123/api/webhook/anvil" aria-label="Webhook URL" />
+                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-add">Add</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-test">Test</button>
+                  </div>
+                  <p class="hint" id="switch-status" aria-live="polite"></p>
+                </section>
+              </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="storage-card">
                 <header class="card-head">
                   <div>
                     <h2>Storage · Network Drives</h2>
@@ -1134,58 +1142,60 @@
                   </div>
                 </form>
               </article>
-
-              <article class="card card-span-2" id="switching-card">
+              <article class="card settings-collapsible is-collapsed" id="radar-card">
                 <header class="card-head">
                   <div>
-                    <h2>Dynamic Model Switching <span class="pro-badge">PRO</span></h2>
-                    <p class="card-kicker">Requests to <code>/v1</code> can name any Library model — Anvil-LLM swaps it in, then answers</p>
+                    <h2>GGUF-Radar Integrity Scanner</h2>
+                    <p class="card-kicker">Static checks for poisoned chat templates and hidden payloads — models are never executed</p>
                   </div>
-                  <span class="pill" id="switch-state-pill">Checking…</span>
                 </header>
-                <p class="hint">Send <code>"model": "&lt;any library model&gt;"</code>, optionally <code>"anvil": {"ctx_size": 32768}</code> or the header <code>X-Anvil-Ctx-Size</code>. Streaming clients get <code>: anvil-swapping</code> keep-alives while it loads. Explicit swaps: <code>POST /v1/anvil/switch</code>. Tag a client with <code>X-Anvil-Client</code>.</p>
-                <label class="check-field"><input type="checkbox" id="switch-enabled" /><span>Auto-swap models on /v1 requests</span></label>
-                <div class="switch-grid">
-                  <label class="field"><span>Default context (0 = keep)</span><input type="number" id="switch-default-ctx" min="0" max="1048576" step="256" /></label>
-                  <label class="field"><span>Max loaded (0 = no limit)</span><input type="number" id="switch-max-loaded" min="0" max="256" /></label>
-                  <label class="field"><span>Memory headroom (MB)</span><input type="number" id="switch-headroom" min="0" max="1048576" step="256" /></label>
-                  <label class="field"><span>Keep-alive every (s)</span><input type="number" id="switch-keepalive" min="1" max="60" /></label>
-                  <label class="field"><span>Swap timeout (s)</span><input type="number" id="switch-timeout" min="10" max="3600" /></label>
-                </div>
-                <div class="mount-toggles">
-                  <label class="check-field"><input type="checkbox" id="switch-lru" /><span>Evict least-recently-used idle instances when memory is short</span></label>
-                  <label class="check-field"><input type="checkbox" id="switch-memcheck" /><span>Check free RAM + VRAM before loading (507 if it will not fit)</span></label>
-                </div>
-                <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="switch-save">Save Switching Settings</button></div>
-
-                <section class="settings-subsection" aria-labelledby="switch-clients-title">
-                  <h3 id="switch-clients-title">Per-client defaults</h3>
-                  <p class="hint">When a request matches, its default model / context / instance applies (an explicit <code>model</code> in the request still wins).</p>
-                  <ul class="switch-list" id="switch-clients"></ul>
-                  <form class="switch-client-form" id="switch-client-form" action="#" autocomplete="off">
-                    <label class="field"><span>Match</span><select id="switch-client-type"><option value="client">Client name</option><option value="user_agent">User-Agent contains</option><option value="ip">IP / CIDR</option></select></label>
-                    <label class="field"><span>Pattern</span><input type="text" id="switch-client-pattern" maxlength="120" placeholder="open-webui" required /></label>
-                    <label class="field"><span>Default model</span><select id="switch-client-model"><option value="">— none —</option></select></label>
-                    <label class="field"><span>Context</span><input type="number" id="switch-client-ctx" min="0" max="1048576" step="256" placeholder="0" /></label>
-                    <label class="field"><span>Instance</span><select id="switch-client-server"><option value="">Any</option></select></label>
-                    <div class="btn-row"><button type="submit" class="btn btn-ghost">Add Default</button></div>
-                  </form>
-                </section>
-
-                <section class="settings-subsection" aria-labelledby="switch-hooks-title">
-                  <h3 id="switch-hooks-title">Swap webhooks</h3>
-                  <p class="hint">POSTs JSON on <code>swap_start</code>, <code>swap_complete</code>, <code>swap_failed</code> and <code>failover</code>. URLs are never logged in full and are excluded from backups.</p>
-                  <ul class="switch-list" id="switch-webhooks"></ul>
-                  <div class="inline-form">
-                    <input type="url" id="switch-webhook-url" maxlength="500" placeholder="https://homeassistant.local:8123/api/webhook/anvil" aria-label="Webhook URL" />
-                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-add">Add</button>
-                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-test">Test</button>
+                <div class="setting-row">
+                  <div>
+                    <strong>Check Marketplace downloads first</strong>
+                    <p>Inspects only the GGUF header over HTTP Range before downloading. MALICIOUS files are blocked unless you override.</p>
                   </div>
-                  <p class="hint" id="switch-status" aria-live="polite"></p>
-                </section>
+                  <button type="button" class="toggle" id="toggle-radar-predownload" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="radar-settings-scan">Scan Library</button>
+                </div>
+                <p class="hint" id="radar-settings-summary">No library scan yet.</p>
+                <p class="hint radar-attribution">Built-in scanner rules adapted from <a href="https://github.com/Root0ne/gguf-radar" target="_blank" rel="noopener noreferrer">GGUF Radar by @Root0ne</a> (MIT License). <a href="/licenses#license-gguf-radar">Licence</a></p>
               </article>
-
-              <article class="card" id="mqtt-card">
+              <article id="log-management-card" class="card settings-collapsible is-collapsed card-span-2">
+                <header class="card-head">
+                  <div>
+                    <h2>Log Management</h2>
+                    <p class="card-kicker">Local viewer settings for size and retention</p>
+                  </div>
+                </header>
+                <div class="log-manage-grid">
+                  <label class="field field-slider">
+                    <span class="slider-label">
+                      <span>Max Log Size</span>
+                      <output id="log-size-readout" for="log-max-size">50 MB</output>
+                    </span>
+                    <input type="range" id="log-max-size" min="1" max="500" step="1" value="50" data-slider="logsize" data-readout="log-size-readout" />
+                  </label>
+                  <label class="field">
+                    <span>Retention</span>
+                    <select id="log-retention">
+                      <option value="7">7 days</option>
+                      <option value="14">14 days</option>
+                      <option value="30">30 days</option>
+                      <option value="forever">Keep forever</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="settings-clear-logs">Clear Logs</button>
+                  <button type="button" class="btn btn-accent-outline" id="settings-download-logs">Download Logs</button>
+                </div>
+                <p class="hint">Clear and download act on the current log viewer.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="mqtt-card">
                 <header class="card-head">
                   <div>
                     <h2>Home Assistant · MQTT</h2>
@@ -1212,8 +1222,7 @@
                 </form>
                 <p class="hint" id="mqtt-status" aria-live="polite"></p>
               </article>
-
-              <article class="card" id="tls-card">
+              <article class="card settings-collapsible is-collapsed" id="tls-card">
                 <header class="card-head">
                   <div>
                     <h2>SSL / TLS</h2>
@@ -1229,19 +1238,8 @@
                   <div><dt>SHA-256</dt><dd id="tls-fingerprint" class="mono-wrap">—</dd></div>
                   <div><dt>Web server</dt><dd id="tls-webserver">—</dd></div>
                 </dl>
-                <details class="token-details">
-                  <summary>Regenerate self-signed certificate</summary>
-                  <label class="field"><span>Hostnames &amp; IPs (comma separated)</span><input type="text" id="tls-hosts" maxlength="2000" placeholder="aibackend.local, 192.168.1.143" /></label>
-                  <label class="field"><span>Valid for (days)</span><input type="number" id="tls-days" min="1" max="3650" value="825" /></label>
-                  <label class="check-field"><input type="checkbox" id="tls-new-ca" /><span>Also create a new local CA (re-trust it on devices)</span></label>
-                  <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="tls-generate">Regenerate</button></div>
-                </details>
-                <details class="token-details">
-                  <summary>Upload your own certificate</summary>
-                  <label class="field"><span>Certificate (.crt / .pem)</span><input type="file" id="tls-upload-cert" accept=".crt,.pem,.cer" /></label>
-                  <label class="field"><span>Private key (.key, unencrypted)</span><input type="file" id="tls-upload-key" accept=".key,.pem" /></label>
-                  <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="tls-upload">Upload &amp; Validate</button></div>
-                </details>
+                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
+                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
                 <div class="btn-row">
                   <a class="btn btn-ghost" id="tls-download-ca" href="/api/tls/download/ca" download>Download CA</a>
                   <a class="btn btn-ghost" id="tls-download-cert" href="/api/tls/download/cert" download>Download Certificate</a>
@@ -1249,24 +1247,7 @@
                 </div>
                 <p class="hint" id="tls-status" aria-live="polite"></p>
               </article>
-
-              <article class="card" id="backup-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Backup &amp; Restore</h2>
-                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
-                  </div>
-                </header>
-                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
-                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
-                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
-                </div>
-                <p class="hint" id="backup-status" aria-live="polite"></p>
-              </article>
-
-              <article class="card" id="danger-card">
+              <article class="card settings-collapsible is-collapsed" id="danger-card">
                 <header class="card-head">
                   <div>
                     <h2>Setup &amp; Danger Zone</h2>
@@ -1282,8 +1263,7 @@
                   <button type="button" class="btn btn-danger" id="factory-reset-open">Factory Reset…</button>
                 </div>
               </article>
-
-              <article class="card card-span-2" id="engines-card">
+              <article class="card settings-collapsible is-collapsed card-span-2" id="engines-card">
                 <header class="card-head">
                   <div>
                     <h2>Multi-Modal Engines</h2>
@@ -1409,7 +1389,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.3d</span>
+            <span id="footer-version">Anvil-LLM v1.5.4</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -1780,6 +1760,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js"></script>
+    <script type="module" src="/js/app.js?v=1.5.4"></script>
   </body>
 </html>

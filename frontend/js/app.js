@@ -5,6 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { initStage4 } from "./stage4.js";
+import { applyServerLeds, initSettingsTabs, openSettingsCard } from "./settings_tabs.js";
 
 const VIEWS = {
   dashboard: {
@@ -477,7 +478,7 @@ async function setLicenseTier(tier) {
 function goToLicenseSettings() {
   document.getElementById("pro-nudge")?.setAttribute("hidden", "");
   switchTab("settings");
-  document.getElementById("license-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  openSettingsCard("license-card");
 }
 
 async function api(url, options = {}) {
@@ -544,7 +545,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.3d";
+    const label = data?.version ? `v${data.version}` : "v1.5.4";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -4377,6 +4378,7 @@ function applyRuntimeMap(payload) {
     }
   });
   serverRuntimes = map;
+  applyServerLeds(serverRuntimes, servers);
 }
 
 function updateServerLoadDom(serverId) {
@@ -4456,6 +4458,51 @@ function beginRuntimePoll() {
       /* keep trying briefly */
     }
   }, 250);
+}
+
+/* v1.5.4: always-on runtime sync. Status, loaded model, memory and loading progress follow the
+   backend without a page refresh, including servers started elsewhere or that exit on their own.
+   Polls fast while anything is loading/running and slowly when everything is stopped. */
+let runtimeSyncTimer = null;
+let runtimeSyncBusy = false;
+
+async function runtimeSyncTick() {
+  if (runtimeSyncBusy || document.visibilityState !== "visible") return;
+  runtimeSyncBusy = true;
+  try {
+    const before = JSON.parse(JSON.stringify(serverRuntimes));
+    await pullServerRuntimes();
+    const ids = new Set([...Object.keys(before), ...Object.keys(serverRuntimes)]);
+    const changed = [...ids].some((id) => {
+      const a = before[id] || {};
+      const b = serverRuntimes[id] || {};
+      return (a.status || "stopped") !== (b.status || "stopped")
+        || a.model_name !== b.model_name
+        || a.model !== b.model
+        || a.endpoint !== b.endpoint
+        || a.error !== b.error;
+    });
+    if (changed) renderInstances();
+    if (anyServerBusy()) beginRuntimePoll();
+  } catch {
+    /* transient: next tick retries */
+  } finally {
+    runtimeSyncBusy = false;
+  }
+  scheduleRuntimeSync();
+}
+
+function scheduleRuntimeSync() {
+  window.clearTimeout(runtimeSyncTimer);
+  const active = Object.values(serverRuntimes).some((item) => item.status === "loading" || item.status === "running");
+  runtimeSyncTimer = window.setTimeout(runtimeSyncTick, active ? 2000 : 5000);
+}
+
+function startRuntimeSync() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") runtimeSyncTick();
+  });
+  runtimeSyncTick();
 }
 
 async function pullBackendLogs() {
@@ -4929,8 +4976,12 @@ function init() {
   selectedServerId = localStorage.getItem(SELECTED_KEY) || servers[0]?.id;
   persistServers();
 
-  const initial = window.location.hash.replace("#", "") || "dashboard";
+  const initialHash = window.location.hash.replace("#", "").split("/");
+  const initial = initialHash[0] || "dashboard";
   switchTab(initial, { updateHash: false });
+  initSettingsTabs({ goToServers: () => switchTab("dashboard") });
+  window.addEventListener("anvil:goto-view", (event) => switchTab(event.detail?.view || "dashboard"));
+  if (initial === "settings" && initialHash[1]) openSettingsCard(initialHash[1]);
 
   document.querySelector(".tabs")?.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-tab]");
@@ -4943,9 +4994,11 @@ function init() {
   });
 
   window.addEventListener("hashchange", () => {
-    switchTab(window.location.hash.replace("#", "") || "dashboard", {
+    const [view, card] = window.location.hash.replace("#", "").split("/");
+    switchTab(view || "dashboard", {
       updateHash: false,
     });
+    if (view === "settings" && card) openSettingsCard(card);
   });
 
   document.body.addEventListener("click", (event) => {
@@ -5392,6 +5445,7 @@ function init() {
   window.setInterval(() => {
     if (document.visibilityState === "visible") refreshServersFromBackend();
   }, 20000);
+  startRuntimeSync();
   document.getElementById("updates-check")?.addEventListener("click", (event) => {
     event.preventDefault();
     checkUpdates();

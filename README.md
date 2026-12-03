@@ -21,7 +21,13 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.3d"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4"}`.
+
+## v1.5.4 highlights
+
+- **Settings split into General and Advanced tabs** with click-to-expand cards (collapsed by default) and deep links from notifications.
+- **Live server status:** header LED pill (green running / red not running), always-on runtime sync, and a full-width Active Requests accordion under Token Throughput.
+- **GitHub token field hidden** (backend storage unchanged) and **cache-busting** so in-app updates never leave a stale page.
 
 ## v1.5.3d highlights
 

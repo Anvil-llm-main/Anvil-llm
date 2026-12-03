@@ -79,6 +79,7 @@ function setInflightOpen(open) {
   if (!panel || !toggle) return;
   panel.hidden = !open;
   toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  $("inflight-accordion")?.classList.toggle("is-open", open);
   clearInterval(inflightTimer);
   if (open) {
     pollInflight();
@@ -102,12 +103,6 @@ function bindInflight() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && $("inflight-panel") && !$("inflight-panel").hidden) setInflightOpen(false);
-  });
-  document.addEventListener("click", (event) => {
-    const panel = $("inflight-panel");
-    if (!panel || panel.hidden) return;
-    if (panel.contains(event.target) || $("inflight-toggle")?.contains(event.target)) return;
-    setInflightOpen(false);
   });
   window.addEventListener("anvil:throughput", (event) => {
     const tp = event.detail || {};

@@ -87,6 +87,15 @@ class V1CorsMiddleware:
         await self.app(scope, receive, send_with_cors)
 
 
+REVALIDATE_SUFFIXES = (".html", ".js", ".css")
+REVALIDATE_PATHS = {"/", "/login", "/licenses"}
+
+
+def needs_revalidation(path: str) -> bool:
+    """v1.5.4: UI shell files always revalidate so an in-app update never leaves a stale page."""
+    return path in REVALIDATE_PATHS or path.lower().endswith(REVALIDATE_SUFFIXES)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
@@ -94,6 +103,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = CSP
+        if request.method in ("GET", "HEAD") and needs_revalidation(request.url.path):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
 

@@ -6470,3 +6470,146 @@ a.btn[hidden] {
     flex-wrap: wrap;
   }
 }
+
+/* ========================================================================================== */
+/* v1.5.4 Stage 4b — Settings tabs, collapsible cards, Active Requests accordion, LED pill     */
+/* ========================================================================================== */
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 4px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-muted);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.settings-tab {
+  appearance: none;
+  min-height: 36px;
+  padding: 6px 18px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-tab:hover { color: var(--text); }
+
+.settings-tab[aria-selected="true"] {
+  background: var(--bg);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.settings-tab:focus-visible {
+  outline: var(--focus-outline);
+  box-shadow: var(--focus-ring);
+}
+
+[data-settings-panel][hidden] { display: none; }
+
+.settings-collapsible > .card-head.is-clickable { cursor: pointer; user-select: none; }
+.settings-collapsible > .card-head.is-clickable:focus-visible {
+  outline: var(--focus-outline);
+  box-shadow: var(--focus-ring);
+}
+.settings-collapsible .card-chevron { margin-left: auto; }
+.settings-collapsible .card-chevron svg { transition: transform 0.2s ease; }
+.settings-collapsible:not(.is-collapsed) .card-chevron svg { transform: rotate(180deg); }
+.settings-collapsible.is-collapsed .card-collapse-body { display: none; }
+.settings-collapsible.is-collapsed > .card-head { margin-bottom: 0; }
+.settings-collapsible > .card-head:hover .card-chevron {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+/* Active Requests accordion (full width under Token Throughput) */
+.inflight-accordion {
+  margin-top: 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-muted);
+  overflow: hidden;
+}
+
+.inflight-bar {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inflight-bar:hover { color: var(--accent); }
+.inflight-bar:focus-visible { outline: var(--focus-outline); box-shadow: var(--focus-ring); }
+.inflight-bar-label { flex: 1 1 auto; }
+.inflight-count { min-width: 28px; justify-content: center; }
+.inflight-chevron { width: 14px; height: 14px; color: var(--text-muted); transition: transform 0.2s ease; }
+.inflight-bar[aria-expanded="true"] .inflight-chevron { transform: rotate(180deg); }
+.inflight-accordion .inflight-panel {
+  margin: 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  animation: inflight-open 0.18s ease-out;
+}
+@keyframes inflight-open {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Top-header server status LED pill */
+.server-led-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  cursor: pointer;
+}
+.server-led-pill:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.server-led-pill:focus-visible { outline: var(--focus-outline); box-shadow: var(--focus-ring); }
+.led-group { display: inline-flex; align-items: center; gap: 5px; }
+.led {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  opacity: 0.45;
+}
+.led-green { background: #3ddc84; }
+.led-red { background: #ff5a4d; }
+.server-led-pill.has-running .led-green { opacity: 1; box-shadow: 0 0 6px #3ddc84; }
+.server-led-pill.has-stopped .led-red { opacity: 1; box-shadow: 0 0 6px #ff5a4d; }
+[data-theme="high-contrast"] .led { outline: 1px solid #ffffff; opacity: 1; }
+[data-theme="high-contrast"] .server-led-pill { border-color: #ffffff; }
+
+@media (max-width: 720px) {
+  .settings-tabs { width: 100%; }
+  .settings-tab { flex: 1 1 0; }
+  .server-led-pill { gap: 6px; padding: 2px 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inflight-accordion .inflight-panel { animation: none; }
+  .settings-collapsible .card-chevron svg,
+  .inflight-chevron { transition: none; }
+}

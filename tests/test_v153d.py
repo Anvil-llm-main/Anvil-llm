@@ -1,4 +1,4 @@
-"""v1.5.3d: unify the GGUF-Radar updater around the built-in engine version."""
+"""v1.5.4: unify the GGUF-Radar updater around the built-in engine version."""
 
 from __future__ import annotations
 
@@ -20,17 +20,17 @@ from test_v153a_stage4a import _FakeGitHub, _IsolatedData  # noqa: E402
 
 class VersionTests(unittest.TestCase):
     def test_version_is_153d(self):
-        self.assertEqual(__version__, "1.5.3d")
-        self.assertIn('version = "1.5.3d"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.4")
+        self.assertIn('version = "1.5.4"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn('id="version-pill">v1.5.3d', index)
-        self.assertIn('id="dashboard-version">v1.5.3d', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.3d', index)
-        self.assertIn("Anvil-LLM v1.5.3d", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.3d"', (ROOT / "frontend/js/app.js").read_text())
-        self.assertGreater(anvil.parse_version("1.5.3d"), anvil.parse_version("1.5.3c"))
+        self.assertIn('id="version-pill">v1.5.4', index)
+        self.assertIn('id="dashboard-version">v1.5.4', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4', index)
+        self.assertIn("Anvil-LLM v1.5.4", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.4"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3c"))
         changelog = (ROOT / "CHANGELOG.md").read_text()
-        self.assertIn("## v1.5.3d", changelog)
+        self.assertIn("## v1.5.4", changelog)
         self.assertIn("v0.1.8 (built-in)", changelog)
         self.assertIn("Update GGUF-Radar", changelog)
 

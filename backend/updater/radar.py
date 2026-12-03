@@ -1,4 +1,4 @@
-"""v1.5.3d: GGUF-Radar updater for the built-in scanner (alongside llama.cpp and Anvil-LLM).
+"""v1.5.4: GGUF-Radar updater for the built-in scanner (alongside llama.cpp and Anvil-LLM).
 
 GGUF-Radar by @Root0ne (https://github.com/Root0ne/gguf-radar, MIT) is the upstream of the
 built-in scanner's rules. Anvil-LLM ships a built-in port synced to a known upstream baseline

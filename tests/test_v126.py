@@ -181,7 +181,7 @@ class EmulatorApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.3d")
+        self.assertEqual(self.health.get("version"), "1.5.4")
 
     def test_models_include_info_and_capabilities(self):
         status, payload = _request(self.base, "/api/models")
