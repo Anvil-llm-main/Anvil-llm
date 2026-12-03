@@ -545,7 +545,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.4b";
+    const label = data?.version ? `v${data.version}` : "v1.5.4d";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -4827,7 +4827,7 @@ function bindInferenceKeyCard() {
   });
 }
 
-/* === INFERENCE MODE (Settings card removed in v1.5.4b; production stays Live) ===
+/* === INFERENCE MODE (Settings card removed in v1.5.4d; production stays Live) ===
    The /api/dev-emulator hook remains for tests. All DOM lookups are optional so
    a missing Settings card cannot throw. The dashboard instances-mode-pill still
    reflects Live vs Emulated if the API is toggled. */

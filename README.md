@@ -21,9 +21,9 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4b"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4d"}`.
 
-## v1.5.4b highlights
+## v1.5.4d highlights
 
 - **Uniform full-width Settings cards** in General and Advanced (single-column stack, identical width collapsed or expanded).
 - **Update-in-progress popout** holds the page while Anvil-LLM updates or rolls back, then auto-reloads once `/api/health` reports the new version is back online.

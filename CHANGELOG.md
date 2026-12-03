@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4d
+
+- Version bump to test the in-app update-in-progress popout and automatic reload.
+
 ## v1.5.4b
 
 - **Uniform full-width Settings cards:** General and Advanced Settings now use a single-column stack (`grid-template-columns: 1fr`), so every card is the same full width whether it is collapsed or expanded — no more staggered half-width / full-width staircase. Applies across all four themes and desktop/mobile.
