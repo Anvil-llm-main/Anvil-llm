@@ -199,6 +199,8 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
             "lanBind": bool(payload.get("lan_bind")),
             "standbyModel": payload.get("standby_model") or "",
             "enabledCapabilities": payload.get("enabled_capabilities") or {},
+            # A browser's richer card replaces this stub during the one-time migration.
+            "autoCreated": True,
         }
         upsert_card(card)
     with connect() as conn:

@@ -439,13 +439,17 @@ def migrate_server_configs(body: ServerMigrateBody) -> dict:
 
     imported: list[str] = []
     if not servers_store.migrated():
-        known = {item["id"] for item in servers_store.list_configs()}
+        existing = {item["id"]: item for item in servers_store.list_configs()}
+        known = set(existing)
         for card in body.cards[:64]:
             sid = str((card or {}).get("id") or "").strip()
-            if not sid or sid in known:
+            if not sid:
+                continue
+            stub = bool(((existing.get(sid) or {}).get("card") or {}).get("autoCreated"))
+            if sid in known and not stub:
                 continue
             try:
-                servers_store.upsert_card(card)
+                servers_store.upsert_card({k: v for k, v in card.items() if k != "autoCreated"})
                 imported.append(sid)
                 known.add(sid)
             except ValueError:

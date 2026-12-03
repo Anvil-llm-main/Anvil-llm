@@ -528,6 +528,20 @@ class PersistenceAndRestoreTests(unittest.TestCase):
         time.sleep(1.5)
         self.assertNotEqual(self.live.runtime("cpu").get("status"), "running")
 
+    def test_2b_browser_card_replaces_auto_created_stub(self):
+        base = self.live.base
+        call(base, "/api/servers/cpu/start", "POST", self.start_payload(port=18914))
+        self.live.wait_status("cpu", {"running"})
+        stub = next(s for s in call(base, "/api/servers/config")[1]["servers"] if s["id"] == "cpu")
+        self.assertTrue(stub["card"].get("autoCreated"))
+        card = {"id": "cpu", "name": "Cpu", "port": 18914, "model": str(self.model), "context": 4096, "temperature": 0.6, "gpuAssignment": "cpu"}
+        data = call(base, "/api/servers/config/migrate", "POST", {"cards": [card]})[1]
+        self.assertEqual(data["imported"], ["cpu"])
+        merged = next(s for s in data["servers"] if s["id"] == "cpu")
+        self.assertNotIn("autoCreated", merged["card"])
+        self.assertEqual(merged["card"]["gpuAssignment"], "cpu")
+        self.assertTrue(merged["desired_running"])
+
     def test_3_auto_restore_toggle_off(self):
         base = self.live.base
         call(base, "/api/settings", "POST", {"auto_restore_enabled": False})
