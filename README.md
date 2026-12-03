@@ -21,7 +21,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4f"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4g"}`.
+
+## v1.5.4g highlights
+
+- **Upload Model pop-down:** the upload box on the Models page is a Settings-style collapsible card, collapsed by default, that auto-closes when you leave the page (and stays open while an upload is running).
+- **Upload progress bar** only appears while an upload is actually in progress.
 
 ## v1.5.4f highlights
 

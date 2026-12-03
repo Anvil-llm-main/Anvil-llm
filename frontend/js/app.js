@@ -5,7 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
-import { applyServerLeds, collapseAllSettingsCards, initSettingsTabs, openSettingsCard } from "./settings_tabs.js";
+import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 
 const VIEWS = {
   dashboard: {
@@ -606,7 +606,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.4f";
+    const label = data?.version ? `v${data.version}` : "v1.5.4g";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2237,6 +2237,7 @@ function switchTab(name, { updateHash = true } = {}) {
 
   const current = document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab;
   if (current === "settings" && name !== "settings") collapseAllSettingsCards();
+  if (current === "models" && name !== "models") collapseUploadCardIfIdle();
 
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     const selected = btn.dataset.tab === name;
@@ -3967,6 +3968,15 @@ async function peekGgufHeader(file) {
   return { ok: true, version };
 }
 
+function collapseUploadCardIfIdle({ requireAwayFromLibrary = false } = {}) {
+  if (uploadJob) return;
+  if (requireAwayFromLibrary) {
+    const current = document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab;
+    if (current === "models") return;
+  }
+  setCardOpen(document.getElementById("upload-card"), false, { remember: false });
+}
+
 function resetUploadPanel() {
   const input = document.getElementById("gguf-file");
   if (input) input.value = "";
@@ -4039,9 +4049,11 @@ function setUploadProgress({ received = 0, total = 0, speed = 0, idle = false, e
     speedLabel.textContent = !idle && speed > 0 ? `${(speed / (1024 * 1024)).toFixed(2)} MB/s` : "";
   }
   if (shell) {
+    const inProgress = !idle && !error;
     const state = error ? "error" : idle ? "idle" : "uploading";
     shell.setAttribute("aria-label", `Upload progress, ${state}`);
-    shell.classList.toggle("is-active", !idle);
+    shell.classList.toggle("is-active", inProgress);
+    shell.hidden = !inProgress;
   }
   if (uploadJob && !idle) {
     uploadJob.received = received;
@@ -4210,6 +4222,7 @@ async function uploadGguf(file) {
   };
   uploadJob = job;
   refreshNotifications();
+  setCardOpen(document.getElementById("upload-card"), true, { remember: false });
   setUploadBusy(true);
   setUploadProgress({ received: 0, total: file.size });
   try {
@@ -4269,6 +4282,7 @@ async function uploadGguf(file) {
   } finally {
     if (uploadJob === job) uploadJob = null;
     setUploadBusy(false);
+    collapseUploadCardIfIdle({ requireAwayFromLibrary: true });
     refreshNotifications();
   }
 }
@@ -4278,6 +4292,8 @@ function initUploadShell() {
   const fileInput = document.getElementById("gguf-file");
   const choose = document.getElementById("upload-choose-btn");
   const cancel = document.getElementById("upload-cancel-btn");
+  const uploadCard = document.getElementById("upload-card");
+  if (uploadCard) bindCollapsible(uploadCard);
   if (!dropzone || !fileInput) return;
 
   const pickFile = () => {

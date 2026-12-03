@@ -1,6 +1,7 @@
-/* Anvil-LLM v1.5.4f — Settings General / Advanced sub-tabs, collapsible cards, deep links,
+/* Anvil-LLM v1.5.4g — Settings General / Advanced sub-tabs, collapsible cards, deep links,
    auto-collapse when leaving Settings or switching General/Advanced, and the top-header
-   server status LED pill. No inline scripts (CSP: script-src 'self'). */
+   server status LED pill. bindCollapsible / setCardOpen are also used by the Library
+   Upload Model pop-down. No inline scripts (CSP: script-src 'self'). */
 
 const TAB_KEY = "llm-dash-settings-tab";
 const COLLAPSE_KEY = "llm-dash-settings-open";
@@ -67,7 +68,7 @@ export function setCardOpen(card, open, { remember = true } = {}) {
   card.classList.toggle("is-collapsed", !open);
   const toggle = card.querySelector(":scope > .card-head .card-chevron");
   toggle?.setAttribute("aria-expanded", open ? "true" : "false");
-  if (remember && card.id) {
+  if (remember && card.id && card.classList.contains("settings-collapsible")) {
     const set = readOpenSet();
     if (open) set.add(card.id);
     else set.delete(card.id);
@@ -86,7 +87,7 @@ export function openSettingsCard(cardId, { scroll = true } = {}) {
   return true;
 }
 
-function bindCollapsible(card) {
+export function bindCollapsible(card) {
   const head = card.querySelector(":scope > .card-head");
   if (!head || head.querySelector(".card-chevron")) return;
   const body = card.id ? `${card.id}-body` : "";

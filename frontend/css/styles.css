@@ -6770,6 +6770,20 @@ a.btn[hidden] {
   overflow: visible;
 }
 .settings-collapsible.is-collapsed > .card-head { margin-bottom: 0; }
+.collapsible-card > .card-head.is-clickable { cursor: pointer; user-select: none; }
+.collapsible-card > .card-head.is-clickable:focus-visible {
+  outline: var(--focus-outline);
+  box-shadow: var(--focus-ring);
+}
+.collapsible-card .card-chevron { margin-left: auto; }
+.collapsible-card .card-chevron svg { transition: transform 0.2s ease; }
+.collapsible-card:not(.is-collapsed) .card-chevron svg { transform: rotate(180deg); }
+.collapsible-card.is-collapsed .card-collapse-body { display: none; }
+.collapsible-card:not(.is-collapsed) > .card-collapse-body {
+  display: block;
+  overflow: visible;
+}
+.collapsible-card.is-collapsed > .card-head { margin-bottom: 0; }
 #engines-card,
 #engines-card .card-collapse-body,
 #engines-card .engine-grid {
@@ -6779,10 +6793,13 @@ a.btn[hidden] {
   visibility: visible;
   min-height: 28px;
 }
-.settings-collapsible > .card-head:hover .card-chevron {
+.settings-collapsible > .card-head:hover .card-chevron,
+.collapsible-card > .card-head:hover .card-chevron {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
+
+/* v1.5.4g: upload progress is hidden unless an upload is in progress ([hidden] already forces display:none). */
 
 /* Active Requests accordion (full width under Token Throughput) */
 .inflight-accordion {

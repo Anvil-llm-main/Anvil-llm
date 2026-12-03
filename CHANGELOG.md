@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4g
+
+- **Upload Model is a collapsible pop-down:** the Upload Model card on the Models / Library page now uses the same accordion as Settings cards (chevron, `.collapsible-card`, `.card-collapse-body`), starts collapsed, and auto-collapses when you leave the page. It stays open while an upload is actively running, and is re-expanded when a new upload starts.
+- **Upload progress hidden when idle:** the upload progress bar (`#upload-progress-shell`) is hidden by default and only appears while an upload is in progress. It is hidden again when the upload finishes, is cancelled, resets, or fails (the result still shows as a toast).
+
 ## v1.5.4f
 
 - **Settings cards auto-collapse when you leave the page:** opening a Settings popdown and then navigating to Dashboard, Models, Marketplace, Logs, or another view now collapses every Settings card and clears the remembered open-card list, so they stay closed when you come back. Switching between the **General** and **Advanced** sub-tabs does the same. Deep links (`#settings/updates-card` and notification `anvil:open-settings-card` events) still switch to the right tab and expand the target card.

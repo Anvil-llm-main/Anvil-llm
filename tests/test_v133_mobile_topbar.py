@@ -54,12 +54,12 @@ class MobileTopbarTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.5.4f"', init)
-        self.assertIn('version = "1.5.4f"', pyproject)
-        self.assertIn("v1.5.4f", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4f', index)
-        self.assertIn('"v1.5.4f"', app)
-        self.assertIn("v1.5.4f", licenses)
+        self.assertIn('__version__ = "1.5.4g"', init)
+        self.assertIn('version = "1.5.4g"', pyproject)
+        self.assertIn("v1.5.4g", index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4g', index)
+        self.assertIn('"v1.5.4g"', app)
+        self.assertIn("v1.5.4g", licenses)
 
     def test_mobile_topbar_is_single_row(self):
         css = (ROOT / "frontend/css/styles.css").read_text()
