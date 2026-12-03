@@ -9,10 +9,11 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.config import get_setting
-from backend import throughput
+from backend import inflight, switching, throughput
 from backend.inference_key import require_inference_key
 from backend.runner.manager import active_runner, append_log, running_servers
 
@@ -80,41 +81,57 @@ def _base_url(runtime) -> str:
     return f"http://127.0.0.1:{int(runtime.port)}/v1"
 
 
-async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
-    url = f"{_base_url(runtime)}{path}"
-    headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
+def _headers_for(runtime) -> dict[str, str]:
     from backend.runner.llama import get_runner as llama_runner
 
-    headers.update(llama_runner().upstream_headers(runtime))
+    return llama_runner().upstream_headers(runtime)
+
+
+async def _open_stream(runtime, path: str, body: dict[str, Any]):
+    """Open an upstream SSE stream; returns (client, response). Raises HTTPException on failure."""
+    url = f"{_base_url(runtime)}{path}"
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream", **_headers_for(runtime)}
+    client = httpx.AsyncClient(timeout=None, follow_redirects=True)
+    try:
+        request = client.build_request("POST", url, json=body, headers=headers)
+        response = await client.send(request, stream=True)
+    except Exception as exc:  # noqa: BLE001
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
+    if response.status_code >= 400:
+        detail = await response.aread()
+        await response.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=response.status_code, detail=detail.decode("utf-8", "replace")[:500] or "Upstream instance returned an error.")
+    return client, response
+
+
+async def _relay(runtime, client, response, req=None):
+    tracker = throughput.StreamTracker(runtime.id, emulated=False)
+    try:
+        async for chunk in response.aiter_bytes():
+            tracker.feed(chunk)
+            inflight.add_tokens(req, inflight.count_stream_tokens(chunk))
+            yield chunk
+    finally:
+        tracker.finish()
+        inflight.finish(req)
+        await response.aclose()
+        await client.aclose()
+
+
+async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=None):
+    url = f"{_base_url(runtime)}{path}"
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
+    headers.update(_headers_for(runtime))
+    inflight.attach(req, runtime)
     if stream:
-        client = httpx.AsyncClient(timeout=None, follow_redirects=True)
         try:
-            request = client.build_request("POST", url, json=body, headers=headers)
-            response = await client.send(request, stream=True)
-            if response.status_code >= 400:
-                detail = await response.aread()
-                await response.aclose()
-                await client.aclose()
-                raise HTTPException(status_code=response.status_code, detail=detail.decode("utf-8", "replace")[:500] or "Upstream instance returned an error.")
-
-            tracker = throughput.StreamTracker(runtime.id, emulated=False)
-
-            async def _iter():
-                try:
-                    async for chunk in response.aiter_bytes():
-                        tracker.feed(chunk)
-                        yield chunk
-                finally:
-                    tracker.finish()
-                    await response.aclose()
-                    await client.aclose()
-
-            return StreamingResponse(_iter(), media_type=response.headers.get("content-type") or "text/event-stream")
+            client, response = await _open_stream(runtime, path, body)
         except HTTPException:
+            inflight.finish(req)
             raise
-        except Exception as exc:  # noqa: BLE001
-            await client.aclose()
-            raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
+        return StreamingResponse(_relay(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream")
 
     try:
         started = time.perf_counter()
@@ -127,11 +144,14 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
                 )
             data = response.json()
             throughput.record_from_response(runtime.id, data, time.perf_counter() - started)
+            inflight.set_tokens(req, int(((data.get("usage") or {}) if isinstance(data, dict) else {}).get("completion_tokens") or 0))
             return JSONResponse(data, status_code=response.status_code)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
+    finally:
+        inflight.finish(req)
 
 
 def _emulated_chat(runtime, body: dict[str, Any]) -> dict[str, Any]:
@@ -168,13 +188,58 @@ def _emulated_completion(runtime, body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _sse(payloads: list[dict[str, Any]]) -> StreamingResponse:
-    async def _gen():
-        for item in payloads:
-            yield f"data: {json.dumps(item)}\n\n"
-        yield "data: [DONE]\n\n"
+def _emulated_stream_delay() -> float:
+    import os
 
-    return StreamingResponse(_gen(), media_type="text/event-stream")
+    try:
+        return max(0.0, min(1.0, float(os.environ.get("LLM_DASH_EMU_STREAM_DELAY", "0.03"))))
+    except ValueError:
+        return 0.03
+
+
+def _word_chunks(chunk: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    """Split one emulated reply into word-sized SSE events (like a real token stream)."""
+    choice = (chunk.get("choices") or [{}])[0]
+    text = (choice.get("delta") or {}).get("content") if kind == "chat" else choice.get("text")
+    words = str(text or "").split(" ")
+    if len(words) <= 1:
+        return [chunk]
+    out = []
+    for index, word in enumerate(words):
+        piece = word if index == len(words) - 1 else word + " "
+        last = index == len(words) - 1
+        if kind == "chat":
+            delta = {"content": piece}
+            if index == 0:
+                delta["role"] = "assistant"
+            item_choice = {"index": 0, "delta": delta, "finish_reason": "stop" if last else None}
+        else:
+            item_choice = {"index": 0, "text": piece, "finish_reason": "stop" if last else None}
+        out.append({**chunk, "choices": [item_choice]})
+    return out
+
+
+def _sse_events(payloads: list[dict[str, Any]], req=None, *, kind: str = "chat"):
+    import asyncio
+
+    async def _gen():
+        try:
+            delay = _emulated_stream_delay()
+            for item in payloads:
+                for piece in _word_chunks(item, kind):
+                    yield f"data: {json.dumps(piece)}\n\n"
+                    inflight.add_tokens(req, 1)
+                    if delay:
+                        await asyncio.sleep(delay)
+            yield "data: [DONE]\n\n"
+        finally:
+            inflight.finish(req)
+
+    return _gen()
+
+
+def _sse(payloads: list[dict[str, Any]], req=None, *, kind: str = "chat") -> StreamingResponse:
+    return StreamingResponse(_sse_events(payloads, req, kind=kind), media_type="text/event-stream")
 
 
 @router.get("/models")
@@ -184,8 +249,54 @@ def list_unified_models() -> dict:
     return {"object": "list", "data": data}
 
 
-@router.post("/chat/completions")
-async def unified_chat(request: Request):
+def _remote(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _chat_chunk(payload: dict[str, Any]) -> dict[str, Any]:
+    message = ((payload.get("choices") or [{}])[0].get("message") or {})
+    return {
+        "id": payload.get("id"),
+        "object": "chat.completion.chunk",
+        "created": payload.get("created"),
+        "model": payload.get("model"),
+        "choices": [{"index": 0, "delta": {"role": "assistant", "content": message.get("content") or ""}, "finish_reason": "stop"}],
+    }
+
+
+def _completion_chunk(payload: dict[str, Any]) -> dict[str, Any]:
+    text = ((payload.get("choices") or [{}])[0].get("text") or "")
+    return {
+        "id": payload.get("id"),
+        "object": "text_completion",
+        "created": payload.get("created"),
+        "model": payload.get("model"),
+        "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
+    }
+
+
+async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool, req):
+    import asyncio
+
+    inflight.attach(req, runtime)
+    try:
+        if kind == "chat":
+            payload = await asyncio.to_thread(_emulated_chat, runtime, body)
+        else:
+            payload = await asyncio.to_thread(_emulated_completion, runtime, body)
+    except BaseException:
+        inflight.finish(req)
+        raise
+    if stream:
+        chunk = _chat_chunk(payload) if kind == "chat" else _completion_chunk(payload)
+        return _sse_events([chunk], req, kind=kind)
+    inflight.set_tokens(req, int((payload.get("usage") or {}).get("completion_tokens") or 0))
+    inflight.finish(req)
+    return payload
+
+
+async def _route(request: Request, kind: str):
+    """Shared /v1/chat/completions + /v1/completions handler with dynamic switching."""
     _require_enabled()
     try:
         body = await request.json()
@@ -193,49 +304,141 @@ async def unified_chat(request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    runtime = resolve_runtime(body.get("model"))
+    path = "/chat/completions" if kind == "chat" else "/completions"
+    overrides = switching.request_overrides(body, request.headers, _remote(request))
     stream = bool(body.get("stream"))
+    model = body.get("model")
+    if switching.needs_swap(model, overrides):
+        req = inflight.begin(f"/v1{path}", model=str(model or ""), client=overrides["client"], source=overrides["source"], stream=stream, state="swapping")
+
+        async def _do_swap():
+            result = await switching.switch_model(
+                str(model), server_id=overrides["server_id"], ctx_size=overrides["ctx_size"], reason=f"/v1{path}", client=overrides["client"],
+            )
+            from backend.runner.manager import get_runtime
+
+            return get_runtime(result["server"]["id"])
+
+        if not stream:
+            try:
+                runtime = await _do_swap()
+            except BaseException:
+                inflight.finish(req)
+                raise
+            switching.touch(runtime.id)
+            if runtime.emulated:
+                return await _serve_emulated(runtime, kind, body, False, req)
+            return await _proxy(runtime, path, body, stream=False, req=req)
+        return StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream")
+    runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
+    runtime = runtime or resolve_runtime(model)
+    switching.touch(runtime.id)
+    req = inflight.begin(f"/v1{path}", model=str(model or runtime.model_name or ""), runtime=runtime, client=overrides["client"], source=overrides["source"], stream=stream)
     if runtime.emulated:
-        payload = _emulated_chat(runtime, body)
+        result = await _serve_emulated(runtime, kind, body, stream, req)
         if stream:
-            message = ((payload.get("choices") or [{}])[0].get("message") or {})
-            chunk = {
-                "id": payload.get("id"),
-                "object": "chat.completion.chunk",
-                "created": payload.get("created"),
-                "model": payload.get("model"),
-                "choices": [{"index": 0, "delta": {"role": "assistant", "content": message.get("content") or ""}, "finish_reason": "stop"}],
-            }
-            return _sse([chunk])
-        return payload
-    return await _proxy(runtime, "/chat/completions", body, stream=stream)
+            return StreamingResponse(result, media_type="text/event-stream")
+        return result
+    return await _proxy(runtime, path, body, stream=stream, req=req)
+
+
+async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any], req):
+    """SSE generator: keepalive comments while the model swaps, then the real stream."""
+    import asyncio
+
+    keepalive = switching.get_settings()["keepalive_seconds"]
+    task = asyncio.create_task(do_swap())
+    finished = False
+    try:
+        yield ": anvil-swapping\n\n"
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=keepalive)
+            if done:
+                break
+            yield ": anvil-swapping\n\n"
+        try:
+            runtime = task.result()
+        except HTTPException as exc:
+            error = {"error": {"message": str(exc.detail), "type": "anvil_swap_failed", "code": exc.status_code}}
+            yield f"data: {json.dumps(error)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        except Exception as exc:  # noqa: BLE001
+            error = {"error": {"message": f"Model swap failed: {exc}", "type": "anvil_swap_failed", "code": 500}}
+            yield f"data: {json.dumps(error)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        switching.touch(runtime.id)
+        inflight.attach(req, runtime)
+        if runtime.emulated:
+            payload = await asyncio.to_thread(_emulated_chat if kind == "chat" else _emulated_completion, runtime, body)
+            chunk = _chat_chunk(payload) if kind == "chat" else _completion_chunk(payload)
+            finished = True
+            async for piece in _sse_events([chunk], req, kind=kind):
+                yield piece
+            return
+        try:
+            client, response = await _open_stream(runtime, path, body)
+        except HTTPException as exc:
+            error = {"error": {"message": str(exc.detail), "type": "upstream_error", "code": exc.status_code}}
+            yield f"data: {json.dumps(error)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        finished = True
+        async for chunk in _relay(runtime, client, response, req):
+            yield chunk
+    finally:
+        if not task.done():
+            # The client went away mid-swap: let the swap finish in the background.
+            pass
+        if not finished:
+            inflight.finish(req)
+
+
+@router.post("/chat/completions")
+async def unified_chat(request: Request):
+    return await _route(request, "chat")
 
 
 @router.post("/completions")
 async def unified_completions(request: Request):
+    return await _route(request, "completion")
+
+
+class SwitchBody(BaseModel):
+    model: str = Field(..., min_length=1, max_length=4096)
+    server_id: str = Field(default="", max_length=80)
+    ctx_size: int | None = Field(default=None, ge=256, le=1_048_576)
+    gpu_layers: int | None = Field(default=None, ge=0, le=999)
+    force: bool = False
+
+
+@router.post("/anvil/switch")
+async def anvil_switch(body: SwitchBody, request: Request):
+    """Explicitly load a Library model (Pro). Waits for the model to be ready."""
     _require_enabled()
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    runtime = resolve_runtime(body.get("model"))
-    stream = bool(body.get("stream"))
-    if runtime.emulated:
-        payload = _emulated_completion(runtime, body)
-        if stream:
-            text = ((payload.get("choices") or [{}])[0].get("text") or "")
-            chunk = {
-                "id": payload.get("id"),
-                "object": "text_completion",
-                "created": payload.get("created"),
-                "model": payload.get("model"),
-                "choices": [{"index": 0, "text": text, "finish_reason": "stop"}],
-            }
-            return _sse([chunk])
-        return payload
-    return await _proxy(runtime, "/completions", body, stream=stream)
+    client, _source = inflight.client_from_headers(request.headers, _remote(request))
+    if body.server_id and not switching._SERVER_ID_RE.match(body.server_id):
+        raise HTTPException(status_code=400, detail="Invalid server id.")
+    return await switching.switch_model(
+        body.model, server_id=body.server_id, ctx_size=body.ctx_size, gpu_layers=body.gpu_layers,
+        reason="/v1/anvil/switch", client=client, force_reload=body.force,
+    )
+
+
+@router.get("/anvil/status")
+def anvil_switch_status() -> dict:
+    _require_enabled()
+    settings = switching.get_settings()
+    return {
+        "enabled": settings["enabled"],
+        "pro": settings["pro"],
+        "instances": [
+            {"id": item.id, "name": item.name, "model": item.model_name, "ctx_size": item.context, "status": item.status, "swapping": switching.is_swapping(item.id)}
+            for item in running_servers()
+        ],
+        "inflight": inflight.active(),
+    }
 
 
 # --- v1.5.2: multi-modal OpenAI-compatible routes ---------------------------------------------
@@ -253,7 +456,14 @@ async def unified_embeddings(request: Request):
     from backend.engines.runners import create_embeddings
 
     body = await _json_body(request)
-    data = await create_embeddings(body)
+    overrides = switching.request_overrides(body, request.headers, _remote(request))
+    if switching.needs_swap(body.get("model"), overrides):
+        await switching.switch_model(str(body.get("model")), server_id=overrides["server_id"], ctx_size=overrides["ctx_size"], reason="/v1/embeddings", client=overrides["client"])
+    req = inflight.begin("/v1/embeddings", model=str(body.get("model") or ""), client=overrides["client"], source=overrides["source"])
+    try:
+        data = await create_embeddings(body)
+    finally:
+        inflight.finish(req)
     append_log("INFO", "v1-router", "embeddings", f"Routed /v1/embeddings ({len(data.get('data') or [])} input(s))")
     return JSONResponse(data)
 

@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.2</span>
+          <span class="pill version-pill" id="version-pill">v1.5.3a</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -267,8 +267,13 @@
                   <dl class="throughput-stats">
                     <div><dt>Peak</dt><dd id="throughput-peak">0.0</dd></div>
                     <div><dt>Prompt</dt><dd id="throughput-prompt">0.0</dd></div>
-                    <div><dt>Active</dt><dd id="throughput-active">0</dd></div>
+                    <div class="inflight-stat"><dt>Active</dt><dd><button type="button" class="inflight-toggle" id="inflight-toggle" aria-expanded="false" aria-controls="inflight-panel" title="Show in-flight requests"><span id="throughput-active">0</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></dd></div>
                   </dl>
+                  <div class="inflight-panel" id="inflight-panel" role="region" aria-label="In-flight requests" hidden>
+                    <div class="inflight-head"><strong>In-flight requests</strong><span class="hint" id="inflight-summary">Live</span></div>
+                    <ul class="inflight-list" id="inflight-list"></ul>
+                    <p class="inflight-empty" id="inflight-empty">No requests in flight. Send a chat completion to <code>/v1</code> to see it here live.</p>
+                  </div>
                 </section>
               </article>
 
@@ -982,13 +987,17 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.5.2</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.5.3a</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
                     <dd class="update-line"><span id="anvil-latest">Not checked yet</span>
                       <button type="button" class="btn btn-ghost btn-compact info-btn" id="anvil-notes-btn" data-notes-for="anvil" hidden aria-label="What's changed in Anvil-LLM">Info</button>
                     </dd>
+                  </div>
+                  <div>
+                    <dt>Rollback</dt>
+                    <dd id="anvil-rollback-info">No previous version recorded</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -1010,6 +1019,22 @@
                   <button type="button" class="btn btn-ghost" id="anvil-rollback" hidden>Rollback Anvil-LLM</button>
                 </div>
                 <p class="hint" id="anvil-status-hint"></p>
+
+                <section class="settings-subsection radar-update" id="radar-update-section" aria-labelledby="radar-update-title">
+                  <h3 id="radar-update-title">GGUF-Radar</h3>
+                  <p class="hint">Model supply-chain scanner rules from <a href="https://github.com/Root0ne/gguf-radar" target="_blank" rel="noopener">Root0ne/gguf-radar</a> · MIT, by <strong>@Root0ne</strong>. Updates are backed up first and can be rolled back.</p>
+                  <dl class="meta-list updates-meta">
+                    <div><dt>Built-in engine</dt><dd id="radar-builtin">—</dd></div>
+                    <div><dt>Installed upstream</dt><dd id="radar-installed">Not installed</dd></div>
+                    <div><dt>Latest upstream</dt><dd class="update-line"><span id="radar-latest">Not checked yet</span> <span class="pill update-pill" id="radar-update-pill" hidden>Update available</span></dd></div>
+                  </dl>
+                  <div class="btn-row">
+                    <button type="button" class="btn btn-accent-outline" id="radar-check">Check GGUF-Radar</button>
+                    <button type="button" class="btn btn-accent" id="radar-apply" hidden>Update GGUF-Radar</button>
+                    <button type="button" class="btn btn-ghost" id="radar-rollback" hidden>Rollback GGUF-Radar</button>
+                  </div>
+                  <p class="hint" id="radar-status-hint" aria-live="polite"></p>
+                </section>
 
                 <section class="settings-subsection" id="auto-updates-section" aria-labelledby="auto-updates-title">
                   <h3 id="auto-updates-title">Auto-Updates</h3>
@@ -1040,6 +1065,7 @@
                   <div class="auto-update-checks">
                     <label class="check-field"><input type="checkbox" id="auto-update-llama" checked /><span>llama.cpp core</span></label>
                     <label class="check-field"><input type="checkbox" id="auto-update-anvil" checked /><span>Anvil-LLM</span></label>
+                    <label class="check-field"><input type="checkbox" id="auto-update-radar" checked /><span>GGUF-Radar</span></label>
                   </div>
                   <p class="hint" id="auto-update-next"></p>
                   <details class="token-details">
@@ -1110,6 +1136,121 @@
                 </form>
               </article>
 
+              <article class="card card-span-2" id="switching-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Dynamic Model Switching <span class="pro-badge">PRO</span></h2>
+                    <p class="card-kicker">Requests to <code>/v1</code> can name any Library model — Anvil-LLM swaps it in, then answers</p>
+                  </div>
+                  <span class="pill" id="switch-state-pill">Checking…</span>
+                </header>
+                <p class="hint">Send <code>"model": "&lt;any library model&gt;"</code>, optionally <code>"anvil": {"ctx_size": 32768}</code> or the header <code>X-Anvil-Ctx-Size</code>. Streaming clients get <code>: anvil-swapping</code> keep-alives while it loads. Explicit swaps: <code>POST /v1/anvil/switch</code>. Tag a client with <code>X-Anvil-Client</code>.</p>
+                <label class="check-field"><input type="checkbox" id="switch-enabled" /><span>Auto-swap models on /v1 requests</span></label>
+                <div class="switch-grid">
+                  <label class="field"><span>Default context (0 = keep)</span><input type="number" id="switch-default-ctx" min="0" max="1048576" step="256" /></label>
+                  <label class="field"><span>Max loaded (0 = no limit)</span><input type="number" id="switch-max-loaded" min="0" max="256" /></label>
+                  <label class="field"><span>Memory headroom (MB)</span><input type="number" id="switch-headroom" min="0" max="1048576" step="256" /></label>
+                  <label class="field"><span>Keep-alive every (s)</span><input type="number" id="switch-keepalive" min="1" max="60" /></label>
+                  <label class="field"><span>Swap timeout (s)</span><input type="number" id="switch-timeout" min="10" max="3600" /></label>
+                </div>
+                <div class="mount-toggles">
+                  <label class="check-field"><input type="checkbox" id="switch-lru" /><span>Evict least-recently-used idle instances when memory is short</span></label>
+                  <label class="check-field"><input type="checkbox" id="switch-memcheck" /><span>Check free RAM + VRAM before loading (507 if it will not fit)</span></label>
+                </div>
+                <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="switch-save">Save Switching Settings</button></div>
+
+                <section class="settings-subsection" aria-labelledby="switch-clients-title">
+                  <h3 id="switch-clients-title">Per-client defaults</h3>
+                  <p class="hint">When a request matches, its default model / context / instance applies (an explicit <code>model</code> in the request still wins).</p>
+                  <ul class="switch-list" id="switch-clients"></ul>
+                  <form class="switch-client-form" id="switch-client-form" action="#" autocomplete="off">
+                    <label class="field"><span>Match</span><select id="switch-client-type"><option value="client">Client name</option><option value="user_agent">User-Agent contains</option><option value="ip">IP / CIDR</option></select></label>
+                    <label class="field"><span>Pattern</span><input type="text" id="switch-client-pattern" maxlength="120" placeholder="open-webui" required /></label>
+                    <label class="field"><span>Default model</span><select id="switch-client-model"><option value="">— none —</option></select></label>
+                    <label class="field"><span>Context</span><input type="number" id="switch-client-ctx" min="0" max="1048576" step="256" placeholder="0" /></label>
+                    <label class="field"><span>Instance</span><select id="switch-client-server"><option value="">Any</option></select></label>
+                    <div class="btn-row"><button type="submit" class="btn btn-ghost">Add Default</button></div>
+                  </form>
+                </section>
+
+                <section class="settings-subsection" aria-labelledby="switch-hooks-title">
+                  <h3 id="switch-hooks-title">Swap webhooks</h3>
+                  <p class="hint">POSTs JSON on <code>swap_start</code>, <code>swap_complete</code>, <code>swap_failed</code> and <code>failover</code>. URLs are never logged in full and are excluded from backups.</p>
+                  <ul class="switch-list" id="switch-webhooks"></ul>
+                  <div class="inline-form">
+                    <input type="url" id="switch-webhook-url" maxlength="500" placeholder="https://homeassistant.local:8123/api/webhook/anvil" aria-label="Webhook URL" />
+                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-add">Add</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="switch-webhook-test">Test</button>
+                  </div>
+                  <p class="hint" id="switch-status" aria-live="polite"></p>
+                </section>
+              </article>
+
+              <article class="card" id="mqtt-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Home Assistant · MQTT</h2>
+                    <p class="card-kicker">Auto-discovered sensors, Start / Stop / Restart buttons and a model selector</p>
+                  </div>
+                  <span class="pill" id="mqtt-state-pill">Off</span>
+                </header>
+                <form id="mqtt-form" class="mqtt-grid" action="#" autocomplete="off">
+                  <label class="check-field field-full"><input type="checkbox" id="mqtt-enabled" /><span>Enable MQTT bridge</span></label>
+                  <label class="field"><span>Broker host</span><input type="text" id="mqtt-host" maxlength="253" placeholder="192.168.1.10" /></label>
+                  <label class="field"><span>Port</span><input type="number" id="mqtt-port" min="1" max="65535" value="1883" /></label>
+                  <label class="field"><span>Username</span><input type="text" id="mqtt-username" maxlength="128" autocomplete="off" /></label>
+                  <label class="field"><span>Password</span><input type="password" id="mqtt-password" maxlength="256" autocomplete="new-password" placeholder="unchanged" /></label>
+                  <label class="field"><span>Base topic</span><input type="text" id="mqtt-base-topic" maxlength="120" placeholder="anvil_llm" /></label>
+                  <label class="field"><span>Node id</span><input type="text" id="mqtt-node-id" maxlength="64" placeholder="anvil_llm" /></label>
+                  <label class="field"><span>Discovery prefix</span><input type="text" id="mqtt-discovery-prefix" maxlength="120" placeholder="homeassistant" /></label>
+                  <label class="field"><span>Update interval (s)</span><input type="number" id="mqtt-interval" min="5" max="3600" value="15" /></label>
+                  <label class="check-field field-full"><input type="checkbox" id="mqtt-tls" /><span>Use TLS (usually port 8883)</span></label>
+                  <p class="hint field-full">The password is stored in a 0600 file on the server — never in the database, backups or logs.</p>
+                  <div class="btn-row field-full">
+                    <button type="submit" class="btn btn-accent-outline">Save MQTT</button>
+                    <button type="button" class="btn btn-ghost" id="mqtt-test">Test Connection</button>
+                  </div>
+                </form>
+                <p class="hint" id="mqtt-status" aria-live="polite"></p>
+              </article>
+
+              <article class="card" id="tls-card">
+                <header class="card-head">
+                  <div>
+                    <h2>SSL / TLS</h2>
+                    <p class="card-kicker">HTTPS certificate for the dashboard and <code>/v1</code></p>
+                  </div>
+                  <span class="pill" id="tls-state-pill">Checking…</span>
+                </header>
+                <dl class="meta-list" id="tls-meta">
+                  <div><dt>Subject</dt><dd id="tls-subject">—</dd></div>
+                  <div><dt>Issuer</dt><dd id="tls-issuer">—</dd></div>
+                  <div><dt>Expires</dt><dd id="tls-expiry">—</dd></div>
+                  <div><dt>Names</dt><dd id="tls-sans">—</dd></div>
+                  <div><dt>SHA-256</dt><dd id="tls-fingerprint" class="mono-wrap">—</dd></div>
+                  <div><dt>Web server</dt><dd id="tls-webserver">—</dd></div>
+                </dl>
+                <details class="token-details">
+                  <summary>Regenerate self-signed certificate</summary>
+                  <label class="field"><span>Hostnames &amp; IPs (comma separated)</span><input type="text" id="tls-hosts" maxlength="2000" placeholder="aibackend.local, 192.168.1.143" /></label>
+                  <label class="field"><span>Valid for (days)</span><input type="number" id="tls-days" min="1" max="3650" value="825" /></label>
+                  <label class="check-field"><input type="checkbox" id="tls-new-ca" /><span>Also create a new local CA (re-trust it on devices)</span></label>
+                  <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="tls-generate">Regenerate</button></div>
+                </details>
+                <details class="token-details">
+                  <summary>Upload your own certificate</summary>
+                  <label class="field"><span>Certificate (.crt / .pem)</span><input type="file" id="tls-upload-cert" accept=".crt,.pem,.cer" /></label>
+                  <label class="field"><span>Private key (.key, unencrypted)</span><input type="file" id="tls-upload-key" accept=".key,.pem" /></label>
+                  <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="tls-upload">Upload &amp; Validate</button></div>
+                </details>
+                <div class="btn-row">
+                  <a class="btn btn-ghost" id="tls-download-ca" href="/api/tls/download/ca" download>Download CA</a>
+                  <a class="btn btn-ghost" id="tls-download-cert" href="/api/tls/download/cert" download>Download Certificate</a>
+                  <button type="button" class="btn btn-ghost" id="tls-apply">Apply to Web Server</button>
+                </div>
+                <p class="hint" id="tls-status" aria-live="polite"></p>
+              </article>
+
               <article class="card" id="backup-card">
                 <header class="card-head">
                   <div>
@@ -1167,6 +1308,15 @@
                     <header class="engine-head"><h3>Image Generation</h3><span class="pill engine-status" data-engine-status="image">Checking…</span></header>
                     <p class="hint"><code>stable-diffusion.cpp</code> · <code>POST /v1/images/generations</code></p>
                     <p class="hint" data-engine-message="image"></p>
+                    <div class="addon-row" data-addon="image">
+                      <button type="button" class="btn btn-accent btn-compact" data-addon-install="image">Install &amp; Configure</button>
+                      <span class="addon-meta" data-addon-meta="image">stable-diffusion.cpp</span>
+                    </div>
+                    <div class="addon-progress" data-addon-progress="image" hidden>
+                      <ol class="addon-steps"><li data-step="binary">Binary</li><li data-step="model">Starter model</li><li data-step="configure">Configure</li></ol>
+                      <progress max="100" value="0" data-addon-bar="image" aria-label="stable-diffusion.cpp install progress"></progress>
+                      <p class="hint" data-addon-status="image" aria-live="polite"></p>
+                    </div>
                     <div class="engine-config" data-engine-config="image">
                       <label class="field"><span>Binary path (sd / sd-cli)</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
                       <label class="field"><span>Model path</span><input type="text" data-engine-field="model" placeholder="/opt/llm-dash/data/engines/image/models/…" /></label>
@@ -1194,6 +1344,15 @@
                     <header class="engine-head"><h3>Speech-to-Text</h3><span class="pill engine-status" data-engine-status="stt">Checking…</span></header>
                     <p class="hint"><code>whisper.cpp</code> · <code>POST /v1/audio/transcriptions</code></p>
                     <p class="hint" data-engine-message="stt"></p>
+                    <div class="addon-row" data-addon="stt">
+                      <button type="button" class="btn btn-accent btn-compact" data-addon-install="stt">Install &amp; Configure</button>
+                      <span class="addon-meta" data-addon-meta="stt">whisper.cpp</span>
+                    </div>
+                    <div class="addon-progress" data-addon-progress="stt" hidden>
+                      <ol class="addon-steps"><li data-step="binary">Binary</li><li data-step="model">Starter model</li><li data-step="configure">Configure</li></ol>
+                      <progress max="100" value="0" data-addon-bar="stt" aria-label="whisper.cpp install progress"></progress>
+                      <p class="hint" data-addon-status="stt" aria-live="polite"></p>
+                    </div>
                     <div class="engine-config" data-engine-config="stt">
                       <label class="field"><span>Binary path (whisper-cli)</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
                       <label class="field"><span>Model path (ggml-*.bin)</span><input type="text" data-engine-field="model" placeholder="auto-detect" /></label>
@@ -1215,6 +1374,15 @@
                     <header class="engine-head"><h3>Text-to-Speech</h3><span class="pill engine-status" data-engine-status="tts">Checking…</span></header>
                     <p class="hint"><code>Piper</code> / <code>Kokoro</code> · <code>POST /v1/audio/speech</code></p>
                     <p class="hint" data-engine-message="tts"></p>
+                    <div class="addon-row" data-addon="tts">
+                      <button type="button" class="btn btn-accent btn-compact" data-addon-install="tts">Install &amp; Configure</button>
+                      <span class="addon-meta" data-addon-meta="tts">Piper</span>
+                    </div>
+                    <div class="addon-progress" data-addon-progress="tts" hidden>
+                      <ol class="addon-steps"><li data-step="binary">Binary</li><li data-step="model">Starter model</li><li data-step="configure">Configure</li></ol>
+                      <progress max="100" value="0" data-addon-bar="tts" aria-label="Piper install progress"></progress>
+                      <p class="hint" data-addon-status="tts" aria-live="polite"></p>
+                    </div>
                     <div class="engine-config" data-engine-config="tts">
                       <label class="field"><span>Backend</span>
                         <select data-engine-field="backend"><option value="piper">Piper</option><option value="kokoro">Kokoro</option></select>
@@ -1242,7 +1410,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.2</span>
+            <span id="footer-version">Anvil-LLM v1.5.3a</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

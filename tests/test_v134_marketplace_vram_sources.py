@@ -304,13 +304,13 @@ class MarketplaceVramSourceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_version_is_1_3_6(self):
-        self.assertEqual(self.health.get("version"), "1.5.2")
+        self.assertEqual(self.health.get("version"), "1.5.3a")
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.5.2"', init)
-        self.assertIn('version = "1.5.2"', pyproject)
-        self.assertIn("v1.5.2", index)
+        self.assertIn('__version__ = "1.5.3a"', init)
+        self.assertIn('version = "1.5.3a"', pyproject)
+        self.assertIn("v1.5.3a", index)
 
     def test_search_filters_by_max_vram_gb(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&max_vram_gb=8&source=huggingface")

@@ -28,6 +28,7 @@ SENSITIVE_SETTING_KEYS = {
     "auth_secret",
     "session_secret",
     "github_token",
+    "switch_webhooks",  # v1.5.3a: webhook URLs can embed tokens
 }
 _SENSITIVE_PATTERN = re.compile(r"(secret|token|password|passwd|hash|credential|private)", re.I)
 # Install-local markers that must not be copied between machines.
@@ -103,6 +104,14 @@ def build_export() -> dict[str, Any]:
         servers = _rows(conn, f"SELECT {', '.join(SERVER_COLUMNS)} FROM server_configs ORDER BY position")
         sources = _rows(conn, "SELECT id, name, url, enabled, created_at FROM marketplace_sources ORDER BY created_at")
         mounts = _rows(conn, "SELECT * FROM storage_mounts ORDER BY name")
+        # v1.5.3a: custom presets + per-client switching defaults.
+        from backend.presets import _ensure as init_presets
+        from backend.switching import init_schema as init_switching
+
+        init_presets(conn)
+        init_switching(conn)
+        presets = _rows(conn, "SELECT name, description, values_json FROM custom_presets ORDER BY name")
+        client_defaults = _rows(conn, "SELECT match_type, pattern, model, ctx_size, server_id FROM switch_client_defaults ORDER BY id")
     settings: dict[str, str] = {}
     excluded: list[str] = []
     for row in settings_rows:
@@ -130,6 +139,10 @@ def build_export() -> dict[str, Any]:
         "servers": servers,
         "marketplace_sources": sources,
         "mounts": [public_mount(row) for row in mounts],
+        "custom_presets": [
+            {"name": row["name"], "description": row["description"], "values": json.loads(row["values_json"] or "{}")} for row in presets
+        ],
+        "switch_client_defaults": client_defaults,
         "excluded": {
             "settings": sorted(excluded),
             "note": (
@@ -162,7 +175,8 @@ def validate_backup(data: Any) -> dict[str, Any]:
         raise ValueError("Backup schema_version is missing.") from None
     if schema < 1 or schema > BACKUP_SCHEMA_VERSION:
         raise ValueError(f"Unsupported backup schema_version {schema}.")
-    for key, kind in (("settings", dict), ("folders", list), ("servers", list), ("marketplace_sources", list), ("mounts", list)):
+    for key, kind in (("settings", dict), ("folders", list), ("servers", list), ("marketplace_sources", list), ("mounts", list),
+                      ("custom_presets", list), ("switch_client_defaults", list)):
         if key in data and not isinstance(data[key], kind):
             raise ValueError(f"Backup field '{key}' has the wrong type.")
     for item in data.get("servers") or []:
@@ -250,6 +264,7 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
                 counts["marketplace_sources"] += 1
         if "mounts" in data:
             counts["mounts"] = restore_mount_rows(conn, data.get("mounts") or [])
+    counts.update(_restore_stage4(data))
     return {
         "ok": True,
         "restored": counts,
@@ -257,6 +272,38 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
         "app_version": __version__,
         "backup_version": data.get("app_version"),
     }
+
+
+def _restore_stage4(data: dict[str, Any]) -> dict[str, int]:
+    """v1.5.3a: custom presets + client defaults (validated through their own modules)."""
+    from backend import presets, switching
+
+    counts = {"custom_presets": 0, "switch_client_defaults": 0}
+    if "custom_presets" in data:
+        with config.connect() as conn:
+            presets._ensure(conn)
+            conn.execute("DELETE FROM custom_presets")
+        for item in data.get("custom_presets") or []:
+            try:
+                body = presets.PresetBody(name=item.get("name"), description=item.get("description") or "", values=item.get("values") or {})
+                presets.save_preset(body)
+                counts["custom_presets"] += 1
+            except Exception:  # noqa: BLE001
+                continue
+    if "switch_client_defaults" in data:
+        with config.connect() as conn:
+            switching.init_schema(conn)
+            conn.execute("DELETE FROM switch_client_defaults")
+        for item in data.get("switch_client_defaults") or []:
+            try:
+                switching.add_client_default(
+                    str(item.get("match_type") or ""), str(item.get("pattern") or ""), str(item.get("model") or ""),
+                    int(item.get("ctx_size") or 0), str(item.get("server_id") or ""),
+                )
+                counts["switch_client_defaults"] += 1
+            except Exception:  # noqa: BLE001
+                continue
+    return counts
 
 
 @router.post("/restore")

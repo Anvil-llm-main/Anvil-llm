@@ -10,6 +10,7 @@ key/value table and does not require a schema change.
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import time
 from typing import Any
@@ -22,7 +23,7 @@ from backend.runner.base import Runner, ServerRuntime
 from backend.runner.manager import append_log, running_servers
 
 SETTING_KEY = "dev_emulator_enabled"
-LOAD_SECONDS = 3.5
+LOAD_SECONDS = float(os.environ.get("LLM_DASH_EMU_LOAD_SECONDS", "3.5") or 3.5)
 
 router = APIRouter(tags=["dev-emulator"])
 _runner: "DevEmulatorRunner" | None = None

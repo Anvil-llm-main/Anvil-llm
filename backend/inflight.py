@@ -1,0 +1,175 @@
+"""v1.5.3a: live in-flight /v1 inference requests (Token Throughput dropdown).
+
+Everything is in memory, bounded, and never raises into a request path.
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+import time
+from dataclasses import dataclass, field
+from threading import Lock
+from typing import Any
+
+MAX_TRACKED = 256
+MAX_LISTED = 25
+_CLIENT_RE = re.compile(r"[^A-Za-z0-9 ._:/@()+-]+")
+
+_LOCK = Lock()
+_ACTIVE: dict[str, "InflightRequest"] = {}
+_COUNTER = itertools.count(1)
+
+
+@dataclass
+class InflightRequest:
+    id: str
+    path: str
+    model: str = ""
+    instance_id: str = ""
+    instance_name: str = ""
+    client: str = ""
+    source: str = ""
+    stream: bool = False
+    state: str = "running"  # running | swapping | queued
+    started: float = field(default_factory=time.monotonic)
+    started_at: float = field(default_factory=time.time)
+    tokens: int = 0
+    first_token_at: float | None = None
+
+    def view(self, now: float | None = None) -> dict[str, Any]:
+        stamp = time.monotonic() if now is None else now
+        elapsed = max(0.0, stamp - self.started)
+        gen_window = max(0.0, stamp - (self.first_token_at or stamp))
+        tps = self.tokens / gen_window if self.tokens > 1 and gen_window > 0.05 else 0.0
+        return {
+            "id": self.id,
+            "path": self.path,
+            "model": self.model,
+            "instance_id": self.instance_id,
+            "instance": self.instance_name or self.instance_id,
+            "client": self.client,
+            "source": self.source,
+            "stream": self.stream,
+            "state": self.state,
+            "tokens": int(self.tokens),
+            "elapsed_s": round(elapsed, 1),
+            "tps": round(tps, 1),
+            "started_at": self.started_at,
+        }
+
+
+def clean_client(value: Any, limit: int = 64) -> str:
+    text = _CLIENT_RE.sub("", str(value or "")).strip()
+    return text[:limit]
+
+
+def client_from_headers(headers: Any, remote: str = "") -> tuple[str, str]:
+    """(client label, source) from X-Anvil-Client / User-Agent and the remote address."""
+    try:
+        explicit = headers.get("x-anvil-client") or ""
+        agent = headers.get("user-agent") or ""
+        forwarded = (headers.get("x-real-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    except Exception:  # noqa: BLE001
+        explicit = agent = forwarded = ""
+    label = clean_client(explicit) or clean_client(agent.split(" ")[0] if agent else "", 48)
+    source = clean_client(forwarded or remote, 64)
+    return label or "unknown", source
+
+
+def begin(path: str, *, model: str = "", runtime: Any = None, client: str = "", source: str = "", stream: bool = False, state: str = "running") -> InflightRequest:
+    req = InflightRequest(
+        id=f"req-{next(_COUNTER)}",
+        path=str(path)[:64],
+        model=str(model or "")[:160],
+        client=clean_client(client) or "unknown",
+        source=clean_client(source),
+        stream=bool(stream),
+        state=state,
+    )
+    if runtime is not None:
+        attach(req, runtime)
+    with _LOCK:
+        if len(_ACTIVE) >= MAX_TRACKED:
+            oldest = min(_ACTIVE.values(), key=lambda item: item.started)
+            _ACTIVE.pop(oldest.id, None)
+        _ACTIVE[req.id] = req
+    return req
+
+
+def attach(req: InflightRequest | None, runtime: Any, state: str = "running") -> None:
+    if req is None or runtime is None:
+        return
+    req.instance_id = str(getattr(runtime, "id", "") or "")
+    req.instance_name = str(getattr(runtime, "name", "") or "")
+    if not req.model:
+        req.model = str(getattr(runtime, "model_name", "") or "")
+    req.state = state
+
+
+def set_state(req: InflightRequest | None, state: str) -> None:
+    if req is not None:
+        req.state = state
+
+
+def add_tokens(req: InflightRequest | None, count: int = 1) -> None:
+    if req is None or count <= 0:
+        return
+    if req.first_token_at is None:
+        req.first_token_at = time.monotonic()
+    req.tokens += int(count)
+
+
+def set_tokens(req: InflightRequest | None, count: int) -> None:
+    if req is None:
+        return
+    if req.first_token_at is None:
+        req.first_token_at = req.started
+    req.tokens = max(req.tokens, int(count or 0))
+
+
+def finish(req: InflightRequest | None) -> None:
+    if req is None:
+        return
+    with _LOCK:
+        _ACTIVE.pop(req.id, None)
+
+
+def count_stream_tokens(chunk: bytes) -> int:
+    """Approximate generated tokens in an SSE chunk (llama-server streams ~1 token per event)."""
+    if not chunk:
+        return 0
+    count = 0
+    for line in chunk.split(b"\n"):
+        line = line.strip()
+        if not line.startswith(b"data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == b"[DONE]":
+            continue
+        if b'"content":""' in payload.replace(b" ", b"") and b"reasoning_content" not in payload:
+            continue
+        count += 1
+    return count
+
+
+def active(limit: int = MAX_LISTED) -> list[dict[str, Any]]:
+    now = time.monotonic()
+    with _LOCK:
+        items = sorted(_ACTIVE.values(), key=lambda item: item.started)
+    return [item.view(now) for item in items[: max(0, int(limit))]]
+
+
+def active_count() -> int:
+    with _LOCK:
+        return len(_ACTIVE)
+
+
+def busy_instances() -> set[str]:
+    with _LOCK:
+        return {item.instance_id for item in _ACTIVE.values() if item.instance_id}
+
+
+def reset() -> None:
+    with _LOCK:
+        _ACTIVE.clear()

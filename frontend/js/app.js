@@ -2,6 +2,8 @@ import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
+import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
+import { initStage4 } from "./stage4.js";
 
 const VIEWS = {
   dashboard: {
@@ -73,6 +75,7 @@ const logState = {
 let servers = [];
 let selectedServerId = null;
 let settingsOpenServerId = null;
+let syncThinkingSupport = () => {};
 let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
@@ -540,7 +543,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.2";
+    const label = data?.version ? `v${data.version}` : "v1.5.3a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -847,7 +850,13 @@ function modelRecordFor(server) {
 }
 
 function capabilitiesForServer(server) {
+  // The Thinking icon only appears for models whose metadata advertises Thinking; its state
+  // follows the drawer's Thinking / Reasoning checkbox (see enabledCapabilitiesFor).
   return capabilityList(modelRecordFor(server));
+}
+
+function modelSupportsThinking(server) {
+  return capabilityList(modelRecordFor(server)).includes("Thinking");
 }
 
 function makeCapabilityPills(caps) {
@@ -883,7 +892,10 @@ function normalizeEnabledCapabilities(stored, caps) {
 }
 
 function enabledCapabilitiesFor(server) {
-  return normalizeEnabledCapabilities(server?.enabledCapabilities, capabilitiesForServer(server));
+  const flags = normalizeEnabledCapabilities(server?.enabledCapabilities, capabilitiesForServer(server));
+  // Keep the Thinking icon in sync with the Thinking / Reasoning checkbox.
+  if ("Thinking" in flags && server && typeof server.thinking === "boolean") flags.Thinking = server.thinking;
+  return flags;
 }
 
 function isCapabilityEnabled(server, name) {
@@ -937,7 +949,11 @@ function makeCapabilityIcons(caps, server = null) {
 async function toggleServerCapability(server, name) {
   const next = !isCapabilityEnabled(server, name);
   server.enabledCapabilities = { ...enabledCapabilitiesFor(server), [name]: next };
-  if (name === "Thinking") server.thinking = next;
+  if (name === "Thinking") {
+    server.thinking = next;
+    const box = settingsOpenServerId === server.id ? document.querySelector("#instance-thinking") : null;
+    if (box) box.checked = next;
+  }
   persistServers();
   refreshServerRowCapabilities(server.id);
   showToast(`${name} ${next ? "enabled" : "disabled"}`, "success");
@@ -1722,6 +1738,10 @@ function defaultServer() {
     mmproj: "auto",
     thinking: true,
     preset: "",
+    mainGpu: -1,
+    tensorSplit: "",
+    failover: false,
+    fallbackServerId: "",
   };
 }
 
@@ -1777,8 +1797,145 @@ function normalizeServer(raw, index = 0) {
     lanBind: Boolean(raw?.lanBind ?? raw?.lan_bind),
     mmproj: normalizeMmprojChoice(raw?.mmproj),
     thinking: (raw?.thinking ?? raw?.thinking_enabled) !== false,
-    preset: MODEL_PRESETS[raw?.preset] ? String(raw.preset) : "",
+    preset: MODEL_PRESETS[raw?.preset] || /^custom:\d+$/.test(String(raw?.preset || "")) ? String(raw.preset) : "",
+    mainGpu: Number.isInteger(Number(raw?.mainGpu ?? raw?.main_gpu)) ? Math.max(-1, Math.min(63, Number(raw?.mainGpu ?? raw?.main_gpu))) : -1,
+    tensorSplit: normalizeTensorSplit(raw?.tensorSplit ?? raw?.tensor_split),
+    failover: Boolean(raw?.failover),
+    fallbackServerId: /^[A-Za-z0-9_.-]{1,80}$/.test(String(raw?.fallbackServerId ?? raw?.fallback_server_id ?? "")) ? String(raw?.fallbackServerId ?? raw?.fallback_server_id) : "",
   };
+}
+
+function normalizeTensorSplit(value) {
+  const text = String(value ?? "").replace(/\s+/g, "");
+  return /^\d{1,4}(\.\d{1,4})?(,\d{1,4}(\.\d{1,4})?){0,15}$/.test(text) ? text : "";
+}
+
+/* v1.5.3a: custom presets saved in SQLite (/api/presets), shown beside the built-ins. */
+let customPresets = [];
+
+async function loadCustomPresets() {
+  try {
+    const data = await api("/api/presets");
+    customPresets = Array.isArray(data?.presets) ? data.presets : [];
+  } catch {
+    customPresets = [];
+  }
+  return customPresets;
+}
+
+const PRESET_FIELD_MAP = {
+  context: "context",
+  layers: "layers",
+  threads: "threads",
+  temperature: "temperature",
+  main_gpu: "mainGpu",
+  gpu_assignment: "gpuAssignment",
+  tensor_split: "tensorSplit",
+  extra_flags: "extraFlags",
+  thinking: "thinking",
+};
+
+function presetFromServer(server) {
+  return {
+    context: Number(server.context) || serverDefaults.context,
+    layers: numberOr(server.layers, serverDefaults.layers),
+    threads: Number(server.threads) || 0,
+    temperature: Number(server.temperature) || 0.7,
+    ...(Number(server.mainGpu) >= 0 ? { main_gpu: Number(server.mainGpu) } : {}),
+    ...(server.tensorSplit ? { tensor_split: server.tensorSplit } : {}),
+    ...(server.extraFlags ? { extra_flags: server.extraFlags } : {}),
+    thinking: server.thinking !== false,
+  };
+}
+
+function applyCustomPreset(server, preset, panel) {
+  if (!server || !preset) return false;
+  Object.entries(preset.values || {}).forEach(([key, value]) => {
+    const field = PRESET_FIELD_MAP[key];
+    if (field) server[field] = value;
+  });
+  server.preset = `custom:${preset.id}`;
+  persistServers();
+  const root = panel || document;
+  const sliders = { "#context-length": server.context, "#temperature": server.temperature, "#gpu-layers": server.layers };
+  Object.entries(sliders).forEach(([selector, value]) => {
+    const input = root.querySelector(selector);
+    if (input) {
+      input.value = String(value);
+      updateSlider(input);
+    }
+  });
+  const fields = { "#instance-main-gpu": server.mainGpu, "#instance-tensor-split": server.tensorSplit || "", "#instance-threads": server.threads, "#instance-flags": server.extraFlags || "" };
+  Object.entries(fields).forEach(([selector, value]) => {
+    const input = root.querySelector(selector);
+    if (input && value !== undefined) input.value = String(value);
+  });
+  const thinkingBox = root.querySelector("#instance-thinking");
+  if (thinkingBox && !thinkingBox.disabled) thinkingBox.checked = server.thinking !== false;
+  root.querySelectorAll("[data-preset], [data-custom-preset]").forEach((chip) => {
+    const active = chip.dataset.customPreset ? server.preset === `custom:${chip.dataset.customPreset}` : false;
+    chip.classList.toggle("is-active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  return true;
+}
+
+function renderCustomPresetChips(panel, server) {
+  const wrap = panel.querySelector("#custom-preset-chips");
+  if (!wrap) return;
+  wrap.replaceChildren();
+  customPresets.forEach((preset) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip preset-chip preset-chip--custom";
+    chip.dataset.customPreset = String(preset.id);
+    const active = server.preset === `custom:${preset.id}`;
+    chip.classList.toggle("is-active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+    chip.textContent = preset.name;
+    chip.title = preset.description || Object.entries(preset.values || {}).map(([k, v]) => `${k}=${v}`).join(" · ");
+    chip.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (applyCustomPreset(server, preset, panel)) showToast(`${preset.name} preset applied`, "success", "", { notify: false });
+    });
+    const del = document.createElement("span");
+    del.className = "preset-chip-del";
+    del.setAttribute("role", "button");
+    del.setAttribute("aria-label", `Delete preset ${preset.name}`);
+    del.tabIndex = 0;
+    del.textContent = "×";
+    const remove = async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!window.confirm(`Delete the custom preset “${preset.name}”?`)) return;
+      try {
+        await api(`/api/presets/${encodeURIComponent(preset.id)}`, { method: "DELETE" });
+        await loadCustomPresets();
+        renderCustomPresetChips(panel, server);
+      } catch (error) {
+        showToast(error.message || "Could not delete the preset.", "error");
+      }
+    };
+    del.addEventListener("click", remove);
+    del.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") remove(event);
+    });
+    chip.append(del);
+    wrap.append(chip);
+  });
+}
+
+async function saveServerAsPreset(server, panel) {
+  const name = window.prompt("Save these settings as a preset named:", `${server.name} preset`.slice(0, 40));
+  if (!name) return;
+  try {
+    await api("/api/presets", { method: "POST", body: JSON.stringify({ name: name.trim().slice(0, 40), values: presetFromServer(server) }) });
+    await loadCustomPresets();
+    renderCustomPresetChips(panel, server);
+    showToast(`Preset “${name.trim()}” saved`, "success", "", { notify: false });
+  } catch (error) {
+    showToast(error.message || "Could not save the preset.", "error");
+  }
 }
 
 function normalizeMmprojChoice(value) {
@@ -2251,7 +2408,8 @@ function applyThroughput(snapshot) {
   const promptEl = document.getElementById("throughput-prompt");
   if (promptEl) promptEl.textContent = formatTps(tp.prompt_tokens_per_sec);
   const activeEl = document.getElementById("throughput-active");
-  if (activeEl) activeEl.textContent = String(active);
+  if (activeEl) activeEl.textContent = String(Math.max(active, Number(tp.inflight_count) || 0));
+  window.dispatchEvent(new CustomEvent("anvil:throughput", { detail: tp }));
   applyPromptThroughput(tp, generating);
 }
 
@@ -3069,6 +3227,8 @@ function renderInstancePanel(server) {
           <button type="button" class="chip preset-chip" data-preset="coding" aria-pressed="false">Coding</button>
           <button type="button" class="chip preset-chip" data-preset="creative" aria-pressed="false">Creative</button>
           <button type="button" class="chip preset-chip" data-preset="low-vram" aria-pressed="false">Low VRAM / Fast</button>
+          <span class="custom-preset-chips" id="custom-preset-chips"></span>
+          <button type="button" class="chip preset-chip preset-chip--save" id="preset-save-btn" title="Save the current settings as a custom preset">+ Save as preset</button>
         </div>
         <small class="hint" id="instance-preset-hint">One click sets temperature and context; saved on this host.</small>
       </div>
@@ -3082,6 +3242,23 @@ function renderInstancePanel(server) {
           <select id="instance-gpu" aria-label="GPU assignment"></select>
           <span class="pro-badge" id="instance-gpu-pro-badge" hidden>PRO</span>
         </span>
+      </label>
+      <label class="field" id="instance-main-gpu-field">
+        <span>Main GPU <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+        <input type="number" id="instance-main-gpu" min="-1" max="63" step="1" aria-label="Main GPU index (-1 = auto)" />
+      </label>
+      <label class="field" id="instance-tensor-split-field">
+        <span>Tensor split <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+        <input type="text" id="instance-tensor-split" maxlength="128" placeholder="e.g. 3,1" aria-label="Tensor split ratios" />
+      </label>
+      <small class="hint field-full multi-gpu-hint">Main GPU sets <code>--main-gpu</code>; Tensor split (e.g. <code>3,1</code>) spreads layers across the pinned GPUs (<code>--tensor-split</code>, <code>CUDA_VISIBLE_DEVICES</code>).</small>
+      <label class="check-field field-full failover-toggle">
+        <input type="checkbox" id="instance-failover" />
+        <span>Auto-failover if this instance fails <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+      </label>
+      <label class="field field-full" id="instance-fallback-field">
+        <span>Fail over to</span>
+        <select id="instance-fallback" aria-label="Failover target"></select>
       </label>
       <label class="field field-full field-slider">
         <span class="slider-label">
@@ -3218,8 +3395,25 @@ function renderInstancePanel(server) {
     }
   });
   const thinking = panel.querySelector("#instance-thinking");
+  // v1.5.3a: Thinking / Reasoning only applies to models that advertise it; otherwise the
+  // checkbox is disabled with a hint (the Thinking icon stays hidden for those models).
+  const thinkingHint = panel.querySelector(".thinking-hint");
+  const thinkingDefaultHint = thinkingHint ? thinkingHint.innerHTML : "";
+  syncThinkingSupport = () => {
+    if (!thinking) return;
+    const supported = !server.model || modelSupportsThinking(server);
+    thinking.disabled = !supported;
+    thinking.checked = supported ? server.thinking !== false : false;
+    thinking.closest(".thinking-toggle")?.classList.toggle("is-unsupported", !supported);
+    thinking.closest(".thinking-toggle")?.setAttribute("title", supported ? "" : "Not supported by this model");
+    if (thinkingHint) {
+      thinkingHint.classList.toggle("is-unsupported", !supported);
+      if (supported) thinkingHint.innerHTML = thinkingDefaultHint;
+      else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
+    }
+  };
   if (thinking) {
-    thinking.checked = server.thinking !== false;
+    syncThinkingSupport();
     thinking.addEventListener("change", () => {
       server.thinking = Boolean(thinking.checked);
       server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
@@ -3231,6 +3425,13 @@ function renderInstancePanel(server) {
       }
     });
   }
+  renderCustomPresetChips(panel, server);
+  if (!customPresets.length) loadCustomPresets().then(() => renderCustomPresetChips(panel, server)).catch(() => {});
+  panel.querySelector("#preset-save-btn")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    saveServerAsPreset(server, panel);
+  });
+  bindMultiGpuFields(panel, server);
   panel.querySelectorAll("[data-preset]").forEach((chip) => {
     const active = chip.dataset.preset === server.preset;
     chip.classList.toggle("is-active", active);
@@ -3280,6 +3481,7 @@ function renderInstancePanel(server) {
     persistServers();
     refreshServerRowCapabilities(server.id);
     syncMmproj();
+    syncThinkingSupport();
   });
   gpuSelect?.addEventListener("change", () => {
     if (!isPro()) {
@@ -3403,6 +3605,10 @@ function openAddDrawer() {
   renderInstances();
   document.getElementById("new-server-name").value = "";
   document.getElementById("new-server-port").value = String(nextPort());
+  api(`/api/servers/next-port?start=${nextPort()}`).then((data) => {
+    const input = document.getElementById("new-server-port");
+    if (input && data?.port && document.activeElement !== input) input.value = String(data.port);
+  }).catch(() => {});
   const context = document.getElementById("new-context-length");
   const layers = document.getElementById("new-gpu-layers");
   const temp = document.getElementById("new-temperature");
@@ -4042,6 +4248,62 @@ function initUploadShell() {
 }
 
 
+function bindMultiGpuFields(panel, server) {
+  const pro = isPro();
+  panel.querySelectorAll("[data-pro-only]").forEach((badge) => { badge.hidden = pro; });
+  const mainGpu = panel.querySelector("#instance-main-gpu");
+  const split = panel.querySelector("#instance-tensor-split");
+  const failover = panel.querySelector("#instance-failover");
+  const fallback = panel.querySelector("#instance-fallback");
+  const fallbackField = panel.querySelector("#instance-fallback-field");
+  if (mainGpu) {
+    mainGpu.value = String(Number.isInteger(server.mainGpu) ? server.mainGpu : -1);
+    mainGpu.disabled = !pro;
+    mainGpu.addEventListener("change", () => {
+      const n = Math.round(Number(mainGpu.value));
+      server.mainGpu = Number.isFinite(n) ? Math.max(-1, Math.min(63, n)) : -1;
+      mainGpu.value = String(server.mainGpu);
+      persistServers();
+    });
+  }
+  if (split) {
+    split.value = server.tensorSplit || "";
+    split.disabled = !pro;
+    split.addEventListener("change", () => {
+      const clean = normalizeTensorSplit(split.value);
+      if (split.value.trim() && !clean) {
+        showToast("Tensor split must be numbers separated by commas, e.g. 3,1", "error");
+        split.value = server.tensorSplit || "";
+        return;
+      }
+      server.tensorSplit = clean;
+      split.value = clean;
+      persistServers();
+    });
+  }
+  const syncFallback = () => {
+    if (!fallback) return;
+    fallback.replaceChildren(new Option("Standby model on this port", ""));
+    servers.filter((item) => item.id !== server.id).forEach((item) => fallback.append(new Option(`${item.name} · :${item.port}`, item.id)));
+    fallback.value = [...fallback.options].some((o) => o.value === server.fallbackServerId) ? server.fallbackServerId : "";
+    if (fallbackField) fallbackField.hidden = !server.failover;
+  };
+  if (failover) {
+    failover.checked = Boolean(server.failover) && pro;
+    failover.disabled = !pro;
+    failover.addEventListener("change", () => {
+      server.failover = Boolean(failover.checked);
+      persistServers();
+      syncFallback();
+    });
+  }
+  fallback?.addEventListener("change", () => {
+    server.fallbackServerId = fallback.value;
+    persistServers();
+  });
+  syncFallback();
+}
+
 function serverStartPayload(server) {
   const model = modelRecordFor(server);
   return {
@@ -4065,6 +4327,10 @@ function serverStartPayload(server) {
     lan_bind: Boolean(server.lanBind),
     mmproj: normalizeMmprojChoice(server.mmproj),
     thinking: server.thinking !== false,
+    main_gpu: isPro() && Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
+    tensor_split: isPro() ? normalizeTensorSplit(server.tensorSplit) : "",
+    failover: isPro() && Boolean(server.failover),
+    fallback_server_id: isPro() && server.failover ? server.fallbackServerId || "" : "",
   };
 }
 
@@ -5200,6 +5466,16 @@ function loadDashboardData() {
     refreshLibrary: () => refreshLibrary(),
     reloadAll: () => window.location.reload(),
   });
+  initStage4({
+    api,
+    showToast,
+    getServers: () => servers,
+    getModels: () => libraryModels,
+    isPro: () => isPro(),
+    refreshEngines: () => refreshEngines(),
+  });
+  window.addEventListener("anvil:reload-overview", () => reloadOverview().catch(() => {}));
+  loadCustomPresets().catch(() => {});
 }
 
 init();

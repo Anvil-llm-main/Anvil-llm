@@ -117,7 +117,7 @@ class ParsingTests(unittest.TestCase):
         snap = throughput.snapshot()
         self.assertEqual(
             set(snap),
-            {"tokens_per_sec", "prompt_tokens_per_sec", "active_requests", "total_tokens", "last_tokens_per_sec", "last_prompt_tokens_per_sec", "last_at", "source", "last_updated"},
+            {"tokens_per_sec", "prompt_tokens_per_sec", "active_requests", "total_tokens", "last_tokens_per_sec", "last_prompt_tokens_per_sec", "last_at", "source", "last_updated", "requests", "inflight_count"},
         )
         self.assertEqual((snap["tokens_per_sec"], snap["active_requests"], snap["source"], snap["last_at"]), (0.0, 0, "idle", None))
 
@@ -390,8 +390,8 @@ class FrontendContractTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.2"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn("Anvil-LLM v1.5.2", index)
+        self.assertIn('__version__ = "1.5.3a"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn("Anvil-LLM v1.5.3a", index)
         for needle in ('id="throughput-strip"', 'id="throughput-value"', 'id="throughput-state"', 'id="throughput-sub"',
                        'id="throughput-peak"', 'id="throughput-prompt"', 'data-series="tps"', "tok/s"):
             self.assertIn(needle, index)

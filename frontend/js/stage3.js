@@ -80,6 +80,19 @@ export function openReleaseNotes(component) {
   const link = $("notes-modal-link");
   const update = $("notes-modal-update");
   if (!body) return;
+  if (component === "radar" || component === "GGUF-Radar") {
+    const radar = data.radar || {};
+    const latest = radar.latest || {};
+    title.textContent = "What's Changed · GGUF-Radar";
+    sub.textContent = `${(radar.installed || {}).version || "built-in rules"} → ${latest.version || "?"} · by @Root0ne (MIT)`;
+    renderNotes(body, latest.notes || (latest.commits || []).map((c) => `• ${c}`).join("\n") || radar.message);
+    link.hidden = !latest.html_url;
+    if (latest.html_url) link.href = latest.html_url;
+    update.hidden = !radar.update_available;
+    update.onclick = () => applyUpdate({ component: "GGUF-Radar" });
+    openModal("notes-modal");
+    return;
+  }
   if (isAnvil) {
     const anvil = data.anvil || {};
     title.textContent = "What's Changed · Anvil-LLM";
@@ -131,7 +144,11 @@ export function applyOverview(payload) {
   const anvilApply = $("anvil-apply");
   if (anvilApply) anvilApply.hidden = !anvil.update_available;
   const anvilRollback = $("anvil-rollback");
-  if (anvilRollback) anvilRollback.hidden = !anvil.backup_available;
+  if (anvilRollback) {
+    const rb = anvil.rollback || {};
+    anvilRollback.hidden = !(rb.available || anvil.backup_available);
+    anvilRollback.textContent = rb.version ? `Rollback to v${rb.version}` : "Rollback Anvil-LLM";
+  }
   const hint = $("anvil-status-hint");
   if (hint) {
     const checked = anvil.checked_at ? ` · checked ${anvil.checked_at}` : "";
@@ -139,6 +156,7 @@ export function applyOverview(payload) {
   }
   applySchedule(data.schedule);
   setUpdateNotices(data.notices || []);
+  window.dispatchEvent(new CustomEvent("anvil:overview", { detail: data }));
 }
 
 function applySchedule(schedule) {
@@ -152,16 +170,17 @@ function applySchedule(schedule) {
   set("auto-update-time", (n) => { n.value = schedule.time || "03:00"; });
   set("auto-update-llama", (n) => { n.checked = schedule.llama !== false; });
   set("auto-update-anvil", (n) => { n.checked = schedule.anvil !== false; });
+  set("auto-update-radar", (n) => { n.checked = schedule.radar !== false; });
   set("auto-update-next", (n) => {
     const parts = [];
     if (schedule.enabled && schedule.next_run) parts.push(`Next run: ${schedule.next_run} (${schedule.timezone || "server time"})`);
     else parts.push("Auto-updates are off.");
     if (schedule.last_run) parts.push(`Last run: ${schedule.last_run}`);
     const last = schedule.last_result;
-    if (last) parts.push(`llama.cpp: ${last.llama || "skipped"} · Anvil-LLM: ${last.anvil || "skipped"}`);
+    if (last) parts.push(`llama.cpp: ${last.llama || "skipped"} · GGUF-Radar: ${last.radar || "skipped"} · Anvil-LLM: ${last.anvil || "skipped"}`);
     n.textContent = parts.join(" · ");
   });
-  ["auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil"].forEach((id) => {
+  ["auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar"].forEach((id) => {
     const node = $(id);
     if (node) node.disabled = !schedule.enabled;
   });
@@ -186,6 +205,7 @@ async function saveSchedule() {
     time: $("auto-update-time")?.value || "03:00",
     llama: $("auto-update-llama")?.checked !== false,
     anvil: $("auto-update-anvil")?.checked !== false,
+    radar: $("auto-update-radar")?.checked !== false,
   };
   try {
     const schedule = await ctx.api("/api/updates/schedule", { method: "POST", body: JSON.stringify(body) });
@@ -197,6 +217,10 @@ async function saveSchedule() {
 }
 
 async function applyUpdate(notice) {
+  if (notice?.component === "GGUF-Radar") {
+    window.dispatchEvent(new CustomEvent("anvil:radar-apply"));
+    return;
+  }
   const isAnvil = notice?.component === "Anvil-LLM";
   const label = isAnvil ? "Anvil-LLM" : "llama.cpp core";
   const warn = isAnvil
@@ -233,7 +257,9 @@ async function waitForRestart(attempt = 0) {
 }
 
 async function rollbackAnvil() {
-  if (!window.confirm("Roll Anvil-LLM back to the code backup taken before the last self-update?")) return;
+  const info = overview?.anvil?.rollback || {};
+  const target = info.version ? `v${info.version}${info.commit ? ` (${info.commit})` : ""}` : "the code backup taken before the last self-update";
+  if (!window.confirm(`Roll Anvil-LLM back to ${target}? The service restarts afterwards.`)) return;
   try {
     const data = await ctx.api("/api/updates/anvil/rollback", { method: "POST", body: "{}" });
     toast(`Rolled back to Anvil-LLM v${data.to_version}.`, "success", data.restarting ? "Restarting the service…" : "Restart llm-dash.service to finish.", { notify: true });
@@ -270,14 +296,14 @@ function bindUpdates() {
   $("anvil-rollback")?.addEventListener("click", () => rollbackAnvil());
   $("anvil-token-save")?.addEventListener("click", () => saveToken(false));
   $("anvil-token-clear")?.addEventListener("click", () => saveToken(true));
-  ["auto-update-enabled", "auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil"].forEach((id) => {
+  ["auto-update-enabled", "auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar"].forEach((id) => {
     $(id)?.addEventListener("change", () => {
       if (id === "auto-update-enabled") applySchedule({ ...(overview?.schedule || {}), enabled: $(id).checked });
       saveSchedule();
     });
   });
   setNotificationHooks({
-    onUpdateInfo: (notice) => openReleaseNotes(notice.component === "Anvil-LLM" ? "anvil" : "llama"),
+    onUpdateInfo: (notice) => openReleaseNotes(notice.component === "Anvil-LLM" ? "anvil" : notice.component === "GGUF-Radar" ? "radar" : "llama"),
     onUpdateApply: (notice) => applyUpdate(notice),
   });
 }
@@ -915,6 +941,7 @@ function applyEngines(data) {
       });
     }
   });
+  window.dispatchEvent(new CustomEvent("anvil:engines", { detail: data }));
   const running = Object.values(data || {}).some((info) => info?.install?.state === "running");
   clearTimeout(enginesTimer);
   if (running) enginesTimer = setTimeout(() => loadEngines(), 2000);
@@ -1046,6 +1073,10 @@ function bindModals() {
 }
 
 let bound = false;
+
+export function refreshEngines() {
+  return loadEngines();
+}
 
 export function initStage3(nextCtx) {
   ctx = { ...ctx, ...(nextCtx || {}) };

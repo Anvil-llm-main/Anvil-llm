@@ -69,6 +69,26 @@ def install_engine(engine: str, body: InstallBody | None = None) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/addons")
+def list_addons() -> dict:
+    from backend.engines import addons
+
+    return {"addons": addons.catalog()}
+
+
+@router.post("/{engine}/install-configure")
+def install_configure_engine(engine: str) -> dict:
+    """v1.5.3a: one button per engine — binary → starter model/voice → auto-configure → Ready."""
+    from backend.engines import addons
+
+    if engine not in registry.ENGINES:
+        raise HTTPException(status_code=404, detail="Unknown engine.")
+    try:
+        return addons.start_install_configure(engine)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 class EmbeddingTestBody(BaseModel):
     input: str = Field(..., min_length=1, max_length=8000)
     model: str | None = None

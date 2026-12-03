@@ -1,0 +1,607 @@
+/* Anvil-LLM v1.5.3a — Stage 4a UI: in-flight requests, dynamic model switching, Home Assistant
+   MQTT, SSL/TLS, GGUF-Radar updates + Anvil-LLM rollback readout, and per-engine
+   "Install & Configure" add-on buttons. No inline scripts (CSP: script-src 'self'). */
+
+let ctx = {
+  api: async () => null,
+  showToast: () => {},
+  getServers: () => [],
+  getModels: () => [],
+  isPro: () => false,
+  refreshEngines: () => {},
+};
+let bound = false;
+let inflightTimer = null;
+let lastInflight = [];
+let overviewData = null;
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function toast(message, kind = "info", detail = "", options = { notify: false }) {
+  ctx.showToast(message, kind, detail, options);
+}
+
+function setText(id, text) {
+  const node = $(id);
+  if (node) node.textContent = text;
+}
+
+function fmtElapsed(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  if (s < 60) return `${s.toFixed(1)}s`;
+  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* In-flight requests dropdown (Token Throughput card)                                         */
+/* ------------------------------------------------------------------------------------------ */
+export function renderInflight(requests) {
+  lastInflight = Array.isArray(requests) ? requests : [];
+  const list = $("inflight-list");
+  const empty = $("inflight-empty");
+  const toggle = $("inflight-toggle");
+  if (toggle) toggle.classList.toggle("has-requests", lastInflight.length > 0);
+  if (!list) return;
+  list.replaceChildren();
+  lastInflight.forEach((req) => {
+    const item = el("li", `inflight-item inflight-item--${req.state || "running"}`);
+    const top = el("div", "inflight-row");
+    top.append(el("span", "inflight-id", String(req.id || "").slice(0, 10)));
+    top.append(el("strong", "inflight-model", req.model || "—"));
+    top.append(el("span", `pill inflight-state${req.state === "generating" ? " is-live" : ""}`, req.state || "running"));
+    const meta = el("div", "inflight-meta");
+    const parts = [
+      req.instance ? `on ${req.instance}` : null,
+      req.client ? `client ${req.client}` : null,
+      `${Number(req.tokens) || 0} tok`,
+      fmtElapsed(req.elapsed_s),
+      `${(Number(req.tps) || 0).toFixed(1)} tok/s`,
+      req.stream ? "stream" : null,
+    ].filter(Boolean);
+    meta.textContent = parts.join(" · ");
+    item.append(top, meta);
+    list.append(item);
+  });
+  if (empty) empty.hidden = lastInflight.length > 0;
+  setText("inflight-summary", lastInflight.length ? `${lastInflight.length} live` : "Live");
+}
+
+function setInflightOpen(open) {
+  const panel = $("inflight-panel");
+  const toggle = $("inflight-toggle");
+  if (!panel || !toggle) return;
+  panel.hidden = !open;
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  clearInterval(inflightTimer);
+  if (open) {
+    pollInflight();
+    inflightTimer = setInterval(pollInflight, 1000);
+  }
+}
+
+async function pollInflight() {
+  try {
+    const data = await ctx.api("/api/requests/active");
+    renderInflight(data?.requests || []);
+  } catch {
+    /* telemetry still updates the list */
+  }
+}
+
+function bindInflight() {
+  $("inflight-toggle")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setInflightOpen($("inflight-panel")?.hidden !== false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("inflight-panel") && !$("inflight-panel").hidden) setInflightOpen(false);
+  });
+  document.addEventListener("click", (event) => {
+    const panel = $("inflight-panel");
+    if (!panel || panel.hidden) return;
+    if (panel.contains(event.target) || $("inflight-toggle")?.contains(event.target)) return;
+    setInflightOpen(false);
+  });
+  window.addEventListener("anvil:throughput", (event) => {
+    const tp = event.detail || {};
+    if (Array.isArray(tp.requests)) renderInflight(tp.requests);
+  });
+  renderInflight([]);
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Dynamic model switching                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+let switchState = null;
+
+function fillSelect(select, options, current, placeholder) {
+  if (!select) return;
+  const keep = current ?? select.value;
+  select.replaceChildren();
+  if (placeholder) select.append(new Option(placeholder, ""));
+  options.forEach(([value, label]) => select.append(new Option(label, value)));
+  select.value = options.some(([value]) => value === keep) ? keep : "";
+}
+
+function applySwitching(data) {
+  if (!data) return;
+  switchState = data;
+  const pill = $("switch-state-pill");
+  if (pill) {
+    pill.textContent = !data.pro ? "Pro feature" : data.enabled ? "On" : "Off";
+    pill.classList.toggle("is-running", Boolean(data.pro && data.enabled));
+  }
+  const set = (id, fn) => {
+    const node = $(id);
+    if (node && document.activeElement !== node) fn(node);
+  };
+  set("switch-enabled", (n) => { n.checked = Boolean(data.enabled); n.disabled = !data.pro; });
+  set("switch-default-ctx", (n) => { n.value = data.default_ctx ?? 0; });
+  set("switch-max-loaded", (n) => { n.value = data.max_loaded ?? 0; });
+  set("switch-headroom", (n) => { n.value = data.memory_headroom_mb ?? 1024; });
+  set("switch-keepalive", (n) => { n.value = data.keepalive_seconds ?? 5; });
+  set("switch-timeout", (n) => { n.value = data.timeout_seconds ?? 600; });
+  set("switch-lru", (n) => { n.checked = data.lru_evict !== false; });
+  set("switch-memcheck", (n) => { n.checked = data.memory_check !== false; });
+  $("switching-card")?.classList.toggle("is-locked", !data.pro);
+
+  const servers = ctx.getServers() || [];
+  const serverName = (id) => servers.find((s) => s.id === id)?.name || id;
+  const clients = $("switch-clients");
+  if (clients) {
+    clients.replaceChildren();
+    (data.client_defaults || []).forEach((item) => {
+      const li = el("li", "switch-item");
+      const label = { client: "Client", user_agent: "User-Agent", ip: "IP" }[item.match_type] || item.match_type;
+      const desc = [
+        item.model ? `model ${String(item.model).split("/").pop()}` : null,
+        item.ctx_size ? `ctx ${item.ctx_size}` : null,
+        item.server_id ? `on ${serverName(item.server_id)}` : null,
+      ].filter(Boolean).join(" · ");
+      li.append(el("span", "switch-item-text", `${label} “${item.pattern}” → ${desc}`));
+      const del = el("button", "btn btn-ghost btn-compact", "Remove");
+      del.type = "button";
+      del.addEventListener("click", async () => {
+        try {
+          const res = await ctx.api(`/api/switching/clients/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+          applySwitching({ ...switchState, client_defaults: res.client_defaults || [] });
+        } catch (error) {
+          toast(error.message || "Could not remove the default.", "error");
+        }
+      });
+      li.append(del);
+      clients.append(li);
+    });
+    if (!clients.childElementCount) clients.append(el("li", "switch-empty hint", "No client defaults yet."));
+  }
+  const hooks = $("switch-webhooks");
+  if (hooks) {
+    hooks.replaceChildren();
+    (data.webhooks || []).forEach((hook, index) => {
+      const li = el("li", "switch-item");
+      li.append(el("span", "switch-item-text mono-wrap", hook.url));
+      const del = el("button", "btn btn-ghost btn-compact", "Remove");
+      del.type = "button";
+      del.addEventListener("click", () => {
+        const next = (switchState.webhooks || []).filter((_, i) => i !== index);
+        saveSwitching({ webhooks: next });
+      });
+      li.append(del);
+      hooks.append(li);
+    });
+    if (!hooks.childElementCount) hooks.append(el("li", "switch-empty hint", "No webhooks."));
+  }
+  const models = ctx.getModels() || [];
+  fillSelect($("switch-client-model"), models.map((m) => [m.path || m.name, m.name || m.filename || m.path]), null, "— none —");
+  fillSelect($("switch-client-server"), servers.map((s) => [s.id, `${s.name} · :${s.port}`]), null, "Any");
+}
+
+async function loadSwitching() {
+  try {
+    applySwitching(await ctx.api("/api/switching"));
+  } catch {
+    /* optional */
+  }
+}
+
+async function saveSwitching(patch) {
+  try {
+    const data = await ctx.api("/api/switching", { method: "POST", body: JSON.stringify(patch) });
+    applySwitching({ ...switchState, ...data });
+    setText("switch-status", "Saved.");
+    return true;
+  } catch (error) {
+    setText("switch-status", error.message || "Could not save.");
+    toast(error.message || "Could not save switching settings.", "error");
+    return false;
+  }
+}
+
+function bindSwitching() {
+  $("switch-save")?.addEventListener("click", () => {
+    const num = (id) => Number($(id)?.value || 0);
+    saveSwitching({
+      enabled: $("switch-enabled")?.checked || false,
+      default_ctx: num("switch-default-ctx"),
+      max_loaded: num("switch-max-loaded"),
+      memory_headroom_mb: num("switch-headroom"),
+      keepalive_seconds: Math.max(1, num("switch-keepalive") || 5),
+      timeout_seconds: Math.max(10, num("switch-timeout") || 600),
+      lru_evict: $("switch-lru")?.checked !== false,
+      memory_check: $("switch-memcheck")?.checked !== false,
+    }).then((ok) => ok && toast("Switching settings saved.", "success"));
+  });
+  $("switch-client-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const body = {
+      match_type: $("switch-client-type").value,
+      pattern: $("switch-client-pattern").value.trim(),
+      model: $("switch-client-model").value,
+      ctx_size: Number($("switch-client-ctx").value || 0),
+      server_id: $("switch-client-server").value,
+    };
+    try {
+      const res = await ctx.api("/api/switching/clients", { method: "POST", body: JSON.stringify(body) });
+      applySwitching({ ...switchState, client_defaults: res.client_defaults || [] });
+      $("switch-client-pattern").value = "";
+      toast("Client default added.", "success");
+    } catch (error) {
+      toast(error.message || "Could not add the client default.", "error");
+    }
+  });
+  $("switch-webhook-add")?.addEventListener("click", () => {
+    const url = $("switch-webhook-url")?.value.trim();
+    if (!url) return;
+    saveSwitching({ webhooks: [...(switchState?.webhooks || []), { url }] }).then((ok) => {
+      if (ok) $("switch-webhook-url").value = "";
+    });
+  });
+  $("switch-webhook-test")?.addEventListener("click", async () => {
+    const url = $("switch-webhook-url")?.value.trim() || switchState?.webhooks?.[0]?.url;
+    if (!url) {
+      setText("switch-status", "Enter a webhook URL to test.");
+      return;
+    }
+    setText("switch-status", "Sending test event…");
+    try {
+      const res = await ctx.api("/api/switching/webhooks/test", { method: "POST", body: JSON.stringify({ url }) });
+      setText("switch-status", `Test delivered · HTTP ${res.status_code}${res.elapsed_ms ? ` · ${res.elapsed_ms} ms` : ""}`);
+    } catch (error) {
+      setText("switch-status", error.message || "Webhook test failed.");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Home Assistant MQTT                                                                         */
+/* ------------------------------------------------------------------------------------------ */
+function applyMqtt(data) {
+  if (!data) return;
+  const st = data.status || {};
+  const pill = $("mqtt-state-pill");
+  if (pill) {
+    pill.textContent = !data.enabled ? "Off" : st.connected ? "Connected" : st.last_error ? "Error" : "Connecting…";
+    pill.classList.toggle("is-running", Boolean(data.enabled && st.connected));
+  }
+  const set = (id, value, prop = "value") => {
+    const node = $(id);
+    if (node && document.activeElement !== node) node[prop] = value;
+  };
+  set("mqtt-enabled", Boolean(data.enabled), "checked");
+  set("mqtt-host", data.host || "");
+  set("mqtt-port", data.port || 1883);
+  set("mqtt-username", data.username || "");
+  set("mqtt-base-topic", data.base_topic || "anvil_llm");
+  set("mqtt-node-id", data.node_id || "anvil_llm");
+  set("mqtt-discovery-prefix", data.discovery_prefix || "homeassistant");
+  set("mqtt-interval", data.interval || 15);
+  set("mqtt-tls", Boolean(data.tls), "checked");
+  const pw = $("mqtt-password");
+  if (pw) pw.placeholder = data.has_password ? "•••••• (saved — leave blank to keep)" : "optional";
+  const parts = [];
+  if (data.enabled && st.connected) parts.push(`Connected to ${st.broker}`);
+  if (st.last_publish) parts.push(`last publish ${new Date(st.last_publish * 1000).toLocaleTimeString()}`);
+  if (st.last_error && data.enabled) parts.push(`Last error: ${st.last_error}`);
+  setText("mqtt-status", parts.join(" · "));
+}
+
+function mqttForm() {
+  const body = {
+    enabled: $("mqtt-enabled")?.checked || false,
+    host: $("mqtt-host")?.value.trim() || "",
+    port: Number($("mqtt-port")?.value || 1883),
+    username: $("mqtt-username")?.value || "",
+    base_topic: $("mqtt-base-topic")?.value.trim() || "anvil_llm",
+    node_id: $("mqtt-node-id")?.value.trim() || "anvil_llm",
+    discovery_prefix: $("mqtt-discovery-prefix")?.value.trim() || "homeassistant",
+    interval: Number($("mqtt-interval")?.value || 15),
+    tls: $("mqtt-tls")?.checked || false,
+  };
+  const pw = $("mqtt-password")?.value || "";
+  if (pw) body.password = pw;
+  return body;
+}
+
+async function loadMqtt() {
+  try {
+    applyMqtt(await ctx.api("/api/mqtt"));
+  } catch {
+    /* optional */
+  }
+}
+
+function bindMqtt() {
+  $("mqtt-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const data = await ctx.api("/api/mqtt", { method: "POST", body: JSON.stringify(mqttForm()) });
+      if ($("mqtt-password")) $("mqtt-password").value = "";
+      applyMqtt(data);
+      toast("MQTT settings saved.", "success");
+      setTimeout(loadMqtt, 2500);
+    } catch (error) {
+      setText("mqtt-status", error.message || "Could not save MQTT settings.");
+      toast(error.message || "Could not save MQTT settings.", "error");
+    }
+  });
+  $("mqtt-test")?.addEventListener("click", async () => {
+    setText("mqtt-status", "Connecting…");
+    try {
+      const res = await ctx.api("/api/mqtt/test", { method: "POST", body: JSON.stringify(mqttForm()) });
+      setText("mqtt-status", `Connected to ${res.broker} in ${res.latency_ms} ms.`);
+    } catch (error) {
+      setText("mqtt-status", error.message || "Connection failed.");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* SSL / TLS                                                                                   */
+/* ------------------------------------------------------------------------------------------ */
+function applyTls(data) {
+  if (!data) return;
+  const cert = data.certificate || {};
+  const pill = $("tls-state-pill");
+  if (pill) {
+    const days = cert.days_left;
+    pill.textContent = !data.openssl ? "openssl missing" : !data.present ? "No certificate" : days !== undefined && days < 0 ? "Expired" : days !== undefined && days < 30 ? `Expires in ${days}d` : (data.meta?.source === "uploaded" ? "Custom" : "Self-signed");
+    pill.classList.toggle("is-running", Boolean(data.present && (days === undefined || days >= 30)));
+  }
+  setText("tls-subject", cert.subject || "—");
+  setText("tls-issuer", cert.issuer || "—");
+  setText("tls-expiry", cert.not_after ? `${cert.not_after}${cert.days_left !== undefined ? ` (${cert.days_left} days)` : ""}` : "—");
+  setText("tls-sans", (cert.sans || []).map((s) => s.replace(/^IP Address:/, "IP:")).join(", ") || "—");
+  setText("tls-fingerprint", cert.fingerprint_sha256 || "—");
+  const web = data.webserver || {};
+  setText("tls-webserver", web.readable ? (web.matches ? `In use (${web.path})` : `Different certificate at ${web.path}`) : `Not installed at ${web.path || "/etc/llm-dash/certs"}`);
+  const hosts = $("tls-hosts");
+  if (hosts && !hosts.value) {
+    const meta = data.meta || {};
+    const def = data.default_hosts || {};
+    hosts.value = [...(meta.hosts || def.hosts || []), ...(meta.ips || def.ips || [])].join(", ");
+  }
+  const caBtn = $("tls-download-ca");
+  if (caBtn) caBtn.hidden = !data.ca;
+  const certBtn = $("tls-download-cert");
+  if (certBtn) certBtn.hidden = !data.present;
+}
+
+async function loadTls() {
+  try {
+    applyTls(await ctx.api("/api/tls"));
+  } catch {
+    /* optional */
+  }
+}
+
+function readFile(input) {
+  const file = input?.files?.[0];
+  if (!file) return Promise.resolve(null);
+  if (file.size > 64 * 1024) return Promise.reject(new Error(`${file.name} is larger than 64 KB.`));
+  return file.text();
+}
+
+function bindTls() {
+  $("tls-generate")?.addEventListener("click", async () => {
+    setText("tls-status", "Generating…");
+    try {
+      const data = await ctx.api("/api/tls/generate", {
+        method: "POST",
+        body: JSON.stringify({ hosts: $("tls-hosts")?.value || "", days: Number($("tls-days")?.value || 825), new_ca: $("tls-new-ca")?.checked || false }),
+      });
+      applyTls(data);
+      setText("tls-status", "New certificate created. Click Apply to Web Server, then reload nginx.");
+      toast("TLS certificate regenerated.", "success");
+    } catch (error) {
+      setText("tls-status", error.message || "Could not generate the certificate.");
+    }
+  });
+  $("tls-upload")?.addEventListener("click", async () => {
+    try {
+      const [cert, key] = await Promise.all([readFile($("tls-upload-cert")), readFile($("tls-upload-key"))]);
+      if (!cert || !key) {
+        setText("tls-status", "Choose both a certificate and its private key.");
+        return;
+      }
+      const data = await ctx.api("/api/tls/upload", { method: "POST", body: JSON.stringify({ cert, key }) });
+      applyTls(data);
+      setText("tls-status", "Certificate and key match — saved. Click Apply to Web Server to use it.");
+      toast("Certificate uploaded.", "success");
+    } catch (error) {
+      setText("tls-status", error.message || "Upload failed.");
+    }
+  });
+  $("tls-apply")?.addEventListener("click", async () => {
+    try {
+      const res = await ctx.api("/api/tls/apply", { method: "POST", body: "{}" });
+      setText("tls-status", res.applied ? res.message : `${res.message} ${res.manual_command || ""}`);
+      loadTls();
+    } catch (error) {
+      setText("tls-status", error.message || "Could not apply the certificate.");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* GGUF-Radar updates + Anvil-LLM rollback readout                                             */
+/* ------------------------------------------------------------------------------------------ */
+function applyRadar(radar) {
+  if (!radar) return;
+  const builtin = radar.builtin || {};
+  setText("radar-builtin", builtin.version ? `${builtin.name || "GGUF-Radar"} ${builtin.version}` : "—");
+  const inst = radar.installed;
+  setText("radar-installed", inst?.version ? `v${inst.version}${inst.commit ? ` · ${String(inst.commit).slice(0, 7)}` : ""}${(radar.rules || []).length ? ` · ${radar.rules.length} rule file${radar.rules.length === 1 ? "" : "s"}` : ""}` : "Not installed (built-in rules in use)");
+  const latest = radar.latest;
+  setText("radar-latest", latest?.version ? `v${latest.version}${radar.update_available ? "" : " · up to date"}` : radar.status === "offline" ? "Offline" : "Not checked yet");
+  const pill = $("radar-update-pill");
+  if (pill) pill.hidden = !radar.update_available;
+  const apply = $("radar-apply");
+  if (apply) {
+    apply.hidden = !radar.update_available;
+    apply.textContent = inst?.version ? "Update GGUF-Radar" : "Install GGUF-Radar";
+  }
+  const rb = $("radar-rollback");
+  if (rb) rb.hidden = !radar.backup_available;
+  setText("radar-status-hint", [radar.message, radar.checked_at ? `checked ${radar.checked_at}` : ""].filter(Boolean).join(" · "));
+}
+
+function applyRollbackInfo(anvil) {
+  const rb = anvil?.rollback || {};
+  const node = $("anvil-rollback-info");
+  if (!node) return;
+  if (rb.available && rb.version) {
+    node.textContent = `v${rb.version}${rb.commit ? ` (${rb.commit})` : ""}${rb.created_at ? ` · saved ${rb.created_at}` : ""}`;
+  } else if (rb.status === "rolled-back" || rb.status === "auto-rolled-back") {
+    node.textContent = `Rolled back to v${rb.version || "?"}`;
+  } else {
+    node.textContent = "No previous version recorded";
+  }
+}
+
+async function radarAction(path, label) {
+  const hint = $("radar-status-hint");
+  if (hint) hint.textContent = `${label}…`;
+  try {
+    const data = await ctx.api(`/api/updates/radar/${path}`, { method: "POST", body: "{}" });
+    applyRadar(data);
+    if (path === "apply") toast(`GGUF-Radar ${(data.installed || {}).version || ""} installed.`, "success", "Backed up the previous copy first. By @Root0ne (MIT).", { notify: true });
+    if (path === "rollback") toast("GGUF-Radar rolled back.", "success");
+    window.dispatchEvent(new CustomEvent("anvil:reload-overview"));
+  } catch (error) {
+    if (hint) hint.textContent = error.message || `${label} failed.`;
+    toast(error.message || `${label} failed.`, "error");
+  }
+}
+
+function bindRadar() {
+  $("radar-check")?.addEventListener("click", () => radarAction("check", "Checking GGUF-Radar"));
+  $("radar-apply")?.addEventListener("click", () => {
+    if (window.confirm("Download and install the latest GGUF-Radar rules from Root0ne/gguf-radar? The current copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
+  });
+  $("radar-rollback")?.addEventListener("click", () => {
+    if (window.confirm("Restore the previous GGUF-Radar copy?")) radarAction("rollback", "Rolling back GGUF-Radar");
+  });
+  window.addEventListener("anvil:radar-apply", () => {
+    if (window.confirm("Download and install the latest GGUF-Radar rules from Root0ne/gguf-radar? The current copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
+  });
+  window.addEventListener("anvil:overview", (event) => {
+    overviewData = event.detail || {};
+    applyRadar(overviewData.radar);
+    applyRollbackInfo(overviewData.anvil);
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Per-engine Install & Configure (add-on descriptors)                                         */
+/* ------------------------------------------------------------------------------------------ */
+const STEP_ORDER = ["binary", "model", "configure", "ready"];
+
+function applyAddons(data) {
+  ["image", "stt", "tts"].forEach((engine) => {
+    const info = data?.[engine];
+    if (!info) return;
+    const btn = document.querySelector(`[data-addon-install="${engine}"]`);
+    const meta = document.querySelector(`[data-addon-meta="${engine}"]`);
+    const box = document.querySelector(`[data-addon-progress="${engine}"]`);
+    const bar = document.querySelector(`[data-addon-bar="${engine}"]`);
+    const status = document.querySelector(`[data-addon-status="${engine}"]`);
+    const addon = info.addon || {};
+    const install = info.install || {};
+    const running = install.state === "running";
+    const isJob = install.action === "install-configure";
+    if (btn) {
+      btn.disabled = running;
+      btn.textContent = running ? "Installing…" : info.ready ? "Reinstall & Configure" : "Install & Configure";
+      btn.classList.toggle("btn-accent", !info.ready);
+      btn.classList.toggle("btn-ghost", Boolean(info.ready));
+      btn.title = addon.description || "";
+    }
+    if (meta) {
+      const sizes = (addon.starter_assets || []).filter((a) => a.size_hint).map((a) => a.size_hint).join(" + ");
+      const missing = (addon.missing_tools || []).length ? ` · needs ${addon.missing_tools.join(", ")}` : "";
+      meta.textContent = `${addon.name || ""}${addon.license ? ` · ${addon.license}` : ""}${sizes ? ` · starter ${sizes}` : ""}${missing}`;
+    }
+    if (box) box.hidden = !(isJob && install.state && install.state !== "idle");
+    if (bar) bar.value = Number(install.progress) || 0;
+    if (status) {
+      status.textContent = install.message || "";
+      status.dataset.kind = install.state === "error" ? "error" : install.state === "done" ? "ok" : "";
+    }
+    box?.querySelectorAll("[data-step]").forEach((li) => {
+      const current = STEP_ORDER.indexOf(install.step || "binary");
+      const mine = STEP_ORDER.indexOf(li.dataset.step);
+      li.classList.toggle("is-done", install.state === "done" || mine < current);
+      li.classList.toggle("is-active", running && mine === current);
+      li.classList.toggle("is-error", install.state === "error" && mine === current);
+    });
+  });
+}
+
+function bindAddons() {
+  document.querySelectorAll("[data-addon-install]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const engine = btn.dataset.addonInstall;
+      btn.disabled = true;
+      try {
+        const info = await ctx.api(`/api/engines/${engine}/install-configure`, { method: "POST", body: "{}" });
+        applyAddons({ [engine]: info });
+        toast(`Installing ${info.addon?.name || engine}…`, "info", "Binary → starter model → configure. Progress shows on the engine card.");
+        ctx.refreshEngines();
+      } catch (error) {
+        toast(error.message || "Could not start the install.", "error");
+        btn.disabled = false;
+      }
+    });
+  });
+  window.addEventListener("anvil:engines", (event) => applyAddons(event.detail));
+}
+
+/* ------------------------------------------------------------------------------------------ */
+export function initStage4(nextCtx) {
+  ctx = { ...ctx, ...(nextCtx || {}) };
+  if (!bound) {
+    bound = true;
+    bindInflight();
+    bindSwitching();
+    bindMqtt();
+    bindTls();
+    bindRadar();
+    bindAddons();
+  }
+  loadSwitching();
+  loadMqtt();
+  loadTls();
+}
+
+export function refreshStage4() {
+  loadSwitching();
+  loadMqtt();
+  loadTls();
+}

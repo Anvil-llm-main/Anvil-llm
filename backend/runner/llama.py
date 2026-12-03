@@ -188,12 +188,55 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         command.extend(["--reasoning-budget", "0"])
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
+    command.extend(gpu_args(runtime))
     command.extend(_extra_args(runtime.extra_flags))
     return command
 
 
-def _env_for(binary: Path, api_key: str | None = None) -> dict[str, str]:
+_TENSOR_FLAGS = {"--tensor-split", "-ts"}
+_MAIN_GPU_FLAGS = {"--main-gpu", "-mg"}
+_SPLIT_FLAGS = {"--split-mode", "-sm"}
+
+
+def gpu_args(runtime: ServerRuntime) -> list[str]:
+    """v1.5.3a: --main-gpu / --tensor-split / --split-mode from the instance's GPU settings."""
+    cfg = runtime.config or {}
+    if not host_has_gpu():
+        return []
+    user = _user_flags(runtime.extra_flags)
+    args: list[str] = []
+    split = str(cfg.get("tensor_split") or "").strip()
+    assignment = str(runtime.gpu_assignment or cfg.get("gpu_assignment") or "auto").strip().lower()
+    if split and not (user & _TENSOR_FLAGS):
+        args += ["--tensor-split", split]
+        if not (user & _SPLIT_FLAGS):
+            args += ["--split-mode", "layer"]
+    elif assignment == "split" and not (user & _SPLIT_FLAGS):
+        args += ["--split-mode", "layer"]
+    try:
+        main_gpu = int(cfg.get("main_gpu", -1))
+    except (TypeError, ValueError):
+        main_gpu = -1
+    if main_gpu >= 0 and not (user & _MAIN_GPU_FLAGS):
+        args += ["--main-gpu", str(main_gpu)]
+    return args
+
+
+def gpu_env(runtime: ServerRuntime) -> dict[str, str]:
+    """Pin an instance to specific GPUs (CUDA / ROCm / Vulkan device visibility)."""
+    assignment = str(runtime.gpu_assignment or (runtime.config or {}).get("gpu_assignment") or "auto").strip().lower().replace(" ", "")
+    if assignment in {"", "auto", "split", "all"}:
+        return {}
+    import re as _re
+
+    if not _re.fullmatch(r"\d{1,2}(,\d{1,2}){0,15}", assignment):
+        return {}
+    return {"CUDA_VISIBLE_DEVICES": assignment, "HIP_VISIBLE_DEVICES": assignment, "GGML_VK_VISIBLE_DEVICES": assignment}
+
+
+def _env_for(binary: Path, api_key: str | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
+    env.update(extra or {})
     # llama-server reads LLAMA_API_KEY, which keeps the key out of `ps` output.
     env.pop("LLAMA_API_KEY", None)
     if api_key:
@@ -246,12 +289,15 @@ class LlamaServerRunner(Runner):
         append_log("INFO", self.name, label, "exec " + " ".join(shlex.quote(part) for part in command))
         if api_key:
             append_log("INFO", self.name, label, "API key authentication is on for this instance (key hidden)")
+        pinned = gpu_env(runtime)
+        if pinned:
+            append_log("INFO", self.name, label, f"GPU pinning: CUDA_VISIBLE_DEVICES={pinned['CUDA_VISIBLE_DEVICES']}")
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                env=_env_for(binary, api_key),
+                env=_env_for(binary, api_key, gpu_env(runtime)),
                 start_new_session=True,
             )
         except OSError as exc:

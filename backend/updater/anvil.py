@@ -39,6 +39,7 @@ SCHEDULE_DEFAULTS = {
     "auto_update_time": "03:00",
     "auto_update_llama": "true",
     "auto_update_anvil": "true",
+    "auto_update_radar": "true",
 }
 SCHEDULER_INTERVAL = 30.0
 BACKGROUND_CHECK_SECONDS = 12 * 60 * 60
@@ -81,10 +82,18 @@ def github_token() -> str:
 
 
 def parse_version(text: str | None) -> tuple[int, ...]:
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(text or ""))
+    """(major, minor, patch[, suffix]) — ``1.5.3a`` > ``1.5.3`` > ``1.5.2``; ``1.5.3b`` > ``1.5.3a``.
+
+    The letter suffix is a 4th component (a=1, b=2, ...; none=0) so stage builds such as
+    ``1.5.3a`` sort after the plain patch. Older v1.5.2 parsers ignore the suffix and still see
+    (1, 5, 3) > (1, 5, 2).
+    """
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?([a-z])?", str(text or "").lower())
     if not match:
         return ()
-    return tuple(int(part or 0) for part in match.groups())
+    major, minor, patch, suffix = match.groups()
+    base = (int(major), int(minor), int(patch or 0))
+    return base + (ord(suffix) - ord("a") + 1,) if suffix else base
 
 
 def _version_from_init(text: str) -> str | None:
@@ -286,6 +295,7 @@ def anvil_status() -> dict[str, Any]:
         can_apply=bool(_git_checkout() or github_token() or cached.get("status") == "update-available"),
         backup_available=_latest_code_backup() is not None,
         under_systemd=bool(os.environ.get("INVOCATION_ID")),
+        rollback=rollback_info(),
     )
     return cached
 
@@ -339,6 +349,14 @@ def notices(status: dict[str, Any] | None = None) -> list[dict[str, Any]]:
             "notes": anvil.get("notes") or "",
             "apply_url": "/api/updates/anvil/apply",
         })
+    try:
+        from backend.updater import radar
+
+        radar_notice = radar.notice()
+        if radar_notice:
+            out.append(radar_notice)
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -359,6 +377,7 @@ def get_schedule() -> dict[str, Any]:
         "time": when if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", when) else "03:00",
         "llama": config._as_bool(get("auto_update_llama"), True),
         "anvil": config._as_bool(get("auto_update_anvil"), True),
+        "radar": config._as_bool(get("auto_update_radar"), True),
         "last_run": config.get_setting("auto_update_last_run", "") or None,
         "last_result": last,
         "timezone": time.strftime("%Z") or "local",
@@ -372,6 +391,7 @@ class ScheduleBody(BaseModel):
     time: str | None = Field(default=None, max_length=5)
     llama: bool | None = None
     anvil: bool | None = None
+    radar: bool | None = None
 
 
 def set_schedule(body: ScheduleBody) -> dict[str, Any]:
@@ -384,7 +404,7 @@ def set_schedule(body: ScheduleBody) -> dict[str, Any]:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", body.time.strip()):
             raise ValueError("Time must be HH:MM (24-hour).")
         config.set_setting("auto_update_time", body.time.strip())
-    for key, value in (("auto_update_enabled", body.enabled), ("auto_update_llama", body.llama), ("auto_update_anvil", body.anvil)):
+    for key, value in (("auto_update_enabled", body.enabled), ("auto_update_llama", body.llama), ("auto_update_anvil", body.anvil), ("auto_update_radar", body.radar)):
         if value is not None:
             config.set_setting(key, "true" if value else "false")
     return get_schedule()
@@ -512,48 +532,262 @@ def _pip_install_if_changed(old_requirements: str) -> str:
     return "installed" if proc.returncode == 0 else f"pip failed: {(proc.stderr or '')[-200:]}"
 
 
+# --------------------------------------------------------------------------------------------
+# v1.5.3a: rollback metadata, post-update self-check, automatic + manual rollback
+# --------------------------------------------------------------------------------------------
+ROLLBACK_META = "anvil-rollback.json"
+SELF_CHECK_TIMEOUT = 180.0
+_HISTORY_LIMIT = 20
+_SELF_CHECK_SCRIPT = (
+    "import json, sys\n"
+    "from fastapi.testclient import TestClient\n"
+    "from backend.main import app\n"
+    "resp = TestClient(app).get('/api/health')\n"
+    "print(json.dumps({'status': resp.status_code, 'body': resp.json() if resp.status_code == 200 else resp.text[:200]}))\n"
+)
+
+
+def _meta_path() -> Path:
+    return config.DATA_DIR / ROLLBACK_META
+
+
+def rollback_meta() -> dict[str, Any]:
+    try:
+        data = json.loads(_meta_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_meta(data: dict[str, Any]) -> dict[str, Any]:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    path = _meta_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+    return data
+
+
+def _record_history(meta: dict[str, Any], event: str, **data: Any) -> dict[str, Any]:
+    history = list(meta.get("history") or [])
+    history.append({"event": event, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **data})
+    meta["history"] = history[-_HISTORY_LIMIT:]
+    return meta
+
+
+def _git_head() -> str | None:
+    if not _git_checkout():
+        return None
+    head = _git("rev-parse", "HEAD")
+    sha = (head.stdout or "").strip()
+    return sha if head.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def self_check(expected_version: str | None = None) -> dict[str, Any]:
+    """Post-update health check of the code now on disk (before the service restarts).
+
+    1. Byte-compile every backend module (syntax / bad merge).
+    2. Import ``backend.main`` in a fresh interpreter against a throw-away data dir and call
+       ``GET /api/health`` (missing dependency, import error, broken app wiring).
+    """
+    if os.environ.get("LLM_DASH_UPDATE_SELFCHECK", "1") == "0":
+        return {"ok": True, "skipped": True}
+    import tempfile
+
+    root = install_root()
+    backend_dir = root / "backend"
+    if not backend_dir.is_dir():
+        return {"ok": False, "error": "backend/ is missing after the update."}
+    compiled = subprocess.run(
+        [sys.executable, "-m", "compileall", "-q", str(backend_dir)],
+        capture_output=True, text=True, timeout=SELF_CHECK_TIMEOUT, check=False,
+    )
+    if compiled.returncode != 0:
+        return {"ok": False, "stage": "compile", "error": (compiled.stdout + compiled.stderr).strip()[-400:] or "compileall failed"}
+    if not (backend_dir / "main.py").is_file():
+        return {"ok": True, "stage": "compile"}
+    with tempfile.TemporaryDirectory(prefix="anvil-selfcheck-") as tmp:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_DASH_")}
+        env.update(LLM_DASH_DATA_DIR=tmp, LLM_DASH_UPDATE_SCHEDULER="0", LLM_DASH_MQTT="0", PYTHONDONTWRITEBYTECODE="1")
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", _SELF_CHECK_SCRIPT],
+                cwd=str(root), env=env, capture_output=True, text=True, timeout=SELF_CHECK_TIMEOUT, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "stage": "health", "error": "Health check timed out."}
+    if proc.returncode != 0:
+        return {"ok": False, "stage": "import", "error": (proc.stderr or proc.stdout).strip()[-400:] or f"exit {proc.returncode}"}
+    try:
+        result = json.loads((proc.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": False, "stage": "health", "error": "Health check printed no result."}
+    body = result.get("body") if isinstance(result.get("body"), dict) else {}
+    if result.get("status") != 200 or body.get("status") != "ok":
+        return {"ok": False, "stage": "health", "error": f"/api/health returned {result.get('status')}"}
+    if expected_version and body.get("version") != expected_version:
+        return {"ok": False, "stage": "health", "error": f"Expected v{expected_version} but the new code reports v{body.get('version')}"}
+    return {"ok": True, "stage": "health", "version": body.get("version")}
+
+
+def _restore_previous(meta: dict[str, Any]) -> str:
+    """Put the previous code back (git reset to the recorded commit, else the tar backup)."""
+    try:
+        current_requirements = (install_root() / "requirements.txt").read_text(encoding="utf-8")
+    except OSError:
+        current_requirements = ""
+    commit = str(meta.get("previous_commit") or "")
+    if meta.get("method") == "git" and commit and _git_checkout():
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("Recorded rollback commit is invalid.")
+        reset = _git("reset", "--hard", commit, timeout=120.0)
+        if reset.returncode != 0:
+            raise RuntimeError(f"git reset failed: {(reset.stderr or '').strip()[:300]}")
+        version = _version_from_init((install_root() / "backend" / "__init__.py").read_text(encoding="utf-8")) or meta.get("previous_version") or "?"
+    else:
+        backup = Path(str(meta.get("backup") or ""))
+        if not backup.is_file():
+            backup = _latest_code_backup() or backup
+        if not backup.is_file():
+            raise FileNotFoundError("The rollback archive is missing.")
+        try:
+            backup.resolve().relative_to(backups_root().resolve())
+        except ValueError as exc:
+            raise ValueError("Rollback archive is outside the backups directory.") from exc
+        work = config.DATA_DIR / "anvil-rollback"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        with tarfile.open(backup, "r:gz") as handle:
+            handle.extractall(work, filter="data")
+        version = _validate_tree(work)
+        _install_tree(work)
+        shutil.rmtree(work, ignore_errors=True)
+    _pip_install_if_changed(current_requirements)
+    return version
+
+
+def rollback_info() -> dict[str, Any]:
+    meta = rollback_meta()
+    status = meta.get("status")
+    backup_ok = bool(meta.get("backup")) and Path(str(meta.get("backup"))).is_file()
+    git_ok = meta.get("method") == "git" and bool(meta.get("previous_commit")) and _git_checkout()
+    available = status in {"applied", "applying"} and (backup_ok or git_ok)
+    legacy = _latest_code_backup()
+    if not available and legacy is not None and not meta:
+        match = re.match(r"anvil-([^-]+(?:-[a-z0-9]+)?)-", legacy.name)
+        return {"available": True, "version": match.group(1) if match else None, "commit": None, "created_at": None, "method": "archive", "legacy": True}
+    return {
+        "available": bool(available),
+        "version": meta.get("previous_version"),
+        "commit": (meta.get("previous_commit") or "")[:12] or None,
+        "created_at": meta.get("created_at"),
+        "method": meta.get("method"),
+        "to_version": meta.get("to_version"),
+        "status": status,
+        "verified_at": meta.get("verified_at"),
+        "history": list(reversed(meta.get("history") or []))[:10],
+    }
+
+
+def mark_boot_ok() -> None:
+    """Called on startup: the freshly updated version came up, so record it as verified."""
+    meta = rollback_meta()
+    if meta.get("status") == "applied" and meta.get("to_version") == __version__ and not meta.get("verified_at"):
+        meta["verified_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _record_history(meta, "verified", version=__version__)
+        _write_meta(meta)
+
+
 async def apply_anvil(*, restart: bool = True) -> dict[str, Any]:
     from backend.backups import snapshot_db
 
     async with _apply_lock:
         snapshot = snapshot_db("pre-anvil-update")
         code_backup = backup_code()
+        method = "git" if _git_checkout() else "github"
+        previous = rollback_meta()
+        meta: dict[str, Any] = {
+            "status": "applying",
+            "method": method,
+            "previous_version": __version__,
+            "previous_commit": await asyncio.to_thread(_git_head) if method == "git" else None,
+            "backup": str(code_backup),
+            "db_snapshot": str(snapshot) if snapshot else None,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "history": previous.get("history") or [],
+        }
+        _write_meta(meta)
         try:
             old_requirements = (install_root() / "requirements.txt").read_text(encoding="utf-8")
         except OSError:
             old_requirements = ""
-        if _git_checkout():
-            status = await asyncio.to_thread(_git, "status", "--porcelain", "--untracked-files=no")
-            if status.stdout.strip():
-                raise HTTPException(status_code=409, detail="Local code changes are present; commit or stash them before self-updating.")
-            pull = await asyncio.to_thread(_git, "pull", "--ff-only", "origin", branch(), timeout=120.0)
-            if pull.returncode != 0:
-                raise HTTPException(status_code=502, detail=f"git pull failed: {(pull.stderr or '').strip()[:300]}")
-            new_version = _version_from_init((install_root() / "backend" / "__init__.py").read_text(encoding="utf-8"))
-            replaced = ["git pull --ff-only"]
-        else:
-            work = config.DATA_DIR / "anvil-update"
-            shutil.rmtree(work, ignore_errors=True)
-            work.mkdir(parents=True, exist_ok=True)
-            try:
-                archive = await _download_tarball(work / "anvil.tar.gz")
-            except HTTPException:
+        modified = False
+        try:
+            if method == "git":
+                status = await asyncio.to_thread(_git, "status", "--porcelain", "--untracked-files=no")
+                if status.stdout.strip():
+                    raise HTTPException(status_code=409, detail="Local code changes are present; commit or stash them before self-updating.")
+                pull = await asyncio.to_thread(_git, "pull", "--ff-only", "origin", branch(), timeout=120.0)
+                if pull.returncode != 0:
+                    raise HTTPException(status_code=502, detail=f"git pull failed: {(pull.stderr or '').strip()[:300]}")
+                modified = True
+                new_version = _version_from_init((install_root() / "backend" / "__init__.py").read_text(encoding="utf-8"))
+                replaced = ["git pull --ff-only"]
+            else:
+                work = config.DATA_DIR / "anvil-update"
+                shutil.rmtree(work, ignore_errors=True)
+                work.mkdir(parents=True, exist_ok=True)
+                try:
+                    archive = await _download_tarball(work / "anvil.tar.gz")
+                except HTTPException:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    raise HTTPException(status_code=502, detail=f"Could not download the Anvil-LLM update: {exc}") from exc
+                unpacked = work / "unpacked"
+                with tarfile.open(archive, "r:*") as handle:
+                    handle.extractall(unpacked, filter="data")
+                tops = [item for item in unpacked.iterdir() if item.is_dir()]
+                tree = tops[0] if len(tops) == 1 else unpacked
+                try:
+                    new_version = _validate_tree(tree)
+                except ValueError as exc:
+                    raise HTTPException(status_code=502, detail=str(exc)) from exc
+                modified = True
+                replaced = await asyncio.to_thread(_install_tree, tree)
+                shutil.rmtree(work, ignore_errors=True)
+            pip = await asyncio.to_thread(_pip_install_if_changed, old_requirements)
+            check = await asyncio.to_thread(self_check, new_version)
+            if not check.get("ok"):
+                raise HTTPException(status_code=500, detail=f"post-update health check failed ({check.get('stage')}): {check.get('error')}")
+        except BaseException as exc:
+            detail = getattr(exc, "detail", None) or str(exc) or exc.__class__.__name__
+            if not modified:
+                meta["status"] = "aborted"
+                _record_history(meta, "aborted", error=str(detail)[:300])
+                _write_meta(meta)
                 raise
-            except Exception as exc:  # noqa: BLE001
-                raise HTTPException(status_code=502, detail=f"Could not download the Anvil-LLM update: {exc}") from exc
-            unpacked = work / "unpacked"
-            with tarfile.open(archive, "r:*") as handle:
-                handle.extractall(unpacked, filter="data")
-            tops = [item for item in unpacked.iterdir() if item.is_dir()]
-            tree = tops[0] if len(tops) == 1 else unpacked
+            _log("ERROR", f"self-update failed: {detail}; rolling back automatically")
             try:
-                new_version = _validate_tree(tree)
-            except ValueError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
-            replaced = await asyncio.to_thread(_install_tree, tree)
-            shutil.rmtree(work, ignore_errors=True)
-        pip = await asyncio.to_thread(_pip_install_if_changed, old_requirements)
-        _log("INFO", f"self-update applied: v{__version__} -> v{new_version} ({', '.join(replaced)})")
+                restored = await asyncio.to_thread(_restore_previous, meta)
+            except Exception as rollback_exc:  # noqa: BLE001
+                meta["status"] = "rollback-failed"
+                _record_history(meta, "auto-rollback-failed", error=str(detail)[:300], rollback_error=str(rollback_exc)[:300])
+                _write_meta(meta)
+                _log("ERROR", f"automatic rollback FAILED: {rollback_exc}")
+                raise HTTPException(status_code=500, detail=f"Update failed ({detail}) and the automatic rollback also failed: {rollback_exc}. Restore {code_backup.name} manually.") from exc
+            meta["status"] = "auto-rolled-back"
+            _record_history(meta, "auto-rollback", error=str(detail)[:300], restored_version=restored)
+            _write_meta(meta)
+            cache = _read_cache()
+            cache.pop("anvil", None)
+            _write_cache(cache)
+            _log("WARN", f"automatic rollback complete: back on v{restored}")
+            raise HTTPException(status_code=500, detail=f"Update failed ({detail}). Anvil-LLM automatically rolled back to v{restored}.") from exc
+        meta.update(status="applied", to_version=new_version, applied_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), self_check=check)
+        _record_history(meta, "applied", from_version=__version__, to_version=new_version)
+        _write_meta(meta)
+        _log("INFO", f"self-update applied: v{__version__} -> v{new_version} ({', '.join(replaced)}); health check {check.get('stage') or 'skipped'} OK")
         cache = _read_cache()
         cache.pop("anvil", None)
         _write_cache(cache)
@@ -564,8 +798,10 @@ async def apply_anvil(*, restart: bool = True) -> dict[str, Any]:
             "to_version": new_version,
             "replaced": replaced,
             "pip": pip,
+            "self_check": check,
             "db_snapshot": str(snapshot) if snapshot else None,
             "code_backup": str(code_backup),
+            "rollback_available": True,
             "restarting": restarting,
             "restart_required": not restarting,
         }
@@ -574,23 +810,35 @@ async def apply_anvil(*, restart: bool = True) -> dict[str, Any]:
 async def rollback_anvil(*, restart: bool = True) -> dict[str, Any]:
     from backend.backups import snapshot_db
 
-    backup = _latest_code_backup()
-    if backup is None:
-        raise HTTPException(status_code=400, detail="No Anvil-LLM code backup is available yet.")
     async with _apply_lock:
+        meta = rollback_meta()
+        info = rollback_info()
+        if not info.get("available"):
+            raise HTTPException(status_code=400, detail="No previous Anvil-LLM version is available to roll back to.")
+        if not meta or info.get("legacy"):
+            backup = _latest_code_backup()
+            meta = {"method": "archive", "backup": str(backup) if backup else "", "previous_version": info.get("version"), "history": meta.get("history") or []}
         snapshot_db("pre-anvil-rollback")
-        work = config.DATA_DIR / "anvil-rollback"
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
-        with tarfile.open(backup, "r:gz") as handle:
-            handle.extractall(work, filter="data")
-        version = _validate_tree(work)
-        replaced = await asyncio.to_thread(_install_tree, work)
-        shutil.rmtree(work, ignore_errors=True)
-        backup.rename(backup.with_name(backup.name.replace(".tar.gz", ".restored.tar.gz")))
+        try:
+            version = await asyncio.to_thread(_restore_previous, meta)
+        except Exception as exc:  # noqa: BLE001
+            _record_history(meta, "rollback-failed", error=str(exc)[:300])
+            _write_meta(meta)
+            raise HTTPException(status_code=500, detail=f"Rollback failed: {exc}") from exc
+        backup = Path(str(meta.get("backup") or ""))
+        if backup.is_file() and backup.name.endswith(".tar.gz") and ".restored" not in backup.name:
+            restored_name = backup.with_name(backup.name.replace(".tar.gz", ".restored.tar.gz"))
+            backup.rename(restored_name)
+            meta["backup"] = str(restored_name)
+        meta["status"] = "rolled-back"
+        _record_history(meta, "manual-rollback", from_version=__version__, to_version=version)
+        _write_meta(meta)
+        cache = _read_cache()
+        cache.pop("anvil", None)
+        _write_cache(cache)
         restarting = _schedule_restart() if restart else False
         _log("INFO", f"self-update rolled back to v{version}")
-        return {"ok": True, "to_version": version, "replaced": replaced, "restarting": restarting, "restart_required": not restarting}
+        return {"ok": True, "from_version": __version__, "to_version": version, "restarting": restarting, "restart_required": not restarting}
 
 
 async def apply_core(*, restart_servers: bool = True) -> dict[str, Any]:
@@ -643,7 +891,7 @@ async def run_auto_update(*, now: datetime | None = None) -> dict[str, Any]:
     schedule = get_schedule()
     stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M")
     config.set_setting("auto_update_last_run", stamp)
-    result: dict[str, Any] = {"ran_at": stamp, "llama": None, "anvil": None}
+    result: dict[str, Any] = {"ran_at": stamp, "llama": None, "radar": None, "anvil": None}
     snapshot = snapshot_db("pre-auto-update")
     result["db_snapshot"] = str(snapshot) if snapshot else None
     if schedule["llama"]:
@@ -659,6 +907,21 @@ async def run_auto_update(*, now: datetime | None = None) -> dict[str, Any]:
             result["llama"] = f"failed: {exc.detail}"
         except Exception as exc:  # noqa: BLE001
             result["llama"] = f"failed: {exc}"
+    if schedule.get("radar"):
+        # v1.5.3a: GGUF-Radar rules/signatures update before Anvil-LLM (which restarts the service).
+        try:
+            from backend.updater import radar
+
+            info = await radar.check()
+            if info.get("update_available"):
+                applied = await radar.apply()
+                result["radar"] = f"updated to {(applied.get('installed') or {}).get('version')}"
+            else:
+                result["radar"] = info.get("message") or info.get("status")
+        except HTTPException as exc:
+            result["radar"] = f"failed: {exc.detail}"
+        except Exception as exc:  # noqa: BLE001
+            result["radar"] = f"failed: {exc}"
     if schedule["anvil"]:
         try:
             info = await check_anvil()
@@ -672,7 +935,7 @@ async def run_auto_update(*, now: datetime | None = None) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             result["anvil"] = f"failed: {exc}"
     config.set_setting("auto_update_last_result", json.dumps(result))
-    _log("INFO", f"auto-update ran: llama={result['llama']} anvil={result['anvil']}")
+    _log("INFO", f"auto-update ran: llama={result['llama']} radar={result['radar']} anvil={result['anvil']}")
     return result
 
 
@@ -692,6 +955,12 @@ async def _scheduler_loop() -> None:
                     pass
                 try:
                     await check_anvil()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    from backend.updater import radar
+
+                    await radar.check()
                 except Exception:  # noqa: BLE001
                     pass
         except asyncio.CancelledError:
@@ -731,9 +1000,19 @@ def updates_overview() -> dict:
         **status,
         "llama_update": llama_update_info(status),
         "anvil": anvil_status(),
+        "radar": _radar_status(),
         "schedule": get_schedule(),
         "notices": notices(status),
     }
+
+
+def _radar_status() -> dict[str, Any] | None:
+    try:
+        from backend.updater import radar
+
+        return radar.status()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 @router.get("/notices")
@@ -749,6 +1028,12 @@ async def updates_check_all() -> dict:
     except HTTPException as exc:
         llama_error = exc.detail
     await check_anvil()
+    try:
+        from backend.updater import radar
+
+        await radar.check()
+    except Exception:  # noqa: BLE001
+        pass
     payload = updates_overview()
     payload["llama_error"] = llama_error
     return payload

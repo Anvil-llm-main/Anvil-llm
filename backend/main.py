@@ -1,5 +1,6 @@
 """Anvil-LLM FastAPI entrypoint."""
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -127,9 +128,38 @@ async def lifespan(_app: FastAPI):
         start_scheduler()
     except Exception:
         pass
+    # v1.5.3a: confirm a just-applied update booted, start the Home Assistant MQTT bridge
+    # (idle until enabled) and create the first self-signed TLS certificate off the loop.
+    try:
+        from backend.updater.anvil import mark_boot_ok
+
+        mark_boot_ok()
+    except Exception:
+        pass
+    try:
+        from backend.mqtt.ha import start_service as start_mqtt
+
+        start_mqtt()
+    except Exception:
+        pass
+    try:
+        import asyncio
+
+        from backend.tls import ensure_certificate
+
+        if os.environ.get("LLM_DASH_TLS_AUTOGEN", "1") != "0":
+            asyncio.get_running_loop().run_in_executor(None, ensure_certificate)
+    except Exception:
+        pass
     try:
         yield
     finally:
+        try:
+            from backend.mqtt.ha import stop_service as stop_mqtt
+
+            await stop_mqtt()
+        except Exception:
+            pass
         try:
             from backend.updater.anvil import stop_scheduler
 
@@ -192,6 +222,16 @@ app.include_router(backup_router)
 app.include_router(storage_router)
 app.include_router(setup_router)
 app.include_router(engines_router)
+# v1.5.3a: dynamic model switching, Home Assistant MQTT, SSL/TLS and custom presets.
+from backend.switching import router as switching_router
+from backend.mqtt.ha import router as mqtt_router
+from backend.tls import router as tls_router
+from backend.presets import router as presets_router
+
+app.include_router(switching_router)
+app.include_router(mqtt_router)
+app.include_router(tls_router)
+app.include_router(presets_router)
 from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response
 
 app.include_router(inference_key_router)
@@ -267,6 +307,14 @@ def health() -> dict[str, str]:
 @app.get("/api/telemetry")
 def read_telemetry(gpu: str | None = Query(default="all")) -> dict:
     return get_payload(gpu)
+
+
+@app.get("/api/requests/active")
+def active_requests(limit: int = Query(default=25, ge=1, le=200)):
+    """v1.5.3a: live in-flight /v1 requests (also streamed in telemetry as throughput.requests)."""
+    from backend import inflight
+
+    return {"requests": inflight.active(limit), "count": inflight.active_count()}
 
 
 @app.get("/api/telemetry/history")

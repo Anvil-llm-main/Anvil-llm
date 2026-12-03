@@ -267,7 +267,7 @@ class MarketplaceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.2")
+        self.assertEqual(self.health.get("version"), "1.5.3a")
 
     def test_search_returns_mocked_cards_and_capabilities(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&sort=downloads&limit=5&source=huggingface")

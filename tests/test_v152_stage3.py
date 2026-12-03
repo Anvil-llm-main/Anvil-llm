@@ -111,13 +111,13 @@ class FrontendContractTests(unittest.TestCase):
         cls.licenses = (ROOT / "frontend/licenses.html").read_text()
 
     def test_version_strings(self):
-        self.assertEqual(__version__, "1.5.2")
-        self.assertIn('version = "1.5.2"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="version-pill">v1.5.2', self.index)
-        self.assertIn('id="dashboard-version">v1.5.2', self.index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.2', self.index)
-        self.assertIn("Anvil-LLM v1.5.2", self.licenses)
-        self.assertIn('"v1.5.2"', self.app)
+        self.assertEqual(__version__, "1.5.3a")
+        self.assertIn('version = "1.5.3a"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn('id="version-pill">v1.5.3a', self.index)
+        self.assertIn('id="dashboard-version">v1.5.3a', self.index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.3a', self.index)
+        self.assertIn("Anvil-LLM v1.5.3a", self.licenses)
+        self.assertIn('"v1.5.3a"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
         self.assertNotIn("v1.5.1<", self.index)
 
@@ -379,7 +379,7 @@ class AnvilUpdateTests(_IsolatedData):
         (self.install / "backend").mkdir(parents=True)
         (self.install / "frontend").mkdir()
         (self.install / "data").mkdir()
-        (self.install / "backend" / "__init__.py").write_text('__version__ = "1.5.2"\n')
+        (self.install / "backend" / "__init__.py").write_text('__version__ = "1.5.3a"\n')
         (self.install / "backend" / "old_module.py").write_text("OLD = True\n")
         (self.install / "frontend" / "index.html").write_text("<html>old</html>")
         (self.install / "requirements.txt").write_text("fastapi>=0.115\n")
@@ -417,7 +417,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertIn("Faster things", result["notes"])
         self.assertEqual(result["commits"], ["abcdef1 Stage 4"])
         status = self.client.get("/api/updates/status").json()
-        self.assertEqual(status["app_version"], "1.5.2")
+        self.assertEqual(status["app_version"], "1.5.3a")
         self.assertTrue(status["anvil"]["update_available"])
         self.assertIn("schedule", status)
         notices = [n for n in status["notices"] if n["component"] == "Anvil-LLM"]
@@ -425,7 +425,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertEqual(notices[0]["apply_url"], "/api/updates/anvil/apply")
 
     def test_check_up_to_date(self):
-        self._publish("1.5.2")
+        self._publish("1.5.3a")
         result = _run(anvil.check_anvil())
         self.assertFalse(result["update_available"])
         self.assertEqual(result["status"], "up-to-date")
@@ -475,7 +475,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertEqual(self.db_mode(backup), 0o600)
         self.assertTrue(anvil.anvil_status()["backup_available"])
         rolled = _run(anvil.rollback_anvil(restart=False))
-        self.assertEqual(rolled["to_version"], "1.5.2")
+        self.assertEqual(rolled["to_version"], "1.5.3a")
         self.assertTrue((self.install / "backend" / "old_module.py").exists())
         self.assertFalse((self.install / "backend" / "new_module.py").exists())
 
@@ -584,7 +584,7 @@ class ScheduleTests(_IsolatedData):
 
         async def fake_check_anvil():
             order.append("anvil-check")
-            return {"update_available": False, "message": "Anvil-LLM v1.5.2 is up to date."}
+            return {"update_available": False, "message": "Anvil-LLM v1.5.3a is up to date."}
 
         real_snapshot = backups.snapshot_db
 
@@ -740,7 +740,7 @@ class BackupTests(_IsolatedData):
         data = resp.json()
         text = resp.text
         self.assertEqual(data["format"], "anvil-llm-backup")
-        self.assertEqual(data["app_version"], "1.5.2")
+        self.assertEqual(data["app_version"], "1.5.3a")
         self.assertNotIn("sk-anvil-SECRET", text)
         self.assertNotIn("password_hash", text)
         self.assertNotIn("ben", json.dumps(data["settings"]))
@@ -1122,7 +1122,7 @@ class LiveServiceTests(unittest.TestCase):
 
     def test_fresh_install_endpoints(self):
         base = self.start()
-        self.assertEqual(call(base, "/api/health")[1]["version"], "1.5.2")
+        self.assertEqual(call(base, "/api/health")[1]["version"], "1.5.3a")
         time.sleep(2.5)
         status, hist, _ = call(base, "/api/telemetry/history?window=300&series=cpu")
         self.assertEqual(status, 200)
@@ -1133,7 +1133,7 @@ class LiveServiceTests(unittest.TestCase):
         self.assertEqual(backup["format"], "anvil-llm-backup")
         status, updates, _ = call(base, "/api/updates/status")
         self.assertEqual(status, 200)
-        self.assertEqual(updates["app_version"], "1.5.2")
+        self.assertEqual(updates["app_version"], "1.5.3a")
         self.assertIn("anvil", updates)
         self.assertFalse(updates["schedule"]["enabled"])
         self.assertTrue(call(base, "/api/setup/status")[1]["show_wizard"])

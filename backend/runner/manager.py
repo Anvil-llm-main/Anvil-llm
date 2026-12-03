@@ -12,8 +12,10 @@ import time
 from threading import Lock
 from typing import Any
 
+import re
+
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.config import get_license
 from backend.runner.base import (
@@ -31,6 +33,9 @@ _RUNTIMES: dict[str, ServerRuntime] = {}
 _LOGS: list[dict[str, Any]] = []
 _LOG_LIMIT = 500
 _TASKS: dict[str, asyncio.Task] = {}
+TENSOR_SPLIT_RE = re.compile(r"^\d{1,4}(\.\d{1,4})?(,\d{1,4}(\.\d{1,4})?){0,15}$")
+GPU_LIST_RE = re.compile(r"^\d{1,2}(,\d{1,2}){0,15}$")
+_FAILOVER_EVENTS: list[dict[str, Any]] = []
 
 
 class ServerStartBody(BaseModel):
@@ -56,6 +61,36 @@ class ServerStartBody(BaseModel):
     mmproj: str = "auto"
     # v1.5.1: False passes --reasoning-budget 0 (Qwen 3 / Gemma 4 / R1 style models).
     thinking: bool = True
+    # v1.5.3a (Pro): multi-GPU pinning + tensor split, standby / fallback auto-failover.
+    main_gpu: int = Field(default=-1, ge=-1, le=63)
+    tensor_split: str = Field(default="", max_length=128)
+    failover: bool = False
+    fallback_server_id: str = Field(default="", max_length=80)
+
+    @field_validator("tensor_split")
+    @classmethod
+    def _check_tensor_split(cls, value: str) -> str:
+        text = str(value or "").strip().replace(" ", "")
+        if text and not TENSOR_SPLIT_RE.match(text):
+            raise ValueError("tensor_split must be comma-separated numbers, e.g. 3,1 or 0.6,0.4 (max 16 GPUs).")
+        return text
+
+    @field_validator("gpu_assignment")
+    @classmethod
+    def _check_gpu_assignment(cls, value: str) -> str:
+        text = str(value or "auto").strip().lower().replace(" ", "")
+        if text in {"", "auto", "split", "all"}:
+            return text or "auto"
+        # Lenient: older saved payloads with unexpected values fall back to auto.
+        return text if GPU_LIST_RE.match(text) else "auto"
+
+    @field_validator("fallback_server_id")
+    @classmethod
+    def _check_fallback(cls, value: str) -> str:
+        text = str(value or "").strip()
+        if text and not re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", text):
+            raise ValueError("Invalid fallback server id.")
+        return text
 
 
 class NullRunner(Runner):
@@ -205,6 +240,45 @@ def _enforce_license(server_id: str) -> None:
             )
 
 
+def _enforce_unique_port(server_id: str, port: int) -> None:
+    """v1.5.3a: every concurrent instance needs its own port."""
+    for item in running_servers():
+        if item.id != server_id and int(item.port) == int(port):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Port {port} is already used by {item.name or item.id}. Pick another port (next free: {next_free_port()}).",
+            )
+
+
+def _port_bindable(port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def next_free_port(start: int = 1234, *, probe: bool = True) -> int:
+    """Lowest port >= start not used by a configured/running instance (and bindable on this host)."""
+    used = {int(item.port) for item in list(_RUNTIMES.values())}
+    try:
+        from backend import servers_store
+
+        used |= {int(item["port"]) for item in servers_store.list_configs()}
+    except Exception:  # noqa: BLE001
+        pass
+    port = max(1, int(start))
+    while port <= 65535:
+        if port not in used and (not probe or _port_bindable(port)):
+            return port
+        port += 1
+    raise HTTPException(status_code=503, detail="No free port is available.")
+
+
 def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
@@ -212,6 +286,9 @@ def _http_error(status: int, message: str) -> HTTPException:
 # --- v1.5.0: SQLite persistence, auto-restore, crash auto-restart ---------------------------
 _RESTART_STATE: dict[str, dict[str, Any]] = {}
 _RESTART_TASKS: dict[str, asyncio.Task] = {}
+TENSOR_SPLIT_RE = re.compile(r"^\d{1,4}(\.\d{1,4})?(,\d{1,4}(\.\d{1,4})?){0,15}$")
+GPU_LIST_RE = re.compile(r"^\d{1,2}(,\d{1,2}){0,15}$")
+_FAILOVER_EVENTS: list[dict[str, Any]] = []
 
 
 def _restart_backoff() -> list[float]:
@@ -294,12 +371,14 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
         state["count"] = 0
     if not enabled:
         append_log("WARN", "auto-restart", label, "auto-restart is off; leaving server in error state")
+        schedule_failover(runtime, runtime.error or f"exit code {code}")
         return
     if state.get("count", 0) >= max_restarts:
         runtime.status = "error"
         runtime.error = f"llama-server crashed and auto-restart gave up after {max_restarts} attempt(s) (last exit code {code})."
         runtime.status_text = runtime.error
         append_log("ERROR", "auto-restart", label, runtime.error)
+        schedule_failover(runtime, runtime.error)
         return
     state["count"] = state.get("count", 0) + 1
     attempt = state["count"]
@@ -343,6 +422,94 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     except RuntimeError:
         return
     _RESTART_TASKS[sid] = loop.create_task(_later())
+
+
+def failover_events() -> list[dict[str, Any]]:
+    return list(reversed(_FAILOVER_EVENTS))
+
+
+def schedule_failover(runtime: ServerRuntime, reason: str) -> bool:
+    """v1.5.3a (Pro): primary failed to start or crashed past its retries -> standby takes over.
+
+    Uses the instance's standby model (same port) or, when ``fallback_server_id`` is set, starts
+    that saved instance instead. Runs at most once per failure (the standby itself never chains).
+    """
+    cfg = runtime.config or {}
+    if not cfg.get("failover") or runtime.config.get("_failover_from"):
+        return False
+    lic = get_license()
+    if lic.get("tier") != "pro":
+        append_log("WARN", "failover", runtime.name or runtime.id, "auto-failover is a Pro feature; skipped")
+        return False
+    fallback_id = str(cfg.get("fallback_server_id") or "").strip()
+    standby = str(runtime.standby_model or cfg.get("standby_model") or "").strip()
+    if not fallback_id and not standby:
+        append_log("WARN", "failover", runtime.name or runtime.id, "failover is on but no standby model or fallback instance is set")
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+
+    async def _run() -> None:
+        label = runtime.name or runtime.id
+        event: dict[str, Any] = {"ts": time.time(), "server_id": runtime.id, "server": label, "reason": str(reason)[:300], "from_model": runtime.model_name}
+        try:
+            if fallback_id and fallback_id != runtime.id:
+                from backend import servers_store
+
+                saved = servers_store.get_config(fallback_id) or {}
+                payload = dict(saved.get("start_payload") or {})
+                if not payload:
+                    raise HTTPException(status_code=404, detail=f"Fallback instance {fallback_id} has no saved start settings (start it once first).")
+                payload["id"] = fallback_id
+                payload["_failover_from"] = runtime.id
+                body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+                event.update(kind="instance", to_server=fallback_id, to_model=body.model_name)
+                append_log("WARN", "failover", label, f"FAILOVER: primary failed ({reason}); starting fallback instance {saved.get('name') or fallback_id}")
+                await start_server(fallback_id, body)
+                fallback = get_runtime(fallback_id)
+                if fallback:
+                    fallback.config["_failover_from"] = runtime.id
+            else:
+                payload = dict(cfg)
+                payload.update(
+                    id=runtime.id,
+                    model=standby,
+                    model_name=runtime.standby_model_name or _model_label(standby),
+                    standby_model=runtime.model,
+                    standby_model_name=runtime.model_name,
+                )
+                detected, enabled = _capabilities_for_model(standby)
+                payload["detected_capabilities"] = detected
+                payload["enabled_capabilities"] = enabled
+                body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+                event.update(kind="standby", to_server=runtime.id, to_model=body.model_name)
+                append_log("WARN", "failover", label, f"FAILOVER: primary {runtime.model_name} failed ({reason}); loading standby {body.model_name}")
+                _cancel_restart(runtime.id)
+                current = upsert_runtime(body, runtime.id)
+                current.config["_failover_from"] = runtime.id
+                current.status = "stopped"
+                await start_server(runtime.id, body)
+                current = get_runtime(runtime.id)
+                if current:
+                    current.config["_failover_from"] = runtime.id
+            event["ok"] = True
+        except Exception as exc:  # noqa: BLE001
+            event.update(ok=False, error=str(getattr(exc, "detail", None) or exc)[:300])
+            append_log("ERROR", "failover", label, f"failover failed: {event['error']}")
+        _FAILOVER_EVENTS.append(event)
+        del _FAILOVER_EVENTS[:-50]
+        try:
+            from backend import switching
+
+            switching.record_event("failover", **{k: v for k, v in event.items() if k != "ts"})
+            switching.fire_webhooks("failover", {k: v for k, v in event.items() if k != "ts"})
+        except Exception:  # noqa: BLE001
+            pass
+
+    loop.create_task(_run())
+    return True
 
 
 async def auto_restore_servers() -> list[str]:
@@ -450,7 +617,7 @@ def migrate_server_configs(body: ServerMigrateBody) -> dict:
     if not servers_store.migrated():
         existing = {item["id"]: item for item in servers_store.list_configs()}
         known = set(existing)
-        for card in body.cards[:64]:
+        for card in body.cards[:512]:
             sid = str((card or {}).get("id") or "").strip()
             if not sid:
                 continue
@@ -501,6 +668,16 @@ def read_server_defaults() -> dict:
     return {**cpu_safe_defaults(), "llama_server_installed": bool(binary), "llama_server_path": str(binary) if binary else None}
 
 
+@router.get("/api/servers/next-port")
+def read_next_port(start: int = 1234) -> dict:
+    return {"port": next_free_port(max(1, min(65535, int(start))))}
+
+
+@router.get("/api/servers/failover-events")
+def read_failover_events() -> dict:
+    return {"events": failover_events()}
+
+
 @router.get("/api/servers")
 def read_servers() -> dict:
     runner = active_runner()
@@ -525,6 +702,7 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     if not sid:
         raise _http_error(400, "Server id is required.")
     _enforce_license(sid)
+    _enforce_unique_port(sid, body.port)
     runtime = upsert_runtime(body, sid)
     _persist_start(sid, body)
     if runtime.status == "running":
@@ -552,14 +730,17 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             runtime.error = str(exc.detail)
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+            schedule_failover(runtime, runtime.error)
         except Exception as exc:  # noqa: BLE001
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc)
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+            schedule_failover(runtime, runtime.error)
         finally:
-            _TASKS.pop(sid, None)
+            if _TASKS.get(sid) is asyncio.current_task():
+                _TASKS.pop(sid, None)
 
     _TASKS[sid] = asyncio.create_task(_run())
     return {"ok": True, "server": runtime.public()}

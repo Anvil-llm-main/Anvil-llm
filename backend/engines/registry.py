@@ -188,7 +188,20 @@ def engine_status(engine: str) -> dict[str, Any]:
         "can_install_binary": (engine == "image") or (engine == "tts" and cfg["backend"] == "piper"),
         "can_download_model": engine in MODEL_DOWNLOADS and (engine != "tts" or cfg["backend"] == "piper"),
         "install": dict(_install_state.get(engine) or {"state": "idle"}),
+        "addon": _addon_public(engine),
     }
+
+
+def _addon_public(engine: str) -> dict[str, Any] | None:
+    from backend.engines import addons
+
+    addon = addons.addon_for(engine)
+    if not addon:
+        return None
+    data = addon.public()
+    if addon.binary == "source-cmake":
+        data["missing_tools"] = addons.missing_build_tools()
+    return data
 
 
 # --------------------------------------------------------------------------------------------

@@ -337,4 +337,16 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
         "last_at": last_at or None,
         "source": source,
         "last_updated": stamp,
+        # v1.5.3a: live in-flight /v1 requests for the Token Throughput dropdown.
+        **_inflight_view(),
     }
+
+
+def _inflight_view() -> dict[str, Any]:
+    try:
+        from backend import inflight
+
+        items = inflight.active()
+        return {"requests": items, "inflight_count": inflight.active_count()}
+    except Exception:  # noqa: BLE001
+        return {"requests": [], "inflight_count": 0}

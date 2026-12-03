@@ -2,5 +2,6 @@
 
 from backend.updater.core import router
 from backend.updater import anvil  # noqa: F401  (registers v1.5.2 routes on the same router)
+from backend.updater import radar  # noqa: F401  (v1.5.3a GGUF-Radar updater routes)
 
-__all__ = ["router", "anvil"]
+__all__ = ["router", "anvil", "radar"]
