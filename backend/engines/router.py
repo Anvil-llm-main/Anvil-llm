@@ -60,7 +60,7 @@ class InstallBody(BaseModel):
 
 
 @router.post("/{engine}/install")
-def install_engine(engine: str, body: InstallBody | None = None) -> dict:
+async def install_engine(engine: str, body: InstallBody | None = None) -> dict:
     if engine not in registry.ENGINES:
         raise HTTPException(status_code=404, detail="Unknown engine.")
     try:
@@ -77,7 +77,7 @@ def list_addons() -> dict:
 
 
 @router.post("/{engine}/install-configure")
-def install_configure_engine(engine: str) -> dict:
+async def install_configure_engine(engine: str) -> dict:
     """v1.5.3a: one button per engine — binary → starter model/voice → auto-configure → Ready."""
     from backend.engines import addons
 

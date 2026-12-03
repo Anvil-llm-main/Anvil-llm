@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4b
+
+- **Uniform full-width Settings cards:** General and Advanced Settings now use a single-column stack (`grid-template-columns: 1fr`), so every card is the same full width whether it is collapsed or expanded — no more staggered half-width / full-width staircase. Applies across all four themes and desktop/mobile.
+- **Update-in-progress popout with auto-reload:** starting an Anvil-LLM self-update or rollback opens a non-dismissible overlay that shows live steps (download & backup, apply & restart, waiting to come back online, reloading). It polls `GET /api/health?t=<timestamp>` with `{ cache: "no-store" }` every 1.5s, waits a 3s grace window after the apply call returns (or reloads immediately when the reported version changes), then automatically reloads the fresh UI. A **Reload now** button appears if polling exceeds ~90 seconds, and a clear error plus **Close** is shown if the apply POST itself fails.
+- **Inference Mode card removed** from Settings. Anvil-LLM stays in Live mode in production; the `/api/dev-emulator` hook remains for tests. Cache-bust query is `?v=1.5.4b`.
+- **Install & Configure 500 fix:** `POST /api/engines/{engine}/install-configure` and `POST /api/engines/{engine}/install` are now `async def`, so `asyncio.create_task(...)` runs on the request event loop instead of failing with `RuntimeError: no running event loop` (HTTP 500) when clicking **Install & Configure** on Image, Speech-to-Text or Text-to-Speech.
+
 ## v1.5.4a
 
 - **Visible Multi-Modal Install & Configure buttons:** Image Generation, Speech-to-Text and Text-to-Speech show a clearly styled **Install & Configure** button in each engine panel header as soon as the Multi-Modal Engines card is expanded (or **Configure** / **Manage** when the engine is already installed). `.btn-accent` is now actually defined — the class was used in the HTML but missing from the stylesheet, so the buttons inherited the same `--card-muted` fill as the engine panels and visually disappeared. The engines card body is wrapped in `.card-collapse-body` so expanding the Advanced card reliably reveals the full panel, including those buttons. Stage 4 addon JS is initialised on load and again when opening Settings / Advanced. Cache-bust query is `?v=1.5.4a`.

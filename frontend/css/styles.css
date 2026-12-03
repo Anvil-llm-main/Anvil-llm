@@ -534,9 +534,21 @@ a {
   gap: 14px;
 }
 
-.settings-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.settings-grid,
+.settings-tab-panel,
+#settings-panel-general,
+#settings-panel-advanced {
+  grid-template-columns: 1fr;
   align-items: start;
+}
+
+.settings-grid > .card,
+.settings-tab-panel > .card,
+#settings-panel-general > .card,
+#settings-panel-advanced > .card {
+  width: 100%;
+  max-width: 100%;
+  grid-column: 1 / -1;
 }
 
 .card {
@@ -3209,6 +3221,144 @@ select:disabled {
   border-color: #ffffff;
   border-top-color: #ffd400;
 }
+
+/* v1.5.4b: Anvil-LLM self-update popout overlay */
+.anvil-update-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+
+.anvil-update-overlay[hidden] {
+  display: none !important;
+}
+
+.anvil-update-dialog {
+  display: grid;
+  justify-items: stretch;
+  gap: 12px;
+  width: min(440px, calc(100vw - 40px));
+  padding: 22px 26px;
+  background: var(--card);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: center;
+  cursor: default;
+}
+
+.anvil-update-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.anvil-update-dialog .busy-spinner {
+  justify-self: center;
+}
+
+.anvil-update-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.anvil-update-steps {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  text-align: left;
+}
+
+.anvil-update-steps li {
+  position: relative;
+  padding: 6px 10px 6px 32px;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 13px;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--bg) 70%, var(--card));
+}
+
+.anvil-update-steps li::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  transform: translateY(-50%);
+  box-sizing: border-box;
+}
+
+.anvil-update-steps li.is-current {
+  color: var(--text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+}
+
+.anvil-update-steps li.is-current::before {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.anvil-update-steps li.is-done {
+  color: var(--accent);
+}
+
+.anvil-update-steps li.is-done::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.anvil-update-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.anvil-update-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.anvil-update-actions[hidden],
+.anvil-update-error[hidden] {
+  display: none !important;
+}
+
+[data-theme="high-contrast"] .anvil-update-dialog {
+  border-width: 2px;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .anvil-update-steps li.is-current,
+[data-theme="high-contrast"] .anvil-update-steps li.is-done {
+  color: #000000;
+  background: #ffd400;
+}
+
+[data-theme="high-contrast"] .anvil-update-steps li.is-current::before,
+[data-theme="high-contrast"] .anvil-update-steps li.is-done::before {
+  border-color: #000000;
+  background: #000000;
+}
+
+[data-theme="high-contrast"] .anvil-update-error {
+  color: #ffffff;
+}
+
 
 .app-footer {
   display: flex;

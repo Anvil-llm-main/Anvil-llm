@@ -21,7 +21,14 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4a"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4b"}`.
+
+## v1.5.4b highlights
+
+- **Uniform full-width Settings cards** in General and Advanced (single-column stack, identical width collapsed or expanded).
+- **Update-in-progress popout** holds the page while Anvil-LLM updates or rolls back, then auto-reloads once `/api/health` reports the new version is back online.
+- **Inference Mode Settings card removed**; production stays in Live mode.
+- **Install & Configure** on Image, Speech-to-Text and Text-to-Speech no longer returns HTTP 500 (those install endpoints are now async).
 
 ## v1.5.4a highlights
 

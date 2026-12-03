@@ -115,7 +115,7 @@ class V112ApiTests(unittest.TestCase):
 
     def test_health_version(self):
         self.assertEqual(self.health.get("status"), "ok")
-        self.assertEqual(self.health.get("version"), "1.5.4a")
+        self.assertEqual(self.health.get("version"), "1.5.4b")
 
     def test_root_and_assets(self):
         status, body, headers = _request(self.base, "/")
@@ -130,7 +130,9 @@ class V112ApiTests(unittest.TestCase):
         self.assertIn("busy-overlay", body)
         self.assertIn("web-protocol-switch", body)
         self.assertNotIn("arrives in", body)
-        self.assertNotIn("Waiting for", body)
+        # The v1.5.4b update overlay legitimately says "Waiting for Anvil-LLM to come back online…".
+        self.assertNotIn("Waiting for", body.replace("Waiting for Anvil-LLM to come back online…", ""))
+        self.assertIn("anvil-update-overlay", body)
         self.assertEqual(_request(self.base, "/css/styles.css")[0], 200)
         self.assertEqual(_request(self.base, "/js/app.js")[0], 200)
 

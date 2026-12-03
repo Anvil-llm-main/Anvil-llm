@@ -216,57 +216,226 @@ async function saveSchedule() {
   }
 }
 
+const UPDATE_POLL_MS = 1500;
+const UPDATE_GRACE_MS = 3000;
+const UPDATE_TIMEOUT_MS = 90000;
+const UPDATE_RELOAD_PAUSE_MS = 600;
+const UPDATE_STEP_IDS = ["download", "apply", "wait", "reload"];
+
+let updatePollTimer = null;
+
+function currentAppVersion() {
+  const fromOverview = overview?.anvil?.current_version || overview?.app_version || "";
+  const fromPill = ($("version-pill")?.textContent || "").replace(/^v/i, "").trim();
+  return String(fromOverview || fromPill || "").replace(/^v/i, "").trim();
+}
+
+function setUpdateOverlayStep(stepId, statusText) {
+  const idx = UPDATE_STEP_IDS.indexOf(stepId);
+  document.querySelectorAll("#anvil-update-steps [data-update-step]").forEach((li) => {
+    const i = UPDATE_STEP_IDS.indexOf(li.dataset.updateStep);
+    li.classList.toggle("is-done", i >= 0 && idx >= 0 && i < idx);
+    li.classList.toggle("is-current", li.dataset.updateStep === stepId);
+    li.classList.toggle("is-pending", idx < 0 || i > idx);
+  });
+  const status = $("anvil-update-status");
+  if (status && statusText) status.textContent = statusText;
+  if (stepId === "reload" && statusText) {
+    const reloadLi = document.querySelector('#anvil-update-steps [data-update-step="reload"]');
+    if (reloadLi) reloadLi.textContent = statusText;
+  }
+}
+
+function resetUpdateOverlayChrome() {
+  const spinner = $("anvil-update-spinner");
+  if (spinner) spinner.hidden = false;
+  const err = $("anvil-update-error");
+  if (err) {
+    err.hidden = true;
+    err.textContent = "";
+  }
+  const actions = $("anvil-update-actions");
+  const reloadBtn = $("anvil-update-reload");
+  const closeBtn = $("anvil-update-close");
+  if (actions) actions.hidden = true;
+  if (reloadBtn) reloadBtn.hidden = true;
+  if (closeBtn) closeBtn.hidden = true;
+  const dialog = document.querySelector("#anvil-update-overlay .anvil-update-dialog");
+  if (dialog) {
+    dialog.setAttribute("aria-busy", "true");
+    dialog.classList.remove("is-error");
+  }
+  const reloadLi = document.querySelector('#anvil-update-steps [data-update-step="reload"]');
+  if (reloadLi) reloadLi.textContent = "Back online — reloading…";
+}
+
+function openUpdateOverlay(title) {
+  const overlay = $("anvil-update-overlay");
+  if (!overlay) return;
+  if (updatePollTimer) {
+    clearTimeout(updatePollTimer);
+    updatePollTimer = null;
+  }
+  overlay.hidden = false;
+  overlay.dataset.locked = "true";
+  const heading = $("anvil-update-title");
+  if (heading) heading.textContent = title || "Updating Anvil-LLM";
+  resetUpdateOverlayChrome();
+  setUpdateOverlayStep("download", "Please keep this tab open while the update finishes.");
+}
+
+function failUpdateOverlay(message, { showReload = false } = {}) {
+  const overlay = $("anvil-update-overlay");
+  if (!overlay) return;
+  overlay.dataset.locked = "false";
+  const err = $("anvil-update-error");
+  if (err) {
+    err.hidden = false;
+    err.textContent = message || "The update could not be applied.";
+  }
+  const actions = $("anvil-update-actions");
+  const closeBtn = $("anvil-update-close");
+  const reloadBtn = $("anvil-update-reload");
+  if (actions) actions.hidden = false;
+  if (closeBtn) closeBtn.hidden = false;
+  if (reloadBtn) reloadBtn.hidden = !showReload;
+  const spinner = $("anvil-update-spinner");
+  if (spinner) spinner.hidden = true;
+  const dialog = overlay.querySelector(".anvil-update-dialog");
+  if (dialog) {
+    dialog.setAttribute("aria-busy", "false");
+    dialog.classList.add("is-error");
+  }
+}
+
+function closeUpdateOverlay() {
+  if (updatePollTimer) {
+    clearTimeout(updatePollTimer);
+    updatePollTimer = null;
+  }
+  const overlay = $("anvil-update-overlay");
+  if (!overlay) return;
+  overlay.hidden = true;
+  overlay.dataset.locked = "false";
+  resetUpdateOverlayChrome();
+}
+
+function showReloadFallback(keepPolling) {
+  const actions = $("anvil-update-actions");
+  const reloadBtn = $("anvil-update-reload");
+  if (actions) actions.hidden = false;
+  if (reloadBtn) reloadBtn.hidden = false;
+  const status = $("anvil-update-status");
+  if (status) status.textContent = "This is taking longer than expected. You can reload now, or wait a little longer.";
+  const overlay = $("anvil-update-overlay");
+  if (overlay) overlay.dataset.locked = "false";
+  if (!keepPolling && updatePollTimer) {
+    clearTimeout(updatePollTimer);
+    updatePollTimer = null;
+  }
+}
+
+function bindUpdateOverlay() {
+  $("anvil-update-reload")?.addEventListener("click", () => {
+    window.location.reload();
+  });
+  $("anvil-update-close")?.addEventListener("click", () => closeUpdateOverlay());
+}
+
+function finishUpdateReload(version) {
+  const label = String(version || currentAppVersion() || "").replace(/^v/i, "");
+  const message = label ? `Back online on v${label} — reloading…` : "Back online — reloading…";
+  setUpdateOverlayStep("reload", message);
+  const dialog = document.querySelector("#anvil-update-overlay .anvil-update-dialog");
+  if (dialog) dialog.setAttribute("aria-busy", "false");
+  setTimeout(() => window.location.reload(), UPDATE_RELOAD_PAUSE_MS);
+}
+
+async function waitForRestart(previousVersion, applyReturnedAt = Date.now(), timedOut = false) {
+  setUpdateOverlayStep("wait", "Waiting for Anvil-LLM to come back online…");
+  const poll = async () => {
+    try {
+      const res = await fetch(`/api/health?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const version = String(data.version || "").replace(/^v/i, "").trim();
+        const prev = String(previousVersion || "").replace(/^v/i, "").trim();
+        const changed = Boolean(version && prev && version !== prev);
+        const graceElapsed = Date.now() - applyReturnedAt >= UPDATE_GRACE_MS;
+        if (changed || graceElapsed) {
+          finishUpdateReload(version || prev);
+          return;
+        }
+      }
+    } catch {
+      /* still restarting */
+    }
+    if (Date.now() - applyReturnedAt >= UPDATE_TIMEOUT_MS) {
+      if (!timedOut) showReloadFallback(true);
+      timedOut = true;
+    }
+    updatePollTimer = setTimeout(poll, UPDATE_POLL_MS);
+  };
+  updatePollTimer = setTimeout(poll, 0);
+}
+
+async function runAnvilSelfUpdate({ url, body, title, confirmMessage, successVerb }) {
+  if (!window.confirm(confirmMessage)) return;
+  closeModal("notes-modal");
+  const previousVersion = currentAppVersion();
+  openUpdateOverlay(title);
+  setUpdateOverlayStep("download", "Downloading update & backing up database/code");
+  try {
+    const data = await ctx.api(url, { method: "POST", body });
+    setUpdateOverlayStep("apply", "Applying update & restarting Anvil-LLM service");
+    if (data?.restarting) {
+      waitForRestart(previousVersion, Date.now());
+      return;
+    }
+    const toVersion = data?.to_version ? `v${data.to_version}` : "the new version";
+    failUpdateOverlay(`Anvil-LLM ${successVerb} ${toVersion}, but the service did not restart automatically. Restart llm-dash.service, then reload this page.`, { showReload: true });
+  } catch (error) {
+    failUpdateOverlay(error.message || "Could not update Anvil-LLM.");
+  }
+}
+
 async function applyUpdate(notice) {
   if (notice?.component === "GGUF-Radar") {
     window.dispatchEvent(new CustomEvent("anvil:radar-apply"));
     return;
   }
   const isAnvil = notice?.component === "Anvil-LLM";
-  const label = isAnvil ? "Anvil-LLM" : "llama.cpp core";
-  const warn = isAnvil
-    ? "Update Anvil-LLM now? The dashboard backs up its code and database, applies the update, and restarts the service (running servers auto-restore)."
-    : "Update the llama.cpp core now? Running llama-server instances stop, the core is swapped (the previous core is kept for Rollback), then they restart.";
-  if (!window.confirm(warn)) return;
+  if (isAnvil) {
+    await runAnvilSelfUpdate({
+      url: "/api/updates/anvil/apply",
+      body: JSON.stringify({ restart: true, restart_servers: true }),
+      title: "Updating Anvil-LLM",
+      confirmMessage: "Update Anvil-LLM now? The dashboard backs up its code and database, applies the update, and restarts the service (running servers auto-restore).",
+      successVerb: "updated to",
+    });
+    return;
+  }
+  if (!window.confirm("Update the llama.cpp core now? Running llama-server instances stop, the core is swapped (the previous core is kept for Rollback), then they restart.")) return;
   closeModal("notes-modal");
   try {
-    const url = isAnvil ? "/api/updates/anvil/apply" : "/api/updates/core/apply";
-    const data = await ctx.api(url, { method: "POST", body: JSON.stringify({ restart: true, restart_servers: true }) });
-    if (isAnvil) {
-      toast(`Anvil-LLM updated to v${data.to_version}.`, "success", data.restarting ? "Restarting the service — the page reloads shortly." : "Restart llm-dash.service to finish.", { notify: true });
-      if (data.restarting) setTimeout(() => waitForRestart(), 4000);
-    } else {
-      toast(`${label} updated.`, "success", data.restarted?.length ? `Restarted ${data.restarted.length} server(s).` : "", { notify: true });
-    }
+    const data = await ctx.api("/api/updates/core/apply", { method: "POST", body: JSON.stringify({ restart: true, restart_servers: true }) });
+    toast("llama.cpp core updated.", "success", data.restarted?.length ? `Restarted ${data.restarted.length} server(s).` : "", { notify: true });
     await loadOverview().catch(() => {});
   } catch (error) {
-    toast(error.message || `Could not update ${label}.`, "error");
+    toast(error.message || "Could not update llama.cpp core.", "error");
   }
-}
-
-async function waitForRestart(attempt = 0) {
-  try {
-    const res = await fetch("/api/health", { cache: "no-store" });
-    if (res.ok) {
-      window.location.reload();
-      return;
-    }
-  } catch {
-    /* still restarting */
-  }
-  if (attempt < 40) setTimeout(() => waitForRestart(attempt + 1), 1500);
 }
 
 async function rollbackAnvil() {
   const info = overview?.anvil?.rollback || {};
   const target = info.version ? `v${info.version}${info.commit ? ` (${info.commit})` : ""}` : "the code backup taken before the last self-update";
-  if (!window.confirm(`Roll Anvil-LLM back to ${target}? The service restarts afterwards.`)) return;
-  try {
-    const data = await ctx.api("/api/updates/anvil/rollback", { method: "POST", body: "{}" });
-    toast(`Rolled back to Anvil-LLM v${data.to_version}.`, "success", data.restarting ? "Restarting the service…" : "Restart llm-dash.service to finish.", { notify: true });
-    if (data.restarting) setTimeout(() => waitForRestart(), 4000);
-  } catch (error) {
-    toast(error.message || "Could not roll back Anvil-LLM.", "error");
-  }
+  await runAnvilSelfUpdate({
+    url: "/api/updates/anvil/rollback",
+    body: "{}",
+    title: "Rolling back Anvil-LLM",
+    confirmMessage: `Roll Anvil-LLM back to ${target}? The service restarts afterwards.`,
+    successVerb: "rolled back to",
+  });
 }
 
 async function saveToken(clear = false) {
@@ -1088,6 +1257,7 @@ export function initStage3(nextCtx) {
   }
   bound = true;
   bindModals();
+  bindUpdateOverlay();
   bindUpdates();
   bindTelemetryHistory();
   bindMounts();
