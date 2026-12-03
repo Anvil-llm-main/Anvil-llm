@@ -22,7 +22,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4k"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4l"}`.
+
+## v1.5.4l highlights
+
+- **Piper voices stay compatible with Piper 1.2.0:** downloads use the `v1.0.0` catalogue (not `main`), and any already-downloaded voice JSON is sanitized to remove multi-codepoint phoneme keys before Piper runs.
+- Selecting a Piper voice in Text-to-Speech settings also switches the TTS backend back to Piper, so the voice dropdown stays usable.
 
 ## v1.5.4k highlights
 

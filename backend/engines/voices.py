@@ -1,13 +1,18 @@
 """Curated Piper TTS voices and download / switch helpers.
 
 Verified live against ``rhasspy/piper-voices`` on Hugging Face (HTTP 200 for both
-``.onnx`` and ``.onnx.json``). The catalogue is a small UK/US English set; any extra
-``.onnx`` files already in the TTS models folder are also listed.
+``.onnx`` and ``.onnx.json``). Downloads are pinned to the ``v1.0.0`` tag because the
+``main`` branch added multi-codepoint diphthong keys that Piper 1.2.0 rejects
+("Phonemes must be one codepoint"). The catalogue is a small UK/US English set; any
+extra ``.onnx`` files already in the TTS models folder are also listed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import tempfile
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -17,7 +22,7 @@ import httpx
 
 from backend.engines import registry
 
-HF_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+HF_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,59 @@ def models_dir() -> Path:
     path = registry.engine_dir("tts") / "models"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+
+def _piper_config_path(model_or_config: str | Path | None) -> Path | None:
+    """Return the ``.onnx.json`` sidecar path for a Piper model (or the path itself)."""
+    if not model_or_config:
+        return None
+    path = Path(model_or_config)
+    name = path.name
+    if name.endswith(".onnx.json"):
+        return path
+    if name.endswith(".onnx"):
+        return Path(str(path) + ".json")
+    return path.with_suffix(path.suffix + ".json") if path.suffix else path
+
+
+def _sanitize_piper_config(json_path: str | Path | None) -> bool:
+    """Strip multi-codepoint ``phoneme_id_map`` keys that Piper 1.2.0 rejects.
+
+    Returns True if the file was rewritten. Missing, empty, or already-clean
+    configs (and unreadable JSON) are left untouched.
+    """
+    if not json_path:
+        return False
+    path = Path(json_path)
+    if not path.is_file() or path.stat().st_size <= 0:
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    phoneme_map = data.get("phoneme_id_map")
+    if not isinstance(phoneme_map, dict):
+        return False
+    cleaned = {key: value for key, value in phoneme_map.items() if not (isinstance(key, str) and len(key) > 1)}
+    if len(cleaned) == len(phoneme_map):
+        return False
+    data["phoneme_id_map"] = cleaned
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return True
 
 
 def _norm(value: str | None) -> str:
@@ -200,6 +258,7 @@ def resolve_installed_model(voice: str | None) -> Path | None:
 def _activate(path: Path) -> str:
     if not _voice_file_ok(path):
         raise ValueError(f"Voice file is missing: {path}")
+    _sanitize_piper_config(_piper_config_path(path))
     registry.set_config("tts", {"model": str(path), "backend": "piper"})
     return str(path)
 
@@ -239,6 +298,7 @@ async def download_and_activate(voice_id: str) -> dict[str, Any]:
                 await registry._download(client, item["url"], dest, "tts")
             if item.get("config_url") and not _voice_file_ok(config_dest):
                 await registry._download(client, item["config_url"], config_dest, "tts")
+        _sanitize_piper_config(config_dest)
         if not _voice_file_ok(dest):
             raise RuntimeError(f"Download finished but {item['filename']} is missing.")
         model_path = _activate(dest)

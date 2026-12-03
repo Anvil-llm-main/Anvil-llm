@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4l
+
+- **Piper 1.2.0 compatibility:** curated voice downloads are pinned to the Hugging Face `rhasspy/piper-voices` `v1.0.0` tag instead of `main`. The `main` branch added multi-codepoint diphthong keys (`aɪ`, `aʊ`, …) that Piper 1.2.0 rejects with "Phonemes must be one codepoint".
+- **Defensive config sanitizer:** after a voice is downloaded, when a voice is activated, and again just before Piper runs, Anvil-LLM strips any remaining multi-codepoint `phoneme_id_map` keys from the `.onnx.json` sidecar (including already-downloaded `main` voices or user-provided configs) and rewrites the file atomically.
+- **Selecting a Piper voice forces the Piper backend:** `POST /api/engines/tts/voice` now always sets TTS `backend` to `"piper"`, so a previously selected Kokoro backend cannot hide the voice dropdown or try to run a Piper voice under Kokoro.
+
 ## v1.5.4k
 
 - **Selectable Piper voices:** the Text-to-Speech panel now has a Voice dropdown with a curated UK/US English set (Alan, Northern Male, Alba, Jenny, Lessac, Amy, Ryan, Joe). Installed voices switch instantly; new voices download the `.onnx` and `.onnx.json` from `rhasspy/piper-voices` and become the active model.

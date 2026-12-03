@@ -51,11 +51,11 @@ MODEL_DOWNLOADS = {
     "tts": [
         {
             "name": "en_US-lessac-medium.onnx",
-            "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+            "url": "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
         },
         {
             "name": "en_US-lessac-medium.onnx.json",
-            "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+            "url": "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
         },
     ],
 }
@@ -491,6 +491,12 @@ async def _download_models(engine: str) -> str:
             if dest.is_file() and dest.stat().st_size > 0:
                 continue
             await _download(client, item["url"], dest, engine)
+    from backend.engines import voices
+
+    for item in items:
+        dest = models / item["name"]
+        if dest.name.endswith(".onnx.json"):
+            voices._sanitize_piper_config(dest)
     return f"Downloaded {', '.join(item['name'] for item in items)}"
 
 

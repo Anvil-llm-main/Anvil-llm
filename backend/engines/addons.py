@@ -109,12 +109,12 @@ ADDONS: dict[str, Addon] = {
         starter_assets=(
             StarterAsset(
                 name="en_US-lessac-medium.onnx",
-                url="https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+                url="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
                 size_hint="63 MB",
             ),
             StarterAsset(
                 name="en_US-lessac-medium.onnx.json",
-                url="https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+                url="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
                 role="sidecar",
             ),
         ),
@@ -402,6 +402,11 @@ async def download_assets(addon: Addon, assets: tuple[StarterAsset, ...] | None 
                 continue
             _set(engine, message=f"Downloading {asset.name} ({index}/{len(items)}{', ' + asset.size_hint if asset.size_hint else ''})…")
             await registry._download(client, asset.url, dest, engine)
+    from backend.engines import voices
+
+    for dest in out:
+        if dest.name.endswith(".onnx.json"):
+            voices._sanitize_piper_config(dest)
     return out
 
 

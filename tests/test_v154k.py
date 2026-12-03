@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4k: selectable Piper TTS voice dropdown."""
+"""Anvil-LLM v1.5.4l: selectable Piper TTS voice dropdown."""
 
 from __future__ import annotations
 
@@ -26,28 +26,28 @@ def _run(coro):
 
 
 def test_version_154k():
-    assert __version__ == "1.5.4k"
-    assert 'version = "1.5.4k"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4k' in INDEX
-    assert 'id="dashboard-version">v1.5.4k' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4k' in INDEX
-    assert "Anvil-LLM v1.5.4k" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4k"' in APP
-    assert 'href="/css/styles.css?v=1.5.4k"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4k">' in INDEX
+    assert __version__ == "1.5.4l"
+    assert 'version = "1.5.4l"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.4l' in INDEX
+    assert 'id="dashboard-version">v1.5.4l' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.4l' in INDEX
+    assert "Anvil-LLM v1.5.4l" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.4l"' in APP
+    assert 'href="/css/styles.css?v=1.5.4l"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4l">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4k" in changelog
-    assert changelog.index("## v1.5.4k\n") < changelog.index("## v1.5.4j\n")
+    assert "## v1.5.4l" in changelog
+    assert changelog.index("## v1.5.4l\n") < changelog.index("## v1.5.4j\n")
     assert changelog.index("## v1.5.4j\n") < changelog.index("## v1.5.4i\n")
     assert changelog.index("## v1.5.4i\n") < changelog.index("## v1.5.4h\n")
     assert "voice" in changelog.lower() and "piper" in changelog.lower()
     assert "/api/engines/tts/voice" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4k"' in readme
-    assert "## v1.5.4k highlights" in readme
-    assert anvil.parse_version("1.5.4k") > anvil.parse_version("1.5.4j")
-    assert anvil.parse_version("1.5.4k") > anvil.parse_version("1.5.4i")
-    assert anvil.parse_version("1.5.4k") > anvil.parse_version("1.5.4")
+    assert '"version": "1.5.4l"' in readme
+    assert "## v1.5.4l highlights" in readme
+    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4j")
+    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4i")
+    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4")
 
 
 def test_frontend_has_tts_voice_dropdown():
@@ -124,7 +124,7 @@ def _assert_voice(item):
     assert item["filename"].endswith(".onnx")
     assert item["config_filename"] == f"{item['filename']}.json"
     if not item.get("local"):
-        assert item["url"].startswith("https://huggingface.co/rhasspy/piper-voices/resolve/main/")
+        assert item["url"].startswith("https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/")
         assert item["config_url"] == f"{item['url']}.json"
         assert "/en/" in item["url"]
         assert item["size_hint"]
@@ -231,7 +231,7 @@ def test_download_new_voice_mocked_http():
         names = {name for _, name, _ in downloaded}
         assert "en_GB-alba-medium.onnx" in names
         assert "en_GB-alba-medium.onnx.json" in names
-        assert all(url.startswith("https://huggingface.co/rhasspy/piper-voices/resolve/main/") for url, _, _ in downloaded)
+        assert all(url.startswith("https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/") for url, _, _ in downloaded)
         dest = ctx.root / "engines" / "tts" / "models" / "en_GB-alba-medium.onnx"
         assert dest.is_file()
         assert registry.get_config("tts")["model"] == str(dest)
