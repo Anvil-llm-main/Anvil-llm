@@ -523,7 +523,12 @@ function bindRadar() {
 /* ------------------------------------------------------------------------------------------ */
 const STEP_ORDER = ["binary", "model", "configure", "ready"];
 
+let cachedImagePresets = [];
+
 function applyAddons(data) {
+  if (Array.isArray(data?.image?.model_presets) && data.image.model_presets.length) {
+    cachedImagePresets = data.image.model_presets;
+  }
   ["image", "stt", "tts"].forEach((engine) => {
     const info = data?.[engine];
     if (!info) return;
@@ -573,13 +578,112 @@ function applyAddons(data) {
   });
 }
 
+const IMAGE_SETUP_FALLBACK = [
+  { id: "standard", label: "Standard · Stable Diffusion v1.5 (Q4_0 GGUF)", category: "standard", description: "Lightweight starter model. Fast on CPU and low-VRAM boxes.", size_hint: "1.6 GB" },
+  { id: "realistic-vision", label: "Realistic Vision V6.0 B1 (Q8_0 GGUF)", category: "unfiltered", description: "Unfiltered photorealistic SD 1.5 checkpoint with HyperVAE baked in. Great on CPU.", size_hint: "1.8 GB" },
+  { id: "deliberate", label: "Deliberate v3 (FP16 safetensors)", category: "unfiltered", description: "Unfiltered general-purpose SD 1.5 checkpoint. Single-file, no extra encoders.", size_hint: "2.1 GB" },
+  { id: "realvisxl", label: "RealVisXL V4.0 (SDXL safetensors)", category: "unfiltered", description: "Unfiltered photorealistic SDXL checkpoint. Best for GPU or 16 GB+ RAM.", size_hint: "6.5 GB" },
+  { id: "none", label: "Binary only (use my own model)", category: "none", description: "Install stable-diffusion.cpp only and point Model path at your own .safetensors or .gguf.", size_hint: "" },
+];
+
+function imageSetupPresets() {
+  return cachedImagePresets.length ? cachedImagePresets : IMAGE_SETUP_FALLBACK;
+}
+
+function closeImageSetupModal() {
+  const modal = document.getElementById("image-setup-modal");
+  if (modal) modal.hidden = true;
+}
+
+function renderImageSetupPresets(selectedId = "standard") {
+  const box = document.getElementById("image-setup-presets");
+  if (!box) return;
+  const presets = imageSetupPresets();
+  const chosen = presets.some((p) => p.id === selectedId) ? selectedId : "standard";
+  box.innerHTML = presets.map((preset) => {
+    const id = `image-preset-${preset.id}`;
+    const badge = preset.category === "unfiltered"
+      ? `<span class="pill image-setup-badge">Unfiltered</span>`
+      : preset.category === "none"
+        ? `<span class="pill">Binary only</span>`
+        : `<span class="pill">Standard</span>`;
+    const size = preset.size_hint ? `<span class="image-setup-size">${preset.size_hint}</span>` : "";
+    const checked = preset.id === chosen ? " checked" : "";
+    const desc = String(preset.description || "").replace(/</g, "&lt;");
+    const label = String(preset.label || preset.id).replace(/</g, "&lt;");
+    return `<label class="image-setup-option" for="${id}">
+      <input type="radio" name="image-model-preset" id="${id}" value="${preset.id}"${checked} />
+      <span class="image-setup-option-body">
+        <span class="image-setup-option-head"><span class="image-setup-option-title">${label}</span>${badge}${size}</span>
+        <span class="hint image-setup-option-desc">${desc}</span>
+      </span>
+    </label>`;
+  }).join("");
+}
+
+async function loadImageSetupPresets() {
+  if (cachedImagePresets.length) return;
+  try {
+    const data = await ctx.api("/api/engines/image/presets");
+    if (Array.isArray(data?.presets) && data.presets.length) cachedImagePresets = data.presets;
+  } catch {
+    /* fallback list is enough to render the modal */
+  }
+}
+
+async function openImageSetupModal() {
+  const modal = document.getElementById("image-setup-modal");
+  if (!modal) return;
+  await loadImageSetupPresets();
+  renderImageSetupPresets("standard");
+  modal.hidden = false;
+  document.getElementById("image-setup-confirm")?.focus();
+}
+
+async function startAddonInstall(engine, body = "{}") {
+  const btn = document.querySelector(`[data-addon-install="${engine}"]`);
+  if (btn) btn.disabled = true;
+  try {
+    const info = await ctx.api(`/api/engines/${engine}/install-configure`, { method: "POST", body });
+    applyAddons({ [engine]: info });
+    toast(`Installing ${info.addon?.name || engine}…`, "info", "Binary → starter model → configure. Progress shows on the engine card.");
+    ctx.refreshEngines?.();
+  } catch (error) {
+    toast(error.message || "Could not start the install.", "error");
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindImageSetupModal() {
+  const modal = document.getElementById("image-setup-modal");
+  if (!modal || modal.dataset.bound) return;
+  modal.dataset.bound = "1";
+  modal.querySelectorAll("[data-close-image-setup]").forEach((el) => {
+    el.addEventListener("click", closeImageSetupModal);
+  });
+  document.getElementById("image-setup-confirm")?.addEventListener("click", () => {
+    const selected = modal.querySelector("input[name='image-model-preset']:checked")?.value || "standard";
+    closeImageSetupModal();
+    startAddonInstall("image", JSON.stringify({ model_preset: selected }));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.hidden) closeImageSetupModal();
+  });
+}
+
 function bindAddons() {
+  bindImageSetupModal();
   document.querySelectorAll("[data-addon-install]").forEach((btn) => {
     btn.hidden = false;
     btn.removeAttribute("hidden");
     btn.addEventListener("click", async () => {
       const engine = btn.dataset.addonInstall;
       const panel = document.querySelector(`[data-engine-panel="${engine}"]`);
+      if (btn.textContent === "Installing…") return;
+      if (engine === "image") {
+        openImageSetupModal();
+        return;
+      }
       const manage = btn.textContent === "Manage";
       if (manage || btn.textContent === "Configure") {
         const cfg = panel?.querySelector("[data-engine-config]");
@@ -587,17 +691,7 @@ function bindAddons() {
         cfg?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         if (manage) return;
       }
-      if (btn.textContent === "Installing…") return;
-      btn.disabled = true;
-      try {
-        const info = await ctx.api(`/api/engines/${engine}/install-configure`, { method: "POST", body: "{}" });
-        applyAddons({ [engine]: info });
-        toast(`Installing ${info.addon?.name || engine}…`, "info", "Binary → starter model → configure. Progress shows on the engine card.");
-        ctx.refreshEngines?.();
-      } catch (error) {
-        toast(error.message || "Could not start the install.", "error");
-        btn.disabled = false;
-      }
+      await startAddonInstall(engine, "{}");
     });
   });
   window.addEventListener("anvil:engines", (event) => applyAddons(event.detail));

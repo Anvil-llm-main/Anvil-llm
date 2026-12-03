@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4h
+
+- **Image Generation Setup popup:** clicking **Install & Configure**, **Configure**, or **Manage** on the Image Generation engine opens a setup modal to pick a starter model before the install job starts (live progress still shows on the engine card).
+- **Unfiltered starter models:** alongside the standard Stable Diffusion v1.5 Q4_0 GGUF (~1.6 GB), the popup offers verified single-file unfiltered checkpoints — Realistic Vision V6.0 B1 Q8_0 GGUF (~1.8 GB), Deliberate v3 safetensors (~2.1 GB), and RealVisXL V4.0 SDXL safetensors (~6.5 GB, best for GPU / 16 GB+ RAM) — plus **Binary only (use my own model)**.
+- `GET /api/engines` includes `image.model_presets`, and `GET /api/engines/image/presets` returns the same catalogue. `POST /api/engines/image/install-configure` accepts `{ "model_preset": "<id>" }` (default `standard`; `none` skips the model download). An empty body stays backwards compatible.
+
 ## v1.5.4g
 
 - **Upload Model is a collapsible pop-down:** the Upload Model card on the Models / Library page now uses the same accordion as Settings cards (chevron, `.collapsible-card`, `.card-collapse-body`), starts collapsed, and auto-collapses when you leave the page. It stays open while an upload is actively running, and is re-expanded when a new upload starts.

@@ -28,12 +28,25 @@ def _embeddings_status() -> dict:
 
 @router.get("")
 def list_engines() -> dict:
+    from backend.engines import addons
+
     return {
         "embeddings": _embeddings_status(),
-        "image": {**registry.engine_status("image"), "route": "/v1/images/generations"},
+        "image": {
+            **registry.engine_status("image"),
+            "route": "/v1/images/generations",
+            "model_presets": addons.image_model_presets(),
+        },
         "stt": {**registry.engine_status("stt"), "route": "/v1/audio/transcriptions"},
         "tts": {**registry.engine_status("tts"), "route": "/v1/audio/speech"},
     }
+
+
+@router.get("/image/presets")
+def list_image_model_presets() -> dict:
+    from backend.engines import addons
+
+    return {"presets": addons.image_model_presets(), "default": addons.DEFAULT_IMAGE_PRESET}
 
 
 class EngineConfigBody(BaseModel):
@@ -76,15 +89,33 @@ def list_addons() -> dict:
     return {"addons": addons.catalog()}
 
 
+class InstallConfigureBody(BaseModel):
+    model_preset: str | None = Field(default=None, max_length=80)
+
+
 @router.post("/{engine}/install-configure")
-async def install_configure_engine(engine: str) -> dict:
-    """v1.5.3a: one button per engine — binary → starter model/voice → auto-configure → Ready."""
+async def install_configure_engine(engine: str, request: Request) -> dict:
+    """v1.5.3a: one button per engine — binary → starter model/voice → auto-configure → Ready.
+
+    v1.5.4h: Image Generation accepts optional JSON ``{ "model_preset": "<id>" }``. An empty
+    body or ``{}`` still installs the standard starter model (backwards compatible).
+    """
     from backend.engines import addons
 
     if engine not in registry.ENGINES:
         raise HTTPException(status_code=404, detail="Unknown engine.")
+    preset = None
     try:
-        return addons.start_install_configure(engine)
+        raw = await request.body()
+        if raw.strip():
+            payload = InstallConfigureBody.model_validate_json(raw)
+            preset = payload.model_preset
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Invalid install-configure body.") from exc
+    try:
+        return addons.start_install_configure(engine, model_preset=preset)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

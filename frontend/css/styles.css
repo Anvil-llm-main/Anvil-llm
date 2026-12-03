@@ -6885,3 +6885,82 @@ a.btn[hidden] {
   .settings-collapsible .card-chevron svg,
   .inflight-chevron { transition: none; }
 }
+
+/* v1.5.4h: Image Generation Setup modal — starter / unfiltered / bring-your-own presets */
+.image-setup-dialog {
+  width: min(640px, 100%);
+}
+.image-setup-presets {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.image-setup-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: start;
+  margin: 0;
+  padding: 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-muted);
+  cursor: pointer;
+}
+.image-setup-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.image-setup-option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+.image-setup-option input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.image-setup-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.image-setup-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.image-setup-option-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.image-setup-badge {
+  background: color-mix(in srgb, var(--accent) 22%, var(--card-muted));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--text);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.image-setup-size {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.image-setup-option-desc {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .image-setup-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 16px);
+  }
+  .image-setup-option-head {
+    gap: 6px;
+  }
+  .image-setup-size {
+    margin-left: 0;
+  }
+}

@@ -125,6 +125,95 @@ ADDONS: dict[str, Addon] = {
 
 ENGINE_ADDON = {"image": "stable-diffusion.cpp", "stt": "whisper.cpp", "tts": "piper"}
 
+DEFAULT_IMAGE_PRESET = "standard"
+
+
+@dataclass(frozen=True)
+class ImageModelPreset:
+    """Curated starter checkpoint for Image Generation (stable-diffusion.cpp)."""
+
+    id: str
+    label: str
+    category: str  # standard | unfiltered | none
+    description: str
+    size_hint: str = ""
+    filename: str = ""
+    url: str = ""
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "category": self.category,
+            "description": self.description,
+            "size_hint": self.size_hint,
+            "filename": self.filename,
+            "url": self.url,
+        }
+
+    def as_asset(self) -> StarterAsset | None:
+        if self.category == "none" or not self.filename or not self.url:
+            return None
+        return StarterAsset(name=self.filename, url=self.url, size_hint=self.size_hint, role="model")
+
+
+IMAGE_MODEL_PRESETS: dict[str, ImageModelPreset] = {
+    "standard": ImageModelPreset(
+        id="standard",
+        label="Standard · Stable Diffusion v1.5 (Q4_0 GGUF)",
+        category="standard",
+        description="Lightweight starter model. Fast on CPU and low-VRAM boxes. Single-file GGUF, no extra VAE or CLIP required.",
+        size_hint="1.6 GB",
+        filename="stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf",
+        url="https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf",
+    ),
+    "realistic-vision": ImageModelPreset(
+        id="realistic-vision",
+        label="Realistic Vision V6.0 B1 (Q8_0 GGUF)",
+        category="unfiltered",
+        description="Unfiltered photorealistic SD 1.5 checkpoint with HyperVAE baked in. Great on CPU and low-VRAM. Single-file GGUF converted for stable-diffusion.cpp.",
+        size_hint="1.8 GB",
+        filename="realisticVisionV60B1_v51HyperVAE-Q8_0.gguf",
+        url="https://huggingface.co/second-state/Realistic_Vision_V6.0_B1-GGUF/resolve/main/realisticVisionV60B1_v51HyperVAE-Q8_0.gguf",
+    ),
+    "deliberate": ImageModelPreset(
+        id="deliberate",
+        label="Deliberate v3 (FP16 safetensors)",
+        category="unfiltered",
+        description="Unfiltered general-purpose SD 1.5 checkpoint. Strong prompt following; works as a single-file -m model with no extra encoders.",
+        size_hint="2.1 GB",
+        filename="Deliberate_v3.safetensors",
+        url="https://huggingface.co/XpucT/Deliberate/resolve/main/Deliberate_v3.safetensors",
+    ),
+    "realvisxl": ImageModelPreset(
+        id="realvisxl",
+        label="RealVisXL V4.0 (SDXL safetensors)",
+        category="unfiltered",
+        description="Unfiltered photorealistic SDXL checkpoint. Single-file, no extra VAE or CLIP required. Best for GPU or 16 GB+ RAM.",
+        size_hint="6.5 GB",
+        filename="RealVisXL_V4.0.safetensors",
+        url="https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors",
+    ),
+    "none": ImageModelPreset(
+        id="none",
+        label="Binary only (use my own model)",
+        category="none",
+        description="Install stable-diffusion.cpp only. Point Model path at your own .safetensors or .gguf in local storage or /mnt/models.",
+    ),
+}
+
+
+def image_model_presets() -> list[dict[str, Any]]:
+    return [preset.public() for preset in IMAGE_MODEL_PRESETS.values()]
+
+
+def resolve_image_preset(preset_id: str | None) -> ImageModelPreset:
+    key = (preset_id or DEFAULT_IMAGE_PRESET).strip() or DEFAULT_IMAGE_PRESET
+    preset = IMAGE_MODEL_PRESETS.get(key)
+    if preset is None:
+        raise ValueError(f"Unknown image model preset '{key}'.")
+    return preset
+
 
 def addon_for(engine: str) -> Addon | None:
     key = ENGINE_ADDON.get(engine)
@@ -244,18 +333,19 @@ async def build_whisper(engine: str = "stt") -> str:
     return f"Built whisper-cli from {addon.repo} {tag or 'master'}"
 
 
-async def download_assets(addon: Addon) -> list[Path]:
+async def download_assets(addon: Addon, assets: tuple[StarterAsset, ...] | None = None) -> list[Path]:
     engine = addon.engine
+    items = assets if assets is not None else addon.starter_assets
     models = registry.engine_dir(engine) / "models"
     models.mkdir(parents=True, exist_ok=True)
     out: list[Path] = []
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=600.0), follow_redirects=True) as client:
-        for index, asset in enumerate(addon.starter_assets, start=1):
+        for index, asset in enumerate(items, start=1):
             dest = models / Path(asset.name).name
             out.append(dest)
             if dest.is_file() and dest.stat().st_size > 0:
                 continue
-            _set(engine, message=f"Downloading {asset.name} ({index}/{len(addon.starter_assets)}{', ' + asset.size_hint if asset.size_hint else ''})…")
+            _set(engine, message=f"Downloading {asset.name} ({index}/{len(items)}{', ' + asset.size_hint if asset.size_hint else ''})…")
             await registry._download(client, asset.url, dest, engine)
     return out
 
@@ -284,9 +374,11 @@ StepFn = Callable[[], Awaitable[str]]
 async def run_install_configure(engine: str) -> None:
     addon = addon_for(engine)
     state = _state(engine)
+    preset_id = state.get("model_preset")
     state.clear()
     state.update(state="running", action="install-configure", addon=addon.addon_id if addon else None, step="binary", steps=["binary", "model", "configure"],
-                 progress=0.0, message="Starting…", started=time.time())
+                 progress=0.0, message="Starting…", started=time.time(),
+                 model_preset=preset_id or (DEFAULT_IMAGE_PRESET if engine == "image" else None))
     try:
         if addon is None:
             raise RuntimeError("No add-on is registered for this engine.")
@@ -303,12 +395,27 @@ async def run_install_configure(engine: str) -> None:
         if not registry.find_binary(engine):
             raise RuntimeError("The binary was installed but could not be found or is not executable.")
         _set(engine, step="model", progress=0.0)
-        assets = await download_assets(addon)
+        assets: list[Path] = []
+        if engine == "image":
+            preset = resolve_image_preset(state.get("model_preset"))
+            _set(engine, model_preset=preset.id)
+            starter = preset.as_asset()
+            if starter is None:
+                _set(engine, message="Skipping starter model — use your own .safetensors or .gguf.", progress=100.0)
+            else:
+                assets = await download_assets(addon, assets=(starter,))
+        else:
+            assets = await download_assets(addon)
         _set(engine, step="configure", progress=100.0, message="Configuring…")
         status = configure(addon, assets)
-        if not status["ready"]:
+        skipped_model = engine == "image" and resolve_image_preset(state.get("model_preset")).category == "none"
+        if not status["ready"] and not skipped_model:
             raise RuntimeError(status["message"])
-        _set(engine, state="done", step="ready", progress=100.0, message=f"{addon.name} is ready.", finished=time.time())
+        if skipped_model:
+            done_msg = f"{addon.name} is installed. Set Model path to your own .safetensors or .gguf."
+        else:
+            done_msg = f"{addon.name} is ready."
+        _set(engine, state="done", step="ready", progress=100.0, message=done_msg, finished=time.time())
         try:
             from backend.runner.manager import append_log
 
@@ -322,14 +429,27 @@ async def run_install_configure(engine: str) -> None:
         _set(engine, state="error", message=str(exc)[:400], finished=time.time())
 
 
-def start_install_configure(engine: str) -> dict[str, Any]:
+def start_install_configure(engine: str, model_preset: str | None = None) -> dict[str, Any]:
     if engine not in registry.ENGINES:
         raise ValueError("Unknown engine.")
     if addon_for(engine) is None:
         raise ValueError("No add-on is registered for this engine.")
+    preset_id = None
+    if engine == "image":
+        preset_id = resolve_image_preset(model_preset).id
+    elif model_preset not in (None, "", DEFAULT_IMAGE_PRESET):
+        raise ValueError("model_preset is only supported for the image engine.")
     task = registry._install_tasks.get(engine)
     if task and not task.done():
         return registry.engine_status(engine)
-    registry._install_state[engine] = {"state": "running", "action": "install-configure", "step": "binary", "steps": ["binary", "model", "configure"], "progress": 0.0, "message": "Starting…"}
+    registry._install_state[engine] = {
+        "state": "running",
+        "action": "install-configure",
+        "step": "binary",
+        "steps": ["binary", "model", "configure"],
+        "progress": 0.0,
+        "message": "Starting…",
+        "model_preset": preset_id or DEFAULT_IMAGE_PRESET,
+    }
     registry._install_tasks[engine] = asyncio.create_task(run_install_configure(engine))
     return registry.engine_status(engine)

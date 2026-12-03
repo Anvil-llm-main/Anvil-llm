@@ -1,4 +1,4 @@
-/* Anvil-LLM v1.5.4g — Settings General / Advanced sub-tabs, collapsible cards, deep links,
+/* Anvil-LLM v1.5.4h — Settings General / Advanced sub-tabs, collapsible cards, deep links,
    auto-collapse when leaving Settings or switching General/Advanced, and the top-header
    server status LED pill. bindCollapsible / setCardOpen are also used by the Library
    Upload Model pop-down. No inline scripts (CSP: script-src 'self'). */

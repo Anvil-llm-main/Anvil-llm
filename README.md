@@ -21,7 +21,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4g"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4h"}`.
+
+## v1.5.4h highlights
+
+- **Image Generation Setup popup** lets you pick a Standard, Unfiltered, or bring-your-own starter model when installing `stable-diffusion.cpp`.
+- Curated unfiltered single-file checkpoints: Realistic Vision V6.0 B1 (Q8_0 GGUF), Deliberate v3, and RealVisXL V4.0 (SDXL).
 
 ## v1.5.4g highlights
 
