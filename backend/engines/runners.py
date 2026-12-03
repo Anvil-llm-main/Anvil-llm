@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import shlex
 import shutil
 import tempfile
@@ -222,7 +223,8 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
     backend = cfg["backend"]
     binary = registry.find_binary("tts")
     model = registry.find_model("tts")
-    if not binary or (backend == "piper" and not model):
+    kokoro_voices = registry.find_voices_file("tts") if backend == "kokoro" else None
+    if not binary or not model or (backend == "kokoro" and not kokoro_voices):
         raise _not_ready("tts")
     async with _locks["tts"]:
         with tempfile.TemporaryDirectory(prefix="anvil-tts-") as tmp_name:
@@ -241,19 +243,19 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
                 argv.extend(_extra("tts"))
                 code, _, err = await _run(argv, timeout=AUDIO_TIMEOUT, stdin=text.encode("utf-8"), cwd=tmp_name)
             else:
-                source = tmp / "input.txt"
-                source.write_text(text, encoding="utf-8")
-                argv = [str(binary), str(source), str(out)]
-                if voice and voice.replace("_", "").isalnum():
-                    argv.extend(["--voice", voice])
-                if model:
-                    argv.extend(["--model", str(model)])
-                if cfg.get("voices"):
-                    argv.extend(["--voices", cfg["voices"]])
+                from backend.engines import kokoro
+
+                requested = str(voice).strip() if voice else ""
+                chosen_voice = requested if requested and (kokoro.catalog_voice(requested) or re.fullmatch(kokoro.VOICE_ID_PATTERN, requested)) else None
+                chosen_voice = chosen_voice or registry.kokoro_voice()
+                argv = [
+                    str(binary), "--model", str(model), "--voices", str(kokoro_voices),
+                    "--voice", chosen_voice, "--output", str(out),
+                ]
                 if speed and 0.5 <= float(speed) <= 2.0:
                     argv.extend(["--speed", f"{float(speed):g}"])
                 argv.extend(_extra("tts"))
-                code, _, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name)
+                code, _, err = await _run(argv, timeout=AUDIO_TIMEOUT, stdin=text.encode("utf-8"), cwd=tmp_name)
             if code != 0 or not out.is_file():
                 raise HTTPException(status_code=502, detail=f"{backend} failed: {_tail(err) or f'exit {code}'}")
             fmt = (response_format or "wav").lower()
@@ -264,6 +266,9 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
                     media = {"mp3": "audio/mpeg", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}[fmt]
                     return converted.read_bytes(), media
             return out.read_bytes(), "audio/wav"
+
+
+synthesize_speech = speak  # descriptive alias used by tests and docs
 
 
 # --------------------------------------------------------------------------------------------

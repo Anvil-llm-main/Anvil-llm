@@ -45,7 +45,7 @@ class Addon:
     description: str
     homepage: str
     license: str
-    binary: str  # "release" (GitHub release asset) | "source-cmake"
+    binary: str  # "release" (GitHub release asset) | "source-cmake" | "venv-pip" (private venv)
     repo: str
     starter_assets: tuple[StarterAsset, ...] = ()
     backend: str | None = None  # tts backend this add-on configures
@@ -119,6 +119,31 @@ ADDONS: dict[str, Addon] = {
             ),
         ),
         backend="piper",
+        tags=("audio", "tts"),
+    ),
+    "kokoro": Addon(
+        addon_id="kokoro",
+        engine="tts",
+        name="Kokoro",
+        description="High-quality local text-to-speech (kokoro-onnx, CPU) behind /v1/audio/speech with UK and US English voices.",
+        homepage="https://github.com/thewh1teagle/kokoro-onnx",
+        license="MIT",
+        binary="venv-pip",
+        repo="thewh1teagle/kokoro-onnx",
+        starter_assets=(
+            StarterAsset(
+                name="kokoro-v1.0.onnx",
+                url="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+                size_hint="310 MB",
+            ),
+            StarterAsset(
+                name="voices-v1.0.bin",
+                url="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+                size_hint="27 MB",
+                role="voices",
+            ),
+        ),
+        backend="kokoro",
         tags=("audio", "tts"),
     ),
 }
@@ -217,6 +242,8 @@ def resolve_image_preset(preset_id: str | None) -> ImageModelPreset:
 
 def addon_for(engine: str) -> Addon | None:
     key = ENGINE_ADDON.get(engine)
+    if engine == "tts" and registry.tts_backend() == "kokoro":
+        key = "kokoro"  # the TTS card follows the selected backend
     return ADDONS.get(key) if key else None
 
 
@@ -391,6 +418,10 @@ async def build_whisper(engine: str = "stt") -> str:
 async def download_assets(addon: Addon, assets: tuple[StarterAsset, ...] | None = None) -> list[Path]:
     engine = addon.engine
     items = assets if assets is not None else addon.starter_assets
+    if addon.addon_id == "kokoro":
+        from backend.engines import kokoro
+
+        return await kokoro.download_models(engine)
     models = registry.engine_dir(engine) / "models"
     models.mkdir(parents=True, exist_ok=True)
     out: list[Path] = []
@@ -424,6 +455,9 @@ def configure(addon: Addon, assets: list[Path]) -> dict[str, Any]:
     model = next((p for p, a in zip(assets, addon.starter_assets) if a.role == "model"), None)
     if model and model.is_file():
         patch["model"] = str(model)
+    voices_file = next((p for p, a in zip(assets, addon.starter_assets) if a.role == "voices"), None)
+    if voices_file and voices_file.is_file():
+        patch["voices"] = str(voices_file)
     registry.set_config(engine, patch)
     return registry.engine_status(engine)
 
@@ -449,6 +483,11 @@ async def run_install_configure(engine: str) -> None:
         elif addon.binary == "source-cmake":
             msg = await build_whisper(engine)
             _set(engine, message=msg)
+        elif addon.binary == "venv-pip":
+            from backend.engines import kokoro
+
+            msg = await kokoro.install_runtime(engine)
+            _set(engine, message=msg)
         else:
             msg = await registry._install_binary(engine)
             _set(engine, message=msg)
@@ -467,6 +506,10 @@ async def run_install_configure(engine: str) -> None:
         else:
             assets = await download_assets(addon)
         _set(engine, step="configure", progress=100.0, message="Configuring…")
+        if addon.addon_id == "kokoro":
+            from backend.engines import kokoro
+
+            await kokoro.smoke_test(engine)
         status = configure(addon, assets)
         skipped_model = engine == "image" and resolve_image_preset(state.get("model_preset")).category == "none"
         if not status["ready"] and not skipped_model:

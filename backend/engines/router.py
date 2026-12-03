@@ -41,7 +41,7 @@ def list_engines() -> dict:
         "tts": {
             **registry.engine_status("tts"),
             "route": "/v1/audio/speech",
-            "voices": voices.list_piper_voices(),
+            "voices": voices.list_voices(),
         },
     }
 

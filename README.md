@@ -22,7 +22,13 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4l"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4m"}`.
+
+## v1.5.4m highlights
+
+- **Kokoro and Piper both work in Text-to-Speech:** each backend keeps its own binary, model and extra-args settings, so switching **Backend** never feeds the `piper` binary to Kokoro (or the reverse).
+- **One-click Kokoro install:** Install & Configure creates a private Python venv (`kokoro-onnx` + `soundfile`, CPU only), writes a `kokoro-tts` launcher and downloads `kokoro-v1.0.onnx` (~310 MB) and `voices-v1.0.bin` (~27 MB) into `engines/tts/kokoro/`.
+- **Kokoro voice dropdown:** 6 UK and 5 US English voices, switched instantly with no extra downloads.
 
 ## v1.5.4l highlights
 

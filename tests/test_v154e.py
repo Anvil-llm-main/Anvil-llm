@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4l: zero-downtime updates (llama-server survives dashboard restarts)."""
+"""Anvil-LLM v1.5.4m: zero-downtime updates (llama-server survives dashboard restarts)."""
 
 import asyncio
 import json
@@ -270,11 +270,11 @@ class CoreUpdateTests(unittest.TestCase):
 
 class FrontendTests(unittest.TestCase):
     def test_version_and_copy(self):
-        self.assertEqual(__version__, "1.5.4l")
+        self.assertEqual(__version__, "1.5.4m")
         s3 = (ROOT / "frontend/js/stage3.js").read_text()
         self.assertIn("re-attach automatically", s3)
         self.assertIn("llama.cpp core updates still restart them", s3)
-        self.assertIn("?v=1.5.4l", (ROOT / "frontend/index.html").read_text())
+        self.assertIn("?v=1.5.4m", (ROOT / "frontend/index.html").read_text())
         self.assertIn("KillMode=process", (ROOT / "deploy/llm-dash.service.d/keep-llama.conf").read_text())
 
     def test_node_check_all_js(self):

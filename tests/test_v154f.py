@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4l: auto-close Settings cards; Local/Remote labels on Select Model."""
+"""Anvil-LLM v1.5.4m: auto-close Settings cards; Local/Remote labels on Select Model."""
 
 import re
 import subprocess
@@ -34,27 +34,27 @@ def _function_src(src: str, name: str) -> str:
 
 
 def test_version_154f():
-    assert __version__ == "1.5.4l"
-    assert 'version = "1.5.4l"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4l' in INDEX
-    assert 'id="dashboard-version">v1.5.4l' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4l' in INDEX
-    assert "Anvil-LLM v1.5.4l" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4l"' in APP
-    assert 'href="/css/styles.css?v=1.5.4l"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4l">' in INDEX
+    assert __version__ == "1.5.4m"
+    assert 'version = "1.5.4m"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.4m' in INDEX
+    assert 'id="dashboard-version">v1.5.4m' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.4m' in INDEX
+    assert "Anvil-LLM v1.5.4m" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.4m"' in APP
+    assert 'href="/css/styles.css?v=1.5.4m"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4m">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4l" in changelog
-    assert changelog.index("## v1.5.4l\n") < changelog.index("## v1.5.4e\n")
+    assert "## v1.5.4m" in changelog
+    assert changelog.index("## v1.5.4m\n") < changelog.index("## v1.5.4e\n")
     assert changelog.index("## v1.5.4e\n") < changelog.index("## v1.5.4b\n")
     assert "auto-collapse" in changelog.lower() or "auto-close" in changelog.lower() or "stay closed" in changelog.lower() or "collapses every Settings card" in changelog
     assert "[Local]" in changelog and "[Remote]" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4l"' in readme
-    assert "## v1.5.4l highlights" in readme
-    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4e")
-    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4d")
-    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4")
+    assert '"version": "1.5.4m"' in readme
+    assert "## v1.5.4m highlights" in readme
+    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4e")
+    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4d")
+    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4")
 
 
 def test_collapse_helper_exported_and_clears_persistence():

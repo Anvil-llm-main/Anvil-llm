@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4l: auto-install git/cmake/build-essential when building whisper.cpp."""
+"""Anvil-LLM v1.5.4m: auto-install git/cmake/build-essential when building whisper.cpp."""
 
 from __future__ import annotations
 
@@ -19,27 +19,27 @@ def test_version_154i():
     from backend import __version__
     from backend.updater import anvil
 
-    assert __version__ == "1.5.4l"
-    assert 'version = "1.5.4l"' in (ROOT / "pyproject.toml").read_text()
+    assert __version__ == "1.5.4m"
+    assert 'version = "1.5.4m"' in (ROOT / "pyproject.toml").read_text()
     index = (ROOT / "frontend/index.html").read_text()
-    assert 'id="version-pill">v1.5.4l' in index
-    assert 'id="dashboard-version">v1.5.4l' in index
-    assert 'id="footer-version">Anvil-LLM v1.5.4l' in index
-    assert "Anvil-LLM v1.5.4l" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4l"' in (ROOT / "frontend/js/app.js").read_text()
-    assert 'href="/css/styles.css?v=1.5.4l"' in index
-    assert '<script type="module" src="/js/app.js?v=1.5.4l">' in index
+    assert 'id="version-pill">v1.5.4m' in index
+    assert 'id="dashboard-version">v1.5.4m' in index
+    assert 'id="footer-version">Anvil-LLM v1.5.4m' in index
+    assert "Anvil-LLM v1.5.4m" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.4m"' in (ROOT / "frontend/js/app.js").read_text()
+    assert 'href="/css/styles.css?v=1.5.4m"' in index
+    assert '<script type="module" src="/js/app.js?v=1.5.4m">' in index
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4l" in changelog
-    assert changelog.index("## v1.5.4l\n") < changelog.index("## v1.5.4h\n")
+    assert "## v1.5.4m" in changelog
+    assert changelog.index("## v1.5.4m\n") < changelog.index("## v1.5.4h\n")
     assert changelog.index("## v1.5.4h\n") < changelog.index("## v1.5.4g\n")
     assert "build-essential" in changelog
     assert "sudo -n apt-get" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4l"' in readme
-    assert "## v1.5.4l highlights" in readme
-    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4h")
-    assert anvil.parse_version("1.5.4l") > anvil.parse_version("1.5.4g")
+    assert '"version": "1.5.4m"' in readme
+    assert "## v1.5.4m highlights" in readme
+    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4h")
+    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4g")
 
 
 def _which_factory(*present: str):

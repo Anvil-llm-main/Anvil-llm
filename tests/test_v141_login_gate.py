@@ -70,8 +70,8 @@ class FrontendContractTests(unittest.TestCase):
         auth = (ROOT / "frontend/js/auth.js").read_text()
         login_js = (ROOT / "frontend/js/login.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.5.4l"', init)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4l', index)
+        self.assertIn('__version__ = "1.5.4m"', init)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4m', index)
         self.assertNotIn('id="auth-screen"', index)
         self.assertNotIn('id="auth-secured-actions"', index)
         self.assertNotIn("Regenerate Recovery Key", index)
@@ -164,7 +164,7 @@ class LoginGateTests(unittest.TestCase):
     def test_health_version(self):
         status, payload, _ = _json(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload.get("version"), "1.5.4l")
+        self.assertEqual(payload.get("version"), "1.5.4m")
 
     def test_login_gate_redirects_and_hides_dashboard(self):
         jar = CookieJar()

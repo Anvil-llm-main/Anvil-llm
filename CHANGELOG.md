@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4m
+
+- **Kokoro TTS is installable and works alongside Piper:** Install & Configure with the **Kokoro** backend creates a private venv under `engines/tts/kokoro/venv` (`pip install kokoro-onnx soundfile`; `kokoro-onnx` bundles espeak-ng through `espeakng-loader`, so no system package is needed and it runs CPU-only), writes a `bin/kokoro-tts` launcher (`--model --voices --voice --speed --output`, text from stdin or `--text`), downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the `thewh1teagle/kokoro-onnx` `model-files-v1.0` release and runs a test synthesis before reporting Ready.
+- **Per-backend TTS state:** Piper and Kokoro now keep separate binary, model, voices and extra-args settings. Switching **Backend** no longer feeds Piper's binary or voice to Kokoro (the `kokoro failed … Terminated piper` error) or hides the voice dropdown. `can_install_binary` is true for both backends.
+- **Kokoro voices:** the Voice dropdown lists UK English (Emma, Alice, Isabella, George, Daniel, Lewis) and US English (Heart, Bella, Sarah, Michael, Adam) voices. `POST /api/engines/tts/voice` saves the Kokoro voice instantly without switching back to Piper; `/v1/audio/speech` and `/api/engines/tts/test` use the active (or requested) Kokoro voice.
+- **Backend dropdown persists immediately** and refreshes the panel, so the Voice list, Install button and path fields always match the selected backend.
+
 ## v1.5.4l
 
 - **Piper 1.2.0 compatibility:** curated voice downloads are pinned to the Hugging Face `rhasspy/piper-voices` `v1.0.0` tag instead of `main`. The `main` branch added multi-codepoint diphthong keys (`aɪ`, `aʊ`, …) that Piper 1.2.0 rejects with "Phonemes must be one codepoint".

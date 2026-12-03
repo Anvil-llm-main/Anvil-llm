@@ -711,7 +711,7 @@ export function ensureEngineInstallButtons() {
 /* ------------------------------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------------------------------ */
-/* Piper TTS voice picker                                                                      */
+/* Piper / Kokoro TTS voice picker                                                                */
 /* ------------------------------------------------------------------------------------------ */
 let cachedTtsVoices = [];
 
@@ -723,11 +723,57 @@ function escapeVoiceText(value) {
     .replace(/"/g, "&quot;");
 }
 
+function isKokoroVoice(voice) {
+  return voice?.backend === "kokoro";
+}
+
 function ttsVoiceOptionLabel(voice) {
+  if (isKokoroVoice(voice)) {
+    const state = voice.active ? "Active" : voice.installed ? "Built in" : "Needs Kokoro install";
+    return `${voice.label} (${state})`;
+  }
   const state = voice.installed
     ? (voice.active ? "Active" : "Installed")
     : `Download · ${voice.size_hint || "voice"}`;
   return `${voice.label} (${state})`;
+}
+
+function ttsVoiceButtonLabel(chosen) {
+  if (!chosen) return "Use Voice";
+  if (chosen.active) return "In use";
+  if (!chosen.installed && !isKokoroVoice(chosen)) return "Download & Use";
+  return "Use Voice";
+}
+
+/* Reflect the selected TTS backend in the labels, hidden fields and download buttons. */
+function applyTtsBackendUi(backend) {
+  const kokoro = backend === "kokoro";
+  const voicesField = document.querySelector("[data-tts-voices-field]");
+  if (voicesField) voicesField.hidden = !kokoro;
+  const modelLabel = document.querySelector("[data-tts-model-label]");
+  if (modelLabel) modelLabel.textContent = kokoro ? "Model path (kokoro-v1.0.onnx)" : "Voice / model path (.onnx)";
+  const binaryBtn = document.querySelector("[data-tts-install-binary]");
+  if (binaryBtn) binaryBtn.textContent = kokoro ? "Install Kokoro" : "Download Piper";
+  const modelBtn = document.querySelector("[data-tts-install-model]");
+  if (modelBtn) modelBtn.textContent = kokoro ? "Download Kokoro models" : "Download voice";
+  const select = $("tts-voice-select");
+  if (select) select.setAttribute("aria-label", kokoro ? "Kokoro voice" : "Piper voice");
+}
+
+async function switchTtsBackend(select) {
+  const backend = select.value === "kokoro" ? "kokoro" : "piper";
+  select.disabled = true;
+  try {
+    // Persist immediately: only the backend is sent, so Piper's and Kokoro's own binary/model paths are never overwritten.
+    await ctx.api("/api/engines/tts/config", { method: "POST", body: JSON.stringify({ backend }) });
+    applyTtsBackendUi(backend);
+    toast(`Text-to-Speech backend: ${backend === "kokoro" ? "Kokoro" : "Piper"}.`, "success", "", { notify: false });
+    await ctx.refreshEngines?.();
+  } catch (error) {
+    toast(error.message || "Could not switch the Text-to-Speech backend.", "error");
+  } finally {
+    select.disabled = false;
+  }
 }
 
 function applyTtsVoices(data) {
@@ -740,7 +786,8 @@ function applyTtsVoices(data) {
   const voices = Array.isArray(tts.voices) ? tts.voices : (Array.isArray(tts.available_voices) ? tts.available_voices : []);
   cachedTtsVoices = voices;
   const backend = tts.config?.backend || "piper";
-  if (picker) picker.hidden = backend !== "piper";
+  if (picker) picker.hidden = false; // the Voice dropdown is shown for both Piper and Kokoro
+  applyTtsBackendUi(backend);
   const install = tts.install || {};
   const running = install.state === "running" && (install.action === "voice" || install.action === "model");
   const previous = select.value;
@@ -757,15 +804,13 @@ function applyTtsVoices(data) {
   const chosen = voices.find((voice) => voice.id === select.value);
   if (btn) {
     btn.disabled = running || !chosen;
-    if (!chosen) btn.textContent = "Use Voice";
-    else if (!chosen.installed) btn.textContent = "Download & Use";
-    else if (chosen.active) btn.textContent = "In use";
-    else btn.textContent = "Use Voice";
+    btn.textContent = ttsVoiceButtonLabel(chosen);
   }
   select.disabled = running;
   if (status) {
     if (running) status.textContent = install.message || `Downloading… ${install.progress || 0}%`;
     else if (chosen?.active) status.textContent = `${chosen.label} is the active voice.`;
+    else if (chosen && isKokoroVoice(chosen) && !chosen.installed) status.textContent = "Click Install & Configure to install Kokoro (about 340 MB) — all Kokoro voices are included.";
     else if (chosen && !chosen.installed) status.textContent = `Download ${chosen.label} (${chosen.size_hint || "voice"}) to use it.`;
     else status.textContent = "";
   }
@@ -802,18 +847,18 @@ function bindTtsVoices() {
     select.dataset.bound = "1";
     select.addEventListener("change", () => {
       const chosen = cachedTtsVoices.find((voice) => voice.id === select.value);
-      if (btn) {
-        if (!chosen) btn.textContent = "Use Voice";
-        else if (!chosen.installed) btn.textContent = "Download & Use";
-        else if (chosen.active) btn.textContent = "In use";
-        else btn.textContent = "Use Voice";
-      }
-      if (chosen?.installed && !chosen.active) applySelectedTtsVoice();
+      if (btn) btn.textContent = ttsVoiceButtonLabel(chosen);
+      if (chosen && !chosen.active && (chosen.installed || isKokoroVoice(chosen))) applySelectedTtsVoice();
     });
   }
   if (btn && !btn.dataset.bound) {
     btn.dataset.bound = "1";
     btn.addEventListener("click", applySelectedTtsVoice);
+  }
+  const backendSelect = document.querySelector('[data-engine-config="tts"] [data-engine-field="backend"]');
+  if (backendSelect && !backendSelect.dataset.bound) {
+    backendSelect.dataset.bound = "1";
+    backendSelect.addEventListener("change", () => switchTtsBackend(backendSelect));
   }
   window.addEventListener("anvil:engines", (event) => applyTtsVoices(event.detail));
 }

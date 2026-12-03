@@ -37,6 +37,12 @@ MODEL_SUFFIXES = {
     "tts": (".onnx", ".pth"),
 }
 SETTING_KEYS = ("binary", "model", "extra_args", "backend", "voices")
+# v1.5.4m: Piper keeps the legacy ``engine_tts_*`` keys; Kokoro has its own ``engine_tts_kokoro_*`` keys
+# so switching the TTS backend never feeds one backend's binary/model to the other.
+TTS_SCOPED_KEYS = ("binary", "model", "voices", "extra_args")
+KOKORO_DEFAULT_VOICE = "af_heart"
+KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"
+KOKORO_VOICES_FILE = "voices-v1.0.bin"
 INSTALL_SOURCES = {
     "image": {"repo": "leejet/stable-diffusion.cpp", "kind": "binary"},
     "piper": {"repo": "rhasspy/piper", "kind": "binary"},
@@ -64,8 +70,8 @@ MANUAL_HELP = {
              "and set Model path to an SD 1.5 / SDXL / FLUX .gguf or .safetensors file.",
     "stt": "Build whisper.cpp (git clone https://github.com/ggml-org/whisper.cpp && cmake -B build && cmake --build build -j) "
            "and set Binary to build/bin/whisper-cli, or put whisper-cli on PATH. One click downloads the base.en model.",
-    "tts": "Piper: one click downloads the Linux binary + the en_US-lessac voice. Kokoro: pip install kokoro-tts and "
-           "choose the Kokoro backend (set Model/Voices paths to kokoro-v1.0.onnx and voices-v1.0.bin).",
+    "tts": "Piper: one click downloads the Linux binary + the en_US-lessac voice. Kokoro: one click creates a private "
+           "Python venv with kokoro-onnx + soundfile and downloads kokoro-v1.0.onnx and voices-v1.0.bin (CPU only).",
 }
 
 _install_state: dict[str, dict[str, Any]] = {}
@@ -89,11 +95,46 @@ def _key(engine: str, name: str) -> str:
     return f"engine_{engine}_{name}"
 
 
+def _tts_key(name: str, backend: str) -> str:
+    """Setting key for a TTS field: Piper uses the legacy keys, Kokoro its own ``kokoro_`` keys."""
+    return _key("tts", name if backend == "piper" else f"kokoro_{name}")
+
+
+def tts_backend() -> str:
+    value = (config.get_setting(_key("tts", "backend"), "") or "").strip().lower()
+    return value if value in TTS_BACKENDS else "piper"
+
+
+def _tts_value(name: str, backend: str) -> str:
+    value = config.get_setting(_tts_key(name, backend), "") or ""
+    if name == "binary" and backend == "piper" and Path(value).name.lower().startswith("kokoro"):
+        return ""  # a Kokoro path saved by an older release must never be run as Piper
+    return value
+
+
 def get_config(engine: str) -> dict[str, str]:
-    data = {name: (config.get_setting(_key(engine, name), "") or "") for name in SETTING_KEYS}
-    if engine == "tts" and data["backend"] not in TTS_BACKENDS:
-        data["backend"] = "piper"
-    return data
+    if engine == "tts":
+        backend = tts_backend()
+        data = {name: _tts_value(name, backend) for name in TTS_SCOPED_KEYS}
+        data["backend"] = backend
+        for scope in TTS_BACKENDS:
+            for name in ("binary", "model"):
+                data[f"{scope}_{name}"] = _tts_value(name, scope)
+        data["kokoro_voices"] = _tts_value("voices", "kokoro")
+        data["kokoro_voice"] = kokoro_voice()
+        return data
+    return {name: (config.get_setting(_key(engine, name), "") or "") for name in SETTING_KEYS}
+
+
+def kokoro_dir() -> Path:
+    path = engine_dir("tts") / "kokoro"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def kokoro_voice() -> str:
+    value = (config.get_setting(_key("tts", "kokoro_voice"), "") or "").strip()
+    return value or KOKORO_DEFAULT_VOICE
 
 
 def _clean_path(value: str) -> str:
@@ -111,19 +152,34 @@ _EXTRA_RE = re.compile(r"^[A-Za-z0-9_./=:,+\- ]{0,400}$")
 def set_config(engine: str, patch: dict[str, Any]) -> dict[str, str]:
     if engine not in ENGINES:
         raise ValueError("Unknown engine.")
-    for name in ("binary", "model", "voices"):
-        if name in patch and patch[name] is not None:
-            config.set_setting(_key(engine, name), _clean_path(patch[name]))
-    if patch.get("extra_args") is not None:
-        extra = str(patch["extra_args"]).strip()
-        if not _EXTRA_RE.match(extra):
-            raise ValueError("Extra arguments contain unsupported characters.")
-        config.set_setting(_key(engine, "extra_args"), extra)
     if patch.get("backend") is not None:
         backend = str(patch["backend"]).strip().lower()
         if engine != "tts" or backend not in TTS_BACKENDS:
             raise ValueError("Backend must be piper or kokoro (Text-to-Speech only).")
         config.set_setting(_key(engine, "backend"), backend)
+    # Paths and extra args are stored per TTS backend (after any backend switch in this same patch).
+    target = tts_backend() if engine == "tts" else ""
+
+    def key(name: str) -> str:
+        return _tts_key(name, target) if engine == "tts" else _key(engine, name)
+
+    for name in ("binary", "model", "voices"):
+        if name in patch and patch[name] is not None:
+            config.set_setting(key(name), _clean_path(patch[name]))
+    if patch.get("extra_args") is not None:
+        extra = str(patch["extra_args"]).strip()
+        if not _EXTRA_RE.match(extra):
+            raise ValueError("Extra arguments contain unsupported characters.")
+        config.set_setting(key("extra_args"), extra)
+    if engine == "tts":
+        for name in ("kokoro_binary", "kokoro_model", "kokoro_voices"):
+            if patch.get(name) is not None:
+                config.set_setting(_key("tts", name), _clean_path(patch[name]))
+        if patch.get("kokoro_voice") is not None:
+            voice = str(patch["kokoro_voice"]).strip()
+            if not re.fullmatch(r"[a-z]{2}_[a-z0-9]{2,24}", voice):
+                raise ValueError("Invalid Kokoro voice id.")
+            config.set_setting(_key("tts", "kokoro_voice"), voice)
     return get_config(engine)
 
 
@@ -131,9 +187,39 @@ def _executable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
+def _walk_executables(root: Path, names: tuple[str, ...], *, skip: tuple[str, ...] = ()) -> Path | None:
+    """First executable named in ``names`` under ``root`` (sorted), pruning ``skip`` directory names."""
+    if not root.is_dir():
+        return None
+    for name in names:
+        hits: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip)
+            if name in filenames:
+                hits.append(Path(dirpath) / name)
+        for candidate in sorted(hits):
+            if _executable(candidate):
+                return candidate
+    return None
+
+
 def find_binary(engine: str) -> Path | None:
     cfg = get_config(engine)
-    names = BINARY_NAMES["image" if engine == "image" else "stt" if engine == "stt" else cfg["backend"]]
+    if engine == "tts":
+        backend = cfg["backend"]
+        if cfg["binary"]:
+            configured = Path(cfg["binary"])
+            return configured if _executable(configured) else None
+        if backend == "kokoro":
+            # Only Anvil-LLM's own kokoro-tts launcher (the CLI contract the runner speaks) — never a
+            # same-named binary on PATH, and never Piper's binary.
+            return _walk_executables(kokoro_dir() / "bin", BINARY_NAMES["kokoro"])
+        local = _walk_executables(engine_dir("tts"), BINARY_NAMES["piper"], skip=("kokoro", "models"))
+        if local:
+            return local
+        found = shutil.which("piper")
+        return Path(found) if found else None
+    names = BINARY_NAMES["image" if engine == "image" else "stt"]
     if cfg["binary"]:
         configured = Path(cfg["binary"])
         return configured if _executable(configured) else None
@@ -149,33 +235,54 @@ def find_binary(engine: str) -> Path | None:
     return None
 
 
+def _first_model(models: Path, suffixes: tuple[str, ...]) -> Path | None:
+    if models.is_dir():
+        for candidate in sorted(models.rglob("*")):
+            if candidate.is_file() and candidate.name.lower().endswith(suffixes):
+                return candidate
+    return None
+
+
 def find_model(engine: str) -> Path | None:
     cfg = get_config(engine)
     if cfg["model"]:
         path = Path(cfg["model"])
         return path if path.is_file() else None
-    models = engine_dir(engine) / "models"
-    if models.is_dir():
-        for candidate in sorted(models.rglob("*")):
-            if candidate.is_file() and candidate.name.lower().endswith(MODEL_SUFFIXES[engine]):
-                return candidate
-    return None
+    if engine == "tts" and cfg["backend"] == "kokoro":
+        path = kokoro_dir() / "models" / KOKORO_MODEL_FILE
+        return path if path.is_file() and path.stat().st_size > 0 else None
+    return _first_model(engine_dir(engine) / "models", MODEL_SUFFIXES[engine])
+
+
+def find_voices_file(engine: str = "tts") -> Path | None:
+    """Kokoro's ``voices-v1.0.bin`` (configured path, else the one downloaded by the installer)."""
+    if engine != "tts":
+        return None
+    configured = _tts_value("voices", "kokoro")
+    if configured:
+        path = Path(configured)
+        return path if path.is_file() else None
+    path = kokoro_dir() / "models" / KOKORO_VOICES_FILE
+    return path if path.is_file() and path.stat().st_size > 0 else None
 
 
 def engine_status(engine: str) -> dict[str, Any]:
     cfg = get_config(engine)
     binary = find_binary(engine)
     model = find_model(engine)
+    voices_file = find_voices_file(engine) if engine == "tts" and cfg["backend"] == "kokoro" else None
     ready = bool(binary and model)
-    if engine == "tts" and cfg["backend"] == "kokoro" and binary and not model:
-        ready = True  # kokoro-tts can fetch its own default model
+    if engine == "tts" and cfg["backend"] == "kokoro":
+        ready = bool(binary and model and voices_file)
     if ready:
         message = "Ready"
     elif not binary:
         message = f"Not installed yet — {MANUAL_HELP[engine]}"
+    elif engine == "tts" and cfg["backend"] == "kokoro":
+        message = "Kokoro runner found — the model or voices file is missing (use Install & Configure to download it)."
     else:
         message = "Binary found — set a model path (or use the download helper)."
-    return {
+    status = {
         "engine": engine,
         "label": ENGINE_LABELS[engine],
         "installed": bool(binary),
@@ -185,12 +292,16 @@ def engine_status(engine: str) -> dict[str, Any]:
         "config": cfg,
         "message": message,
         "help": MANUAL_HELP[engine],
-        "install_dir": str(engine_dir(engine)),
-        "can_install_binary": (engine == "image") or (engine == "tts" and cfg["backend"] == "piper"),
-        "can_download_model": engine in MODEL_DOWNLOADS and (engine != "tts" or cfg["backend"] == "piper"),
+        "install_dir": str(kokoro_dir() if engine == "tts" and cfg["backend"] == "kokoro" else engine_dir(engine)),
+        "can_install_binary": engine in ("image", "tts"),
+        "can_download_model": engine in MODEL_DOWNLOADS or engine == "tts",
         "install": dict(_install_state.get(engine) or {"state": "idle"}),
         "addon": _addon_public(engine),
     }
+    if engine == "tts":
+        status["backend"] = cfg["backend"]
+        status["voices_file"] = str(voices_file) if voices_file else None
+    return status
 
 
 def _addon_public(engine: str) -> dict[str, Any] | None:
@@ -437,6 +548,10 @@ async def _install_binary(engine: str) -> str:
     from backend.updater.core import resolve_gpu_backend, USER_AGENT
     from backend.updater.platform import detect_host_platform, host_glibc_version, host_ubuntu_version
 
+    if engine == "tts" and get_config("tts")["backend"] == "kokoro":
+        from backend.engines import kokoro
+
+        return await kokoro.install_runtime(engine)
     source_key = "image" if engine == "image" else get_config("tts")["backend"]
     source = INSTALL_SOURCES.get(source_key)
     if not source:
@@ -480,6 +595,11 @@ async def _install_binary(engine: str) -> str:
 
 
 async def _download_models(engine: str) -> str:
+    if engine == "tts" and get_config("tts")["backend"] == "kokoro":
+        from backend.engines import kokoro
+
+        await kokoro.download_models(engine)
+        return f"Downloaded {KOKORO_MODEL_FILE} and {KOKORO_VOICES_FILE}"
     items = MODEL_DOWNLOADS.get(engine) or []
     if not items:
         raise ValueError("No built-in model download for this engine.")

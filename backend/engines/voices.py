@@ -318,11 +318,52 @@ async def download_and_activate(voice_id: str) -> dict[str, Any]:
         raise
 
 
+def list_voices() -> list[dict[str, Any]]:
+    """Voices for the *active* TTS backend: Kokoro's built-in set or the Piper catalogue."""
+    if registry.tts_backend() == "kokoro":
+        from backend.engines import kokoro
+
+        return kokoro.list_voices()
+    return list_piper_voices()
+
+
+def select_kokoro_voice(voice_id: str) -> dict[str, Any]:
+    """Save the active Kokoro voice. All voices live in voices-v1.0.bin, so this is instant."""
+    from backend.engines import kokoro
+
+    item = kokoro.catalog_voice(voice_id)
+    if item is None:
+        raise ValueError("Unknown Kokoro voice.")
+    registry.set_config("tts", {"kokoro_voice": item["id"]})
+    ready = kokoro.installed()
+    message = (
+        f"{item['label']} is now the active voice."
+        if ready
+        else f"{item['label']} saved — click Install & Configure to install Kokoro and use it."
+    )
+    return {
+        **_public_status(),
+        "status": "ready",
+        "backend": "kokoro",
+        "voice_id": item["id"],
+        "model_path": str(registry.kokoro_dir() / "models" / registry.KOKORO_MODEL_FILE) if ready else None,
+        "message": message,
+    }
+
+
 def start_select_voice(voice_id: str) -> dict[str, Any]:
-    """Switch to an installed voice immediately, or start a background download."""
+    """Switch to an installed voice immediately, or start a background download.
+
+    Kokoro voice ids (``bf_emma`` …) are saved without touching the Piper config or switching the
+    backend; Piper voice ids behave exactly as before (and select the Piper backend).
+    """
+    from backend.engines import kokoro
+
+    if kokoro.catalog_voice(voice_id):
+        return select_kokoro_voice(voice_id)
     item = resolve_voice(voice_id)
     if item is None:
-        raise ValueError("Unknown Piper voice.")
+        raise ValueError("Unknown voice." if registry.tts_backend() == "kokoro" else "Unknown Piper voice.")
     dest = models_dir() / item["filename"]
     if item.get("model_path") and _voice_file_ok(Path(item["model_path"])):
         dest = Path(item["model_path"])
@@ -394,15 +435,17 @@ def start_select_voice(voice_id: str) -> dict[str, Any]:
 
 def _public_status() -> dict[str, Any]:
     status = registry.engine_status("tts")
-    status["voices"] = list_piper_voices()
+    status["voices"] = list_voices()
     status["route"] = "/v1/audio/speech"
     return status
 
 
 def voices_payload() -> dict[str, Any]:
-    voices = list_piper_voices()
+    backend = registry.tts_backend()
+    voices = list_voices()
     active = next((item["id"] for item in voices if item.get("active")), None)
-    return {"voices": voices, "active": active, "default": DEFAULT_VOICE_ID}
+    default = registry.KOKORO_DEFAULT_VOICE if backend == "kokoro" else DEFAULT_VOICE_ID
+    return {"backend": backend, "voices": voices, "active": active, "default": default}
 
 
 async def wait_voice_job() -> None:
