@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.radar import store
-from backend.radar.engine import ATTRIBUTION, ENGINE_NAME, ENGINE_VERSION, TAG_RULES, TEXT_RULES, scan_local_file
+from backend.radar.engine import ATTRIBUTION, ENGINE_NAME, TAG_RULES, TEXT_RULES, active_version, scan_local_file
 
 router = APIRouter(prefix="/api/radar", tags=["radar"])
 MAX_FINDINGS_LISTED = 25
@@ -110,7 +110,7 @@ def _find_model(model_id: str) -> dict[str, Any]:
 def radar_about() -> dict[str, Any]:
     return {
         "engine": ENGINE_NAME,
-        "version": ENGINE_VERSION,
+        "version": active_version(),
         "attribution": ATTRIBUTION,
         "rules": sorted({category for _, _, category, _ in TEXT_RULES + TAG_RULES}),
         "checks": [

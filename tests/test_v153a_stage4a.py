@@ -90,10 +90,10 @@ class _IsolatedData(unittest.TestCase):
 # =============================================================================================
 class VersionTests(unittest.TestCase):
     def test_version_is_153c(self):
-        self.assertEqual(__version__, "1.5.3c")
-        self.assertIn('version = "1.5.3c"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.3d")
+        self.assertIn('version = "1.5.3d"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.3c", index)
+        self.assertIn("v1.5.3d", index)
         self.assertNotIn("v1.5.2<", index)
 
     def test_new_parser_orders_letter_suffix(self):
@@ -586,7 +586,7 @@ class MqttTests(_IsolatedData):
         self.assertEqual(select["options"], ["Qwen3 8B", "Llama 3.1"])
         self.assertEqual(select["device"]["name"], "Anvil-LLM")
         state = ha.state_payload()
-        self.assertEqual(state["version"], "1.5.3c")
+        self.assertEqual(state["version"], "1.5.3d")
 
     def test_command_handler(self):
         saved = {"id": "srv-1", "name": "Primary", "start_payload": {"model": "/m/a.gguf", "port": 4000, "name": "Primary"}}
@@ -800,23 +800,30 @@ class RadarUpdaterTests(_IsolatedData):
         status = self.client.get("/api/updates/radar/status").json()
         self.assertEqual(status["builtin"]["attribution"]["author"] if isinstance(status["builtin"]["attribution"], dict) and "author" in status["builtin"]["attribution"] else "@Root0ne", "@Root0ne")
         self.assertIn("Root0ne", status["license"])
+        self.assertEqual(status["installed"]["version"], "0.1.8")
+        self.assertEqual(status["installed"]["source"], "built-in")
+        self.assertEqual(status["installed"]["label"], "v0.1.8 (built-in)")
+        self.assertFalse(status["update_available"])
+        data = self.client.post("/api/updates/radar/check").json()
+        self.assertEqual(data["latest"]["version"], "0.1.8")
+        self.assertFalse(data["update_available"])
+        notices = self.client.get("/api/updates/overview").json()["notices"]
+        self.assertFalse(any(n["component"] == "GGUF-Radar" for n in notices))
+        self.gh.version = "0.1.9"
         data = self.client.post("/api/updates/radar/check").json()
         self.assertTrue(data["update_available"])
-        self.assertEqual(data["latest"]["version"], "0.1.8")
         notices = self.client.get("/api/updates/overview").json()["notices"]
         self.assertTrue(any(n["component"] == "GGUF-Radar" for n in notices))
         data = self.client.post("/api/updates/radar/apply").json()
-        self.assertEqual(data["installed"]["version"], "0.1.8")
+        self.assertEqual(data["installed"]["version"], "0.1.9")
+        self.assertEqual(data["installed"]["source"], "updated")
         self.assertFalse(data["update_available"])
         self.assertIn("gguf_supply_chain_threats.yar", data["rules"])
-        self.assertIsNone(data["backup"])
-        self.gh.version = "0.1.9"
-        self.client.post("/api/updates/radar/check")
-        data = self.client.post("/api/updates/radar/apply").json()
-        self.assertEqual(data["installed"]["version"], "0.1.9")
         self.assertTrue(data["backup_available"])
+        self.assertIsNotNone(data["backup"])
         data = self.client.post("/api/updates/radar/rollback").json()
         self.assertEqual(data["installed"]["version"], "0.1.8")
+        self.assertEqual(data["installed"]["source"], "built-in")
 
     def test_rejects_archive_without_root0ne_mit(self):
         self.gh.licence = "Proprietary\n"
@@ -845,7 +852,7 @@ class RollbackTests(_IsolatedData):
 
     def _patched_update(self, new_version: str, check: dict):
         install = self.root / "install"
-        self._fake_install(install, "1.5.3c")
+        self._fake_install(install, "1.5.3d")
         new_tree = self.root / "new" / "Benny-Anvil-llm-abc"
         self._fake_install(new_tree, new_version)
 
@@ -871,11 +878,11 @@ class RollbackTests(_IsolatedData):
             for p in reversed(patches):
                 p.stop()
         self.assertEqual(ctx.exception.status_code, 500)
-        self.assertIn("automatically rolled back to v1.5.3c", str(ctx.exception.detail))
-        self.assertIn('"1.5.3c"', (install / "backend" / "__init__.py").read_text())
+        self.assertIn("automatically rolled back to v1.5.3d", str(ctx.exception.detail))
+        self.assertIn('"1.5.3d"', (install / "backend" / "__init__.py").read_text())
         meta = anvil.rollback_meta()
         self.assertEqual(meta["status"], "auto-rolled-back")
-        self.assertEqual(meta["previous_version"], "1.5.3c")
+        self.assertEqual(meta["previous_version"], "1.5.3d")
         self.assertIn("auto-rollback", json.dumps(meta["history"]))
         self.assertEqual(stat.S_IMODE(anvil._meta_path().stat().st_mode), 0o600)
 
@@ -889,13 +896,13 @@ class RollbackTests(_IsolatedData):
             self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
             info = anvil.rollback_info()
             self.assertTrue(info["available"])
-            self.assertEqual(info["version"], "1.5.3c")
+            self.assertEqual(info["version"], "1.5.3d")
             done = _run(anvil.rollback_anvil(restart=False))
-            self.assertEqual(done["to_version"], "1.5.3c")
+            self.assertEqual(done["to_version"], "1.5.3d")
         finally:
             for p in reversed(patches):
                 p.stop()
-        self.assertIn('"1.5.3c"', (install / "backend" / "__init__.py").read_text())
+        self.assertIn('"1.5.3d"', (install / "backend" / "__init__.py").read_text())
         self.assertEqual(anvil.rollback_meta()["status"], "rolled-back")
         self.assertFalse(anvil.rollback_info()["available"])
 

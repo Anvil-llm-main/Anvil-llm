@@ -13,6 +13,7 @@ the GGUF-Radar text rules over every chat template and string metadata value.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -23,7 +24,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 ENGINE_NAME = "GGUF-Radar (built-in)"
-ENGINE_VERSION = "1.5.0"
+# Shipped rules are adapted from Root0ne/gguf-radar v0.1.8. An in-place update may
+# raise the active version via <data>/gguf-radar/current/anvil-meta.json.
+ENGINE_VERSION = "0.1.8"
+BASELINE_VERSION = ENGINE_VERSION
 ATTRIBUTION = {
     "name": "GGUF Radar",
     "author": "@Root0ne",
@@ -35,6 +39,23 @@ ATTRIBUTION = {
         "(https://github.com/Root0ne/gguf-radar), used under the MIT License."
     ),
 }
+
+
+def active_version() -> str:
+    """Return the built-in engine version, including an applied in-place update."""
+    try:
+        from backend import config
+
+        meta_path = config.DATA_DIR / "gguf-radar" / "current" / "anvil-meta.json"
+        if meta_path.is_file():
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            version = str((data or {}).get("version") or "").lstrip("vV")
+            if version and (data or {}).get("source") == "updated":
+                return version
+    except (OSError, TypeError, ValueError):
+        pass
+    return ENGINE_VERSION
+
 
 GGUF_MAGIC = b"GGUF"
 DEFAULT_ALIGNMENT = 32
@@ -386,7 +407,7 @@ class RadarReport:
             "error": self.error,
             "scanned_at": self.scanned_at,
             "duration_ms": self.duration_ms,
-            "engine": f"{ENGINE_NAME} {ENGINE_VERSION}",
+            "engine": f"{ENGINE_NAME} {active_version()}",
             "attribution": ATTRIBUTION["notice"],
         }
 

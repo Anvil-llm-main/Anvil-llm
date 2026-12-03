@@ -454,18 +454,23 @@ function bindTls() {
 /* ------------------------------------------------------------------------------------------ */
 function applyRadar(radar) {
   if (!radar) return;
-  const builtin = radar.builtin || {};
-  setText("radar-builtin", builtin.version ? `${builtin.name || "GGUF-Radar"} ${builtin.version}` : "—");
-  const inst = radar.installed;
-  setText("radar-installed", inst?.version ? `v${inst.version}${inst.commit ? ` · ${String(inst.commit).slice(0, 7)}` : ""}${(radar.rules || []).length ? ` · ${radar.rules.length} rule file${radar.rules.length === 1 ? "" : "s"}` : ""}` : "Not installed (built-in rules in use)");
+  const inst = radar.installed || {};
+  const extras = [];
+  if (inst.commit && inst.source !== "built-in") extras.push(String(inst.commit).slice(0, 7));
+  if ((radar.rules || []).length) extras.push(`${radar.rules.length} rule file${radar.rules.length === 1 ? "" : "s"}`);
+  const label = inst.label || (inst.version ? `v${inst.version}${inst.source === "built-in" ? " (built-in)" : ""}` : "—");
+  setText("radar-installed", extras.length ? `${label} · ${extras.join(" · ")}` : (label || "—"));
   const latest = radar.latest;
-  setText("radar-latest", latest?.version ? `v${latest.version}${radar.update_available ? "" : " · up to date"}` : radar.status === "offline" ? "Offline" : "Not checked yet");
+  setText("radar-latest", latest?.version ? `v${latest.version}` : radar.status === "offline" ? "Offline" : "Not checked yet");
   const pill = $("radar-update-pill");
   if (pill) pill.hidden = !radar.update_available;
+  const ok = $("radar-uptodate-pill");
+  if (ok) ok.hidden = !(!radar.update_available && latest?.version);
   const apply = $("radar-apply");
   if (apply) {
     apply.hidden = !radar.update_available;
-    apply.textContent = inst?.version ? "Update GGUF-Radar" : "Install GGUF-Radar";
+    apply.disabled = !radar.update_available;
+    apply.textContent = "Update GGUF-Radar";
   }
   const rb = $("radar-rollback");
   if (rb) rb.hidden = !radar.backup_available;
@@ -491,7 +496,7 @@ async function radarAction(path, label) {
   try {
     const data = await ctx.api(`/api/updates/radar/${path}`, { method: "POST", body: "{}" });
     applyRadar(data);
-    if (path === "apply") toast(`GGUF-Radar ${(data.installed || {}).version || ""} installed.`, "success", "Backed up the previous copy first. By @Root0ne (MIT).", { notify: true });
+    if (path === "apply") toast(`GGUF-Radar ${(data.installed || {}).version || ""} updated.`, "success", "The built-in rules were updated in place and the previous copy was backed up first. By @Root0ne (MIT).", { notify: true });
     if (path === "rollback") toast("GGUF-Radar rolled back.", "success");
     window.dispatchEvent(new CustomEvent("anvil:reload-overview"));
   } catch (error) {
@@ -503,13 +508,13 @@ async function radarAction(path, label) {
 function bindRadar() {
   $("radar-check")?.addEventListener("click", () => radarAction("check", "Checking GGUF-Radar"));
   $("radar-apply")?.addEventListener("click", () => {
-    if (window.confirm("Download and install the latest GGUF-Radar rules from Root0ne/gguf-radar? The current copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
+    if (window.confirm("Download and update the built-in GGUF-Radar rules from Root0ne/gguf-radar? The current built-in copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
   });
   $("radar-rollback")?.addEventListener("click", () => {
     if (window.confirm("Restore the previous GGUF-Radar copy?")) radarAction("rollback", "Rolling back GGUF-Radar");
   });
   window.addEventListener("anvil:radar-apply", () => {
-    if (window.confirm("Download and install the latest GGUF-Radar rules from Root0ne/gguf-radar? The current copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
+    if (window.confirm("Download and update the built-in GGUF-Radar rules from Root0ne/gguf-radar? The current built-in copy is backed up first.")) radarAction("apply", "Updating GGUF-Radar");
   });
   window.addEventListener("anvil:overview", (event) => {
     overviewData = event.detail || {};

@@ -5516,6 +5516,15 @@ input[type="password"] {
   background: var(--accent-softer);
 }
 
+.uptodate-pill {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  color: var(--muted);
+  border-color: var(--border);
+  background: var(--surface, transparent);
+}
+
 .info-btn {
   min-height: 24px;
   padding: 0 8px;

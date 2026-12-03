@@ -21,7 +21,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.3c"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.3d"}`.
+
+## v1.5.3d highlights
+
+- **Unified built-in GGUF-Radar updater:** the Settings card now shows a single **Installed version** (for example `v0.1.8 (built-in)`) and **Latest available**. The false **Not installed** / **Update available** state is gone when the built-in rules already match upstream. **Update GGUF-Radar** appears only when a newer upstream version is available, and it updates the built-in rules in place with backup and rollback.
 
 ## v1.5.3c highlights
 
