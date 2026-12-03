@@ -684,6 +684,7 @@ class CorsAndRadarApiTests(unittest.TestCase):
         self.assertEqual(headers.get("access-control-allow-origin"), "*")
         self.assertIn("OPTIONS", headers.get("access-control-allow-methods", ""))
         self.assertIn("POST", headers.get("access-control-allow-methods", ""))
+        self.assertIn("PATCH", headers.get("access-control-allow-methods", ""))
         self.assertEqual(headers.get("access-control-allow-headers"), "*")
         status, _, headers = call(base, "/v1/chat/completions", "OPTIONS", headers={"Origin": "x"})
         self.assertIn(status, (200, 204))
