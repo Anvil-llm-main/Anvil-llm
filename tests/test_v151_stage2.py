@@ -579,18 +579,19 @@ class FrontendStage2Tests(unittest.TestCase):
         cls.css = (ROOT / "frontend/css/styles.css").read_text()
 
     def test_version_bumped(self):
-        self.assertIn('__version__ = "1.5.1"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn('version = "1.5.1"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.1', self.index)
-        self.assertIn('id="version-pill">v1.5.1', self.index)
-        self.assertIn("Anvil-LLM v1.5.1", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.1"', self.app)
+        self.assertIn('__version__ = "1.5.2"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn('version = "1.5.2"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.2', self.index)
+        self.assertIn('id="version-pill">v1.5.2', self.index)
+        self.assertIn("Anvil-LLM v1.5.2", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.2"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
 
     def test_library_actions_cell_is_a_real_table_cell(self):
         self.assertIn('actionsCell.className = "actions-cell"', self.app)
         self.assertIn('actions.className = "row-actions actions-wrap"', self.app)
-        self.assertIn("tr.append(checkCell, name, quant, size, folder, actionsCell)", self.app)
+        # v1.5.2 removed the Folder column (LOCAL / NAS pill instead).
+        self.assertIn("tr.append(checkCell, name, quant, size, actionsCell)", self.app)
         lib = self.app[self.app.index("function renderLibraryTable()"):self.app.index("function scanToast")]
         self.assertNotIn('actions.className = "row-actions";', lib)
         self.assertIn(".library-table td.actions-cell {\n  display: table-cell;", self.css)

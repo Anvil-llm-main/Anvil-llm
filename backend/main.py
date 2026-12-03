@@ -32,7 +32,8 @@ CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
     "style-src 'self'; "
-    "img-src 'self' data:; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self' data: blob:; "
     "font-src 'self' data:; "
     "connect-src 'self' ws: wss:; "
     "object-src 'none'; "
@@ -110,9 +111,31 @@ async def lifespan(_app: FastAPI):
         restore_task = asyncio.create_task(auto_restore_servers())
     except Exception:
         restore_task = None
+    # v1.5.2: re-mount managed network drives (best effort, off the event loop) and start the
+    # auto-update scheduler (does nothing until Auto-Updates is enabled in Settings).
+    try:
+        import asyncio
+
+        from backend.storage.mounts import remount_all
+
+        asyncio.get_running_loop().run_in_executor(None, remount_all)
+    except Exception:
+        pass
+    try:
+        from backend.updater.anvil import start_scheduler
+
+        start_scheduler()
+    except Exception:
+        pass
     try:
         yield
     finally:
+        try:
+            from backend.updater.anvil import stop_scheduler
+
+            await stop_scheduler()
+        except Exception:
+            pass
         if restore_task is not None and not restore_task.done():
             restore_task.cancel()
         # --- RUNNER WIRING ---
@@ -160,6 +183,15 @@ app.include_router(marketplace_router)
 app.include_router(auth_router)
 app.include_router(updates_router)
 app.include_router(radar_router)
+from backend.backups import router as backup_router
+from backend.storage.mounts import router as storage_router
+from backend.setup_wizard import router as setup_router
+from backend.engines.router import router as engines_router
+
+app.include_router(backup_router)
+app.include_router(storage_router)
+app.include_router(setup_router)
+app.include_router(engines_router)
 from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response
 
 app.include_router(inference_key_router)
@@ -235,6 +267,18 @@ def health() -> dict[str, str]:
 @app.get("/api/telemetry")
 def read_telemetry(gpu: str | None = Query(default="all")) -> dict:
     return get_payload(gpu)
+
+
+@app.get("/api/telemetry/history")
+def read_telemetry_history(
+    window: int = Query(default=900, ge=10, le=86400),
+    gpu: str | None = Query(default="all", max_length=8),
+    series: str | None = Query(default=None, max_length=16),
+    max_points: int = Query(default=600, ge=10, le=2000),
+) -> dict:
+    from backend.telemetry.history import get_history
+
+    return get_history(window, gpu=gpu, series=series, max_points=max_points)
 
 
 @app.websocket("/ws/telemetry")

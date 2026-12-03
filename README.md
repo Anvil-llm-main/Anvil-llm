@@ -23,6 +23,17 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 `GET /api/health` should return `{"status": "ok", "version": "1.0.0"}`.
 
+## v1.5.2 highlights
+
+- **Server bar accordion:** click anywhere on a server bar to open/close its settings (buttons and capability icons keep their own actions); the `Settings` button is replaced by a rotating chevron after `Stop` / `Start`.
+- **Library pills:** the `Folder` column is gone; the GGUF-Radar verdict sits at the end of the capability pills, followed by a `LOCAL` / `NAS` pill (full path on hover).
+- **Updates:** checks both the llama.cpp core and Anvil-LLM itself (git checkout or GitHub, with a token option for the private repo); available updates appear in the notifications dropdown with **Info** (What's Changed popup) and **Update** buttons. **Auto-Updates** (off by default) run on a chosen day/time, back up `llm_dash.db` first and keep rollback for both components.
+- **Telemetry History:** click any sparkline (CPU, GPU, VRAM, RAM, `pp tok/s`, `tg tok/s`) for a 5m / 15m / 1h / 2h chart with min/avg/max/current (`GET /api/telemetry/history`).
+- **Network drives:** mount SMB/CIFS or NFS shares from Settings → Storage (read-only by default, guest or 0600 credentials file, auto-added to the Library). System mounts such as `/mnt/models` are shown as system-managed and never touched.
+- **Backup & Restore:** single JSON export (`GET /api/backup/export`) and validated restore (`POST /api/backup/restore`) with an automatic pre-restore DB snapshot; secrets are never exported.
+- **First-Run Setup Wizard** (fresh installs only, or Settings → Re-run) and **Factory Reset** (type `RESET`; optional local-model removal that never touches `/mnt` or network/read-only mounts).
+- **Multi-modal engines:** `/v1/embeddings` (embedding models launch with `--embedding`), `/v1/images/generations` (stable-diffusion.cpp), `/v1/audio/transcriptions` (whisper.cpp) and `/v1/audio/speech` (Piper / Kokoro), with status, path config, download helpers and built-in testers in Settings.
+
 ## v1.5.1 highlights
 
 - **Vision projectors (`mmproj`):** projector GGUFs get a `Projector` badge, a matching `mmproj*.gguf` in the model's folder is auto-paired (size-checked) and passed with `--mmproj`; per-server *Vision Projector* selector (Auto / None / a specific file).

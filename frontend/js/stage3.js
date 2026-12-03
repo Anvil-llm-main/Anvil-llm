@@ -1,0 +1,1071 @@
+/* Anvil-LLM v1.5.2 — Stage 3 UI: telemetry history, updates + auto-updates, network drives,
+   backup & restore, first-run wizard, factory reset, and multi-modal engine testers. */
+import { pushNotification, setNotificationHooks, setUpdateNotices } from "./notifications.js";
+
+let ctx = {
+  api: async () => null,
+  showToast: () => {},
+  refreshLibrary: async () => {},
+  reloadAll: () => window.location.reload(),
+};
+let overview = null;
+let historyState = { series: "cpu", window: 900, timer: null };
+let wizardState = { step: 1, status: null, selectedModel: "" };
+let enginesTimer = null;
+
+const SERIES_FROM_CANVAS = { cpu: "cpu", gpu: "gpu", vram: "vram", ram: "ram", pp: "pp", tps: "tg" };
+const SERIES_LABEL = { cpu: "CPU %", ram: "RAM %", gpu: "GPU %", vram: "VRAM %", pp: "pp tok/s", tg: "tg tok/s" };
+const PERCENT_SERIES = new Set(["cpu", "ram", "gpu", "vram"]);
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function toast(message, kind = "info", detail = "", options) {
+  ctx.showToast(message, kind, detail, options);
+}
+
+function openModal(id) {
+  const modal = $(id);
+  if (!modal) return;
+  modal.hidden = false;
+  const focusable = modal.querySelector("input, select, textarea, button:not([data-close-notes]):not([data-close-history]):not([data-close-reset])");
+  focusable?.focus?.();
+}
+
+function closeModal(id) {
+  const modal = $(id);
+  if (modal) modal.hidden = true;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Release notes modal                                                                        */
+/* ------------------------------------------------------------------------------------------ */
+function renderNotes(container, text) {
+  container.replaceChildren();
+  const lines = String(text || "").split(/\r?\n/);
+  let list = null;
+  lines.forEach((raw) => {
+    const line = raw.trim();
+    if (!line) {
+      list = null;
+      return;
+    }
+    const bullet = line.match(/^(?:[-*•]|\d+\.)\s+(.*)$/);
+    if (bullet) {
+      if (!list) {
+        list = el("ul", "release-notes-list");
+        container.append(list);
+      }
+      list.append(el("li", "", bullet[1]));
+      return;
+    }
+    list = null;
+    container.append(el("p", "", line));
+  });
+  if (!container.childElementCount) container.append(el("p", "hint", "No release notes were published for this update."));
+}
+
+export function openReleaseNotes(component) {
+  const isAnvil = component === "anvil" || component === "Anvil-LLM";
+  const data = overview || {};
+  const title = $("notes-modal-title");
+  const sub = $("notes-modal-sub");
+  const body = $("notes-modal-body");
+  const link = $("notes-modal-link");
+  const update = $("notes-modal-update");
+  if (!body) return;
+  if (isAnvil) {
+    const anvil = data.anvil || {};
+    title.textContent = "What's Changed · Anvil-LLM";
+    sub.textContent = anvil.latest_version ? `v${anvil.current_version} → v${anvil.latest_version}` : `v${anvil.current_version || ""}`;
+    renderNotes(body, anvil.notes || (anvil.commits || []).map((c) => `• ${c}`).join("\n") || anvil.message);
+    link.hidden = !anvil.html_url;
+    if (anvil.html_url) link.href = anvil.html_url;
+    update.hidden = !anvil.update_available;
+    update.onclick = () => applyUpdate({ component: "Anvil-LLM" });
+  } else {
+    const llama = data.llama_update || {};
+    const release = data.release || {};
+    title.textContent = "What's Changed · llama.cpp";
+    sub.textContent = release.tag ? `${llama.current || "Not installed"} → ${release.tag}${release.stable_tag ? ` (${release.stable_tag})` : ""}` : "";
+    renderNotes(body, release.notes);
+    link.hidden = !release.html_url;
+    if (release.html_url) link.href = release.html_url;
+    update.hidden = !llama.update_available;
+    update.onclick = () => applyUpdate({ component: "llama.cpp" });
+  }
+  openModal("notes-modal");
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Updates + Auto-Updates                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+export function applyOverview(payload) {
+  if (!payload) return;
+  overview = { ...(overview || {}), ...payload };
+  const data = overview;
+  const release = data.release || {};
+  const llama = data.llama_update || {};
+  const anvil = data.anvil || {};
+  const notesBtn = $("updates-notes-btn");
+  if (notesBtn) notesBtn.hidden = !release.tag;
+  const llamaPill = $("llama-update-pill");
+  if (llamaPill) llamaPill.hidden = !llama.update_available;
+  const llamaApply = $("llama-apply");
+  if (llamaApply) llamaApply.hidden = !llama.update_available;
+  const latest = $("anvil-latest");
+  if (latest) {
+    if (anvil.latest_version) latest.textContent = `v${anvil.latest_version}${anvil.update_available ? "" : " · up to date"}`;
+    else latest.textContent = anvil.status === "not-checked" || !anvil.status ? "Not checked yet" : (anvil.status === "private" ? "Private repo — token needed" : anvil.status === "offline" ? "Offline" : "Unknown");
+  }
+  const anvilPill = $("anvil-update-pill");
+  if (anvilPill) anvilPill.hidden = !anvil.update_available;
+  const anvilNotes = $("anvil-notes-btn");
+  if (anvilNotes) anvilNotes.hidden = !(anvil.notes || (anvil.commits || []).length);
+  const anvilApply = $("anvil-apply");
+  if (anvilApply) anvilApply.hidden = !anvil.update_available;
+  const anvilRollback = $("anvil-rollback");
+  if (anvilRollback) anvilRollback.hidden = !anvil.backup_available;
+  const hint = $("anvil-status-hint");
+  if (hint) {
+    const checked = anvil.checked_at ? ` · checked ${anvil.checked_at}` : "";
+    hint.textContent = anvil.message ? `Anvil-LLM (${anvil.repo || ""}@${anvil.branch || "main"}): ${anvil.message}${checked}` : "";
+  }
+  applySchedule(data.schedule);
+  setUpdateNotices(data.notices || []);
+}
+
+function applySchedule(schedule) {
+  if (!schedule) return;
+  const set = (id, fn) => {
+    const node = $(id);
+    if (node) fn(node);
+  };
+  set("auto-update-enabled", (n) => { n.checked = Boolean(schedule.enabled); });
+  set("auto-update-day", (n) => { n.value = schedule.day || "sun"; });
+  set("auto-update-time", (n) => { n.value = schedule.time || "03:00"; });
+  set("auto-update-llama", (n) => { n.checked = schedule.llama !== false; });
+  set("auto-update-anvil", (n) => { n.checked = schedule.anvil !== false; });
+  set("auto-update-next", (n) => {
+    const parts = [];
+    if (schedule.enabled && schedule.next_run) parts.push(`Next run: ${schedule.next_run} (${schedule.timezone || "server time"})`);
+    else parts.push("Auto-updates are off.");
+    if (schedule.last_run) parts.push(`Last run: ${schedule.last_run}`);
+    const last = schedule.last_result;
+    if (last) parts.push(`llama.cpp: ${last.llama || "skipped"} · Anvil-LLM: ${last.anvil || "skipped"}`);
+    n.textContent = parts.join(" · ");
+  });
+  ["auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil"].forEach((id) => {
+    const node = $(id);
+    if (node) node.disabled = !schedule.enabled;
+  });
+}
+
+export async function loadOverview() {
+  const data = await ctx.api("/api/updates/overview");
+  applyOverview(data);
+  return data;
+}
+
+export async function checkAllUpdates() {
+  const data = await ctx.api("/api/updates/check-all", { method: "POST", body: "{}" });
+  applyOverview(data);
+  return data;
+}
+
+async function saveSchedule() {
+  const body = {
+    enabled: $("auto-update-enabled")?.checked || false,
+    day: $("auto-update-day")?.value || "sun",
+    time: $("auto-update-time")?.value || "03:00",
+    llama: $("auto-update-llama")?.checked !== false,
+    anvil: $("auto-update-anvil")?.checked !== false,
+  };
+  try {
+    const schedule = await ctx.api("/api/updates/schedule", { method: "POST", body: JSON.stringify(body) });
+    applyOverview({ schedule });
+    toast(schedule.enabled ? `Auto-updates on · ${schedule.day === "daily" ? "daily" : schedule.day} at ${schedule.time}.` : "Auto-updates off.", "success", "", { notify: false });
+  } catch (error) {
+    toast(error.message || "Could not save the auto-update schedule.", "error");
+  }
+}
+
+async function applyUpdate(notice) {
+  const isAnvil = notice?.component === "Anvil-LLM";
+  const label = isAnvil ? "Anvil-LLM" : "llama.cpp core";
+  const warn = isAnvil
+    ? "Update Anvil-LLM now? The dashboard backs up its code and database, applies the update, and restarts the service (running servers auto-restore)."
+    : "Update the llama.cpp core now? Running llama-server instances stop, the core is swapped (the previous core is kept for Rollback), then they restart.";
+  if (!window.confirm(warn)) return;
+  closeModal("notes-modal");
+  try {
+    const url = isAnvil ? "/api/updates/anvil/apply" : "/api/updates/core/apply";
+    const data = await ctx.api(url, { method: "POST", body: JSON.stringify({ restart: true, restart_servers: true }) });
+    if (isAnvil) {
+      toast(`Anvil-LLM updated to v${data.to_version}.`, "success", data.restarting ? "Restarting the service — the page reloads shortly." : "Restart llm-dash.service to finish.", { notify: true });
+      if (data.restarting) setTimeout(() => waitForRestart(), 4000);
+    } else {
+      toast(`${label} updated.`, "success", data.restarted?.length ? `Restarted ${data.restarted.length} server(s).` : "", { notify: true });
+    }
+    await loadOverview().catch(() => {});
+  } catch (error) {
+    toast(error.message || `Could not update ${label}.`, "error");
+  }
+}
+
+async function waitForRestart(attempt = 0) {
+  try {
+    const res = await fetch("/api/health", { cache: "no-store" });
+    if (res.ok) {
+      window.location.reload();
+      return;
+    }
+  } catch {
+    /* still restarting */
+  }
+  if (attempt < 40) setTimeout(() => waitForRestart(attempt + 1), 1500);
+}
+
+async function rollbackAnvil() {
+  if (!window.confirm("Roll Anvil-LLM back to the code backup taken before the last self-update?")) return;
+  try {
+    const data = await ctx.api("/api/updates/anvil/rollback", { method: "POST", body: "{}" });
+    toast(`Rolled back to Anvil-LLM v${data.to_version}.`, "success", data.restarting ? "Restarting the service…" : "Restart llm-dash.service to finish.", { notify: true });
+    if (data.restarting) setTimeout(() => waitForRestart(), 4000);
+  } catch (error) {
+    toast(error.message || "Could not roll back Anvil-LLM.", "error");
+  }
+}
+
+async function saveToken(clear = false) {
+  const input = $("anvil-token");
+  const token = clear ? "" : (input?.value || "").trim();
+  if (!clear && !token) return;
+  try {
+    await ctx.api("/api/updates/anvil/token", { method: "POST", body: JSON.stringify({ token }) });
+    if (input) input.value = "";
+    toast(clear ? "GitHub token removed." : "GitHub token saved.", "success", "", { notify: false });
+    await ctx.api("/api/updates/anvil/check", { method: "POST", body: "{}" }).catch(() => null);
+    await loadOverview();
+  } catch (error) {
+    toast(error.message || "Could not save the token.", "error");
+  }
+}
+
+function bindUpdates() {
+  document.querySelectorAll("[data-notes-for]").forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      openReleaseNotes(btn.dataset.notesFor);
+    });
+  });
+  $("llama-apply")?.addEventListener("click", () => applyUpdate({ component: "llama.cpp" }));
+  $("anvil-apply")?.addEventListener("click", () => applyUpdate({ component: "Anvil-LLM" }));
+  $("anvil-rollback")?.addEventListener("click", () => rollbackAnvil());
+  $("anvil-token-save")?.addEventListener("click", () => saveToken(false));
+  $("anvil-token-clear")?.addEventListener("click", () => saveToken(true));
+  ["auto-update-enabled", "auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil"].forEach((id) => {
+    $(id)?.addEventListener("change", () => {
+      if (id === "auto-update-enabled") applySchedule({ ...(overview?.schedule || {}), enabled: $(id).checked });
+      saveSchedule();
+    });
+  });
+  setNotificationHooks({
+    onUpdateInfo: (notice) => openReleaseNotes(notice.component === "Anvil-LLM" ? "anvil" : "llama"),
+    onUpdateApply: (notice) => applyUpdate(notice),
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Telemetry history                                                                          */
+/* ------------------------------------------------------------------------------------------ */
+function formatValue(series, value) {
+  const n = Number(value) || 0;
+  return PERCENT_SERIES.has(series) ? `${n.toFixed(1)}%` : `${n.toFixed(1)} tok/s`;
+}
+
+function formatClock(ts) {
+  if (!ts) return "";
+  return new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function buildHistorySvg(points, series, { width = 640, height = 220 } = {}) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "history-svg");
+  svg.setAttribute("role", "img");
+  const values = points.map((p) => Number(p[series]) || 0);
+  const pad = { l: 44, r: 10, t: 12, b: 24 };
+  const w = width - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+  let max = PERCENT_SERIES.has(series) ? 100 : Math.max(10, ...values) * 1.1;
+  if (PERCENT_SERIES.has(series) && Math.max(0, ...values) < 25) max = Math.max(10, Math.ceil(Math.max(...values, 1) / 5) * 5 + 5);
+  svg.setAttribute("aria-label", `${SERIES_LABEL[series]} history, ${points.length} samples`);
+  for (let i = 0; i <= 4; i += 1) {
+    const y = pad.t + (h * i) / 4;
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", pad.l);
+    line.setAttribute("x2", width - pad.r);
+    line.setAttribute("y1", y);
+    line.setAttribute("y2", y);
+    line.setAttribute("class", "history-grid");
+    svg.append(line);
+    const label = document.createElementNS(ns, "text");
+    label.setAttribute("x", pad.l - 6);
+    label.setAttribute("y", y + 4);
+    label.setAttribute("text-anchor", "end");
+    label.setAttribute("class", "history-axis");
+    const v = max - (max * i) / 4;
+    label.textContent = PERCENT_SERIES.has(series) ? `${Math.round(v)}%` : v.toFixed(v >= 100 ? 0 : 1);
+    svg.append(label);
+  }
+  if (points.length) {
+    const t0 = points[0].ts;
+    const t1 = points[points.length - 1].ts;
+    const span = Math.max(1, t1 - t0);
+    const xy = points.map((p) => {
+      const x = pad.l + (points.length === 1 ? w : ((p.ts - t0) / span) * w);
+      const y = pad.t + h - (Math.min(max, Number(p[series]) || 0) / max) * h;
+      return [x, y];
+    });
+    const d = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    const area = document.createElementNS(ns, "path");
+    area.setAttribute("d", `${d} L${xy[xy.length - 1][0].toFixed(1)},${pad.t + h} L${xy[0][0].toFixed(1)},${pad.t + h} Z`);
+    area.setAttribute("class", "history-area");
+    svg.append(area);
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", "history-line");
+    svg.append(path);
+    [[t0, "start"], [t1, "end"]].forEach(([ts, anchor]) => {
+      const text = document.createElementNS(ns, "text");
+      text.setAttribute("x", anchor === "start" ? pad.l : width - pad.r);
+      text.setAttribute("y", height - 6);
+      text.setAttribute("text-anchor", anchor);
+      text.setAttribute("class", "history-axis");
+      text.textContent = formatClock(ts);
+      svg.append(text);
+    });
+    const cursor = document.createElementNS(ns, "line");
+    cursor.setAttribute("class", "history-cursor");
+    cursor.setAttribute("y1", pad.t);
+    cursor.setAttribute("y2", pad.t + h);
+    cursor.style.display = "none";
+    const dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("r", "3.5");
+    dot.setAttribute("class", "history-dot");
+    dot.style.display = "none";
+    const readout = document.createElementNS(ns, "text");
+    readout.setAttribute("class", "history-readout");
+    readout.setAttribute("y", pad.t + 12);
+    svg.append(cursor, dot, readout);
+    const move = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const x = ((clientX - rect.left) / rect.width) * width;
+      let best = 0;
+      xy.forEach(([px], i) => {
+        if (Math.abs(px - x) < Math.abs(xy[best][0] - x)) best = i;
+      });
+      const [px, py] = xy[best];
+      cursor.setAttribute("x1", px);
+      cursor.setAttribute("x2", px);
+      cursor.style.display = "";
+      dot.setAttribute("cx", px);
+      dot.setAttribute("cy", py);
+      dot.style.display = "";
+      readout.setAttribute("x", Math.min(width - pad.r - 4, Math.max(pad.l + 4, px + 6)));
+      readout.setAttribute("text-anchor", px > width * 0.7 ? "end" : "start");
+      readout.textContent = `${formatValue(series, points[best][series])} · ${formatClock(points[best].ts)}`;
+    };
+    svg.addEventListener("pointermove", (event) => move(event.clientX));
+    svg.addEventListener("pointerleave", () => {
+      cursor.style.display = "none";
+      dot.style.display = "none";
+      readout.textContent = "";
+    });
+  }
+  return svg;
+}
+
+async function refreshHistory() {
+  const chart = $("history-chart");
+  if (!chart) return;
+  const gpu = document.getElementById("telemetry-gpu")?.value || "all";
+  try {
+    const data = await ctx.api(`/api/telemetry/history?window=${historyState.window}&series=${historyState.series}&gpu=${encodeURIComponent(gpu)}&max_points=480`);
+    const points = data.points || [];
+    chart.replaceChildren(buildHistorySvg(points, historyState.series));
+    const stats = (data.stats || {})[historyState.series] || {};
+    document.querySelectorAll("#history-stats [data-stat]").forEach((dd) => {
+      dd.textContent = formatValue(historyState.series, stats[dd.dataset.stat]);
+    });
+    const hint = $("history-hint");
+    if (hint) {
+      const minutes = Math.round((data.window_seconds || 0) / 60);
+      hint.textContent = data.sample_count
+        ? `${data.sample_count} samples over the last ${minutes} min · ~${data.sample_interval_seconds || 1}s resolution · history keeps up to ${Math.round((data.max_window_seconds || 7200) / 3600)}h since the service started.`
+        : "Collecting samples… history fills in as the service runs.";
+    }
+  } catch (error) {
+    chart.replaceChildren(el("p", "hint", error.message || "Could not load telemetry history."));
+  }
+}
+
+export function openTelemetryHistory(series) {
+  historyState.series = SERIES_LABEL[series] ? series : "cpu";
+  const select = $("history-series");
+  if (select) select.value = historyState.series;
+  const sub = $("history-sub");
+  if (sub) sub.textContent = SERIES_LABEL[historyState.series];
+  openModal("telemetry-history-modal");
+  refreshHistory();
+  clearInterval(historyState.timer);
+  historyState.timer = setInterval(() => {
+    if ($("telemetry-history-modal")?.hidden) {
+      clearInterval(historyState.timer);
+      return;
+    }
+    refreshHistory();
+  }, 5000);
+}
+
+function bindTelemetryHistory() {
+  document.querySelectorAll("canvas.idle-chart[data-series]").forEach((canvas) => {
+    const series = SERIES_FROM_CANVAS[canvas.dataset.series];
+    const wrap = canvas.closest(".chart-wrap");
+    if (!series || !wrap || wrap.dataset.historyBound) return;
+    wrap.dataset.historyBound = "1";
+    wrap.classList.add("is-history-link");
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "button");
+    wrap.setAttribute("aria-label", `Open ${SERIES_LABEL[series]} history`);
+    wrap.title = `Open ${SERIES_LABEL[series]} history`;
+    wrap.addEventListener("click", () => openTelemetryHistory(series));
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openTelemetryHistory(series);
+      }
+    });
+  });
+  document.querySelectorAll("#history-range [data-window]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      historyState.window = Number(btn.dataset.window) || 900;
+      document.querySelectorAll("#history-range [data-window]").forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("is-active", active);
+        other.setAttribute("aria-checked", active ? "true" : "false");
+      });
+      refreshHistory();
+    });
+  });
+  $("history-series")?.addEventListener("change", (event) => {
+    historyState.series = event.target.value;
+    const sub = $("history-sub");
+    if (sub) sub.textContent = SERIES_LABEL[historyState.series];
+    refreshHistory();
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Network drives                                                                             */
+/* ------------------------------------------------------------------------------------------ */
+function renderMounts(data) {
+  const system = $("system-mounts");
+  const managed = $("managed-mounts");
+  if (!system || !managed) return;
+  system.replaceChildren();
+  managed.replaceChildren();
+  (data.system || []).forEach((item) => {
+    const row = el("div", "mount-row is-system");
+    const main = el("div", "mount-main");
+    main.append(el("strong", "", item.mount_point), el("span", "hint", `${item.fstype}${item.read_only ? " · read-only" : ""} · system-managed`));
+    const pill = el("span", "pill location-pill is-nas", "SYSTEM");
+    pill.title = "Managed by the host (e.g. /etc/fstab) — Anvil-LLM never changes it";
+    row.append(main, pill);
+    system.append(row);
+  });
+  if (!(data.managed || []).length) {
+    managed.append(el("p", "hint", "No network drives mounted by Anvil-LLM yet."));
+  }
+  (data.managed || []).forEach((item) => {
+    const row = el("div", "mount-row");
+    const main = el("div", "mount-main");
+    const source = item.protocol === "smb" ? `//${item.host}/${item.share}` : `${item.host}:${item.share}`;
+    main.append(
+      el("strong", "", `${item.name} → ${item.mount_point}`),
+      el("span", "hint", `${item.protocol.toUpperCase()} ${source}${item.read_only ? " · read-only" : " · read-write"}${item.guest ? " · guest" : item.username ? ` · ${item.username}` : ""}`),
+    );
+    const state = el("span", `pill ${item.mounted ? "is-running" : ""}`, item.mounted ? "Mounted" : "Not mounted");
+    const actions = el("div", "mount-actions");
+    if (!item.mounted) {
+      const remount = el("button", "btn btn-ghost btn-compact", "Mount");
+      remount.type = "button";
+      remount.addEventListener("click", async () => {
+        try {
+          await ctx.api(`/api/storage/mounts/${encodeURIComponent(item.name)}/remount`, { method: "POST", body: "{}" });
+          toast(`Mounted ${item.name}.`, "success");
+          loadMounts();
+          ctx.refreshLibrary().catch(() => {});
+        } catch (error) {
+          toast(error.message || "Mount failed.", "error");
+        }
+      });
+      actions.append(remount);
+    }
+    const remove = el("button", "btn btn-danger btn-compact", "Unmount & Remove");
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Unmount ${item.mount_point} and remove it from Anvil-LLM? Files on the share are not touched.`)) return;
+      try {
+        await ctx.api(`/api/storage/mounts/${encodeURIComponent(item.name)}`, { method: "DELETE" });
+        toast(`Removed ${item.name}.`, "success");
+        loadMounts();
+        ctx.refreshLibrary().catch(() => {});
+      } catch (error) {
+        toast(error.message || "Unmount failed.", "error");
+      }
+    });
+    actions.append(remove);
+    row.append(main, state, actions);
+    managed.append(row);
+  });
+  const point = $("mount-point");
+  if (point && !point.value) point.placeholder = `${data.mount_root || "/mnt/anvil-mounts"}/${$("mount-name")?.value || "<name>"}`;
+}
+
+async function loadMounts() {
+  try {
+    renderMounts(await ctx.api("/api/storage/mounts"));
+  } catch {
+    /* optional card */
+  }
+}
+
+function syncMountForm() {
+  const protocol = $("mount-protocol")?.value || "smb";
+  const guest = $("mount-guest")?.checked;
+  const guestField = $("mount-guest-field");
+  if (guestField) guestField.hidden = protocol !== "smb";
+  const creds = $("mount-credentials");
+  if (creds) creds.hidden = protocol !== "smb" || guest;
+  const share = $("mount-share");
+  if (share) share.placeholder = protocol === "smb" ? "general/AI/models" : "/export/models";
+  const point = $("mount-point");
+  if (point) point.placeholder = `/mnt/anvil-mounts/${$("mount-name")?.value || "<name>"}`;
+}
+
+async function submitMount(event) {
+  event.preventDefault();
+  const body = {
+    name: $("mount-name").value.trim(),
+    protocol: $("mount-protocol").value,
+    host: $("mount-host").value.trim(),
+    share: $("mount-share").value.trim(),
+    mount_point: $("mount-point").value.trim() || null,
+    read_only: $("mount-readonly").checked,
+    guest: $("mount-guest").checked,
+    username: $("mount-username").value.trim() || null,
+    password: $("mount-password").value || null,
+  };
+  const btn = $("mount-submit");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await ctx.api("/api/storage/mounts", { method: "POST", body: JSON.stringify(body) });
+    $("mount-password").value = "";
+    renderMounts(data);
+    toast(`Mounted ${body.name} at ${data.mount?.mount_point}.`, "success", "Added to the Library scan folders.", { notify: true });
+    ctx.refreshLibrary().catch(() => {});
+  } catch (error) {
+    toast(error.message || "Mount failed.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindMounts() {
+  $("mount-form")?.addEventListener("submit", submitMount);
+  ["mount-protocol", "mount-guest", "mount-name"].forEach((id) => $(id)?.addEventListener("input", syncMountForm));
+  $("mount-protocol")?.addEventListener("change", syncMountForm);
+  $("mount-guest")?.addEventListener("change", syncMountForm);
+  syncMountForm();
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Backup & restore                                                                           */
+/* ------------------------------------------------------------------------------------------ */
+async function exportBackup() {
+  try {
+    const res = await fetch("/api/backup/export", { cache: "no-store" });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "anvil-llm-backup.json";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    const status = $("backup-status");
+    if (status) status.textContent = `Downloaded ${name}.`;
+  } catch (error) {
+    toast(error.message || "Could not export a backup.", "error");
+  }
+}
+
+async function restoreBackup(file) {
+  if (!file) return;
+  let text = "";
+  try {
+    text = await file.text();
+    const parsed = JSON.parse(text);
+    if (parsed?.format !== "anvil-llm-backup") throw new Error("This file is not an Anvil-LLM backup.");
+  } catch (error) {
+    toast(error.message || "That file is not valid JSON.", "error");
+    return;
+  }
+  if (!window.confirm(`Restore ${file.name}? Current settings and saved servers are replaced (a pre-restore snapshot is saved first).`)) return;
+  try {
+    const data = await ctx.api("/api/backup/restore", { method: "POST", body: text });
+    const r = data.restored || {};
+    const status = $("backup-status");
+    if (status) status.textContent = `Restored ${r.servers || 0} server(s), ${r.settings || 0} setting(s), ${r.folders || 0} folder(s). Snapshot: ${data.pre_restore_snapshot || "n/a"}`;
+    toast("Backup restored.", "success", "Reloading…", { notify: true });
+    setTimeout(() => ctx.reloadAll(), 1500);
+  } catch (error) {
+    toast(error.message || "Restore failed.", "error");
+  }
+}
+
+function bindBackup() {
+  $("backup-export")?.addEventListener("click", exportBackup);
+  $("backup-file")?.addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    restoreBackup(file);
+    event.target.value = "";
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Factory reset                                                                              */
+/* ------------------------------------------------------------------------------------------ */
+function bindFactoryReset() {
+  $("factory-reset-open")?.addEventListener("click", () => {
+    const input = $("reset-confirm");
+    if (input) input.value = "";
+    const box = $("reset-remove-models");
+    if (box) box.checked = false;
+    const submit = $("reset-submit");
+    if (submit) submit.disabled = true;
+    openModal("factory-reset-modal");
+    input?.focus();
+  });
+  $("reset-confirm")?.addEventListener("input", (event) => {
+    const submit = $("reset-submit");
+    if (submit) submit.disabled = event.target.value !== "RESET";
+  });
+  $("reset-submit")?.addEventListener("click", async () => {
+    if ($("reset-confirm")?.value !== "RESET") return;
+    const submit = $("reset-submit");
+    submit.disabled = true;
+    try {
+      const data = await ctx.api("/api/system/factory-reset", {
+        method: "POST",
+        body: JSON.stringify({ confirm: "RESET", remove_local_models: Boolean($("reset-remove-models")?.checked) }),
+      });
+      closeModal("factory-reset-modal");
+      Object.keys(localStorage).filter((key) => key.startsWith("llm-dash") || key.startsWith("anvil")).forEach((key) => localStorage.removeItem(key));
+      const removed = data.models ? ` · removed ${data.models.removed} local model file(s)` : "";
+      toast("Factory reset complete.", "success", `Snapshot: ${data.pre_reset_snapshot || "n/a"}${removed}`, { notify: false });
+      setTimeout(() => window.location.reload(), 1500);
+    } catch (error) {
+      submit.disabled = false;
+      toast(error.message || "Factory reset failed.", "error");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* First-run setup wizard                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+function renderWizardStep() {
+  const step = wizardState.step;
+  const labels = ["Hardware", "Storage", "Password", "Model"];
+  document.querySelectorAll("[data-wizard-step]").forEach((section) => {
+    section.hidden = Number(section.dataset.wizardStep) !== step;
+  });
+  document.querySelectorAll("#wizard-steps li").forEach((li, index) => {
+    li.classList.toggle("is-active", index + 1 === step);
+    li.classList.toggle("is-done", index + 1 < step);
+  });
+  const label = $("wizard-step-label");
+  if (label) label.textContent = `Step ${step} of 4 · ${labels[step - 1]}`;
+  const back = $("wizard-back");
+  if (back) back.disabled = step === 1;
+  const next = $("wizard-next");
+  if (next) next.textContent = step === 4 ? "Finish" : "Next";
+  const err = $("wizard-error");
+  if (err) err.hidden = true;
+}
+
+function fillWizard(status) {
+  const hw = status.hardware || {};
+  const list = $("wizard-hardware");
+  if (list) {
+    list.replaceChildren();
+    const rows = [
+      ["CPU", `${hw.cpu?.name || "Unknown"} · ${hw.cpu?.cores || "?"} cores / ${hw.cpu?.threads || "?"} threads`],
+      ["Memory", hw.ram_gb ? `${hw.ram_gb} GB` : "Unknown"],
+      ["GPU", (hw.gpus || []).map((g) => g.label || g.name).join(", ") || "None detected (CPU inference)"],
+      ["Detected backend", String(hw.detected_backend || "cpu").toUpperCase()],
+    ];
+    rows.forEach(([dt, dd]) => {
+      const div = el("div");
+      div.append(el("dt", "", dt), el("dd", "", dd));
+      list.append(div);
+    });
+  }
+  const folder = $("wizard-models-folder");
+  if (folder && !folder.value) folder.value = status.default_models_dir || "";
+  const models = $("wizard-models");
+  if (models) {
+    models.replaceChildren();
+    const none = el("label", "check-field wizard-model");
+    const noneInput = document.createElement("input");
+    noneInput.type = "radio";
+    noneInput.name = "wizard-model";
+    noneInput.value = "";
+    noneInput.checked = true;
+    none.append(noneInput, el("span", "", "Skip — I'll add models later"));
+    models.append(none);
+    (status.starter_models || []).forEach((item) => {
+      const label = el("label", "check-field wizard-model");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "wizard-model";
+      input.value = item.id;
+      const text = el("span");
+      text.append(el("strong", "", item.label), el("span", "hint", ` ${item.note || ""}`));
+      label.append(input, text);
+      models.append(label);
+    });
+  }
+  const userField = $("wizard-username");
+  if (status.has_users && userField) {
+    userField.disabled = true;
+    $("wizard-password").disabled = true;
+    userField.placeholder = "An admin account already exists";
+  }
+}
+
+export async function openWizard() {
+  try {
+    wizardState.status = await ctx.api("/api/setup/status");
+  } catch (error) {
+    toast(error.message || "Could not load setup status.", "error");
+    return;
+  }
+  wizardState.step = 1;
+  fillWizard(wizardState.status);
+  renderWizardStep();
+  openModal("setup-wizard-modal");
+}
+
+function wizardError(message) {
+  const err = $("wizard-error");
+  if (err) {
+    err.textContent = message;
+    err.hidden = false;
+  }
+}
+
+async function wizardNext() {
+  const step = wizardState.step;
+  if (step === 3) {
+    const username = $("wizard-username")?.value.trim();
+    const password = $("wizard-password")?.value || "";
+    if (username && !$("wizard-username").disabled) {
+      if (password.length < 8) {
+        wizardError("Password must be at least 8 characters (or clear the username to skip).");
+        return;
+      }
+      try {
+        const data = await ctx.api("/api/auth/setup", {
+          method: "POST",
+          body: JSON.stringify({ username, password, login_required: Boolean($("wizard-login-required")?.checked) }),
+        });
+        $("wizard-username").disabled = true;
+        $("wizard-password").disabled = true;
+        $("wizard-password").value = "";
+        const rec = $("wizard-recovery");
+        if (rec && data?.recovery_key) {
+          rec.hidden = false;
+          rec.textContent = `Recovery key (save it now — shown once): ${data.recovery_key}`;
+          return; // let the user copy the key, then press Next again
+        }
+      } catch (error) {
+        wizardError(error.message || "Could not create the admin account.");
+        return;
+      }
+    }
+  }
+  if (step < 4) {
+    wizardState.step += 1;
+    renderWizardStep();
+    return;
+  }
+  await finishWizard(false);
+}
+
+async function finishWizard(skipped) {
+  const body = skipped
+    ? { skipped: true }
+    : { models_folder: $("wizard-models-folder")?.value.trim() || null, gpu_backend: $("wizard-backend")?.value || null };
+  try {
+    await ctx.api("/api/setup/complete", { method: "POST", body: JSON.stringify(body) });
+  } catch (error) {
+    wizardError(error.message || "Could not finish setup.");
+    return;
+  }
+  const choice = document.querySelector("input[name='wizard-model']:checked")?.value;
+  const starter = (wizardState.status?.starter_models || []).find((item) => item.id === choice);
+  closeModal("setup-wizard-modal");
+  if (!skipped && starter) {
+    try {
+      await ctx.api("/api/marketplace/downloads", {
+        method: "POST",
+        body: JSON.stringify({ repo_id: starter.repo_id, filename: starter.filename, target_folder: body.models_folder || "", source: "huggingface" }),
+      });
+      pushNotification({ title: `Downloading ${starter.filename}`, detail: starter.repo_id, kind: "info" });
+    } catch (error) {
+      toast(error.message || "Could not start the starter model download.", "error");
+    }
+  }
+  toast(skipped ? "Setup skipped — re-run it any time from Settings." : "Setup complete. Welcome to Anvil-LLM!", "success", "", { notify: false });
+  ctx.refreshLibrary().catch(() => {});
+}
+
+function bindWizard() {
+  $("wizard-next")?.addEventListener("click", () => wizardNext());
+  $("wizard-back")?.addEventListener("click", () => {
+    if (wizardState.step > 1) {
+      wizardState.step -= 1;
+      renderWizardStep();
+    }
+  });
+  $("wizard-skip")?.addEventListener("click", () => finishWizard(true));
+  $("wizard-rerun")?.addEventListener("click", () => openWizard());
+}
+
+async function maybeShowWizard() {
+  try {
+    const status = await ctx.api("/api/setup/status");
+    // Only a genuinely fresh install (no saved servers, no users, flag unset) auto-opens it.
+    if (status?.show_wizard) {
+      wizardState.status = status;
+      wizardState.step = 1;
+      fillWizard(status);
+      renderWizardStep();
+      openModal("setup-wizard-modal");
+    }
+  } catch {
+    /* login gate or offline: never block the dashboard */
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Multi-modal engines                                                                        */
+/* ------------------------------------------------------------------------------------------ */
+function applyEngines(data) {
+  Object.entries(data || {}).forEach(([name, info]) => {
+    const pill = document.querySelector(`[data-engine-status="${name}"]`);
+    if (pill) {
+      if (name === "embeddings") pill.textContent = info.ready ? "Ready" : "No server";
+      else pill.textContent = info.ready ? "Ready" : info.installed ? "Needs model" : "Not installed";
+      pill.classList.toggle("is-running", Boolean(info.ready));
+    }
+    const msg = document.querySelector(`[data-engine-message="${name}"]`);
+    if (msg) {
+      const install = info.install && info.install.state && info.install.state !== "idle"
+        ? ` · ${info.install.state === "running" ? `Downloading… ${info.install.progress || 0}%` : info.install.message}`
+        : "";
+      const where = info.binary ? ` · ${info.binary}` : "";
+      msg.textContent = `${info.message || ""}${where}${install}`;
+    }
+    const cfgBox = document.querySelector(`[data-engine-config="${name}"]`);
+    if (cfgBox && info.config) {
+      cfgBox.querySelectorAll("[data-engine-field]").forEach((input) => {
+        if (document.activeElement === input) return;
+        input.value = info.config[input.dataset.engineField] || (input.tagName === "SELECT" ? input.options[0]?.value : "");
+      });
+      cfgBox.querySelectorAll("[data-engine-install]").forEach((btn) => {
+        const action = btn.dataset.action;
+        btn.hidden = action === "binary" ? !info.can_install_binary : !info.can_download_model;
+        btn.disabled = info.install?.state === "running";
+      });
+    }
+  });
+  const running = Object.values(data || {}).some((info) => info?.install?.state === "running");
+  clearTimeout(enginesTimer);
+  if (running) enginesTimer = setTimeout(() => loadEngines(), 2000);
+}
+
+async function loadEngines() {
+  try {
+    applyEngines(await ctx.api("/api/engines"));
+  } catch {
+    /* optional */
+  }
+}
+
+async function saveEngine(name) {
+  const box = document.querySelector(`[data-engine-config="${name}"]`);
+  if (!box) return;
+  const body = {};
+  box.querySelectorAll("[data-engine-field]").forEach((input) => {
+    body[input.dataset.engineField] = input.value.trim();
+  });
+  try {
+    await ctx.api(`/api/engines/${name}/config`, { method: "POST", body: JSON.stringify(body) });
+    toast("Engine settings saved.", "success", "", { notify: false });
+    loadEngines();
+  } catch (error) {
+    toast(error.message || "Could not save engine settings.", "error");
+  }
+}
+
+async function installEngine(name, action) {
+  try {
+    await ctx.api(`/api/engines/${name}/install`, { method: "POST", body: JSON.stringify({ action }) });
+    toast("Download started.", "info", "Progress shows on the engine card.", { notify: false });
+    loadEngines();
+  } catch (error) {
+    toast(error.message || "Could not start the download.", "error");
+  }
+}
+
+function setResult(id, text, kind = "") {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = text;
+  node.dataset.kind = kind;
+}
+
+function bindEngines() {
+  $("engines-refresh")?.addEventListener("click", () => loadEngines());
+  document.querySelectorAll("[data-engine-save]").forEach((btn) => btn.addEventListener("click", () => saveEngine(btn.dataset.engineSave)));
+  document.querySelectorAll("[data-engine-install]").forEach((btn) => btn.addEventListener("click", () => installEngine(btn.dataset.engineInstall, btn.dataset.action)));
+  $("embed-test-btn")?.addEventListener("click", async () => {
+    setResult("embed-test-result", "Embedding…");
+    try {
+      const data = await ctx.api("/api/engines/embeddings/test", { method: "POST", body: JSON.stringify({ input: $("embed-test-input").value || "test" }) });
+      setResult("embed-test-result", `${data.dimensions} dimensions from ${data.model} · [${(data.preview || []).map((v) => Number(v).toFixed(3)).join(", ")}, …]`, "ok");
+    } catch (error) {
+      setResult("embed-test-result", error.message || "Embedding failed.", "error");
+    }
+  });
+  $("image-test-btn")?.addEventListener("click", async () => {
+    const btn = $("image-test-btn");
+    btn.disabled = true;
+    setResult("image-test-result", "Generating… (this can take a while on CPU)");
+    try {
+      const data = await ctx.api("/api/engines/image/test", {
+        method: "POST",
+        body: JSON.stringify({ prompt: $("image-test-prompt").value, size: $("image-test-size").value, steps: Number($("image-test-steps").value) || 20 }),
+      });
+      const img = $("image-test-preview");
+      img.src = data.image;
+      img.hidden = false;
+      setResult("image-test-result", `${data.size} · ${data.steps} steps · ${data.elapsed_seconds}s · ${data.model}`, "ok");
+    } catch (error) {
+      setResult("image-test-result", error.message || "Image generation failed.", "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("tts-test-btn")?.addEventListener("click", async () => {
+    setResult("tts-test-result", "Synthesising…");
+    try {
+      const data = await ctx.api("/api/engines/tts/test", { method: "POST", body: JSON.stringify({ input: $("tts-test-input").value || "Hello" }) });
+      const audio = $("tts-test-audio");
+      audio.src = data.audio;
+      audio.hidden = false;
+      audio.play?.().catch(() => {});
+      setResult("tts-test-result", `${Math.round((data.bytes || 0) / 1024)} KB ${data.media_type}`, "ok");
+    } catch (error) {
+      setResult("tts-test-result", error.message || "Speech synthesis failed.", "error");
+    }
+  });
+  $("stt-test-btn")?.addEventListener("click", async () => {
+    const file = $("stt-test-file")?.files?.[0];
+    if (!file) {
+      setResult("stt-test-result", "Choose an audio file first.", "error");
+      return;
+    }
+    setResult("stt-test-result", "Transcribing…");
+    const form = new FormData();
+    form.append("file", file, file.name);
+    form.append("response_format", "verbose_json");
+    try {
+      const res = await fetch("/api/engines/stt/test", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Transcription failed (${res.status})`);
+      setResult("stt-test-result", data.text || "(no speech detected)", "ok");
+    } catch (error) {
+      setResult("stt-test-result", error.message || "Transcription failed.", "error");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+function bindModals() {
+  document.body.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-notes]")) closeModal("notes-modal");
+    if (event.target.closest("[data-close-history]")) {
+      closeModal("telemetry-history-modal");
+      clearInterval(historyState.timer);
+    }
+    if (event.target.closest("[data-close-reset]")) closeModal("factory-reset-modal");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    ["notes-modal", "telemetry-history-modal", "factory-reset-modal"].forEach((id) => {
+      if (!$(id)?.hidden) closeModal(id);
+    });
+  });
+}
+
+let bound = false;
+
+export function initStage3(nextCtx) {
+  ctx = { ...ctx, ...(nextCtx || {}) };
+  if (bound) {
+    loadOverview().catch(() => {});
+    loadMounts();
+    loadEngines();
+    return;
+  }
+  bound = true;
+  bindModals();
+  bindUpdates();
+  bindTelemetryHistory();
+  bindMounts();
+  bindBackup();
+  bindFactoryReset();
+  bindWizard();
+  bindEngines();
+  loadOverview().catch(() => {});
+  loadMounts();
+  loadEngines();
+  maybeShowWizard();
+}

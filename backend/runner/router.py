@@ -238,6 +238,69 @@ async def unified_completions(request: Request):
     return await _proxy(runtime, "/completions", body, stream=stream)
 
 
+# --- v1.5.2: multi-modal OpenAI-compatible routes ---------------------------------------------
+async def _json_body(request: Request) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    return body if isinstance(body, dict) else {}
+
+
+@router.post("/embeddings")
+async def unified_embeddings(request: Request):
+    _require_enabled()
+    from backend.engines.runners import create_embeddings
+
+    body = await _json_body(request)
+    data = await create_embeddings(body)
+    append_log("INFO", "v1-router", "embeddings", f"Routed /v1/embeddings ({len(data.get('data') or [])} input(s))")
+    return JSONResponse(data)
+
+
+@router.post("/images/generations")
+async def unified_images(request: Request):
+    _require_enabled()
+    from backend.engines.runners import generate_images
+
+    body = await _json_body(request)
+    data = await generate_images(body)
+    append_log("INFO", "v1-router", "image", f"Generated {len(data.get('data') or [])} image(s) at {data.get('size')}")
+    return JSONResponse({k: v for k, v in data.items() if k in {"created", "data"}})
+
+
+@router.post("/audio/transcriptions")
+async def unified_transcriptions(request: Request):
+    _require_enabled()
+    from fastapi.responses import PlainTextResponse
+
+    from backend.engines.router import read_audio_request
+    from backend.engines.runners import transcribe
+
+    audio, filename, fields = await read_audio_request(request)
+    fmt = (fields.get("response_format") or "json").lower()
+    result = await transcribe(audio, filename, language=fields.get("language"), response_format=fmt, prompt=fields.get("prompt"))
+    if isinstance(result, str):
+        return PlainTextResponse(result)
+    return JSONResponse(result)
+
+
+@router.post("/audio/speech")
+async def unified_speech(request: Request):
+    _require_enabled()
+    from backend.engines.router import speech_response
+    from backend.engines.runners import speak
+
+    body = await _json_body(request)
+    audio, media = await speak(
+        str(body.get("input") or ""),
+        voice=body.get("voice"),
+        response_format=str(body.get("response_format") or "wav"),
+        speed=body.get("speed"),
+    )
+    return speech_response(audio, media)
+
+
 @router.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
 async def unified_fallback(full_path: str):
     if not unified_router_enabled():

@@ -1,0 +1,348 @@
+"""Run the local multi-modal engines (subprocess, no shell) and the embeddings proxy."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import math
+import shlex
+import shutil
+import tempfile
+import time
+from email.parser import BytesParser
+from email.policy import default as email_policy
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+from backend.engines import registry
+
+IMAGE_TIMEOUT = 900.0
+AUDIO_TIMEOUT = 300.0
+MAX_AUDIO_BYTES = 50 * 1024 * 1024
+MAX_TTS_CHARS = 4096
+_locks = {name: asyncio.Lock() for name in ("image", "stt", "tts")}
+
+
+def _not_ready(engine: str) -> HTTPException:
+    status = registry.engine_status(engine)
+    return HTTPException(status_code=503, detail=f"{status['label']} is not ready: {status['message']}")
+
+
+async def _run(argv: list[str], *, timeout: float, stdin: bytes | None = None, cwd: str | None = None) -> tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise HTTPException(status_code=504, detail="The engine timed out.") from None
+    return proc.returncode or 0, out or b"", err or b""
+
+
+def _extra(engine: str) -> list[str]:
+    text = registry.get_config(engine).get("extra_args") or ""
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return []
+
+
+def _tail(data: bytes) -> str:
+    return data.decode("utf-8", "replace").strip()[-400:]
+
+
+# --------------------------------------------------------------------------------------------
+# Image generation (stable-diffusion.cpp)
+# --------------------------------------------------------------------------------------------
+def parse_size(value: Any, default: tuple[int, int] = (512, 512)) -> tuple[int, int]:
+    text = str(value or "").lower().strip()
+    if not text:
+        return default
+    try:
+        w, h = (int(part) for part in text.split("x", 1))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="size must look like 512x512.") from None
+    if not (64 <= w <= 2048 and 64 <= h <= 2048):
+        raise HTTPException(status_code=400, detail="size must be between 64 and 2048 pixels per side.")
+    return (w // 64) * 64 or 64, (h // 64) * 64 or 64
+
+
+async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt is required.")
+    binary = registry.find_binary("image")
+    model = registry.find_model("image")
+    if not binary or not model:
+        raise _not_ready("image")
+    width, height = parse_size(body.get("size"))
+    if body.get("width") and body.get("height"):
+        width, height = parse_size(f"{body['width']}x{body['height']}")
+    try:
+        steps = max(1, min(150, int(body.get("steps") or 20)))
+        count = max(1, min(4, int(body.get("n") or 1)))
+        cfg = float(body.get("cfg_scale") or 7.0)
+        seed = int(body.get("seed") if body.get("seed") is not None else -1)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="steps, n, cfg_scale and seed must be numbers.") from None
+    negative = str(body.get("negative_prompt") or "")[:2000]
+    started = time.perf_counter()
+    images = []
+    async with _locks["image"]:
+        with tempfile.TemporaryDirectory(prefix="anvil-sd-") as tmp:
+            for index in range(count):
+                out = Path(tmp) / f"image-{index}.png"
+                argv = [
+                    str(binary), "-m", str(model), "-p", prompt[:4000], "-W", str(width), "-H", str(height),
+                    "--steps", str(steps), "--cfg-scale", f"{cfg:g}", "-s", str(seed + index if seed >= 0 else -1),
+                    "-o", str(out),
+                ]
+                if negative:
+                    argv.extend(["-n", negative])
+                argv.extend(_extra("image"))
+                code, _, err = await _run(argv, timeout=IMAGE_TIMEOUT, cwd=tmp)
+                if code != 0 or not out.is_file():
+                    raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {_tail(err) or f'exit {code}'}")
+                images.append(base64.b64encode(out.read_bytes()).decode("ascii"))
+    fmt = str(body.get("response_format") or "b64_json")
+    data = [{"b64_json": item, "revised_prompt": prompt} for item in images]
+    if fmt == "url":
+        data = [{"url": f"data:image/png;base64,{item}", "revised_prompt": prompt} for item in images]
+    return {
+        "created": int(time.time()),
+        "data": data,
+        "model": model.name,
+        "size": f"{width}x{height}",
+        "steps": steps,
+        "elapsed_seconds": round(time.perf_counter() - started, 2),
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Speech-to-text (whisper.cpp)
+# --------------------------------------------------------------------------------------------
+def parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, tuple[str, bytes]]]:
+    """Minimal multipart/form-data parser (no python-multipart dependency)."""
+    if "multipart/form-data" not in (content_type or "").lower():
+        raise HTTPException(status_code=400, detail="Expected multipart/form-data.")
+    message = BytesParser(policy=email_policy).parsebytes(
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + body
+    )
+    fields: dict[str, str] = {}
+    files: dict[str, tuple[str, bytes]] = {}
+    if not message.is_multipart():
+        raise HTTPException(status_code=400, detail="Malformed multipart body.")
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename is not None:
+            files[str(name)] = (str(filename), payload)
+        else:
+            fields[str(name)] = payload.decode("utf-8", "replace")
+    return fields, files
+
+
+async def _to_wav(src: Path, tmp: Path) -> Path:
+    if src.suffix.lower() == ".wav":
+        return src
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return src  # recent whisper-cli reads mp3/ogg/flac directly
+    out = tmp / "input-16k.wav"
+    code, _, err = await _run([ffmpeg, "-nostdin", "-y", "-i", str(src), "-ar", "16000", "-ac", "1", str(out)], timeout=120.0)
+    if code != 0:
+        raise HTTPException(status_code=400, detail=f"Could not decode audio: {_tail(err)}")
+    return out
+
+
+async def transcribe(audio: bytes, filename: str = "audio.wav", *, language: str | None = None, response_format: str = "json", prompt: str | None = None):
+    if not audio:
+        raise HTTPException(status_code=400, detail="An audio file is required (form field 'file').")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file is too large (50 MB max).")
+    binary = registry.find_binary("stt")
+    model = registry.find_model("stt")
+    if not binary or not model:
+        raise _not_ready("stt")
+    suffix = Path(filename or "audio.wav").suffix.lower() or ".wav"
+    if suffix not in {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".webm", ".mp4", ".mpeg", ".mpga", ".oga", ".opus"}:
+        suffix = ".wav"
+    started = time.perf_counter()
+    async with _locks["stt"]:
+        with tempfile.TemporaryDirectory(prefix="anvil-stt-") as tmp_name:
+            tmp = Path(tmp_name)
+            src = tmp / f"input{suffix}"
+            src.write_bytes(audio)
+            wav = await _to_wav(src, tmp)
+            base = tmp / "transcript"
+            argv = [str(binary), "-m", str(model), "-f", str(wav), "-nt", "-np", "-otxt", "-of", str(base)]
+            if language and language.isalpha() and len(language) <= 8:
+                argv.extend(["-l", language.lower()])
+            if prompt:
+                argv.extend(["--prompt", prompt[:800]])
+            argv.extend(_extra("stt"))
+            code, out, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name)
+            if code != 0:
+                raise HTTPException(status_code=502, detail=f"whisper.cpp failed: {_tail(err) or f'exit {code}'}")
+            txt = base.with_suffix(".txt")
+            text = txt.read_text(encoding="utf-8", errors="replace") if txt.is_file() else out.decode("utf-8", "replace")
+    text = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    elapsed = round(time.perf_counter() - started, 2)
+    if response_format == "text":
+        return text
+    payload: dict[str, Any] = {"text": text}
+    if response_format == "verbose_json":
+        payload.update(task="transcribe", language=language or "auto", duration=None, elapsed_seconds=elapsed, model=model.name)
+    return payload
+
+
+# --------------------------------------------------------------------------------------------
+# Text-to-speech (Piper / Kokoro)
+# --------------------------------------------------------------------------------------------
+async def speak(text: str, *, voice: str | None = None, response_format: str = "wav", speed: float | None = None) -> tuple[bytes, str]:
+    text = str(text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="input is required.")
+    if len(text) > MAX_TTS_CHARS:
+        raise HTTPException(status_code=400, detail=f"input is limited to {MAX_TTS_CHARS} characters.")
+    cfg = registry.get_config("tts")
+    backend = cfg["backend"]
+    binary = registry.find_binary("tts")
+    model = registry.find_model("tts")
+    if not binary or (backend == "piper" and not model):
+        raise _not_ready("tts")
+    async with _locks["tts"]:
+        with tempfile.TemporaryDirectory(prefix="anvil-tts-") as tmp_name:
+            tmp = Path(tmp_name)
+            out = tmp / "speech.wav"
+            if backend == "piper":
+                argv = [str(binary), "--model", str(model), "--output_file", str(out)]
+                if speed and 0.25 <= float(speed) <= 4.0:
+                    argv.extend(["--length_scale", f"{1.0 / float(speed):.3f}"])
+                argv.extend(_extra("tts"))
+                code, _, err = await _run(argv, timeout=AUDIO_TIMEOUT, stdin=text.encode("utf-8"), cwd=tmp_name)
+            else:
+                source = tmp / "input.txt"
+                source.write_text(text, encoding="utf-8")
+                argv = [str(binary), str(source), str(out)]
+                if voice and voice.replace("_", "").isalnum():
+                    argv.extend(["--voice", voice])
+                if model:
+                    argv.extend(["--model", str(model)])
+                if cfg.get("voices"):
+                    argv.extend(["--voices", cfg["voices"]])
+                if speed and 0.5 <= float(speed) <= 2.0:
+                    argv.extend(["--speed", f"{float(speed):g}"])
+                argv.extend(_extra("tts"))
+                code, _, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name)
+            if code != 0 or not out.is_file():
+                raise HTTPException(status_code=502, detail=f"{backend} failed: {_tail(err) or f'exit {code}'}")
+            fmt = (response_format or "wav").lower()
+            if fmt in {"mp3", "opus", "aac", "flac"} and shutil.which("ffmpeg"):
+                converted = tmp / f"speech.{fmt}"
+                code, _, _ = await _run([shutil.which("ffmpeg"), "-nostdin", "-y", "-i", str(out), str(converted)], timeout=120.0)
+                if code == 0 and converted.is_file():
+                    media = {"mp3": "audio/mpeg", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}[fmt]
+                    return converted.read_bytes(), media
+            return out.read_bytes(), "audio/wav"
+
+
+# --------------------------------------------------------------------------------------------
+# Embeddings (llama-server --embedding)
+# --------------------------------------------------------------------------------------------
+def embedding_runtimes() -> list:
+    from backend.runner.manager import running_servers
+
+    out = []
+    for item in running_servers():
+        if item.status != "running":
+            continue
+        from backend.runner.llama import runtime_capabilities
+
+        caps = runtime_capabilities(item)
+        flags = item.enabled_capabilities or {}
+        if "Embedding" in caps and flags.get("Embedding", True) is not False:
+            out.append(item)
+        elif "--embedding" in (item.extra_flags or "") or "--embeddings" in (item.extra_flags or ""):
+            out.append(item)
+    return out
+
+
+def resolve_embedding_runtime(model: str | None = None):
+    candidates = embedding_runtimes()
+    if not candidates:
+        raise HTTPException(
+            status_code=503,
+            detail="No embedding server is running. Start a server with an embedding model (e.g. nomic-embed-text, bge-m3) "
+                   "— Anvil-LLM launches it with --embedding automatically.",
+        )
+    needle = str(model or "").strip()
+    if not needle:
+        return candidates[0]
+    for item in candidates:
+        names = {item.id, item.model_name, item.model, Path(str(item.model or "")).name, Path(str(item.model or "")).stem}
+        if needle in {n for n in names if n}:
+            return item
+    return candidates[0]
+
+
+def emulated_embeddings(inputs: list[str], model: str, dims: int = 384) -> dict[str, Any]:
+    data = []
+    for index, text in enumerate(inputs):
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        raw = [((digest[i % len(digest)] / 255.0) - 0.5) * math.sin(i + 1) for i in range(dims)]
+        norm = math.sqrt(sum(v * v for v in raw)) or 1.0
+        data.append({"object": "embedding", "index": index, "embedding": [round(v / norm, 6) for v in raw]})
+    tokens = sum(max(1, len(text.split())) for text in inputs)
+    return {"object": "list", "data": data, "model": model, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}}
+
+
+def normalize_inputs(value: Any) -> list[str]:
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        items = list(value)
+    else:
+        raise HTTPException(status_code=400, detail="input must be a string or a list of strings.")
+    if not items or len(items) > 256:
+        raise HTTPException(status_code=400, detail="input must contain 1-256 strings.")
+    return items
+
+
+async def create_embeddings(body: dict[str, Any]) -> dict[str, Any]:
+    import httpx
+
+    inputs = normalize_inputs(body.get("input"))
+    runtime = resolve_embedding_runtime(body.get("model"))
+    model_id = runtime.model_name or Path(str(runtime.model or "")).name or runtime.id
+    if runtime.emulated:
+        return emulated_embeddings(inputs, model_id)
+    from backend.runner.llama import get_runner
+    from backend.runner.router import _base_url
+
+    headers = {"Content-Type": "application/json", **get_runner().upstream_headers(runtime)}
+    payload = {**body, "input": inputs, "model": body.get("model") or model_id}
+    try:
+        async with httpx.AsyncClient(timeout=600.0) as client:
+            resp = await client.post(f"{_base_url(runtime)}/embeddings", json=payload, headers=headers)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach the embedding server: {exc}") from exc
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text[:500] or "Embedding server returned an error.")
+    try:
+        return resp.json()
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=502, detail="Embedding server returned invalid JSON.") from None

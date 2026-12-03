@@ -14,6 +14,8 @@ let open = false;
 let bound = false;
 let nextId = 1;
 const MAX_ITEMS = 50;
+/* v1.5.2: available llama.cpp / Anvil-LLM updates pinned at the top of the dropdown. */
+let updateNotices = [];
 
 function formatBytes(value) {
   const fn = hooks.formatDataSize || ((n) => `${n} B`);
@@ -82,11 +84,19 @@ function updateBadge() {
   const btn = document.getElementById("notify-btn");
   if (!badge || !btn) return;
   const running = activeCount();
+  btn.classList.toggle("has-update", updateNotices.length > 0);
   badge.classList.toggle("is-active", running > 0);
   if (running > 0) {
     badge.hidden = false;
     badge.textContent = String(running);
     btn.setAttribute("aria-label", `Notifications, ${running} active download${running === 1 ? "" : "s"}`);
+    return;
+  }
+  if (unread > 0 || updateNotices.length > 0) {
+    const count = unread + updateNotices.length;
+    badge.hidden = false;
+    badge.textContent = String(count);
+    btn.setAttribute("aria-label", `Notifications, ${count} unread${updateNotices.length ? `, ${updateNotices.length} update${updateNotices.length === 1 ? "" : "s"} available` : ""}`);
     return;
   }
   if (unread > 0) {
@@ -221,9 +231,60 @@ function renderActivityList() {
   });
 }
 
+function renderUpdatesList() {
+  const section = document.getElementById("notify-updates-section");
+  const list = document.getElementById("notify-updates-list");
+  if (!section || !list) return;
+  section.hidden = updateNotices.length === 0;
+  list.replaceChildren();
+  updateNotices.forEach((notice) => {
+    const row = document.createElement("div");
+    row.className = "notify-job notify-update";
+    row.dataset.updateComponent = notice.component || "";
+    const head = document.createElement("div");
+    head.className = "notify-job-head";
+    const title = document.createElement("strong");
+    title.textContent = notice.title || "Update available";
+    const actions = document.createElement("div");
+    actions.className = "notify-update-actions";
+    const info = document.createElement("button");
+    info.type = "button";
+    info.className = "btn btn-ghost btn-compact";
+    info.textContent = "Info";
+    info.setAttribute("aria-label", `What's changed: ${notice.title || "update"}`);
+    info.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      hooks.onUpdateInfo?.(notice);
+    });
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "btn btn-accent btn-compact";
+    apply.textContent = "Update";
+    apply.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      hooks.onUpdateApply?.(notice);
+    });
+    actions.append(info, apply);
+    head.append(title, actions);
+    const meta = document.createElement("div");
+    meta.className = "notify-meta";
+    meta.textContent = notice.detail || "";
+    row.append(head, meta);
+    list.append(row);
+  });
+}
+
+export function setUpdateNotices(list) {
+  updateNotices = Array.isArray(list) ? list.slice(0, 4) : [];
+  renderNotifications();
+}
+
 export function renderNotifications() {
   updateBadge();
   if (!isOpen()) return;
+  renderUpdatesList();
   renderActiveList();
   renderActivityList();
   positionPopover();
@@ -323,4 +384,9 @@ export function refreshNotifications() {
   if (isOpen()) {
     renderActiveList();
   }
+}
+
+/* v1.5.2: let other modules add hooks (e.g. update Info / Update actions) after init. */
+export function setNotificationHooks(extra) {
+  hooks = { ...hooks, ...(extra || {}) };
 }

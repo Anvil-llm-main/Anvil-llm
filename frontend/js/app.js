@@ -1,6 +1,7 @@
 import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { handleUnauthorized, initAuth } from "./auth.js";
+import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 
 const VIEWS = {
   dashboard: {
@@ -539,7 +540,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.1";
+    const label = data?.version ? `v${data.version}` : "v1.5.2";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1020,10 +1021,27 @@ function radarFindingsList(findings) {
   return list;
 }
 
-function radarDetails(radar) {
+function modelLocation(model) {
+  const raw = String(model?.location || "").toUpperCase();
+  if (raw === "NAS" || raw === "REMOTE" || raw === "LOCAL") return raw;
+  const path = String(model?.folder || model?.path || "");
+  return path.startsWith("/mnt/") || path.startsWith("/media/") ? "NAS" : "LOCAL";
+}
+
+function makeLocationPill(model) {
+  const where = modelLocation(model);
+  const pill = document.createElement("span");
+  pill.className = `location-pill is-${where.toLowerCase()}`;
+  pill.textContent = where;
+  pill.title = `${where === "LOCAL" ? "Local disk" : "Network share"}: ${model?.path || model?.folder || ""}`;
+  pill.setAttribute("aria-label", pill.title);
+  return pill;
+}
+
+function radarDetails(radar, { badge = true } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "radar-row";
-  wrap.append(radarBadge(radar));
+  if (badge) wrap.append(radarBadge(radar));
   const findings = radar?.findings || [];
   if (findings.length) {
     const details = document.createElement("details");
@@ -1152,7 +1170,7 @@ function renderLibraryTable() {
   if (!filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 6;
+    td.colSpan = 5;
     td.className = "empty-cell";
     td.textContent = libraryModels.length
       ? "No models match this filter."
@@ -1184,7 +1202,11 @@ function renderLibraryTable() {
     strong.textContent = model.name;
     name.append(strong);
     const caps = capabilityList(model);
-    if (caps.length) name.append(makeCapabilityPills(caps));
+    // v1.5.2: one pill row — capabilities, then the GGUF-Radar verdict, then LOCAL / NAS.
+    const pills = makeCapabilityPills(caps);
+    pills.classList.add("library-pills");
+    pills.append(radarBadge(model.radar, { compact: true }), makeLocationPill(model));
+    name.append(pills);
     if (!model.is_projector && model.mmproj) {
       const paired = document.createElement("span");
       paired.className = "mmproj-note";
@@ -1192,7 +1214,8 @@ function renderLibraryTable() {
       paired.title = model.mmproj;
       name.append(paired);
     }
-    name.append(radarDetails(model.radar));
+    const radarExtra = radarDetails(model.radar, { badge: false });
+    if (radarExtra.childElementCount) name.append(radarExtra);
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
     pillEl.className = "quant-pill";
@@ -1200,8 +1223,6 @@ function renderLibraryTable() {
     quant.append(pillEl);
     const size = document.createElement("td");
     size.textContent = model.size_human;
-    const folder = document.createElement("td");
-    folder.textContent = model.folder;
     // v1.5.1: the <td> stays a normal table cell (one continuous row divider); the flex
     // layout lives on an inner wrapper so the buttons centre vertically.
     const actionsCell = document.createElement("td");
@@ -1272,7 +1293,7 @@ function renderLibraryTable() {
       actions.append(sanitize);
     }
     actions.append(remove);
-    tr.append(checkCell, name, quant, size, folder, actionsCell);
+    tr.append(checkCell, name, quant, size, actionsCell);
     body.append(tr);
   });
   renderLibraryBulkBar();
@@ -2881,19 +2902,11 @@ function renderInstances() {
     else pill.textContent = "Stopped";
     actions.append(pill);
     if (!locked) {
-      const settings = document.createElement("button");
-      settings.type = "button";
-      settings.className = "btn btn-ghost";
-      settings.dataset.settingsServer = server.id;
-      settings.textContent = "Settings";
-      settings.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
-      settings.setAttribute("aria-controls", `server-settings-${server.id}`);
-      settings.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleServerSettings(server.id);
-      });
-      actions.append(settings);
+      // v1.5.2: the whole server bar is the accordion toggle; Delete sits before the run
+      // controls so the chevron can be the very last item, right after Stop / Start.
+      if (servers.length > 1) {
+        actions.append(makeDeleteServerButton(server));
+      }
       if (status === "running" || status === "loading") {
         if (status === "running") {
           const test = document.createElement("button");
@@ -2941,25 +2954,15 @@ function renderInstances() {
         });
         actions.append(start);
       }
+      actions.append(makeServerChevron(server));
     } else {
       const pro = document.createElement("span");
       pro.className = "pro-badge";
       pro.textContent = "PRO";
       actions.append(pro);
-    }
-    if (servers.length > 1) {
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "btn btn-ghost btn-compact btn-delete-server";
-      del.dataset.deleteServer = server.id;
-      del.textContent = "Delete";
-      del.setAttribute("aria-label", `Delete ${server.name}`);
-      del.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openDeleteServerModal(server.id);
-      });
-      actions.append(del);
+      if (servers.length > 1) {
+        actions.append(makeDeleteServerButton(server));
+      }
     }
     row.append(identity, actions);
 
@@ -2990,18 +2993,19 @@ function renderInstances() {
     }
 
     if (!locked) {
+    row.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
+    row.setAttribute("aria-controls", `server-settings-${server.id}`);
+    row.title = settingsOpenServerId === server.id ? "Click to close server settings" : "Click to open server settings";
     row.addEventListener("click", (event) => {
-      if (event.target.closest("button, input")) return;
-      if (selectedServerId !== server.id) {
-        selectedServerId = server.id;
-        persistServers();
-        renderInstances();
-      }
+      // v1.5.2 accordion: interactive controls inside the bar keep their own behaviour.
+      if (isServerBarControl(event.target, row)) return;
+      toggleServerSettings(server.id);
     });
     row.addEventListener("keydown", (event) => {
+      if (event.target !== row) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        row.click();
+        toggleServerSettings(server.id);
       }
     });
     }
@@ -3432,6 +3436,63 @@ function openAddDrawer() {
 function toggleAddDrawer() {
   if (isAddDrawerOpen()) closeAddDrawer();
   else openAddDrawer();
+}
+
+/* === v1.5.2: server bar accordion === */
+const SERVER_BAR_CONTROLS = "button, a, input, select, textarea, label, summary, [data-capability], .cap-icon, .radar-badge, .server-test-pill, [contenteditable='true']";
+
+function isServerBarControl(target, row) {
+  const control = target?.closest?.(SERVER_BAR_CONTROLS);
+  if (!control) return false;
+  // The chevron is a button but is part of the toggle itself.
+  if (control.classList?.contains("server-chevron")) return false;
+  return row ? row.contains(control) : true;
+}
+
+function makeServerChevron(server) {
+  const open = settingsOpenServerId === server.id;
+  const chevron = document.createElement("button");
+  chevron.type = "button";
+  chevron.className = `server-chevron${open ? " is-open" : ""}`;
+  chevron.dataset.serverChevron = server.id;
+  chevron.setAttribute("aria-expanded", open ? "true" : "false");
+  chevron.setAttribute("aria-controls", `server-settings-${server.id}`);
+  chevron.setAttribute("aria-label", `${open ? "Hide" : "Show"} settings for ${server.name}`);
+  chevron.title = open ? "Hide settings" : "Show settings";
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M4 6l4 4 4-4");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  chevron.append(svg);
+  chevron.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleServerSettings(server.id);
+  });
+  return chevron;
+}
+
+function makeDeleteServerButton(server) {
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "btn btn-ghost btn-compact btn-delete-server";
+  del.dataset.deleteServer = server.id;
+  del.textContent = "Delete";
+  del.setAttribute("aria-label", `Delete ${server.name}`);
+  del.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openDeleteServerModal(server.id);
+  });
+  return del;
 }
 
 function toggleServerSettings(serverId) {
@@ -4527,8 +4588,8 @@ function applyUpdatesStatus(payload) {
       relEl.textContent = "No matching Linux release asset yet";
     }
   }
-  const notes = document.getElementById("updates-notes");
-  if (notes) notes.textContent = release.notes || "";
+  // v1.5.2: release notes moved into the "What's Changed" popup (Info button).
+  if (payload.anvil || payload.llama_update || payload.schedule) applyOverview(payload);
   const rollback = document.getElementById("updates-rollback");
   if (rollback) rollback.disabled = !payload.backup_available;
   const hint = document.getElementById("updates-status-hint");
@@ -4548,10 +4609,18 @@ async function checkUpdates() {
   const btn = document.getElementById("updates-check");
   if (btn) btn.disabled = true;
   try {
-    const data = await api("/api/updates/check", { method: "POST", body: "{}" });
+    // v1.5.2: checks llama.cpp core AND Anvil-LLM (GitHub / git) in one go.
+    const data = await checkAllUpdates();
     applyUpdatesStatus(data);
     const tag = data.release?.tag;
-    showToast(tag ? `Latest llama.cpp release is ${tag}.` : "Checked for updates.", "info", "", { notify: Boolean(tag) });
+    const anvil = data.anvil || {};
+    const parts = [];
+    if (tag) parts.push(`llama.cpp ${tag}${data.llama_update?.update_available ? " (update available)" : ""}`);
+    else if (data.llama_error) parts.push(`llama.cpp: ${data.llama_error}`);
+    if (anvil.update_available) parts.push(`Anvil-LLM v${anvil.latest_version} available`);
+    else if (anvil.message) parts.push(anvil.message);
+    const found = Boolean(data.llama_update?.update_available || anvil.update_available);
+    showToast(found ? "Updates available." : "Checked for updates.", found ? "success" : "info", parts.join(" · "), { notify: found });
   } catch (error) {
     showToast(error.message || "Could not check for updates.", "error");
   } finally {
@@ -5124,6 +5193,12 @@ function loadDashboardData() {
     loadUpdatesStatus().catch(() => {}),
   ]).then(() => {
     renderInstances();
+  });
+  initStage3({
+    api,
+    showToast,
+    refreshLibrary: () => refreshLibrary(),
+    reloadAll: () => window.location.reload(),
   });
 }
 

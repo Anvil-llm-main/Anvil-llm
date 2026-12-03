@@ -158,11 +158,40 @@ def _migrate_legacy_json(conn: sqlite3.Connection) -> None:
     )
 
 
+def _table_count(conn: sqlite3.Connection, table: str) -> int:
+    try:
+        return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    except sqlite3.Error:
+        return 0
+
+
+def _existing_install(conn: sqlite3.Connection) -> bool:
+    """True when this database already belongs to a configured Anvil-LLM install.
+
+    v1.5.2 First-Run Wizard guard: an install that already has a tier/settings row, saved
+    server cards, or dashboard users is never treated as a fresh install.
+    """
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", ("tier",)).fetchone() is not None:
+        return True
+    return _table_count(conn, "server_configs") > 0 or _table_count(conn, "users") > 0
+
+
+def _migrate_setup_flag(conn: sqlite3.Connection, existing: bool) -> None:
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (SETUP_COMPLETED_KEY,)).fetchone() is not None:
+        return
+    existing = existing or _table_count(conn, "server_configs") > 0 or _table_count(conn, "users") > 0
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?)",
+        (SETUP_COMPLETED_KEY, "true" if existing else "false"),
+    )
+
+
 def ensure_layout() -> list[dict]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     default_models_dir().mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         _init_schema(conn)
+        pre_existing = _existing_install(conn)
         _migrate_legacy_json(conn)
         if conn.execute("SELECT value FROM settings WHERE key = ?", ("tier",)).fetchone() is None:
             conn.execute(
@@ -178,6 +207,7 @@ def ensure_layout() -> list[dict]:
                     "INSERT INTO settings (key, value) VALUES (?, ?)",
                     (key, value),
                 )
+        _migrate_setup_flag(conn, pre_existing)
         count = conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0]
         if count == 0:
             models = default_models_dir().resolve()
@@ -250,6 +280,7 @@ DEFAULT_APP_SETTINGS = {
     "max_auto_restarts": "3",
     "radar_predownload_enabled": "true",
 }
+SETUP_COMPLETED_KEY = "setup_completed"
 MAX_AUTO_RESTARTS_LIMIT = 20
 VALID_PROTOCOLS = {"http", "https"}
 VALID_BACKENDS = {"auto", "cuda", "vulkan", "rocm", "cpu"}

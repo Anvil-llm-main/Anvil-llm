@@ -182,6 +182,8 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "mtime": stat.st_mtime,
         "modified_at": modified,
         "writable": bool(writable),
+        # v1.5.2: LOCAL / NAS pill in the Library (full path stays in the tooltip).
+        "location": _model_location(parent),
         "info_url": info.get("info_url"),
         "capabilities": capabilities,
         "is_projector": is_projector,
@@ -191,6 +193,15 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "expert_count": int(info.get("expert_count") or 0),
         "context_length": int(info.get("context_length") or 0),
     }
+
+
+def _model_location(folder: Path) -> str:
+    try:
+        from backend.storage.mounts import model_location
+
+        return model_location(folder)
+    except Exception:  # noqa: BLE001
+        return "LOCAL"
 
 
 def _unescape_mount(point: str) -> str:

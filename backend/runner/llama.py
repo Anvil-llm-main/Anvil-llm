@@ -143,6 +143,29 @@ def thinking_disabled(runtime: ServerRuntime) -> bool:
     return (not runtime.thinking) or flags.get("Thinking") is False
 
 
+_EMBEDDING_FLAGS = {"--embedding", "--embeddings"}
+
+
+def runtime_capabilities(runtime: ServerRuntime) -> set[str]:
+    caps = {str(item) for item in (runtime.detected_capabilities or [])}
+    if caps or not runtime.model:
+        return caps
+    try:
+        from backend.models.gguf_info import detect_capabilities
+
+        return {str(item) for item in detect_capabilities(Path(runtime.model))}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def embedding_mode(runtime: ServerRuntime) -> bool:
+    """v1.5.2: embedding models (nomic-embed, bge, ...) are launched with --embedding."""
+    caps = runtime_capabilities(runtime)
+    if "Embedding" not in caps or "Chat" in caps:
+        return False
+    return (runtime.enabled_capabilities or {}).get("Embedding", True) is not False
+
+
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
     threads = int(runtime.config.get("threads") or 0) or default_threads()
@@ -163,6 +186,8 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         command.extend(["--mmproj", str(projector)])
     if thinking_disabled(runtime) and not (_user_flags(runtime.extra_flags) & {"--reasoning-budget"}):
         command.extend(["--reasoning-budget", "0"])
+    if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
+        command.append("--embedding")
     command.extend(_extra_args(runtime.extra_flags))
     return command
 

@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.1</span>
+          <span class="pill version-pill" id="version-pill">v1.5.2</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -41,6 +41,10 @@
                 <h2 id="notify-title">Notifications</h2>
                 <button type="button" class="btn btn-ghost btn-compact" id="notify-clear">Clear</button>
               </header>
+              <section class="notify-section" id="notify-updates-section" hidden>
+                <h3>Updates Available</h3>
+                <div id="notify-updates-list" class="notify-updates-list"></div>
+              </section>
               <section class="notify-section" id="notify-active-section" hidden>
                 <h3>Active Downloads</h3>
                 <div id="notify-active-list" class="notify-active-list"></div>
@@ -272,7 +276,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Inference Instances <span class="pill mode-pill" id="instances-mode-pill" title="Inference mode">Emulated</span></h2>
-                    <p class="card-kicker">Names, ports, and standby models are saved on this device.</p>
+                    <p class="card-kicker">Server configs are synced on the Anvil-LLM server, so every device sees the same names, ports and models. Click a server bar to open its settings.</p>
                   </div>
                   <button type="button" class="btn btn-ghost" id="add-server-btn" aria-expanded="false" aria-controls="add-server-drawer">
                     + Add
@@ -493,7 +497,6 @@
                         <th>Model</th>
                         <th>Quantisation</th>
                         <th>Size</th>
-                        <th>Folder</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
@@ -952,7 +955,7 @@
                 <p class="hint">Clear and download act on the current log viewer.</p>
               </article>
 
-              <article class="card card-span-2">
+              <article class="card card-span-2 updates-card" id="updates-card">
                 <header class="card-head">
                   <div>
                     <h2>Updates &amp; Core Sync</h2>
@@ -976,10 +979,16 @@
                   <select id="primary-gpu" aria-label="Primary GPU"></select>
                   <span class="hint">In Free mode, every server uses this GPU. Changing it restarts any running servers.</span>
                 </label>
-                <dl class="meta-list">
+                <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.5.1</dd>
+                    <dd><span id="dashboard-version">v1.5.2</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                  </div>
+                  <div>
+                    <dt>Anvil-LLM latest</dt>
+                    <dd class="update-line"><span id="anvil-latest">Not checked yet</span>
+                      <button type="button" class="btn btn-ghost btn-compact info-btn" id="anvil-notes-btn" data-notes-for="anvil" hidden aria-label="What's changed in Anvil-LLM">Info</button>
+                    </dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -987,20 +996,253 @@
                   </div>
                   <div>
                     <dt>Latest release</dt>
-                    <dd id="updates-release">Not checked yet</dd>
+                    <dd class="update-line"><span id="updates-release">Not checked yet</span>
+                      <span class="pill update-pill" id="llama-update-pill" hidden>Update available</span>
+                      <button type="button" class="btn btn-ghost btn-compact info-btn" id="updates-notes-btn" data-notes-for="llama" hidden aria-label="What's changed in llama.cpp">Info</button>
+                    </dd>
                   </div>
                 </dl>
-                <p class="hint" id="updates-notes"></p>
-                <div class="btn-row">
+                <div class="btn-row updates-actions">
                   <button type="button" class="btn btn-accent-outline" id="updates-check">Check for Updates</button>
+                  <button type="button" class="btn btn-accent" id="llama-apply" hidden>Update llama.cpp</button>
+                  <button type="button" class="btn btn-accent" id="anvil-apply" hidden>Update Anvil-LLM</button>
                   <button type="button" class="btn btn-ghost" id="updates-rollback" disabled>Rollback</button>
+                  <button type="button" class="btn btn-ghost" id="anvil-rollback" hidden>Rollback Anvil-LLM</button>
+                </div>
+                <p class="hint" id="anvil-status-hint"></p>
+
+                <section class="settings-subsection" id="auto-updates-section" aria-labelledby="auto-updates-title">
+                  <h3 id="auto-updates-title">Auto-Updates</h3>
+                  <p class="hint">Off by default. When on, Anvil-LLM backs up <code>llm_dash.db</code>, then checks and applies updates at the chosen time (server local time). llama.cpp keeps its previous core for Rollback; Anvil-LLM keeps a code backup.</p>
+                  <label class="check-field">
+                    <input type="checkbox" id="auto-update-enabled" />
+                    <span>Enable scheduled auto-updates</span>
+                  </label>
+                  <div class="auto-update-grid">
+                    <label class="field">
+                      <span>Day</span>
+                      <select id="auto-update-day">
+                        <option value="daily">Daily</option>
+                        <option value="sun">Sunday</option>
+                        <option value="mon">Monday</option>
+                        <option value="tue">Tuesday</option>
+                        <option value="wed">Wednesday</option>
+                        <option value="thu">Thursday</option>
+                        <option value="fri">Friday</option>
+                        <option value="sat">Saturday</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Time (HH:MM)</span>
+                      <input type="time" id="auto-update-time" value="03:00" step="60" />
+                    </label>
+                  </div>
+                  <div class="auto-update-checks">
+                    <label class="check-field"><input type="checkbox" id="auto-update-llama" checked /><span>llama.cpp core</span></label>
+                    <label class="check-field"><input type="checkbox" id="auto-update-anvil" checked /><span>Anvil-LLM</span></label>
+                  </div>
+                  <p class="hint" id="auto-update-next"></p>
+                  <details class="token-details">
+                    <summary>GitHub token for private Anvil-LLM repo</summary>
+                    <p class="hint">Stored in a 0600 file on the server and never shown again. Use a fine-grained, read-only (Contents) token.</p>
+                    <div class="inline-form">
+                      <input type="password" id="anvil-token" autocomplete="off" maxlength="400" placeholder="github_pat_…" aria-label="GitHub token" />
+                      <button type="button" class="btn btn-ghost btn-compact" id="anvil-token-save">Save token</button>
+                      <button type="button" class="btn btn-ghost btn-compact" id="anvil-token-clear">Remove</button>
+                    </div>
+                  </details>
+                </section>
+              </article>
+
+              <article class="card card-span-2" id="storage-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Storage · Network Drives</h2>
+                    <p class="card-kicker">Mount an SMB / NFS share as a model folder. Read-only by default; system mounts are never changed.</p>
+                  </div>
+                </header>
+                <div id="system-mounts" class="mount-list" aria-live="polite"></div>
+                <div id="managed-mounts" class="mount-list" aria-live="polite"></div>
+                <form id="mount-form" class="mount-form" action="#" method="post" autocomplete="off">
+                  <div class="mount-grid">
+                    <label class="field">
+                      <span>Protocol</span>
+                      <select id="mount-protocol">
+                        <option value="smb">SMB / CIFS</option>
+                        <option value="nfs">NFS</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Name</span>
+                      <input type="text" id="mount-name" maxlength="48" placeholder="nas-models" required pattern="[A-Za-z0-9][A-Za-z0-9._-]*" />
+                    </label>
+                    <label class="field">
+                      <span>Server / Host</span>
+                      <input type="text" id="mount-host" maxlength="253" placeholder="192.168.1.115" required />
+                    </label>
+                    <label class="field">
+                      <span>Share / Export path</span>
+                      <input type="text" id="mount-share" maxlength="512" placeholder="general/AI/models" required />
+                    </label>
+                    <label class="field field-full">
+                      <span>Local mount point</span>
+                      <input type="text" id="mount-point" maxlength="512" placeholder="/mnt/anvil-mounts/nas-models" />
+                    </label>
+                  </div>
+                  <div class="mount-toggles">
+                    <label class="check-field"><input type="checkbox" id="mount-readonly" checked /><span>Read-only (recommended)</span></label>
+                    <label class="check-field" id="mount-guest-field"><input type="checkbox" id="mount-guest" /><span>Guest / Anonymous</span></label>
+                  </div>
+                  <div class="mount-grid" id="mount-credentials">
+                    <label class="field">
+                      <span>Username</span>
+                      <input type="text" id="mount-username" maxlength="128" autocomplete="off" />
+                    </label>
+                    <label class="field">
+                      <span>Password</span>
+                      <input type="password" id="mount-password" maxlength="256" autocomplete="new-password" />
+                    </label>
+                  </div>
+                  <p class="hint">Passwords are written to a 0600 credentials file on the server and are never returned or logged. Mounted shares are added to the Library scan folders automatically.</p>
+                  <div class="btn-row">
+                    <button type="submit" class="btn btn-accent-outline" id="mount-submit">Mount Network Drive</button>
+                  </div>
+                </form>
+              </article>
+
+              <article class="card" id="backup-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Backup &amp; Restore</h2>
+                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
+                  </div>
+                </header>
+                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
+                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
+                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
+                </div>
+                <p class="hint" id="backup-status" aria-live="polite"></p>
+              </article>
+
+              <article class="card" id="danger-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Setup &amp; Danger Zone</h2>
+                    <p class="card-kicker">Guided setup and a full settings reset</p>
+                  </div>
+                </header>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="wizard-rerun">Re-run Setup Wizard</button>
+                </div>
+                <div class="danger-zone">
+                  <h3>Factory Reset</h3>
+                  <p class="hint">Stops every server and erases settings, servers, users and caches (a snapshot of the database is kept in <code>data/backups</code>). Network/NAS mounts such as <code>/mnt/models</code> are never touched.</p>
+                  <button type="button" class="btn btn-danger" id="factory-reset-open">Factory Reset…</button>
+                </div>
+              </article>
+
+              <article class="card card-span-2" id="engines-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Multi-Modal Engines</h2>
+                    <p class="card-kicker">Embeddings, image generation and voice on OpenAI-compatible <code>/v1</code> routes (Free &amp; Pro)</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-compact" id="engines-refresh">Refresh</button>
+                </header>
+                <div class="engine-grid">
+                  <section class="engine-panel" data-engine-panel="embeddings">
+                    <header class="engine-head"><h3>Embeddings</h3><span class="pill engine-status" data-engine-status="embeddings">Checking…</span></header>
+                    <p class="hint"><code>POST /v1/embeddings</code> routes to a running server with an embedding model (launched with <code>--embedding</code>).</p>
+                    <p class="hint" data-engine-message="embeddings"></p>
+                    <div class="inline-form">
+                      <input type="text" id="embed-test-input" maxlength="8000" value="Anvil-LLM embeddings test" aria-label="Text to embed" />
+                      <button type="button" class="btn btn-ghost btn-compact" id="embed-test-btn">Test</button>
+                    </div>
+                    <p class="hint engine-result" id="embed-test-result" aria-live="polite"></p>
+                  </section>
+
+                  <section class="engine-panel" data-engine-panel="image">
+                    <header class="engine-head"><h3>Image Generation</h3><span class="pill engine-status" data-engine-status="image">Checking…</span></header>
+                    <p class="hint"><code>stable-diffusion.cpp</code> · <code>POST /v1/images/generations</code></p>
+                    <p class="hint" data-engine-message="image"></p>
+                    <div class="engine-config" data-engine-config="image">
+                      <label class="field"><span>Binary path (sd / sd-cli)</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
+                      <label class="field"><span>Model path</span><input type="text" data-engine-field="model" placeholder="/opt/llm-dash/data/engines/image/models/…" /></label>
+                      <label class="field"><span>Extra args</span><input type="text" data-engine-field="extra_args" placeholder="--vae-tiling" /></label>
+                      <div class="btn-row">
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-save="image">Save</button>
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-install="image" data-action="binary">Download stable-diffusion.cpp</button>
+                      </div>
+                    </div>
+                    <div class="engine-tester">
+                      <label class="field field-full"><span>Prompt</span><textarea id="image-test-prompt" rows="2" maxlength="4000">a cosy workshop anvil, warm copper light, detailed</textarea></label>
+                      <div class="auto-update-grid">
+                        <label class="field"><span>Size</span>
+                          <select id="image-test-size"><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option></select>
+                        </label>
+                        <label class="field"><span>Steps</span><input type="number" id="image-test-steps" min="1" max="150" value="20" /></label>
+                      </div>
+                      <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="image-test-btn">Generate</button></div>
+                      <p class="hint engine-result" id="image-test-result" aria-live="polite"></p>
+                      <img id="image-test-preview" class="image-preview" alt="Generated image preview" hidden />
+                    </div>
+                  </section>
+
+                  <section class="engine-panel" data-engine-panel="stt">
+                    <header class="engine-head"><h3>Speech-to-Text</h3><span class="pill engine-status" data-engine-status="stt">Checking…</span></header>
+                    <p class="hint"><code>whisper.cpp</code> · <code>POST /v1/audio/transcriptions</code></p>
+                    <p class="hint" data-engine-message="stt"></p>
+                    <div class="engine-config" data-engine-config="stt">
+                      <label class="field"><span>Binary path (whisper-cli)</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
+                      <label class="field"><span>Model path (ggml-*.bin)</span><input type="text" data-engine-field="model" placeholder="auto-detect" /></label>
+                      <div class="btn-row">
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-save="stt">Save</button>
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-install="stt" data-action="model">Download base.en model</button>
+                      </div>
+                    </div>
+                    <div class="engine-tester">
+                      <div class="inline-form">
+                        <input type="file" id="stt-test-file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.webm" aria-label="Audio file to transcribe" />
+                        <button type="button" class="btn btn-accent-outline btn-compact" id="stt-test-btn">Transcribe</button>
+                      </div>
+                      <p class="hint engine-result" id="stt-test-result" aria-live="polite"></p>
+                    </div>
+                  </section>
+
+                  <section class="engine-panel" data-engine-panel="tts">
+                    <header class="engine-head"><h3>Text-to-Speech</h3><span class="pill engine-status" data-engine-status="tts">Checking…</span></header>
+                    <p class="hint"><code>Piper</code> / <code>Kokoro</code> · <code>POST /v1/audio/speech</code></p>
+                    <p class="hint" data-engine-message="tts"></p>
+                    <div class="engine-config" data-engine-config="tts">
+                      <label class="field"><span>Backend</span>
+                        <select data-engine-field="backend"><option value="piper">Piper</option><option value="kokoro">Kokoro</option></select>
+                      </label>
+                      <label class="field"><span>Binary path</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
+                      <label class="field"><span>Voice / model path (.onnx)</span><input type="text" data-engine-field="model" placeholder="auto-detect" /></label>
+                      <div class="btn-row">
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-save="tts">Save</button>
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-install="tts" data-action="binary">Download Piper</button>
+                        <button type="button" class="btn btn-ghost btn-compact" data-engine-install="tts" data-action="model">Download voice</button>
+                      </div>
+                    </div>
+                    <div class="engine-tester">
+                      <div class="inline-form">
+                        <input type="text" id="tts-test-input" maxlength="4096" value="Hello from Anvil-LLM." aria-label="Text to speak" />
+                        <button type="button" class="btn btn-accent-outline btn-compact" id="tts-test-btn">Speak</button>
+                      </div>
+                      <p class="hint engine-result" id="tts-test-result" aria-live="polite"></p>
+                      <audio id="tts-test-audio" controls hidden></audio>
+                    </div>
+                  </section>
                 </div>
               </article>
             </div>
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.1</span>
+            <span id="footer-version">Anvil-LLM v1.5.2</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -1192,6 +1434,141 @@
             <button type="submit" class="btn btn-accent">Sign In</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <div class="modal" id="notes-modal" hidden>
+      <div class="modal-backdrop" data-close-notes></div>
+      <div class="modal-dialog modal-dialog--wide" role="dialog" aria-modal="true" aria-labelledby="notes-modal-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="notes-modal-title">What's Changed</h2>
+            <p class="card-kicker" id="notes-modal-sub"></p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-notes aria-label="Close">Close</button>
+        </header>
+        <div class="release-notes" id="notes-modal-body"></div>
+        <div class="btn-row modal-actions">
+          <a class="btn btn-ghost" id="notes-modal-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open on GitHub ↗</a>
+          <button type="button" class="btn btn-accent" id="notes-modal-update" hidden>Update</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="telemetry-history-modal" hidden>
+      <div class="modal-backdrop" data-close-history></div>
+      <div class="modal-dialog modal-dialog--wide" role="dialog" aria-modal="true" aria-labelledby="history-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="history-title">Telemetry History</h2>
+            <p class="card-kicker" id="history-sub">CPU %</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-history aria-label="Close">Close</button>
+        </header>
+        <div class="history-toolbar">
+          <div class="segmented" id="history-range" role="radiogroup" aria-label="Time range">
+            <button type="button" class="segment" data-window="300" aria-checked="false">5m</button>
+            <button type="button" class="segment is-active" data-window="900" aria-checked="true">15m</button>
+            <button type="button" class="segment" data-window="3600" aria-checked="false">1h</button>
+            <button type="button" class="segment" data-window="7200" aria-checked="false">2h</button>
+          </div>
+          <select id="history-series" aria-label="Metric">
+            <option value="cpu">CPU %</option>
+            <option value="ram">RAM %</option>
+            <option value="gpu">GPU %</option>
+            <option value="vram">VRAM %</option>
+            <option value="pp">pp tok/s</option>
+            <option value="tg">tg tok/s</option>
+          </select>
+        </div>
+        <dl class="history-stats" id="history-stats">
+          <div><dt>Current</dt><dd data-stat="current">—</dd></div>
+          <div><dt>Min</dt><dd data-stat="min">—</dd></div>
+          <div><dt>Avg</dt><dd data-stat="avg">—</dd></div>
+          <div><dt>Max</dt><dd data-stat="max">—</dd></div>
+        </dl>
+        <div class="history-chart" id="history-chart" aria-live="polite"></div>
+        <p class="hint" id="history-hint"></p>
+      </div>
+    </div>
+
+    <div class="modal" id="factory-reset-modal" hidden>
+      <div class="modal-backdrop" data-close-reset></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="reset-title">Factory Reset</h2>
+            <p class="card-kicker">This cannot be undone from the dashboard.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-reset aria-label="Close">Close</button>
+        </header>
+        <p class="hint">All servers stop and every setting, saved server, user account and cache is erased. A database snapshot is kept in <code>data/backups</code>. Anything on <code>/mnt</code>, network shares or read-only mounts is never deleted.</p>
+        <label class="check-field">
+          <input type="checkbox" id="reset-remove-models" />
+          <span>Also remove local model files (only the local writable models folder)</span>
+        </label>
+        <label class="field">
+          <span>Type <strong>RESET</strong> to confirm</span>
+          <input type="text" id="reset-confirm" autocomplete="off" maxlength="16" spellcheck="false" />
+        </label>
+        <div class="btn-row modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-reset>Cancel</button>
+          <button type="button" class="btn btn-danger" id="reset-submit" disabled>Factory Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="setup-wizard-modal" hidden>
+      <div class="modal-backdrop"></div>
+      <div class="modal-dialog modal-dialog--wide" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="wizard-title">Welcome to Anvil-LLM</h2>
+            <p class="card-kicker" id="wizard-step-label">Step 1 of 4 · Hardware</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" id="wizard-skip">Skip setup</button>
+        </header>
+        <ol class="wizard-steps" id="wizard-steps" aria-hidden="true">
+          <li class="is-active">Hardware</li><li>Storage</li><li>Password</li><li>Model</li>
+        </ol>
+        <section class="wizard-step" data-wizard-step="1">
+          <p class="hint">Anvil-LLM detected this hardware. Pick the GPU backend llama.cpp should use.</p>
+          <dl class="meta-list" id="wizard-hardware"></dl>
+          <label class="field">
+            <span>GPU backend</span>
+            <select id="wizard-backend">
+              <option value="auto">Auto (recommended)</option>
+              <option value="cuda">CUDA</option>
+              <option value="vulkan">Vulkan</option>
+              <option value="rocm">ROCm</option>
+              <option value="cpu">CPU</option>
+            </select>
+          </label>
+        </section>
+        <section class="wizard-step" data-wizard-step="2" hidden>
+          <p class="hint">Where should models live? Use the local folder, or mount a NAS share later in Settings → Storage.</p>
+          <label class="field">
+            <span>Local model folder</span>
+            <input type="text" id="wizard-models-folder" maxlength="4096" />
+          </label>
+          <p class="hint">Network drives (SMB / NFS) can be added from <strong>Settings → Storage · Network Drives</strong> at any time.</p>
+        </section>
+        <section class="wizard-step" data-wizard-step="3" hidden>
+          <p class="hint">Optional: protect the dashboard with an admin account. Leave blank to skip.</p>
+          <label class="field"><span>Username</span><input type="text" id="wizard-username" maxlength="32" autocomplete="username" /></label>
+          <label class="field"><span>Password (8+ characters)</span><input type="password" id="wizard-password" maxlength="128" autocomplete="new-password" /></label>
+          <label class="check-field"><input type="checkbox" id="wizard-login-required" checked /><span>Require sign-in</span></label>
+          <p class="hint" id="wizard-recovery" hidden></p>
+        </section>
+        <section class="wizard-step" data-wizard-step="4" hidden>
+          <p class="hint">Optional: download a starter model from Hugging Face (progress shows in Notifications).</p>
+          <div id="wizard-models" class="wizard-models" role="radiogroup" aria-label="Starter model"></div>
+        </section>
+        <p class="hint" id="wizard-error" role="alert" hidden></p>
+        <div class="btn-row modal-actions">
+          <button type="button" class="btn btn-ghost" id="wizard-back" disabled>Back</button>
+          <button type="button" class="btn btn-accent" id="wizard-next">Next</button>
+        </div>
       </div>
     </div>
 

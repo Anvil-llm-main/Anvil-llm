@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections import deque
 from backend import throughput
+from backend.telemetry import history as long_history
 from backend.telemetry.gpu import read_gpus
 from backend.telemetry.host import prime_cpu, read_host
 
@@ -186,6 +187,7 @@ async def _run() -> None:
             global _latest
             _latest = snapshot
             _history.append(snapshot)
+        long_history.record(snapshot)
         _publish(snapshot)
         await asyncio.sleep(1)
 
@@ -200,6 +202,7 @@ async def start_collector() -> None:
         global _latest
         _latest = snapshot
         _history.append(snapshot)
+    long_history.record(snapshot)
     _running = True
     _task = asyncio.create_task(_run(), name="llm-dash-telemetry")
 

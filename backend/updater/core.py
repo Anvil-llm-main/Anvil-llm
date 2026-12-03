@@ -205,7 +205,10 @@ def _status_payload(cache: dict[str, Any] | None = None) -> dict[str, Any]:
 
 @router.get("/status")
 def updates_status() -> dict:
-    return _status_payload()
+    # v1.5.2: one payload for llama.cpp core + Anvil-LLM self-update + schedule + notices.
+    from backend.updater.anvil import updates_overview
+
+    return updates_overview()
 
 
 @router.post("/check")
