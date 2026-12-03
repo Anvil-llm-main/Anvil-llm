@@ -22,7 +22,82 @@ let bound = false;
 let nextId = 1;
 const MAX_ITEMS = 50;
 /* v1.5.2: available llama.cpp / Anvil-LLM updates pinned at the top of the dropdown. */
+/* v1.5.3c: dismissed update notices persist in localStorage, keyed by component + version/tag
+   (e.g. anvil:1.5.3c, llama:b12775, radar:1.2.0) so they stay cleared across refreshes and
+   background polls, then reappear automatically when a newer version/tag is detected. */
+const DISMISSED_UPDATES_KEY = "llm-dash-dismissed-updates";
+const MAX_DISMISSED_KEYS = 50;
 let updateNotices = [];
+
+export function componentSlug(component) {
+  const raw = String(component || "").trim().toLowerCase();
+  if (!raw) return "update";
+  if (raw === "anvil-llm" || raw === "anvil" || raw === "anvil_llm") return "anvil";
+  if (raw === "llama.cpp" || raw === "llama" || raw === "llama-cpp" || raw === "llama_cpp") return "llama";
+  if (raw === "gguf-radar" || raw === "radar" || raw === "gguf_radar") return "radar";
+  return raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "update";
+}
+
+export function noticeDismissKey(notice) {
+  if (!notice || typeof notice !== "object") return "";
+  const slug = componentSlug(notice.component);
+  const fromFields = String(
+    notice.latest_version || notice.latest || notice.version || notice.tag || "",
+  ).trim().replace(/^v/i, "");
+  if (fromFields) return `${slug}:${fromFields}`;
+  const rawKey = String(notice.key || "").trim();
+  if (rawKey) {
+    const parts = rawKey.split(":").filter(Boolean);
+    const keySlug = parts.length > 1 ? componentSlug(parts[0]) : slug;
+    const version = (parts.length > 1 ? parts[1] : parts[0]).replace(/^v/i, "");
+    if (version) return `${keySlug}:${version}`;
+  }
+  const titleMatch = String(notice.title || "").match(/\b(?:v)?(\d+\.\d+\.\d+[a-z]?|b\d+)\b/i);
+  if (titleMatch) return `${slug}:${titleMatch[1].replace(/^v/i, "")}`;
+  return slug ? `${slug}:pending` : "";
+}
+
+function readDismissedUpdateKeys() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DISMISSED_UPDATES_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.map((item) => String(item || "").trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function writeDismissedUpdateKeys(keys) {
+  const unique = [];
+  keys.forEach((key) => {
+    const text = String(key || "").trim();
+    if (text && !unique.includes(text)) unique.push(text);
+  });
+  if (unique.length > MAX_DISMISSED_KEYS) unique.splice(0, unique.length - MAX_DISMISSED_KEYS);
+  try {
+    localStorage.setItem(DISMISSED_UPDATES_KEY, JSON.stringify(unique));
+  } catch {
+    /* private mode / quota */
+  }
+  return unique;
+}
+
+function isUpdateNoticeDismissed(notice, dismissed = readDismissedUpdateKeys()) {
+  const key = noticeDismissKey(notice);
+  return Boolean(key) && dismissed.includes(key);
+}
+
+function rememberDismissedKey(key, dismissed = readDismissedUpdateKeys()) {
+  const text = String(key || "").trim();
+  if (!text) return dismissed;
+  if (!dismissed.includes(text)) dismissed.push(text);
+  return writeDismissedUpdateKeys(dismissed);
+}
+
+export function filterVisibleUpdateNotices(list, dismissed = readDismissedUpdateKeys()) {
+  const incoming = Array.isArray(list) ? list : [];
+  return incoming.filter((notice) => !isUpdateNoticeDismissed(notice, dismissed)).slice(0, 4);
+}
 
 function formatBytes(value) {
   const fn = hooks.formatDataSize || ((n) => `${n} B`);
@@ -315,8 +390,20 @@ function renderUpdatesList() {
       event.stopPropagation();
       hooks.onUpdateApply?.(notice);
     });
-    actions.append(info, apply);
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "btn btn-ghost btn-compact notify-update-dismiss";
+    dismiss.textContent = "×";
+    dismiss.title = "Dismiss";
+    dismiss.setAttribute("aria-label", `Dismiss ${notice.title || "update notice"}`);
+    dismiss.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissUpdateNotice(notice);
+    });
+    actions.append(info, apply, dismiss);
     head.append(title, actions);
+    row.dataset.dismissKey = noticeDismissKey(notice);
     const meta = document.createElement("div");
     meta.className = "notify-meta";
     meta.textContent = notice.detail || "";
@@ -326,8 +413,25 @@ function renderUpdatesList() {
 }
 
 export function setUpdateNotices(list) {
-  updateNotices = Array.isArray(list) ? list.slice(0, 4) : [];
+  updateNotices = filterVisibleUpdateNotices(list);
   renderNotifications();
+}
+
+export function dismissUpdateNotice(notice) {
+  const key = noticeDismissKey(notice);
+  if (key) rememberDismissedKey(key);
+  updateNotices = updateNotices.filter((item) => noticeDismissKey(item) !== key);
+  renderNotifications();
+}
+
+function dismissVisibleUpdateNotices() {
+  const dismissed = readDismissedUpdateKeys();
+  updateNotices.forEach((notice) => {
+    const key = noticeDismissKey(notice);
+    if (key && !dismissed.includes(key)) dismissed.push(key);
+  });
+  writeDismissedUpdateKeys(dismissed);
+  updateNotices = [];
 }
 
 export function renderNotifications() {
@@ -390,9 +494,11 @@ export function toggleNotifications() {
   else openNotifications();
 }
 
-function clearActivity() {
+export function clearActivity() {
   activity = [];
   unread = 0;
+  /* Dismiss currently shown update notices, but never hide or cancel active/running transfers. */
+  dismissVisibleUpdateNotices();
   renderNotifications();
 }
 

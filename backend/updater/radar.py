@@ -301,7 +301,7 @@ def notice() -> dict[str, Any] | None:
     latest = info["latest"] or {}
     return {
         "component": "GGUF-Radar",
-        "key": f"radar:{latest.get('version')}:{(latest.get('commit') or '')[:7]}",
+        "key": f"radar:{latest.get('version') or (latest.get('commit') or '')[:7]}",
         "title": f"GGUF-Radar {latest.get('version')} available",
         "detail": f"Installed: {(info['installed'] or {}).get('version') or 'built-in rules only'} · by @Root0ne (MIT)",
         "notes": latest.get("notes") or "\n".join(f"• {c}" for c in latest.get("commits") or []),

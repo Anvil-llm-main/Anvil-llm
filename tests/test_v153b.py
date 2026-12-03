@@ -245,20 +245,20 @@ class StartTimeoutTests(unittest.TestCase):
 
 
 class VersionTests(unittest.TestCase):
-    def test_version_is_153b(self):
+    def test_version_is_153c(self):
         from backend import __version__
         from backend.updater import anvil
 
-        self.assertEqual(__version__, "1.5.3b")
-        self.assertIn('version = "1.5.3b"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.3c")
+        self.assertIn('version = "1.5.3c"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.3b", index)
-        self.assertIn("Anvil-LLM v1.5.3b", index)
-        self.assertIn("Anvil-LLM v1.5.3b", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.3b"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertIn("v1.5.3c", index)
+        self.assertIn("Anvil-LLM v1.5.3c", index)
+        self.assertIn("Anvil-LLM v1.5.3c", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.3c"', (ROOT / "frontend/js/app.js").read_text())
         self.assertGreater(anvil.parse_version("1.5.3b"), anvil.parse_version("1.5.3a"))
         changelog = (ROOT / "CHANGELOG.md").read_text()
-        self.assertIn("v1.5.3b", changelog)
+        self.assertIn("v1.5.3c", changelog)
         self.assertIn("Copy to Local", changelog)
 
 

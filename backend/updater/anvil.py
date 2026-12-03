@@ -343,7 +343,7 @@ def notices(status: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     if anvil.get("update_available"):
         out.append({
             "component": "Anvil-LLM",
-            "key": f"anvil:{anvil.get('latest_version')}:{len(anvil.get('commits') or [])}",
+            "key": f"anvil:{anvil.get('latest_version')}",
             "title": f"Anvil-LLM v{anvil.get('latest_version')} available",
             "detail": f"Installed: v{__version__}",
             "notes": anvil.get("notes") or "",

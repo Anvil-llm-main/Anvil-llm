@@ -21,7 +21,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.3b"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.3c"}`.
+
+## v1.5.3c highlights
+
+- **Notifications Clear and dismiss:** Clear in the Notifications drawer now also dismisses update notices (Anvil-LLM, llama.cpp, GGUF-Radar). Each notice has a per-item × dismiss button. Dismissed notices are remembered in `localStorage` keyed by component + version/tag (for example `anvil:1.5.3c`, `llama:b12775`, `radar:1.2.0`) so they stay cleared across refreshes and background polls, then reappear automatically when a newer version is detected. Active Copy to Local transfers are left running.
 
 ## v1.5.3b highlights
 
