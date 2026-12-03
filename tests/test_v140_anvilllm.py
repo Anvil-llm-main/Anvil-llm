@@ -91,10 +91,10 @@ class UnitTests(unittest.TestCase):
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         auth = (ROOT / "frontend/js/auth.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.5.4j"', init)
+        self.assertIn('__version__ = "1.5.4k"', init)
         self.assertIn("<title>Anvil-LLM</title>", index)
         self.assertIn('brand-name">Anvil-LLM</span>', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4j', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4k', index)
         self.assertNotIn(">LLM Dash<", index)
         self.assertIn('id="password-modal"', index)
         self.assertNotIn('id="auth-screen"', index)
@@ -252,7 +252,7 @@ class ApiTests(unittest.TestCase):
     def test_health_version(self):
         status, health, _ = _request(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(health.get("version"), "1.5.4j")
+        self.assertEqual(health.get("version"), "1.5.4k")
 
     def test_auth_setup_login_guard_and_recovery_reset(self):
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
@@ -394,7 +394,7 @@ class ApiTests(unittest.TestCase):
 
         status, updates, _ = _request(self.base, "/api/updates/status")
         self.assertEqual(status, 200, updates)
-        self.assertEqual(updates.get("app_version"), "1.5.4j")
+        self.assertEqual(updates.get("app_version"), "1.5.4k")
         status, checked, _ = _request(self.base, "/api/updates/check", "POST", {})
         self.assertEqual(status, 200, checked)
         self.assertEqual(checked["release"]["tag"], "b1234")

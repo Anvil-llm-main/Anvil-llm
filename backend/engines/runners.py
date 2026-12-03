@@ -229,6 +229,11 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
             tmp = Path(tmp_name)
             out = tmp / "speech.wav"
             if backend == "piper":
+                from backend.engines import voices
+
+                chosen = voices.resolve_installed_model(voice)
+                if chosen is not None:
+                    model = chosen
                 argv = [str(binary), "--model", str(model), "--output_file", str(out)]
                 if speed and 0.25 <= float(speed) <= 4.0:
                     argv.extend(["--length_scale", f"{1.0 / float(speed):.3f}"])

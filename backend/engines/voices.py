@@ -1,0 +1,351 @@
+"""Curated Piper TTS voices and download / switch helpers.
+
+Verified live against ``rhasspy/piper-voices`` on Hugging Face (HTTP 200 for both
+``.onnx`` and ``.onnx.json``). The catalogue is a small UK/US English set; any extra
+``.onnx`` files already in the TTS models folder are also listed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from backend.engines import registry
+
+HF_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+
+
+@dataclass(frozen=True)
+class PiperVoice:
+    id: str
+    label: str
+    locale: str
+    quality: str
+    size_hint: str
+    filename: str
+    url: str
+    config_filename: str
+    config_url: str
+    default: bool = False
+    description: str = ""
+
+    def public(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _asset(locale: str, name: str, quality: str) -> tuple[str, str, str, str]:
+    """Return (filename, url, config_filename, config_url) for a piper-voices asset."""
+    voice_id = f"{locale}-{name}-{quality}"
+    filename = f"{voice_id}.onnx"
+    rel = f"en/{locale}/{name}/{quality}/{filename}"
+    url = f"{HF_VOICES}/{rel}"
+    return filename, url, f"{filename}.json", f"{url}.json"
+
+
+def _voice(locale: str, name: str, quality: str, label: str, *, default: bool = False, description: str = "", size_hint: str = "~63 MB") -> PiperVoice:
+    filename, url, config_filename, config_url = _asset(locale, name, quality)
+    return PiperVoice(
+        id=f"{locale}-{name}-{quality}",
+        label=label,
+        locale=locale,
+        quality=quality,
+        size_hint=size_hint,
+        filename=filename,
+        url=url,
+        config_filename=config_filename,
+        config_url=config_url,
+        default=default,
+        description=description,
+    )
+
+
+# Curated set — every URL was verified with curl -fsSLI (HTTP 200) on 2026-12-03.
+PIPER_VOICES: tuple[PiperVoice, ...] = (
+    _voice("en_GB", "alan", "medium", "UK Male · Alan", description="British English, male."),
+    _voice("en_GB", "northern_english_male", "medium", "UK Northern Male", description="Northern English, male."),
+    _voice("en_GB", "alba", "medium", "UK Female · Alba", description="Scottish English, female."),
+    _voice("en_GB", "jenny_dioco", "medium", "UK Female · Jenny", description="British English, female."),
+    _voice("en_US", "lessac", "medium", "US Female · Lessac", default=True, description="American English, female. Default starter voice."),
+    _voice("en_US", "amy", "medium", "US Female · Amy", description="American English, female."),
+    _voice("en_US", "ryan", "medium", "US Male · Ryan", description="American English, male."),
+    _voice("en_US", "joe", "medium", "US Male · Joe", description="American English, male."),
+)
+
+DEFAULT_VOICE_ID = next(voice.id for voice in PIPER_VOICES if voice.default)
+_VOICES_BY_ID = {voice.id: voice for voice in PIPER_VOICES}
+
+
+def models_dir() -> Path:
+    path = registry.engine_dir("tts") / "models"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _norm(value: str | None) -> str:
+    return str(value or "").strip()
+
+
+def _filename_of(value: str | Path | None) -> str:
+    text = _norm(str(value) if value is not None else "")
+    if not text:
+        return ""
+    return Path(text).name
+
+
+def _voice_file_ok(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
+def _active_model() -> Path | None:
+    return registry.find_model("tts")
+
+
+def _matches_voice(key: str, *, voice_id: str, filename: str) -> bool:
+    needle = _norm(key)
+    if not needle:
+        return False
+    name = _filename_of(needle)
+    stem = filename[:-5] if filename.endswith(".onnx") else filename
+    candidates = {voice_id, filename, stem, voice_id.replace("-", "_"), filename.replace("-", "_")}
+    return needle in candidates or name in candidates
+
+
+def catalog_voice(voice_id: str) -> PiperVoice | None:
+    return _VOICES_BY_ID.get(_norm(voice_id))
+
+
+def _local_label(filename: str) -> str:
+    stem = filename[:-5] if filename.lower().endswith(".onnx") else filename
+    parts = stem.split("-")
+    locale = parts[0] if parts else ""
+    quality = parts[-1] if len(parts) > 2 else ""
+    name = "-".join(parts[1:-1]) if len(parts) > 2 else stem
+    region = {"en_GB": "UK", "en_US": "US"}.get(locale, locale or "Local")
+    pretty = name.replace("_", " ").strip().title() or stem
+    suffix = f" · {quality}" if quality and quality not in pretty.lower() else ""
+    return f"{region} · {pretty}{suffix}" if pretty else stem
+
+
+def list_piper_voices() -> list[dict[str, Any]]:
+    """Curated voices plus any extra local ``.onnx`` files, with installed/active flags."""
+    folder = models_dir()
+    active = _active_model()
+    active_name = active.name if active and active.is_file() else ""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for voice in PIPER_VOICES:
+        dest = folder / voice.filename
+        installed = _voice_file_ok(dest)
+        if not installed and active and active.name == voice.filename and _voice_file_ok(active):
+            dest = active
+            installed = True
+        item = voice.public()
+        item["installed"] = installed
+        item["active"] = bool(active_name and active_name == voice.filename)
+        item["model_path"] = str(dest) if installed else None
+        item["local"] = False
+        out.append(item)
+        seen.add(voice.filename)
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.onnx")):
+            if path.name in seen or not _voice_file_ok(path):
+                continue
+            voice_id = path.name[:-5] if path.name.endswith(".onnx") else path.name
+            config_name = f"{path.name}.json"
+            out.append({
+                "id": voice_id,
+                "label": _local_label(path.name),
+                "locale": voice_id.split("-")[0] if "-" in voice_id else "",
+                "quality": voice_id.split("-")[-1] if voice_id.count("-") >= 2 else "",
+                "size_hint": "",
+                "filename": path.name,
+                "url": "",
+                "config_filename": config_name,
+                "config_url": "",
+                "default": False,
+                "description": "Locally installed Piper voice.",
+                "installed": True,
+                "active": bool(active and active.resolve() == path.resolve()),
+                "model_path": str(path),
+                "local": True,
+            })
+            seen.add(path.name)
+    return out
+
+
+def resolve_voice(voice_id: str | None) -> dict[str, Any] | None:
+    key = _norm(voice_id)
+    if not key:
+        return None
+    for item in list_piper_voices():
+        if _matches_voice(key, voice_id=item["id"], filename=item["filename"]):
+            return item
+    return None
+
+
+def resolve_installed_model(voice: str | None) -> Path | None:
+    """Return the ``.onnx`` path for an already-installed voice, or ``None`` to use the default."""
+    item = resolve_voice(voice)
+    if not item or not item.get("installed") or not item.get("model_path"):
+        return None
+    path = Path(str(item["model_path"]))
+    return path if _voice_file_ok(path) else None
+
+
+def _activate(path: Path) -> str:
+    if not _voice_file_ok(path):
+        raise ValueError(f"Voice file is missing: {path}")
+    registry.set_config("tts", {"model": str(path), "backend": "piper"})
+    return str(path)
+
+
+def _busy() -> bool:
+    task = registry._install_tasks.get("tts")
+    return bool(task and not task.done())
+
+
+async def download_and_activate(voice_id: str) -> dict[str, Any]:
+    item = resolve_voice(voice_id)
+    if item is None:
+        raise ValueError("Unknown Piper voice.")
+    dest_dir = models_dir()
+    dest = dest_dir / item["filename"]
+    config_dest = dest_dir / item["config_filename"]
+    label = item["label"]
+    if _voice_file_ok(dest) and (not item["config_url"] or _voice_file_ok(config_dest)):
+        model_path = _activate(dest)
+        return {"status": "ready", "voice_id": item["id"], "model_path": model_path, "message": f"{label} is now the active voice."}
+
+    if not item.get("url"):
+        raise ValueError("That voice is not available for download.")
+
+    registry._install_state["tts"] = {
+        "state": "running",
+        "action": "voice",
+        "step": "model",
+        "voice_id": item["id"],
+        "progress": 0.0,
+        "message": f"Downloading {label}…",
+        "started": time.time(),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, read=600.0), follow_redirects=True) as client:
+            if not _voice_file_ok(dest):
+                await registry._download(client, item["url"], dest, "tts")
+            if item.get("config_url") and not _voice_file_ok(config_dest):
+                await registry._download(client, item["config_url"], config_dest, "tts")
+        if not _voice_file_ok(dest):
+            raise RuntimeError(f"Download finished but {item['filename']} is missing.")
+        model_path = _activate(dest)
+        registry._install_state["tts"].update(
+            state="done",
+            progress=100.0,
+            message=f"{label} is ready.",
+            finished=time.time(),
+            voice_id=item["id"],
+        )
+        return {"status": "ready", "voice_id": item["id"], "model_path": model_path, "message": f"{label} is ready."}
+    except asyncio.CancelledError:
+        registry._install_state["tts"].update(state="error", message="Cancelled")
+        raise
+    except Exception as exc:  # noqa: BLE001
+        registry._install_state["tts"].update(state="error", message=str(exc)[:400], finished=time.time())
+        raise
+
+
+def start_select_voice(voice_id: str) -> dict[str, Any]:
+    """Switch to an installed voice immediately, or start a background download."""
+    item = resolve_voice(voice_id)
+    if item is None:
+        raise ValueError("Unknown Piper voice.")
+    dest = models_dir() / item["filename"]
+    if item.get("model_path") and _voice_file_ok(Path(item["model_path"])):
+        dest = Path(item["model_path"])
+    if _voice_file_ok(dest):
+        # Sidecar may still be missing for a curated voice — download just the json if needed.
+        config_dest = models_dir() / item["config_filename"]
+        if item.get("config_url") and not _voice_file_ok(config_dest):
+            if _busy():
+                status = registry.engine_status("tts")
+                return {
+                    "status": "downloading",
+                    "voice_id": item["id"],
+                    "model_path": str(dest),
+                    "message": status.get("install", {}).get("message") or "A TTS download is already running.",
+                    **_public_status(),
+                }
+            registry._install_tasks["tts"] = asyncio.create_task(download_and_activate(item["id"]))
+            registry._install_state["tts"] = {
+                "state": "running",
+                "action": "voice",
+                "voice_id": item["id"],
+                "progress": 0.0,
+                "message": f"Downloading {item['label']} config…",
+            }
+            return {
+                "status": "downloading",
+                "voice_id": item["id"],
+                "model_path": str(dest),
+                "message": f"Downloading {item['label']}…",
+                **_public_status(),
+            }
+        model_path = _activate(dest)
+        return {
+            "status": "ready",
+            "voice_id": item["id"],
+            "model_path": model_path,
+            "message": f"{item['label']} is now the active voice.",
+            **_public_status(),
+        }
+
+    if not item.get("url"):
+        raise ValueError("That voice is not available for download.")
+    if _busy():
+        status = registry.engine_status("tts")
+        current = (status.get("install") or {}).get("voice_id") or item["id"]
+        return {
+            "status": "downloading",
+            "voice_id": current,
+            "model_path": None,
+            "message": (status.get("install") or {}).get("message") or "A TTS download is already running.",
+            **_public_status(),
+        }
+    registry._install_state["tts"] = {
+        "state": "running",
+        "action": "voice",
+        "voice_id": item["id"],
+        "progress": 0.0,
+        "message": f"Downloading {item['label']}…",
+    }
+    registry._install_tasks["tts"] = asyncio.create_task(download_and_activate(item["id"]))
+    return {
+        "status": "downloading",
+        "voice_id": item["id"],
+        "model_path": None,
+        "message": f"Downloading {item['label']}…",
+        **_public_status(),
+    }
+
+
+def _public_status() -> dict[str, Any]:
+    status = registry.engine_status("tts")
+    status["voices"] = list_piper_voices()
+    status["route"] = "/v1/audio/speech"
+    return status
+
+
+def voices_payload() -> dict[str, Any]:
+    voices = list_piper_voices()
+    active = next((item["id"] for item in voices if item.get("active")), None)
+    return {"voices": voices, "active": active, "default": DEFAULT_VOICE_ID}
+
+
+async def wait_voice_job() -> None:
+    task = registry._install_tasks.get("tts")
+    if task:
+        await task

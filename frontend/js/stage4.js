@@ -709,6 +709,115 @@ export function ensureEngineInstallButtons() {
 }
 
 /* ------------------------------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------------------------------ */
+/* Piper TTS voice picker                                                                      */
+/* ------------------------------------------------------------------------------------------ */
+let cachedTtsVoices = [];
+
+function escapeVoiceText(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function ttsVoiceOptionLabel(voice) {
+  const state = voice.installed
+    ? (voice.active ? "Active" : "Installed")
+    : `Download · ${voice.size_hint || "voice"}`;
+  return `${voice.label} (${state})`;
+}
+
+function applyTtsVoices(data) {
+  const tts = data?.tts;
+  const select = $("tts-voice-select");
+  const btn = $("tts-voice-apply");
+  const status = $("tts-voice-status");
+  const picker = document.querySelector("[data-tts-voice-picker]");
+  if (!select || !tts) return;
+  const voices = Array.isArray(tts.voices) ? tts.voices : (Array.isArray(tts.available_voices) ? tts.available_voices : []);
+  cachedTtsVoices = voices;
+  const backend = tts.config?.backend || "piper";
+  if (picker) picker.hidden = backend !== "piper";
+  const install = tts.install || {};
+  const running = install.state === "running" && (install.action === "voice" || install.action === "model");
+  const previous = select.value;
+  const activeId = voices.find((voice) => voice.active)?.id || "";
+  if (document.activeElement !== select) {
+    select.innerHTML = voices.map((voice) => {
+      const id = escapeVoiceText(voice.id);
+      const label = escapeVoiceText(ttsVoiceOptionLabel(voice));
+      return `<option value="${id}">${label}</option>`;
+    }).join("");
+    const preferred = voices.some((voice) => voice.id === previous) ? previous : activeId;
+    if (preferred) select.value = preferred;
+  }
+  const chosen = voices.find((voice) => voice.id === select.value);
+  if (btn) {
+    btn.disabled = running || !chosen;
+    if (!chosen) btn.textContent = "Use Voice";
+    else if (!chosen.installed) btn.textContent = "Download & Use";
+    else if (chosen.active) btn.textContent = "In use";
+    else btn.textContent = "Use Voice";
+  }
+  select.disabled = running;
+  if (status) {
+    if (running) status.textContent = install.message || `Downloading… ${install.progress || 0}%`;
+    else if (chosen?.active) status.textContent = `${chosen.label} is the active voice.`;
+    else if (chosen && !chosen.installed) status.textContent = `Download ${chosen.label} (${chosen.size_hint || "voice"}) to use it.`;
+    else status.textContent = "";
+  }
+}
+
+async function applySelectedTtsVoice() {
+  const select = $("tts-voice-select");
+  const voiceId = select?.value;
+  if (!voiceId) return;
+  const chosen = cachedTtsVoices.find((voice) => voice.id === voiceId);
+  const btn = $("tts-voice-apply");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await ctx.api("/api/engines/tts/voice", { method: "POST", body: JSON.stringify({ voice_id: voiceId }) });
+    if (data.status === "ready") {
+      toast(data.message || `${chosen?.label || voiceId} is now the active voice.`, "success");
+    } else {
+      toast(`Downloading ${chosen?.label || voiceId}…`, "info", "Progress shows on the Text-to-Speech card.");
+    }
+    if (data.tts || data.voices) {
+      applyTtsVoices({ tts: data.tts || data });
+    }
+    ctx.refreshEngines?.();
+  } catch (error) {
+    toast(error.message || "Could not switch voice.", "error");
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindTtsVoices() {
+  const select = $("tts-voice-select");
+  const btn = $("tts-voice-apply");
+  if (select && !select.dataset.bound) {
+    select.dataset.bound = "1";
+    select.addEventListener("change", () => {
+      const chosen = cachedTtsVoices.find((voice) => voice.id === select.value);
+      if (btn) {
+        if (!chosen) btn.textContent = "Use Voice";
+        else if (!chosen.installed) btn.textContent = "Download & Use";
+        else if (chosen.active) btn.textContent = "In use";
+        else btn.textContent = "Use Voice";
+      }
+      if (chosen?.installed && !chosen.active) applySelectedTtsVoice();
+    });
+  }
+  if (btn && !btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", applySelectedTtsVoice);
+  }
+  window.addEventListener("anvil:engines", (event) => applyTtsVoices(event.detail));
+}
+
 export function initStage4(nextCtx) {
   ctx = { ...ctx, ...(nextCtx || {}) };
   if (!bound) {
@@ -719,6 +828,7 @@ export function initStage4(nextCtx) {
     bindTls();
     bindRadar();
     bindAddons();
+    bindTtsVoices();
   }
   ensureEngineInstallButtons();
   loadSwitching();

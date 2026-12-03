@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.4k
+
+- **Selectable Piper voices:** the Text-to-Speech panel now has a Voice dropdown with a curated UK/US English set (Alan, Northern Male, Alba, Jenny, Lessac, Amy, Ryan, Joe). Installed voices switch instantly; new voices download the `.onnx` and `.onnx.json` from `rhasspy/piper-voices` and become the active model.
+- `GET /api/engines` includes `tts.voices` (installed/active flags, plus any extra local `.onnx` files). `GET /api/engines/tts/voices` lists the same catalogue, and `POST /api/engines/tts/voice` with `{ "voice_id": "…" }` switches or downloads. `/v1/audio/speech` honours a requested `voice` when that Piper voice is already installed.
+
 ## v1.5.4j
 
 - **glibc-safe Image Generation downloads:** Linux `stable-diffusion.cpp` (and other engine) release assets that embed an Ubuntu version (`Ubuntu-26.04`, `Ubuntu-24.04`, `Ubuntu-22.04`) are matched against the host's Ubuntu `VERSION_ID` from `/etc/os-release`, or the host glibc via `os.confstr("CS_GNU_LIBC_VERSION")`. A build targeting a newer Ubuntu/glibc than the host is rejected, so Ubuntu 24.04 (glibc 2.39) is never handed a 26.04 binary that needs `GLIBC_2.43`.

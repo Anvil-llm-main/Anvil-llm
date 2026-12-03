@@ -28,7 +28,7 @@ def _embeddings_status() -> dict:
 
 @router.get("")
 def list_engines() -> dict:
-    from backend.engines import addons
+    from backend.engines import addons, voices
 
     return {
         "embeddings": _embeddings_status(),
@@ -38,7 +38,11 @@ def list_engines() -> dict:
             "model_presets": addons.image_model_presets(),
         },
         "stt": {**registry.engine_status("stt"), "route": "/v1/audio/transcriptions"},
-        "tts": {**registry.engine_status("tts"), "route": "/v1/audio/speech"},
+        "tts": {
+            **registry.engine_status("tts"),
+            "route": "/v1/audio/speech",
+            "voices": voices.list_piper_voices(),
+        },
     }
 
 
@@ -146,6 +150,27 @@ async def test_image(body: ImageTestBody) -> dict:
     result = await runners.generate_images({**body.model_dump(), "n": 1})
     image = (result.get("data") or [{}])[0].get("b64_json") or ""
     return {**{k: v for k, v in result.items() if k != "data"}, "image": f"data:image/png;base64,{image}"}
+
+
+class TtsVoiceBody(BaseModel):
+    voice_id: str = Field(..., min_length=1, max_length=120)
+
+
+@router.get("/tts/voices")
+def list_tts_voices() -> dict:
+    from backend.engines import voices
+
+    return voices.voices_payload()
+
+
+@router.post("/tts/voice")
+async def select_tts_voice(body: TtsVoiceBody) -> dict:
+    from backend.engines import voices
+
+    try:
+        return voices.start_select_voice(body.voice_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 class SpeechTestBody(BaseModel):

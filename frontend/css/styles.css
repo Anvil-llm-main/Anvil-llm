@@ -6171,6 +6171,23 @@ input[type="password"] {
   width: 100%;
 }
 
+.tts-voice-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.tts-voice-picker .field {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .tts-voice-picker {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1024px) {
   .engine-grid {
     grid-template-columns: 1fr;

@@ -22,7 +22,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4j"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4k"}`.
+
+## v1.5.4k highlights
+
+- **Piper voice dropdown** in Text-to-Speech settings: pick UK or US English voices (male and female), download them from Hugging Face if needed, and switch instantly when already installed.
+- `/v1/audio/speech` can use an installed Piper voice via the OpenAI-compatible `voice` field.
 
 ## v1.5.4j highlights
 

@@ -153,12 +153,12 @@ class FrontendContractTests(unittest.TestCase):
         app = (ROOT / "frontend/js/app.js").read_text()
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.4j"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn('__version__ = "1.5.4k"', (ROOT / "backend/__init__.py").read_text())
         for html in (index, login):
             self.assertNotIn("AnvilLLM", html)
             self.assertIn('brand-name">Anvil-LLM</span>', html)
         self.assertIn("<title>Anvil-LLM</title>", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4j', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4k', index)
         self.assertIn("Anvil-LLM ${label}", app)
         # CLI reset hint removed from UI
         for text in (index, login, login_js, (ROOT / "frontend/js/auth.js").read_text()):
@@ -176,7 +176,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn(".settings-grid {\n  align-items: stretch;", block)
         self.assertIn(".market-files-body {\n  grid-template-columns: minmax(0, 1fr);", block)
         self.assertIn("max-height: min(52vh, 22rem);", block)
-        # Inference Mode Settings card removed in v1.5.4j; production stays Live.
+        # Inference Mode Settings card removed in v1.5.4k; production stays Live.
         self.assertNotIn('id="dev-emulator-toggle"', index)
         self.assertNotIn('id="inference-mode-card"', index)
         self.assertNotIn('id="inference-mode-switch"', index)
@@ -253,7 +253,7 @@ class LiveRunnerApiTests(unittest.TestCase):
         self.assertEqual((live["runner"], live["mode"]), ("llama-server", "live"))
         self.assertEqual(_request(self.base, "/api/servers")[1]["mode"], "live")
         status, health = _request(self.base, "/api/health")
-        self.assertEqual(health["version"], "1.5.4j")
+        self.assertEqual(health["version"], "1.5.4k")
 
     def test_live_start_chat_logs_and_stop(self):
         _request(self.base, "/api/dev-emulator", "POST", {"enabled": False})
