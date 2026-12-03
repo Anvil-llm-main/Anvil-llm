@@ -245,7 +245,12 @@ DEFAULT_APP_SETTINGS = {
     "primary_gpu_index": "0",
     "login_required": "false",
     "unified_router_enabled": "false",
+    "auto_restore_enabled": "true",
+    "auto_restart_enabled": "true",
+    "max_auto_restarts": "3",
+    "radar_predownload_enabled": "true",
 }
+MAX_AUTO_RESTARTS_LIMIT = 20
 VALID_PROTOCOLS = {"http", "https"}
 VALID_BACKENDS = {"auto", "cuda", "vulkan", "rocm", "cpu"}
 
@@ -276,6 +281,24 @@ def _as_bool(value: object, default: bool = False) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _coerce_restarts(value: object, default: int = 3) -> int:
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        return default
+    return count if 0 <= count <= MAX_AUTO_RESTARTS_LIMIT else default
+
+
+def get_app_settings_light() -> dict:
+    """Process-supervision settings (no hardware detection; cheap to call often)."""
+    return {
+        "auto_restore_enabled": _as_bool(get_setting("auto_restore_enabled", "true"), True),
+        "auto_restart_enabled": _as_bool(get_setting("auto_restart_enabled", "true"), True),
+        "max_auto_restarts": _coerce_restarts(get_setting("max_auto_restarts", "3"), 3),
+        "radar_predownload_enabled": _as_bool(get_setting("radar_predownload_enabled", "true"), True),
+    }
+
+
 def get_app_settings() -> dict:
     from backend.system import detect_backend
 
@@ -297,6 +320,7 @@ def get_app_settings() -> dict:
         "login_required": _as_bool(get_setting("login_required", "false"), False),
         "unified_router_enabled": _as_bool(get_setting("unified_router_enabled", "false"), False),
         "inference_api_key_enabled": _as_bool(get_setting("inference_api_key_enabled", "false"), False),
+        **get_app_settings_light(),
         **detection,
     }
 
@@ -332,4 +356,15 @@ def update_app_settings(patch: dict) -> dict:
         set_setting("login_required", "true" if _as_bool(patch["login_required"]) else "false")
     if "unified_router_enabled" in patch:
         set_setting("unified_router_enabled", "true" if _as_bool(patch["unified_router_enabled"]) else "false")
+    for key in ("auto_restore_enabled", "auto_restart_enabled", "radar_predownload_enabled"):
+        if key in patch:
+            set_setting(key, "true" if _as_bool(patch[key]) else "false")
+    if "max_auto_restarts" in patch:
+        try:
+            count = int(patch["max_auto_restarts"])
+        except (TypeError, ValueError):
+            count = -1
+        if not 0 <= count <= MAX_AUTO_RESTARTS_LIMIT:
+            raise ValueError(f"max_auto_restarts must be between 0 and {MAX_AUTO_RESTARTS_LIMIT}.")
+        set_setting("max_auto_restarts", str(count))
     return get_app_settings()

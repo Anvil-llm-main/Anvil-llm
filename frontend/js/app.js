@@ -326,6 +326,16 @@ function applySettings(payload) {
   });
   fillPrimaryGpuSelect();
   refreshUnifiedRouterUi();
+  refreshSupervisionUi();
+}
+
+function refreshSupervisionUi() {
+  setSwitch("toggle-auto-restore", appSettings.auto_restore_enabled !== false);
+  setSwitch("toggle-auto-restart", appSettings.auto_restart_enabled !== false);
+  setSwitch("toggle-radar-predownload", appSettings.radar_predownload_enabled !== false);
+  const max = document.getElementById("max-auto-restarts");
+  if (max && document.activeElement !== max) max.value = String(appSettings.max_auto_restarts ?? 3);
+  if (max) max.disabled = appSettings.auto_restart_enabled === false;
 }
 
 function setSwitch(id, on) {
@@ -519,7 +529,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.4.4";
+    const label = data?.version ? `v${data.version}` : "v1.5.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -925,6 +935,146 @@ function fallbackInfoUrl(model) {
   return `https://huggingface.co/models?search=${query}`;
 }
 
+
+/* === v1.5.0: GGUF-RADAR (MIT-credited to Root0ne/gguf-radar) === */
+const RADAR_LABELS = { CLEAN: "CLEAN", WARNING: "WARNING", MALICIOUS: "MALICIOUS", ERROR: "ERROR" };
+
+function radarBadge(radar, { compact = false } = {}) {
+  const badge = document.createElement("span");
+  const verdict = radar?.verdict && RADAR_LABELS[radar.verdict] ? radar.verdict : "";
+  badge.className = `radar-badge is-${verdict ? verdict.toLowerCase() : "unscanned"}${compact ? " is-compact" : ""}`;
+  badge.textContent = verdict ? RADAR_LABELS[verdict] : "Not scanned";
+  const count = (radar?.findings || []).length;
+  badge.title = verdict
+    ? `GGUF-Radar: ${verdict}${count ? ` · ${count} finding${count === 1 ? "" : "s"}` : ""}${radar?.error ? ` · ${radar.error}` : ""}`
+    : "GGUF-Radar has not scanned this file yet";
+  return badge;
+}
+
+function radarFindingsList(findings) {
+  const list = document.createElement("ul");
+  list.className = "radar-findings";
+  (findings || []).forEach((item) => {
+    const li = document.createElement("li");
+    const sev = document.createElement("span");
+    sev.className = `radar-sev is-${String(item.severity || "info").toLowerCase()}`;
+    sev.textContent = item.severity || "INFO";
+    const text = document.createElement("span");
+    text.className = "radar-finding-text";
+    text.textContent = item.description || item.category || "Finding";
+    li.append(sev, text);
+    if (item.key) {
+      const key = document.createElement("code");
+      key.textContent = item.key;
+      li.append(key);
+    }
+    if (item.snippet) {
+      const snip = document.createElement("code");
+      snip.className = "radar-snippet";
+      snip.textContent = item.snippet;
+      li.append(snip);
+    }
+    list.append(li);
+  });
+  return list;
+}
+
+function radarDetails(radar) {
+  const wrap = document.createElement("div");
+  wrap.className = "radar-row";
+  wrap.append(radarBadge(radar));
+  const findings = radar?.findings || [];
+  if (findings.length) {
+    const details = document.createElement("details");
+    details.className = "radar-details";
+    const summary = document.createElement("summary");
+    summary.textContent = `${findings.length} finding${findings.length === 1 ? "" : "s"}`;
+    details.append(summary, radarFindingsList(findings));
+    wrap.append(details);
+  } else if (radar?.error) {
+    const err = document.createElement("span");
+    err.className = "hint";
+    err.textContent = radar.error;
+    wrap.append(err);
+  }
+  return wrap;
+}
+
+function applyRadarResults(results) {
+  Object.entries(results || {}).forEach(([id, radar]) => {
+    const model = libraryModels.find((item) => item.id === id);
+    if (model) model.radar = radar;
+  });
+}
+
+function radarTotalsText(totals, count) {
+  const t = totals || {};
+  return `${count} model${count === 1 ? "" : "s"} scanned · ${t.CLEAN || 0} clean · ${t.WARNING || 0} warning · ${t.MALICIOUS || 0} malicious${t.ERROR ? ` · ${t.ERROR} error` : ""}`;
+}
+
+async function radarScanLibrary({ force = false } = {}) {
+  try {
+    const data = await withBusy("Scanning library with GGUF-Radar…", () => api("/api/radar/scan-library", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }));
+    applyRadarResults(data?.results);
+    renderLibraryTable();
+    renderInstances();
+    const text = radarTotalsText(data?.totals, data?.count || 0);
+    const summary = document.getElementById("radar-settings-summary");
+    if (summary) summary.textContent = `Last scan: ${text}.`;
+    const kind = data?.totals?.MALICIOUS ? "error" : data?.totals?.WARNING ? "warning" : "success";
+    showToast(`GGUF-Radar: ${text}.`, kind);
+  } catch (error) {
+    showToast(error.message || "GGUF-Radar scan failed.", "error");
+  }
+}
+
+async function radarScanModel(model) {
+  try {
+    const data = await withBusy(`Scanning ${model.name}…`, () => api("/api/radar/scan", {
+      method: "POST",
+      body: JSON.stringify({ model_id: model.id, force: true }),
+    }));
+    model.radar = data?.radar || null;
+    renderLibraryTable();
+    renderInstances();
+    const verdict = model.radar?.verdict || "ERROR";
+    showToast(`GGUF-Radar: ${model.name} is ${verdict}.`, verdict === "CLEAN" ? "success" : verdict === "MALICIOUS" ? "error" : "warning");
+  } catch (error) {
+    showToast(error.message || "GGUF-Radar scan failed.", "error");
+  }
+}
+
+async function radarSanitizeModel(model) {
+  const radar = model.radar || {};
+  if (!radar.can_sanitize) {
+    showToast(radar.sanitize_block_reason || "This file cannot be sanitized.", "error");
+    return;
+  }
+  const ok = window.confirm(
+    `Sanitize ${model.name}?\n\nGGUF-Radar will rebuild the file without the flagged chat template / metadata and any hidden trailing bytes. ` +
+    "Model weights are copied byte-for-byte. The original is kept next to it as a .radar-bak backup.",
+  );
+  if (!ok) return;
+  try {
+    const data = await withBusy(`Sanitizing ${model.name}…`, () => api("/api/radar/sanitize", {
+      method: "POST",
+      body: JSON.stringify({ model_id: model.id, keep_backup: true }),
+    }));
+    await refreshLibrary();
+    const updated = libraryModels.find((item) => item.id === (data?.id || model.id));
+    if (updated && data?.radar) updated.radar = data.radar;
+    renderLibraryTable();
+    renderInstances();
+    const verdict = data?.after?.verdict || data?.radar?.verdict || "unknown";
+    showToast(`Sanitized ${model.name} — re-scan: ${verdict}.`, verdict === "CLEAN" ? "success" : "warning", data?.backup_path ? `Backup: ${data.backup_path}` : "");
+  } catch (error) {
+    showToast(error.message || "Sanitize failed.", "error");
+  }
+}
+
 function renderLibraryTable() {
   const body = document.getElementById("library-table-body");
   const pill = document.getElementById("library-count-pill");
@@ -994,6 +1144,7 @@ function renderLibraryTable() {
     name.append(strong);
     const caps = capabilityList(model);
     if (caps.length) name.append(makeCapabilityPills(caps));
+    name.append(radarDetails(model.radar));
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
     pillEl.className = "quant-pill";
@@ -1034,7 +1185,36 @@ function renderLibraryTable() {
     info.rel = "noopener noreferrer";
     info.textContent = "Info ↗";
     info.setAttribute("aria-label", `Model info for ${model.name}`);
-    actions.append(load, info, remove);
+    const scan = document.createElement("button");
+    scan.type = "button";
+    scan.className = "btn btn-ghost btn-compact radar-scan-btn";
+    scan.textContent = "Scan";
+    scan.title = "Scan this file with GGUF-Radar";
+    scan.addEventListener("click", (event) => {
+      event.preventDefault();
+      radarScanModel(model);
+    });
+    actions.append(load, info, scan);
+    const verdict = model.radar?.verdict;
+    if (verdict === "WARNING" || verdict === "MALICIOUS") {
+      const sanitize = document.createElement("button");
+      sanitize.type = "button";
+      sanitize.className = "btn btn-accent-outline btn-compact radar-sanitize-btn";
+      sanitize.textContent = "Sanitize";
+      if (!model.radar.can_sanitize) {
+        sanitize.disabled = true;
+        sanitize.title = model.radar.sanitize_block_reason || "Read-only — Sanitize only works on writable local folders";
+        sanitize.setAttribute("aria-label", `Sanitize unavailable: ${sanitize.title}`);
+      } else {
+        sanitize.title = "Rebuild a clean copy without the flagged template/metadata (backup kept)";
+        sanitize.addEventListener("click", (event) => {
+          event.preventDefault();
+          radarSanitizeModel(model);
+        });
+      }
+      actions.append(sanitize);
+    }
+    actions.append(remove);
     tr.append(checkCell, name, quant, size, folder, actions);
     body.append(tr);
   });
@@ -1460,6 +1640,7 @@ function defaultServer() {
     standbyModel: "",
     gpuAssignment: "auto",
     enabledCapabilities: {},
+    lanBind: false,
   };
 }
 
@@ -1512,6 +1693,7 @@ function normalizeServer(raw, index = 0) {
     standbyModel: String(raw?.standbyModel || ""),
     gpuAssignment: normalizeGpuAssignment(raw?.gpuAssignment ?? raw?.gpu_id ?? raw?.gpu_index),
     enabledCapabilities: normalizeEnabledCapabilities(raw?.enabledCapabilities ?? raw?.enabled_capabilities, []),
+    lanBind: Boolean(raw?.lanBind ?? raw?.lan_bind),
   };
 }
 
@@ -1528,8 +1710,125 @@ function loadServers() {
 }
 
 function persistServers() {
+  // Local copy is only an offline cache; the backend SQLite list is canonical (v1.5.0).
   localStorage.setItem(SERVERS_KEY, JSON.stringify(servers));
   if (selectedServerId) localStorage.setItem(SELECTED_KEY, selectedServerId);
+  scheduleServerSync();
+}
+
+/* === v1.5.0: SERVER CARD SYNC (SQLite on the host, shared by every device) === */
+let serverSyncReady = false;
+let serverSyncTimer = 0;
+let serverSyncRevision = null;
+let serverSyncInFlight = null;
+const syncedServerJson = new Map();
+
+function serverCardJson(server) {
+  const { status, ...card } = server || {};
+  return JSON.stringify(card);
+}
+
+function scheduleServerSync() {
+  if (!serverSyncReady) return;
+  window.clearTimeout(serverSyncTimer);
+  serverSyncTimer = window.setTimeout(() => {
+    syncServersToBackend().catch(() => {});
+  }, 350);
+}
+
+function hasUnsyncedServers() {
+  if (!serverSyncReady) return false;
+  if (servers.some((server) => syncedServerJson.get(server.id) !== serverCardJson(server))) return true;
+  return [...syncedServerJson.keys()].some((id) => !servers.some((server) => server.id === id));
+}
+
+async function syncServersToBackend() {
+  if (!serverSyncReady) return;
+  if (serverSyncInFlight) {
+    await serverSyncInFlight;
+  }
+  serverSyncInFlight = (async () => {
+    for (const [index, server] of servers.entries()) {
+      const json = serverCardJson(server);
+      if (syncedServerJson.get(server.id) === json) continue;
+      const result = await api(`/api/servers/config/${encodeURIComponent(server.id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ card: JSON.parse(json), position: index }),
+      });
+      syncedServerJson.set(server.id, json);
+      if (result?.revision !== undefined) serverSyncRevision = result.revision;
+    }
+    for (const id of [...syncedServerJson.keys()]) {
+      if (servers.some((server) => server.id === id)) continue;
+      const result = await api(`/api/servers/config/${encodeURIComponent(id)}`, { method: "DELETE" });
+      syncedServerJson.delete(id);
+      if (result?.revision !== undefined) serverSyncRevision = result.revision;
+    }
+  })();
+  try {
+    await serverSyncInFlight;
+  } catch (error) {
+    showToast(error.message || "Could not save server settings on the host.", "error", "", { notify: false });
+  } finally {
+    serverSyncInFlight = null;
+  }
+}
+
+function localServerCards() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SERVERS_KEY) || "null");
+    return Array.isArray(parsed) ? parsed.filter((item) => item && item.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function adoptBackendServers(payload) {
+  const list = (payload?.servers || []).map((item, index) => normalizeServer({ ...(item.card || {}), id: item.id, name: item.name || item.card?.name, port: item.port, lanBind: item.lan_bind }, index));
+  if (!list.length) return false;
+  servers = list;
+  syncedServerJson.clear();
+  servers.forEach((server) => syncedServerJson.set(server.id, serverCardJson(server)));
+  serverSyncRevision = payload?.revision ?? null;
+  if (!servers.some((server) => server.id === selectedServerId)) selectedServerId = servers[0]?.id || null;
+  localStorage.setItem(SERVERS_KEY, JSON.stringify(servers));
+  return true;
+}
+
+async function loadServersFromBackend() {
+  let payload = await api("/api/servers/config");
+  const local = localServerCards();
+  if (!payload?.migrated) {
+    // One-time import of this browser's cards; the host keeps any ids it already has.
+    const cards = local.length ? local : (payload?.servers?.length ? [] : [defaultServer()]);
+    payload = await api("/api/servers/config/migrate", { method: "POST", body: JSON.stringify({ cards }) });
+  } else if (!payload?.servers?.length) {
+    payload = await api("/api/servers/config/migrate", { method: "POST", body: JSON.stringify({ cards: [] }) });
+  }
+  if (!adoptBackendServers(payload)) {
+    servers = [defaultServer()];
+    syncedServerJson.clear();
+  }
+  serverSyncReady = true;
+  scheduleServerSync();
+  renderInstances();
+}
+
+function serverEditingInProgress() {
+  const active = document.activeElement;
+  return Boolean(active && active.closest && active.closest(".instance-panel, .instance-name-edit, #add-server-form"));
+}
+
+async function refreshServersFromBackend() {
+  if (!serverSyncReady || hasUnsyncedServers() || serverEditingInProgress()) return;
+  try {
+    const payload = await api("/api/servers/config");
+    if (payload?.revision === serverSyncRevision) return;
+    if (hasUnsyncedServers() || serverEditingInProgress()) return;
+    if (adoptBackendServers(payload)) renderInstances();
+  } catch {
+    /* offline: keep the cached list */
+  }
 }
 
 function selectedServer() {
@@ -2383,6 +2682,8 @@ function renderInstances() {
     portTag.textContent = `(Port ${server.port})`;
     title.append(name, portTag);
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
+    const radarRecord = modelRecordFor(server)?.radar;
+    if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
     const rename = document.createElement("button");
     rename.type = "button";
     rename.className = "btn btn-ghost btn-compact";
@@ -2591,6 +2892,11 @@ function renderInstancePanel(server) {
           <input type="text" id="instance-flags" placeholder="--flash-attn --no-mmap" />
         </label>
         <label class="check-field field-full">
+          <input type="checkbox" id="instance-lan-bind" />
+          <span>LAN Bind (0.0.0.0)</span>
+        </label>
+        <p class="hint lan-bind-hint">Off = 127.0.0.1 only. Turn on for direct LAN access to this port; the shared /v1 endpoint via Anvil-LLM already works over your LAN. Applies on next start.</p>
+        <label class="check-field field-full">
           <input type="checkbox" id="instance-standby" />
           <span>Enable Standby Model</span>
         </label>
@@ -2598,7 +2904,7 @@ function renderInstancePanel(server) {
           <span>Standby Model</span>
           <select id="instance-standby-model"></select>
         </label>
-        <p class="hint">Standby assignments are saved on this device.</p>
+        <p class="hint">Server settings are saved on this host and shared with every device.</p>
       </div>
     </details>
     <div class="output-log">
@@ -2636,6 +2942,18 @@ function renderInstancePanel(server) {
   const standbyWrap = panel.querySelector("#instance-standby-wrap");
   const standbyModel = panel.querySelector("#instance-standby-model");
   const consoleBox = panel.querySelector("#instance-console");
+  const lanBind = panel.querySelector("#instance-lan-bind");
+  if (lanBind) {
+    lanBind.checked = Boolean(server.lanBind);
+    lanBind.addEventListener("change", () => {
+      server.lanBind = Boolean(lanBind.checked);
+      persistServers();
+      const status = runtimeFor(server.id).status;
+      if (status === "running" || status === "loading") {
+        showToast(`Restart ${server.name} to apply LAN Bind.`, "info", "", { notify: false });
+      }
+    });
+  }
 
   port.value = String(server.port);
   context.value = String(server.context);
@@ -3396,6 +3714,7 @@ function serverStartPayload(server) {
     enabled_capabilities: enabledCapabilitiesFor(server),
     standby_model: modelPathFor(server.standbyModel),
     standby_model_name: modelDisplayName(server.standbyModel),
+    lan_bind: Boolean(server.lanBind),
   };
 }
 
@@ -3454,6 +3773,8 @@ function refreshServerRowCapabilities(serverId) {
   const identity = row.querySelector(".instance-name-edit");
   const existing = identity?.querySelector(".cap-icons");
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
+  const radarRecord = modelRecordFor(server)?.radar;
+  if (radarRecord?.verdict) next.append(radarBadge(radarRecord, { compact: true }));
   if (existing) existing.replaceWith(next);
   else if (identity) {
     const port = identity.querySelector(".instance-port-tag");
@@ -4361,6 +4682,40 @@ function init() {
       showToast(error.message || "Could not update the /v1 router.", "error");
     });
   });
+  [
+    ["toggle-auto-restore", "auto_restore_enabled", "Auto-restore on startup"],
+    ["toggle-auto-restart", "auto_restart_enabled", "Auto-restart crashed servers"],
+    ["toggle-radar-predownload", "radar_predownload_enabled", "GGUF-Radar pre-download check"],
+  ].forEach(([id, key, label]) => {
+    document.getElementById(id)?.addEventListener("click", (event) => {
+      event.preventDefault();
+      const want = appSettings[key] === false;
+      saveSettings({ [key]: want }, `${label} ${want ? "on" : "off"}.`).catch((error) => {
+        showToast(error.message || "Could not update settings.", "error");
+      });
+    });
+  });
+  document.getElementById("max-auto-restarts")?.addEventListener("change", (event) => {
+    const value = Math.max(0, Math.min(20, Math.round(Number(event.target.value) || 0)));
+    event.target.value = String(value);
+    saveSettings({ max_auto_restarts: value }, `Max auto-restarts set to ${value}.`).catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+    });
+  });
+  document.getElementById("library-radar-scan")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    radarScanLibrary();
+  });
+  document.getElementById("radar-settings-scan")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    radarScanLibrary();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshServersFromBackend();
+  });
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") refreshServersFromBackend();
+  }, 20000);
   document.getElementById("updates-check")?.addEventListener("click", (event) => {
     event.preventDefault();
     checkUpdates();
@@ -4434,6 +4789,9 @@ function loadDashboardData() {
     loadDevEmulatorSetting().catch(() => {}),
     loadServerDefaults().catch(() => {}),
     loadInferenceKey().then(() => renderInferenceKeyUi()).catch(() => {}),
+    loadServersFromBackend().catch(() => {
+      serverSyncReady = false;
+    }),
     pullServerRuntimes({ render: true }).catch(() => {}),
     pullBackendLogs().catch(() => {}),
     loadUpdatesStatus().catch(() => {}),

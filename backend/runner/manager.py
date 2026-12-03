@@ -7,6 +7,7 @@ Runner in active_runner() and keep the /api/servers and /api/logs routes.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from threading import Lock
 from typing import Any
@@ -49,6 +50,7 @@ class ServerStartBody(BaseModel):
     power_limit: int = 0
     detected_capabilities: list[str] = Field(default_factory=list)
     enabled_capabilities: dict[str, bool] = Field(default_factory=dict)
+    lan_bind: bool = False
 
 
 class NullRunner(Runner):
@@ -163,6 +165,7 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
             body.enabled_capabilities or current.enabled_capabilities,
         )
         current.config = body.model_dump()
+        current.lan_bind = bool(body.lan_bind)
         _RUNTIMES[server_id] = current
         return current
 
@@ -195,6 +198,286 @@ def _enforce_license(server_id: str) -> None:
 
 def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
+
+
+# --- v1.5.0: SQLite persistence, auto-restore, crash auto-restart ---------------------------
+_RESTART_STATE: dict[str, dict[str, Any]] = {}
+_RESTART_TASKS: dict[str, asyncio.Task] = {}
+
+
+def _restart_backoff() -> list[float]:
+    raw = os.environ.get("LLM_DASH_RESTART_BACKOFF", "3,6,10")
+    try:
+        values = [max(0.0, float(part)) for part in raw.split(",") if part.strip()]
+    except ValueError:
+        values = []
+    return values or [3.0, 6.0, 10.0]
+
+
+def _restart_reset_seconds() -> float:
+    try:
+        return max(0.0, float(os.environ.get("LLM_DASH_RESTART_RESET_SECONDS", "300")))
+    except ValueError:
+        return 300.0
+
+
+def _persist_start(server_id: str, body: ServerStartBody) -> None:
+    try:
+        from backend import servers_store
+
+        servers_store.record_start(server_id, body.model_dump())
+    except Exception as exc:  # noqa: BLE001
+        append_log("WARN", "persistence", server_id, f"could not record desired state: {exc}")
+
+
+def _persist_stop(server_id: str) -> None:
+    try:
+        from backend import servers_store
+
+        servers_store.set_desired_running(server_id, False)
+    except Exception as exc:  # noqa: BLE001
+        append_log("WARN", "persistence", server_id, f"could not record desired state: {exc}")
+
+
+def _delete_persisted(server_id: str) -> None:
+    try:
+        from backend import servers_store
+
+        servers_store.delete_config(server_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _reset_restarts(server_id: str) -> None:
+    state = _RESTART_STATE.setdefault(server_id, {})
+    state["count"] = 0
+    runtime = get_runtime(server_id)
+    if runtime:
+        runtime.restart_count = 0
+
+
+def _mark_healthy_start(server_id: str) -> None:
+    _RESTART_STATE.setdefault(server_id, {"count": 0})["started_at"] = time.monotonic()
+
+
+def _cancel_restart(server_id: str) -> None:
+    task = _RESTART_TASKS.pop(server_id, None)
+    if task and not task.done() and task is not asyncio.current_task():
+        task.cancel()
+
+
+def restart_policy() -> tuple[bool, int]:
+    from backend.config import get_app_settings_light
+
+    settings = get_app_settings_light()
+    return bool(settings["auto_restart_enabled"]), int(settings["max_auto_restarts"])
+
+
+def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
+    """Called by a runner when its process exits without the user stopping it."""
+    sid = runtime.id
+    label = runtime.name or sid
+    enabled, max_restarts = restart_policy()
+    state = _RESTART_STATE.setdefault(sid, {"count": 0})
+    started = state.get("started_at")
+    if started is not None and time.monotonic() - started >= _restart_reset_seconds() and state.get("count"):
+        append_log("INFO", "auto-restart", label, "server had been healthy for a while; restart counter reset")
+        state["count"] = 0
+    if not enabled:
+        append_log("WARN", "auto-restart", label, "auto-restart is off; leaving server in error state")
+        return
+    if state.get("count", 0) >= max_restarts:
+        runtime.status = "error"
+        runtime.error = f"llama-server crashed and auto-restart gave up after {max_restarts} attempt(s) (last exit code {code})."
+        runtime.status_text = runtime.error
+        append_log("ERROR", "auto-restart", label, runtime.error)
+        return
+    state["count"] = state.get("count", 0) + 1
+    attempt = state["count"]
+    runtime.restart_count = attempt
+    backoff = _restart_backoff()
+    delay = backoff[min(attempt - 1, len(backoff) - 1)]
+    append_log("WARN", "auto-restart", label, f"llama-server exited unexpectedly (code {code}); auto-restart attempt {attempt}/{max_restarts} in {delay:g}s")
+    runtime.status_text = f"Crashed — auto-restart {attempt}/{max_restarts} in {delay:g}s"
+
+    async def _later() -> None:
+        try:
+            await asyncio.sleep(delay)
+            current = get_runtime(sid)
+            if current is not runtime or runtime.status != "error":
+                return
+            runner = runner_for(runtime)
+            runtime.status = "loading"
+            runtime.progress = 0
+            runtime.error = ""
+            runtime.status_text = f"Auto-restarting ({attempt}/{max_restarts})…"
+            append_log("INFO", "auto-restart", label, f"restarting {runtime.model_name or runtime.model} (attempt {attempt}/{max_restarts})")
+            try:
+                await runner.start(runtime)
+                _mark_healthy_start(sid)
+                append_log("INFO", "auto-restart", label, f"restart attempt {attempt} succeeded")
+            except Exception as exc:  # noqa: BLE001
+                detail = getattr(exc, "detail", None) or str(exc)
+                runtime.status = "error"
+                runtime.error = str(detail)
+                runtime.status_text = runtime.error
+                append_log("ERROR", "auto-restart", label, f"restart attempt {attempt} failed: {detail}")
+                handle_unexpected_exit(runtime, None)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if _RESTART_TASKS.get(sid) is asyncio.current_task():
+                _RESTART_TASKS.pop(sid, None)
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _RESTART_TASKS[sid] = loop.create_task(_later())
+
+
+async def auto_restore_servers() -> list[str]:
+    """Start every server whose desired_running flag survived a reboot/restart."""
+    from backend import servers_store
+    from backend.config import get_app_settings_light
+
+    if not get_app_settings_light()["auto_restore_enabled"]:
+        append_log("INFO", "auto-restore", "all", "auto-restore is off in Settings")
+        return []
+    restored: list[str] = []
+    for item in servers_store.desired_running():
+        payload = dict(item["start_payload"])
+        payload["id"] = item["id"]
+        try:
+            body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+        except Exception as exc:  # noqa: BLE001
+            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"saved settings are invalid: {exc}")
+            continue
+        try:
+            append_log("INFO", "auto-restore", item["name"] or item["id"], f"restoring {body.model_name or body.model} on port {body.port}")
+            await start_server(item["id"], body)
+            restored.append(item["id"])
+        except HTTPException as exc:
+            append_log("WARN", "auto-restore", item["name"] or item["id"], f"not restored: {exc.detail}")
+        except Exception as exc:  # noqa: BLE001
+            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"not restored: {exc}")
+    return restored
+
+
+class ServerCardBody(BaseModel):
+    card: dict[str, Any]
+    position: int | None = None
+
+
+class ServerOrderBody(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+
+
+class ServerMigrateBody(BaseModel):
+    cards: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _adopt_runtimes() -> None:
+    """Seed an empty store from servers this process already knows about."""
+    from backend import servers_store
+
+    if servers_store.count_configs():
+        return
+    for runtime in list(_RUNTIMES.values()):
+        cfg = runtime.config or {}
+        card = {
+            "id": runtime.id,
+            "name": runtime.name or runtime.id,
+            "port": runtime.port,
+            "model": runtime.model,
+            "context": runtime.context,
+            "layers": runtime.layers,
+            "threads": cfg.get("threads") or 0,
+            "temperature": runtime.temperature,
+            "extraFlags": runtime.extra_flags,
+            "lanBind": runtime.lan_bind,
+            "standbyModel": runtime.standby_model,
+            "enabledCapabilities": runtime.enabled_capabilities,
+        }
+        servers_store.upsert_card(card)
+        if runtime.status in {"running", "loading"} and cfg:
+            servers_store.record_start(runtime.id, cfg)
+
+
+def _config_payload() -> dict:
+    from backend import servers_store
+
+    configs = servers_store.list_configs()
+    runtimes = {item["id"]: item for item in list_runtimes()}
+    for item in configs:
+        item["runtime"] = runtimes.get(item["id"])
+    return {
+        "servers": configs,
+        "revision": servers_store.revision(),
+        "migrated": servers_store.migrated(),
+    }
+
+
+@router.get("/api/servers/config")
+def read_server_configs() -> dict:
+    _adopt_runtimes()
+    return _config_payload()
+
+
+@router.put("/api/servers/config/order")
+def write_server_order(body: ServerOrderBody) -> dict:
+    from backend import servers_store
+
+    servers_store.set_order(body.ids)
+    return _config_payload()
+
+
+@router.post("/api/servers/config/migrate")
+def migrate_server_configs(body: ServerMigrateBody) -> dict:
+    """One-time import of a browser's localStorage cards. Backend wins for ids it already has."""
+    from backend import servers_store
+
+    imported: list[str] = []
+    if not servers_store.migrated():
+        known = {item["id"] for item in servers_store.list_configs()}
+        for card in body.cards[:64]:
+            sid = str((card or {}).get("id") or "").strip()
+            if not sid or sid in known:
+                continue
+            try:
+                servers_store.upsert_card(card)
+                imported.append(sid)
+                known.add(sid)
+            except ValueError:
+                continue
+        servers_store.mark_migrated()
+        if imported:
+            append_log("INFO", "persistence", "all", f"imported {len(imported)} server card(s) from browser storage")
+    return {**_config_payload(), "imported": imported}
+
+
+@router.put("/api/servers/config/{server_id}")
+def write_server_config(server_id: str, body: ServerCardBody) -> dict:
+    from backend import servers_store
+
+    card = dict(body.card)
+    card["id"] = server_id
+    try:
+        saved = servers_store.upsert_card(card, position=body.position)
+    except ValueError as exc:
+        raise _http_error(400, str(exc)) from exc
+    runtime = get_runtime(server_id)
+    if runtime and runtime.status not in {"running", "loading"}:
+        runtime.lan_bind = bool(saved.get("lan_bind"))
+    return {"ok": True, "server": saved, "revision": servers_store.revision()}
+
+
+@router.delete("/api/servers/config/{server_id}")
+def delete_server_config(server_id: str) -> dict:
+    from backend import servers_store
+
+    removed = servers_store.delete_config(server_id)
+    return {"ok": True, "removed": removed, "revision": servers_store.revision()}
 
 
 @router.get("/api/servers/defaults")
@@ -230,6 +513,7 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         raise _http_error(400, "Server id is required.")
     _enforce_license(sid)
     runtime = upsert_runtime(body, sid)
+    _persist_start(sid, body)
     if runtime.status == "running":
         return {"ok": True, "server": runtime.public(), "already": True}
     if runtime.status == "loading":
@@ -243,9 +527,12 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     runtime.emulated = runner.name == "emulator"
     append_log("INFO", runner.name, runtime.name or sid, f"starting {runtime.model_name or runtime.model or sid}")
 
+    _reset_restarts(sid)
+
     async def _run() -> None:
         try:
             await runner.start(runtime)
+            _mark_healthy_start(sid)
         except HTTPException as exc:
             runtime.status = "error"
             runtime.progress = 0
@@ -265,11 +552,12 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     return {"ok": True, "server": runtime.public()}
 
 
-@router.post("/api/servers/{server_id}/stop")
-async def stop_server(server_id: str) -> dict:
+async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
+    """Stop a runtime. ``user=True`` records that the user wants it stopped (no auto-restore)."""
     runtime = get_runtime(server_id)
     if not runtime:
         raise _http_error(404, "Server was not found.")
+    _cancel_restart(server_id)
     task = _TASKS.pop(server_id, None)
     if task:
         task.cancel()
@@ -283,8 +571,27 @@ async def stop_server(server_id: str) -> dict:
     runtime.progress = 0
     runtime.status_text = "Stopped"
     runtime.endpoint = ""
+    if user:
+        _persist_stop(server_id)
+        _reset_restarts(server_id)
     append_log("INFO", runner.name, runtime.name or server_id, "stopped")
     return {"ok": True, "server": runtime.public()}
+
+
+@router.post("/api/servers/{server_id}/stop")
+async def stop_server(server_id: str) -> dict:
+    return await stop_runtime(server_id, user=True)
+
+
+async def shutdown_all() -> None:
+    """Service shutdown: stop processes but keep desired_running so they auto-restore."""
+    for item in list_runtimes():
+        runtime = get_runtime(item["id"])
+        if runtime and (runtime.status in {"running", "loading"} or item["id"] in _TASKS):
+            try:
+                await stop_runtime(item["id"], user=False)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 @router.delete("/api/servers/{server_id}")
@@ -304,11 +611,13 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
             total = len(_RUNTIMES)
     if total <= 1:
         raise _http_error(400, "You can't delete the last remaining server. Add another server first.")
+    _delete_persisted(server_id)
     if runtime is None:
         return {"ok": True, "removed": False, "id": server_id}
     name = runtime.name or server_id
     if runtime.status in {"running", "loading"} or server_id in _TASKS:
         await stop_server(server_id)
+    _cancel_restart(server_id)
     with _LOCK:
         _RUNTIMES.pop(server_id, None)
     from backend import throughput
@@ -321,7 +630,7 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
 @router.post("/api/servers/{server_id}/restart")
 async def restart_server(server_id: str, body: ServerStartBody) -> dict:
     if get_runtime(server_id):
-        await stop_server(server_id)
+        await stop_runtime(server_id, user=False)
     return await start_server(server_id, body)
 
 

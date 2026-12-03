@@ -33,13 +33,55 @@ CSP = (
     "script-src 'self'; "
     "style-src 'self'; "
     "img-src 'self' data:; "
-    "font-src 'self'; "
+    "font-src 'self' data:; "
     "connect-src 'self' ws: wss:; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "form-action 'self'; "
     "frame-ancestors 'none'"
 )
+
+
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Max-Age": "86400",
+}
+
+
+def _is_v1_path(path: str) -> bool:
+    return path == "/v1" or path.startswith("/v1/")
+
+
+class V1CorsMiddleware:
+    """CORS for the OpenAI-compatible /v1/* API (browser/mobile clients such as Chatbox).
+
+    Pure ASGI so streaming responses are untouched. Preflight OPTIONS requests are
+    answered here, before auth or the inference-key dependency runs.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or not _is_v1_path(scope.get("path") or ""):
+            await self.app(scope, receive, send)
+            return
+        if scope.get("method") == "OPTIONS":
+            response = Response(status_code=204, headers=CORS_HEADERS)
+            await response(scope, receive, send)
+            return
+
+        async def send_with_cors(message) -> None:
+            if message["type"] == "http.response.start":
+                skip = {name.lower().encode("latin-1") for name in CORS_HEADERS}
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in skip]
+                headers.extend((k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in CORS_HEADERS.items())
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -57,21 +99,28 @@ async def lifespan(_app: FastAPI):
     ensure_layout()
     cleanup_stale_uploads()
     await start_collector()
+    restore_task = None
+    try:
+        # v1.5.0: auto-restore servers that were running before a reboot/restart, in the
+        # background so FastAPI startup is never blocked by model loading.
+        import asyncio
+
+        from backend.runner.manager import auto_restore_servers
+
+        restore_task = asyncio.create_task(auto_restore_servers())
+    except Exception:
+        restore_task = None
     try:
         yield
     finally:
+        if restore_task is not None and not restore_task.done():
+            restore_task.cancel()
         # --- RUNNER WIRING ---
         try:
-            from backend.runner.manager import list_runtimes, get_runtime
-            from backend.runner.manager import stop_server as stop_runtime
+            from backend.runner.manager import shutdown_all
 
-            for item in list_runtimes():
-                runtime = get_runtime(item["id"])
-                if runtime and runtime.status in {"running", "loading"}:
-                    try:
-                        await stop_runtime(item["id"])
-                    except Exception:
-                        pass
+            # Keeps desired_running so the servers come back after the restart.
+            await shutdown_all()
         except Exception:
             pass
         # --- end RUNNER WIRING ---
@@ -100,14 +149,17 @@ from backend.auth import (
 )
 from backend.updater import router as updates_router
 from backend.runner.router import router as unified_router
+from backend.radar.router import router as radar_router
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(AuthGuardMiddleware)
+app.add_middleware(V1CorsMiddleware)  # outermost: answers /v1 preflight before auth
 app.include_router(uploads_router)
 app.include_router(models_router)
 app.include_router(marketplace_router)
 app.include_router(auth_router)
 app.include_router(updates_router)
+app.include_router(radar_router)
 from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response
 
 app.include_router(inference_key_router)
@@ -138,6 +190,10 @@ class SettingsUpdate(BaseModel):
     primary_gpu_index: int | None = None
     login_required: bool | None = None
     unified_router_enabled: bool | None = None
+    auto_restore_enabled: bool | None = None
+    auto_restart_enabled: bool | None = None
+    max_auto_restarts: int | None = None
+    radar_predownload_enabled: bool | None = None
 
 
 @app.get("/api/license")
@@ -206,6 +262,13 @@ async def telemetry_socket(ws: WebSocket):
 
 app.mount("/css", StaticFiles(directory=FRONTEND_DIR / "css"), name="css")
 app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
+app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/favicon.svg", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "assets" / "anvil-logo-1-mark.svg", media_type="image/svg+xml")
 
 
 @app.get("/")

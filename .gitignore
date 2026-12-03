@@ -18,3 +18,5 @@ build/
 # Runtime data and local model files
 /data/
 /models/
+
+!frontend/assets/*.png

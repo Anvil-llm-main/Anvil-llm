@@ -4871,3 +4871,239 @@ input[type="password"] {
     grid-row: 2;
   }
 }
+
+/* ---- v1.5.0: official flat logo, GGUF-Radar badges, persistence & recovery ---- */
+.brand-wordmark {
+  display: block;
+  height: 24px;
+  width: auto;
+}
+
+.brand-mark-img {
+  display: none;
+  width: 28px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.brand .brand-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .brand-wordmark {
+    display: none;
+  }
+
+  .brand-mark-img {
+    display: block;
+    flex-shrink: 0;
+  }
+
+  .topbar .brand .brand-name {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+  }
+}
+
+.auth-brand {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auth-wordmark {
+  display: block;
+  width: min(220px, 70vw);
+  height: auto;
+  margin: 0 auto;
+}
+
+.radar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.radar-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--text-muted);
+  background: var(--card-muted);
+}
+
+.radar-badge.is-compact {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.radar-badge.is-clean {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
+}
+
+.radar-badge.is-warning {
+  color: #d9a441;
+  border-color: color-mix(in srgb, #d9a441 55%, var(--border));
+}
+
+.radar-badge.is-malicious {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.radar-badge.is-error {
+  color: var(--text-dim);
+  border-style: dashed;
+}
+
+[data-theme="high-contrast"] .radar-badge {
+  color: #fff;
+  background: #000;
+  border-color: #fff;
+}
+
+[data-theme="high-contrast"] .radar-badge.is-warning {
+  color: #000;
+  background: #ffd400;
+  border-color: #ffd400;
+}
+
+[data-theme="high-contrast"] .radar-badge.is-malicious {
+  color: #000;
+  background: #fff;
+  border-color: #fff;
+  text-decoration: underline;
+}
+
+.radar-details {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.radar-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.radar-findings {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.radar-findings li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.radar-findings code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.radar-sev {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--border);
+}
+
+.radar-sev.is-critical {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.radar-sev.is-high {
+  color: #d9a441;
+}
+
+.radar-sev.is-medium {
+  color: var(--text-muted);
+}
+
+[data-theme="high-contrast"] .radar-sev,
+[data-theme="high-contrast"] .radar-sev.is-critical {
+  color: #000;
+  background: #fff;
+  border-color: #fff;
+}
+
+.radar-sanitize-btn[disabled] {
+  cursor: not-allowed;
+}
+
+.radar-attribution a {
+  color: var(--accent);
+}
+
+.market-quant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.market-radar-slot:empty {
+  display: none;
+}
+
+.max-restarts-field input {
+  max-width: 120px;
+}
+
+.lan-bind-hint {
+  margin-top: -4px;
+}
+
+@media (max-width: 720px) {
+  .library-tools {
+    flex-wrap: wrap;
+  }
+
+  .market-quant-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .radar-findings li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

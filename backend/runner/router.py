@@ -118,7 +118,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool):
 
     try:
         started = time.perf_counter()
-        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=600.0, follow_redirects=True) as client:
             response = await client.post(url, json=body, headers=headers)
             if response.status_code >= 400:
                 raise HTTPException(

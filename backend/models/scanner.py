@@ -664,14 +664,18 @@ def library_delete_payload(deleted, failed=None) -> dict:
 @router.get("")
 @router.get("/")
 def list_models() -> dict:
-    models = scan_all_models()
+    from backend.radar.router import annotate_models
+
+    models = annotate_models(scan_all_models())
     return {"models": models, "count": len(models)}
 
 
 @router.post("/scan")
 def scan_models() -> dict:
+    from backend.radar.router import annotate_models
+
     payload = list_folder_payload()
-    models = scan_all_models()
+    models = annotate_models(scan_all_models())
     return {
         "folders": payload["folders"],
         "upload_folders": payload["upload_folders"],

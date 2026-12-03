@@ -23,6 +23,13 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 `GET /api/health` should return `{"status": "ok", "version": "1.0.0"}`.
 
+## v1.5.0 highlights
+
+- **GGUF-Radar** static scanner (ported from [Root0ne/gguf-radar](https://github.com/Root0ne/gguf-radar), MIT): pre-download HTTP Range header check (CLEAN / WARNING / MALICIOUS, malicious downloads blocked unless overridden), Library scan with a SQLite cache, and one-click Sanitize for writable local folders only (read-only mounts such as `/mnt/models` are never touched).
+- **Server persistence:** server cards live in SQLite and sync across devices; servers that were running come back after a service restart (Settings → Auto-restore).
+- **Crash auto-restart** with 3s / 6s / 10s backoff and a configurable limit (default 3).
+- **CORS** on `/v1/*` for browser-based OpenAI clients; optional per-server LAN bind.
+
 ## Stack
 
 - **Backend:** FastAPI + Uvicorn
@@ -38,7 +45,7 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 | v1.2 | Model library and upload |
 | v1.3 | Single instance control |
 | v1.4 | Live logs and multi-instance |
-| v1.5 | Advanced settings and GPU power limits |
+| v1.5 | GGUF-Radar model scanning, SQLite server sync + auto-restore, crash auto-restart, `/v1` CORS |
 | v1.6 | Optional unified `/v1` router |
 | v1.7 | Secure auth |
 | v1.8 | Dashboard self-update and `llama.cpp` core sync |

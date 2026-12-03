@@ -145,7 +145,7 @@ class UploadApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.4.4")
+        self.assertEqual(self.health.get("version"), "1.5.0")
 
     def test_folders_report_writable_and_free_space(self):
         status, payload = _request(self.base, "/api/models/folders")

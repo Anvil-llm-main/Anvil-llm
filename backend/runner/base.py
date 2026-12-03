@@ -63,6 +63,8 @@ class ServerRuntime:
     detected_capabilities: list[str] = field(default_factory=list)
     enabled_capabilities: dict[str, bool] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
+    lan_bind: bool = False
+    restart_count: int = 0
 
     def public(self) -> dict[str, Any]:
         return {
@@ -81,6 +83,8 @@ class ServerRuntime:
             "emulated": self.emulated,
             "detected_capabilities": list(self.detected_capabilities or []),
             "enabled_capabilities": dict(self.enabled_capabilities or {}),
+            "lan_bind": bool(self.lan_bind),
+            "restart_count": int(self.restart_count or 0),
         }
 
 

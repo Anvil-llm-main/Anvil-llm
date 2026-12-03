@@ -5,20 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Anvil-LLM</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%2316191e'/%3E%3Cpath d='M7 18 A7 7 0 0 1 21 18' fill='none' stroke='%23d97736' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
+    <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
+    <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
     <link rel="stylesheet" href="/css/styles.css" />
   </head>
   <body>
     <div class="app">
       <header class="topbar">
         <div class="brand">
-          <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
-            <rect x="1" y="1" width="26" height="26" rx="7" />
-            <path d="M7 18 A7 7 0 0 1 21 18" />
-            <circle cx="14" cy="18" r="1.35" />
-          </svg>
+          <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
+          <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.4.4</span>
+          <span class="pill version-pill" id="version-pill">v1.5.0</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
         </div>
         <div class="topbar-right">
@@ -438,6 +437,7 @@
                     <p class="card-kicker">Live scan of configured folders</p>
                   </div>
                   <div class="library-tools">
+                    <button type="button" class="btn btn-accent-outline btn-compact" id="library-radar-scan" title="Scan every GGUF header with GGUF-Radar">Scan Library</button>
                     <label class="field field-compact library-search">
                       <span class="visually-hidden">Filter models</span>
                       <input type="search" id="library-filter" placeholder="Filter models…" autocomplete="off" />
@@ -805,6 +805,7 @@
                   <input type="text" id="unified-router-url" readonly value="" />
                 </label>
                 <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
+                <p class="hint">CORS is enabled on /v1/*, so browser and mobile clients (e.g. Chatbox) can call it directly over your LAN.</p>
               </article>
 
               <article class="card" id="inference-key-card">
@@ -834,6 +835,61 @@
                   <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
                 </div>
                 <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
+              </article>
+
+              <article class="card" id="supervision-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Server Persistence &amp; Recovery</h2>
+                    <p class="card-kicker">Server cards are saved on this host, so every device sees the same instances</p>
+                  </div>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Auto-restore running servers on startup</strong>
+                    <p>After a reboot or service restart, servers that were running start again in the background.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-auto-restore" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <strong>Auto-restart crashed servers</strong>
+                    <p>If llama-server exits unexpectedly, restart it with a short back-off (3s, 6s, 10s).</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-auto-restart" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field field-compact max-restarts-field">
+                  <span>Max auto-restarts</span>
+                  <input type="number" id="max-auto-restarts" min="0" max="20" step="1" value="3" inputmode="numeric" />
+                  <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
+                </label>
+              </article>
+
+              <article class="card" id="radar-card">
+                <header class="card-head">
+                  <div>
+                    <h2>GGUF-Radar Integrity Scanner</h2>
+                    <p class="card-kicker">Static checks for poisoned chat templates and hidden payloads — models are never executed</p>
+                  </div>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Check Marketplace downloads first</strong>
+                    <p>Inspects only the GGUF header over HTTP Range before downloading. MALICIOUS files are blocked unless you override.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-radar-predownload" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="radar-settings-scan">Scan Library</button>
+                </div>
+                <p class="hint" id="radar-settings-summary">No library scan yet.</p>
+                <p class="hint radar-attribution">Built-in scanner rules adapted from <a href="https://github.com/Root0ne/gguf-radar" target="_blank" rel="noopener noreferrer">GGUF Radar by @Root0ne</a> (MIT License). <a href="/licenses#license-gguf-radar">Licence</a></p>
               </article>
 
               <article class="card card-span-2">
@@ -895,7 +951,7 @@
                 <dl class="meta-list">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd id="dashboard-version">v1.4.4</dd>
+                    <dd id="dashboard-version">v1.5.0</dd>
                   </div>
                   <div>
                     <dt>llama.cpp core</dt>
@@ -916,7 +972,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.4.4</span>
+            <span id="footer-version">Anvil-LLM v1.5.0</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>

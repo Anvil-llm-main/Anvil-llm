@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#0f1114"/>
+  <!-- Subtle technical crosshair ticks in corners? No, keep pure clean negative space for avatar crop -->
+  <g transform="translate(0, 12)">
+    <!-- Top face plate (warm off-white) -->
+    <polygon points="210,330 814,330 814,394 252,394" fill="#f3f4f6"/>
+    <!-- Left horn bevel + main body (flat copper #d97736) -->
+    <path d="M 272,418 L 780,418 L 728,486 L 642,486 C 618,486 606,506 606,536 L 606,576 C 606,606 624,626 656,634 L 716,650 L 716,710 L 308,710 L 308,650 L 368,634 C 400,626 418,606 418,576 L 418,536 C 418,506 404,486 380,486 L 316,486 Z" fill="#d97736"/>
+    <!-- Clean architectural base notch -->
+    <polygon points="444,710 470,664 554,664 580,710" fill="#0f1114"/>
+  </g>
+</svg>

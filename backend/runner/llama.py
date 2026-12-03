@@ -69,13 +69,18 @@ def _extra_args(extra: str) -> list[str]:
     return parts
 
 
+def bind_host(runtime: ServerRuntime) -> str:
+    """127.0.0.1 by default; 0.0.0.0 when LAN Bind is enabled for this server."""
+    return "0.0.0.0" if (runtime.lan_bind or runtime.config.get("lan_bind")) else "127.0.0.1"
+
+
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
     threads = int(runtime.config.get("threads") or 0) or default_threads()
     command = [
         str(binary),
         "--model", runtime.model,
-        "--host", "127.0.0.1",
+        "--host", bind_host(runtime),
         "--port", str(int(runtime.port)),
         "--ctx-size", str(max(256, int(runtime.context or 2048))),
         "--n-gpu-layers", str(max(0, layers)),
@@ -209,6 +214,12 @@ class LlamaServerRunner(Runner):
                 runtime.status_text = runtime.error
                 runtime.endpoint = ""
                 append_log("ERROR", self.name, label, runtime.error)
+                try:
+                    from backend.runner.manager import handle_unexpected_exit
+
+                    handle_unexpected_exit(runtime, code)
+                except Exception as exc:  # noqa: BLE001
+                    append_log("ERROR", "auto-restart", label, f"auto-restart hook failed: {exc}")
 
     async def _terminate(self, server_id: str) -> None:
         proc = self._procs.pop(server_id, None)

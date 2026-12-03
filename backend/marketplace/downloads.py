@@ -61,6 +61,8 @@ class DownloadStart(BaseModel):
     filename: str
     target_folder: str = ""
     source: str = "huggingface"
+    # GGUF-Radar: a MALICIOUS pre-download verdict blocks the download unless the user overrides.
+    override_malicious: bool = False
 
 
 def _http_error(status: int, message: str) -> HTTPException:
@@ -118,6 +120,7 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "error": job.get("error") or "",
         "started_at": job.get("started_at") or 0,
         "updated_at": job.get("updated_at") or 0,
+        "radar": job.get("radar"),
     }
 
 
@@ -266,28 +269,83 @@ def _cleanup_part(part: Path) -> None:
         pass
 
 
-async def start_download(body: DownloadStart) -> dict[str, Any]:
-    source = str(body.source or "huggingface").strip() or "huggingface"
-    rel_path = sanitize_repo_path(body.filename)
-    basename = sanitize_filename(Path(rel_path).name)
+async def resolve_source_url(repo_id_raw: str, filename: str, source_raw: str = "huggingface") -> tuple[str, str]:
+    """Validate a marketplace file reference and return (download URL, repo_id)."""
+    source = str(source_raw or "huggingface").strip() or "huggingface"
+    rel_path = sanitize_repo_path(filename)
     if source in {"huggingface", "hf", ""}:
-        repo_id = validate_repo_id(body.repo_id)
+        repo_id = validate_repo_id(repo_id_raw)
         url = download_url_for(repo_id, rel_path)
     elif source == "ollama":
         from backend.marketplace.ollama import resolve_ollama_download_url, validate_ollama_model
 
-        repo_id = validate_ollama_model(body.repo_id)
+        repo_id = validate_ollama_model(repo_id_raw)
         url = await resolve_ollama_download_url(repo_id, rel_path)
     elif source == "modelscope":
         from backend.marketplace.modelscope import resolve_modelscope_download_url, validate_modelscope_repo
 
-        repo_id = validate_modelscope_repo(body.repo_id)
+        repo_id = validate_modelscope_repo(repo_id_raw)
         url = await resolve_modelscope_download_url(repo_id, rel_path)
     else:
         from backend.marketplace.sources import resolve_custom_download_url, validate_custom_repo_id
 
-        repo_id = validate_custom_repo_id(body.repo_id)
+        repo_id = validate_custom_repo_id(repo_id_raw)
         url = await resolve_custom_download_url(source, repo_id, rel_path)
+    return url, repo_id
+
+
+def radar_predownload_enabled() -> bool:
+    import os
+
+    if os.environ.get("LLM_DASH_RADAR_PREDOWNLOAD", "").strip().lower() in {"0", "false", "off", "no"}:
+        return False
+    from backend.config import get_setting
+
+    return (get_setting("radar_predownload_enabled", "true") or "true").strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _radar_precheck(url: str, label: str) -> dict[str, Any] | None:
+    if not radar_predownload_enabled():
+        return None
+    from backend.radar.remote import scan_remote_url
+
+    try:
+        report = await asyncio.to_thread(scan_remote_url, url, label)
+    except Exception as exc:  # noqa: BLE001
+        report = {"verdict": "ERROR", "error": f"Remote check failed: {exc}", "findings": []}
+    return {
+        "verdict": report.get("verdict") or "ERROR",
+        "findings": list(report.get("findings") or [])[:25],
+        "finding_counts": report.get("finding_counts") or {},
+        "error": report.get("error") or "",
+        "bytes_inspected": report.get("bytes_inspected") or 0,
+        "file_size": report.get("file_size"),
+    }
+
+
+async def start_download(body: DownloadStart) -> dict[str, Any]:
+    rel_path = sanitize_repo_path(body.filename)
+    basename = sanitize_filename(Path(rel_path).name)
+    url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source)
+    radar = await _radar_precheck(url, f"{repo_id}/{rel_path}")
+    if radar is not None:
+        from backend.runner.manager import append_log
+
+        verdict = radar["verdict"]
+        level = {"MALICIOUS": "ERROR", "WARNING": "WARN"}.get(verdict, "INFO")
+        if verdict == "MALICIOUS" and body.override_malicious:
+            append_log("WARN", "gguf-radar", "all", f"pre-download check MALICIOUS for {repo_id}/{rel_path} — user override, downloading anyway")
+        else:
+            append_log(level, "gguf-radar", "all", f"pre-download check {verdict} for {repo_id}/{rel_path} ({radar['bytes_inspected']:,} header bytes inspected)")
+        if verdict == "MALICIOUS" and not body.override_malicious:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "radar_malicious",
+                    "message": f"GGUF-Radar flagged {basename} as MALICIOUS. Download blocked.",
+                    "radar": radar,
+                },
+            )
     folder = resolve_download_folder(body.target_folder)
     dest = _unique_dest(_dest_path(folder, repo_id, basename))
     expected = await _head_size(url)
@@ -315,6 +373,7 @@ async def start_download(body: DownloadStart) -> dict[str, Any]:
         "started_at": time.time(),
         "updated_at": time.time(),
         "cancel": asyncio.Event(),
+        "radar": radar,
     }
     with _LOCK:
         _JOBS[download_id] = job

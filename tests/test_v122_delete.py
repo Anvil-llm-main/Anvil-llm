@@ -132,7 +132,7 @@ class DeleteApiTests(unittest.TestCase):
         return next((item for item in self._library()["models"] if item["filename"] == name), None)
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.4.4")
+        self.assertEqual(self.health.get("version"), "1.5.0")
 
     def test_models_include_writable_flag(self):
         self._write_model("writable-flag.gguf", b"WRITABLE-FLAG")

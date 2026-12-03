@@ -56,7 +56,7 @@ PUBLIC_API_PATHS = {
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}
-PUBLIC_ASSET_PREFIXES = ("/css/",)
+PUBLIC_ASSET_PREFIXES = ("/css/", "/assets/")
 PUBLIC_JS_PATHS = {"/js/login.js"}
 LOGIN_REDIRECT_PATHS = {"/", "/index.html", "/licenses", "/licenses.html"}
 

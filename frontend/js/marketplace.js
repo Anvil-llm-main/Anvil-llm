@@ -440,7 +440,18 @@ function renderFileList(drawer, repoId, data, sourceId) {
     const fit = document.createElement("span");
     fit.className = `fit-badge is-${badge.kind}`;
     fit.textContent = badge.label;
-    info.append(name, size, fit);
+    const radarHost = document.createElement("span");
+    radarHost.className = "market-radar-slot";
+    info.append(name, size, fit, radarHost);
+    const check = document.createElement("button");
+    check.type = "button";
+    check.className = "btn btn-ghost btn-compact";
+    check.textContent = "Check";
+    check.title = "GGUF-Radar: inspect the header over HTTP Range (no weights downloaded)";
+    check.addEventListener("click", (event) => {
+      event.preventDefault();
+      checkRemoteFile(repoId, file.filename, sourceId || data.source_id || "huggingface", radarHost);
+    });
     const button = document.createElement("button");
     button.type = "button";
     button.className = "btn btn-accent-outline btn-compact";
@@ -450,7 +461,10 @@ function renderFileList(drawer, repoId, data, sourceId) {
       const localDest = row.closest(".market-files-drawer")?.querySelector("select[data-market-dest]")?.value;
       startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface", localDest);
     });
-    row.append(info, button);
+    const rowActions = document.createElement("div");
+    rowActions.className = "market-quant-actions";
+    rowActions.append(check, button);
+    row.append(info, rowActions);
     list.append(row);
   });
 }
@@ -541,7 +555,46 @@ function scheduleSearch() {
   marketState.searchTimer = window.setTimeout(() => searchMarketplace(), 250);
 }
 
-async function startDownload(repoId, filename, sourceId, destPath) {
+function radarSummaryText(radar) {
+  const findings = radar?.findings || [];
+  const top = findings.slice(0, 5).map((item) => `• [${item.severity}] ${item.description}${item.key ? ` (${item.key})` : ""}`);
+  return top.join("\n") + (findings.length > 5 ? `\n• …and ${findings.length - 5} more` : "");
+}
+
+function radarVerdictBadge(radar) {
+  const badge = document.createElement("span");
+  const verdict = radar?.verdict || "";
+  badge.className = `radar-badge is-${verdict ? verdict.toLowerCase() : "unscanned"} is-compact`;
+  badge.textContent = verdict || "Not checked";
+  const count = (radar?.findings || []).length;
+  badge.title = verdict
+    ? `GGUF-Radar pre-download check: ${verdict}${count ? ` · ${count} finding${count === 1 ? "" : "s"}` : ""}${radar?.error ? ` · ${radar.error}` : ""}`
+    : "GGUF-Radar has not checked this file yet";
+  return badge;
+}
+
+async function checkRemoteFile(repoId, filename, sourceId, host) {
+  if (host) {
+    host.replaceChildren();
+    const pending = document.createElement("span");
+    pending.className = "radar-badge is-unscanned is-compact";
+    pending.textContent = "Checking…";
+    host.append(pending);
+  }
+  try {
+    const data = await api("/api/radar/remote", {
+      method: "POST",
+      body: JSON.stringify({ repo_id: repoId, filename, source: sourceId || "huggingface" }),
+    });
+    if (host) host.replaceChildren(radarVerdictBadge(data?.radar));
+    return data?.radar;
+  } catch (error) {
+    if (host) host.replaceChildren(radarVerdictBadge({ verdict: "ERROR", error: error.message }));
+    return null;
+  }
+}
+
+async function startDownload(repoId, filename, sourceId, destPath, { override = false } = {}) {
   const dest = destPath || marketState.dest || document.getElementById("market-dest")?.value;
   if (!dest) {
     hooks.showToast?.("Choose a writable destination folder first.", "error");
@@ -555,6 +608,7 @@ async function startDownload(repoId, filename, sourceId, destPath) {
         filename,
         target_folder: dest,
         source: sourceId || "huggingface",
+        override_malicious: Boolean(override),
       }),
     });
     if (result?.download) {
@@ -563,8 +617,21 @@ async function startDownload(repoId, filename, sourceId, destPath) {
       emitDownloadsChange();
       beginDownloadPoll();
     }
-    hooks.showToast?.(`Downloading ${filename.split("/").pop()}…`, "info", "", { notify: false });
+    const verdict = result?.download?.radar?.verdict;
+    const note = verdict ? ` GGUF-Radar: ${verdict}.` : "";
+    const kind = verdict === "WARNING" || verdict === "MALICIOUS" ? "warning" : "info";
+    hooks.showToast?.(`Downloading ${filename.split("/").pop()}…${note}`, kind, verdict === "WARNING" ? radarSummaryText(result.download.radar) : "", { notify: false });
   } catch (error) {
+    const detail = error?.data?.detail;
+    if (error?.status === 409 && detail && detail.code === "radar_malicious") {
+      const message = `${detail.message}\n\n${radarSummaryText(detail.radar)}\n\nThis file looks dangerous. Download it anyway?`;
+      if (window.confirm(message)) {
+        await startDownload(repoId, filename, sourceId, destPath, { override: true });
+      } else {
+        hooks.showToast?.(`Blocked ${filename.split("/").pop()} — GGUF-Radar verdict MALICIOUS.`, "error");
+      }
+      return;
+    }
     hooks.showToast?.(error.message || "Could not start the download.", "error");
   }
 }
@@ -602,6 +669,7 @@ function renderDownloads() {
     const speed = job.status === "downloading" ? ` · ${formatSpeed(job.speed_bps)}` : "";
     stats.textContent = `${formatBytes(job.downloaded_bytes)} / ${total}${speed}`;
     meta.append(title, stats);
+    if (job.radar?.verdict) meta.append(radarVerdictBadge(job.radar));
     if (job.status === "downloading" || job.status === "finalising") {
       const cancel = document.createElement("button");
       cancel.type = "button";
