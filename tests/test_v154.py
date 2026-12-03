@@ -23,11 +23,11 @@ def card_ids(html):
 
 
 def test_version():
-    assert '__version__ = "1.5.4d"' in (ROOT / "backend/__init__.py").read_text()
-    assert 'version = "1.5.4d"' in (ROOT / "pyproject.toml").read_text()
-    assert "v1.5.4d" in INDEX and '"v1.5.4d"' in APP
-    assert "v1.5.4d" in (ROOT / "frontend/licenses.html").read_text()
-    assert "## v1.5.4d" in (ROOT / "CHANGELOG.md").read_text()
+    assert '__version__ = "1.5.4e"' in (ROOT / "backend/__init__.py").read_text()
+    assert 'version = "1.5.4e"' in (ROOT / "pyproject.toml").read_text()
+    assert "v1.5.4e" in INDEX and '"v1.5.4e"' in APP
+    assert "v1.5.4e" in (ROOT / "frontend/licenses.html").read_text()
+    assert "## v1.5.4e" in (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.4" in (ROOT / "CHANGELOG.md").read_text()
 
 
@@ -70,8 +70,8 @@ def test_cache_headers():
         r = client.get(path)
         if r.status_code == 200:
             assert r.headers.get("cache-control") == "no-cache", path
-    assert 'href="/css/styles.css?v=1.5.4d"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4d">' in INDEX
+    assert 'href="/css/styles.css?v=1.5.4e"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.4e">' in INDEX
 
 
 def test_led_pill():

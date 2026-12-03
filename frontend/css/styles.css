@@ -3222,7 +3222,7 @@ select:disabled {
   border-top-color: #ffd400;
 }
 
-/* v1.5.4d: Anvil-LLM self-update popout overlay */
+/* v1.5.4e: Anvil-LLM self-update popout overlay */
 .anvil-update-overlay {
   position: fixed;
   inset: 0;

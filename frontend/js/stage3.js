@@ -387,7 +387,7 @@ async function runAnvilSelfUpdate({ url, body, title, confirmMessage, successVer
   setUpdateOverlayStep("download", "Downloading update & backing up database/code");
   try {
     const data = await ctx.api(url, { method: "POST", body });
-    setUpdateOverlayStep("apply", "Applying update & restarting Anvil-LLM service");
+    setUpdateOverlayStep("apply", "Applying update & restarting Anvil-LLM service (running llama-server instances stay online and re-attach)");
     if (data?.restarting) {
       waitForRestart(previousVersion, Date.now());
       return;
@@ -410,7 +410,7 @@ async function applyUpdate(notice) {
       url: "/api/updates/anvil/apply",
       body: JSON.stringify({ restart: true, restart_servers: true }),
       title: "Updating Anvil-LLM",
-      confirmMessage: "Update Anvil-LLM now? The dashboard backs up its code and database, applies the update, and restarts the service (running servers auto-restore).",
+      confirmMessage: "Update Anvil-LLM now? The dashboard backs up its code and database, applies the update, and restarts the service. Running llama-server instances stay online and re-attach automatically (llama.cpp core updates still restart them).",
       successVerb: "updated to",
     });
     return;

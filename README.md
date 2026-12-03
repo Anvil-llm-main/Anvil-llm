@@ -21,10 +21,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4d"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.4e"}`.
 
-## v1.5.4d highlights
+## v1.5.4e highlights
 
+- **Zero-downtime Anvil-LLM updates:** running `llama-server` instances survive dashboard restarts and are re-attached on startup (`KillMode=process`); llama.cpp core updates still restart them.
 - **Uniform full-width Settings cards** in General and Advanced (single-column stack, identical width collapsed or expanded).
 - **Update-in-progress popout** holds the page while Anvil-LLM updates or rolls back, then auto-reloads once `/api/health` reports the new version is back online.
 - **Inference Mode Settings card removed**; production stays in Live mode.

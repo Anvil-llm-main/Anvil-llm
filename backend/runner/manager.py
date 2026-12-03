@@ -778,9 +778,33 @@ async def stop_server(server_id: str) -> dict:
 
 
 async def shutdown_all() -> None:
-    """Service shutdown: stop processes but keep desired_running so they auto-restore."""
+    """Service shutdown: stop processes but keep desired_running so they auto-restore.
+
+    v1.5.4e: real llama-server processes are left running (own session, PID persisted) so an
+    Anvil-LLM self-update never unloads models; the next startup re-attaches to them. Set
+    ANVIL_STOP_SERVERS_ON_EXIT=1 (or run under pytest) to stop them instead.
+    """
+    from backend.runner import llama
+
+    keep = llama.keep_servers_on_exit()
+    if keep and any(
+        (rt := get_runtime(i["id"])) and not rt.emulated and rt.status in {"running", "loading"}
+        for i in list_runtimes()
+    ):
+        # Detach first so cancelled start tasks / readers never terminate the processes.
+        llama.get_runner().detach_all()
+    else:
+        keep = False
     for item in list_runtimes():
         runtime = get_runtime(item["id"])
+        if keep and runtime and not runtime.emulated and runtime.status in {"running", "loading"}:
+            _cancel_restart(item["id"])
+            task = _TASKS.pop(item["id"], None)
+            if task:
+                # still loading: the next start re-attaches via /health
+                task.cancel()
+            append_log("INFO", "llama-server", runtime.name or item["id"], "left running for re-attach after restart")
+            continue
         if runtime and (runtime.status in {"running", "loading"} or item["id"] in _TASKS):
             try:
                 await stop_runtime(item["id"], user=False)

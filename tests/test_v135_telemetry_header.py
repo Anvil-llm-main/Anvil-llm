@@ -63,12 +63,12 @@ class TelemetryHeaderTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.5.4d"', init)
-        self.assertIn('version = "1.5.4d"', pyproject)
-        self.assertIn("v1.5.4d", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4d', index)
-        self.assertIn('"v1.5.4d"', app)
-        self.assertIn("v1.5.4d", licenses)
+        self.assertIn('__version__ = "1.5.4e"', init)
+        self.assertIn('version = "1.5.4e"', pyproject)
+        self.assertIn("v1.5.4e", index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.4e', index)
+        self.assertIn('"v1.5.4e"', app)
+        self.assertIn("v1.5.4e", licenses)
 
     def test_telemetry_header_is_tight_and_tools_stay_on_one_row(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import shlex
 import signal
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -283,6 +286,121 @@ def _log_level(line: str) -> str:
     return "INFO"
 
 
+# --- v1.5.4e: zero-downtime Anvil-LLM updates -------------------------------------------------
+# llama-server runs in its own session with its output going to a log file (not a pipe tied to
+# this process), and its PID metadata is persisted so a restarted dashboard can re-attach.
+RECORD_FILE = "runtime_pids.json"
+_ATTACH_POLL = 2.0
+
+
+def keep_servers_on_exit() -> bool:
+    """True when a normal dashboard shutdown must leave llama-server processes running."""
+    if os.environ.get("ANVIL_STOP_SERVERS_ON_EXIT", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        return False
+    return True
+
+
+def _runtime_dir() -> Path:
+    from backend import config
+
+    return Path(config.DATA_DIR)
+
+
+def _record_path() -> Path:
+    return _runtime_dir() / RECORD_FILE
+
+
+def _log_path(server_id: str) -> Path:
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in server_id)
+    return _runtime_dir() / "runtime-logs" / f"llama-{safe}.log"
+
+
+def load_records() -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(_record_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_records(records: dict[str, dict[str, Any]]) -> None:
+    path = _record_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(records, indent=2))
+    os.replace(tmp, path)
+
+
+def save_record(server_id: str, record: dict[str, Any]) -> None:
+    records = load_records()
+    records[server_id] = record
+    try:
+        _write_records(records)
+    except OSError:
+        pass
+
+
+def clear_record(server_id: str) -> None:
+    records = load_records()
+    if records.pop(server_id, None) is not None:
+        try:
+            _write_records(records)
+        except OSError:
+            pass
+
+
+def _key_fingerprint(api_key: str | None) -> str:
+    return hashlib.sha256((api_key or "").encode()).hexdigest()[:16]
+
+
+def pid_alive(pid: int) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return False
+    except (OSError, IndexError):
+        pass
+    return True
+
+
+def pid_is_llama_server(pid: int) -> bool:
+    """On Linux confirm the PID really is a llama-server (guards against PID reuse)."""
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if not cmdline.parent.exists():
+        return True  # no /proc (non-Linux): rely on the health check
+    try:
+        return "llama-server" in cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return False
+
+
+def _signal_pid(pid: int, sig: int) -> bool:
+    """Signal the process group (llama-server is a session leader) falling back to the PID."""
+    try:
+        os.killpg(os.getpgid(pid), sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        try:
+            os.kill(pid, sig)
+            return True
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return False
+
+
 class LlamaServerRunner(Runner):
     name = "llama-server"
 
@@ -291,6 +409,10 @@ class LlamaServerRunner(Runner):
         self._readers: dict[str, asyncio.Task] = {}
         # Key each process was launched with; proxies keep using it until a restart.
         self._launch_keys: dict[str, str] = {}
+        # v1.5.4e: servers re-attached after a dashboard restart (we own no Process handle).
+        self._attached: dict[str, int] = {}
+        self._monitors: dict[str, asyncio.Task] = {}
+        self._detached = False
 
     def upstream_headers(self, runtime: ServerRuntime) -> dict[str, str]:
         key = self._launch_keys.get(runtime.id)
@@ -320,28 +442,57 @@ class LlamaServerRunner(Runner):
         pinned = gpu_env(runtime)
         if pinned:
             append_log("INFO", self.name, label, f"GPU pinning: CUDA_VISIBLE_DEVICES={pinned['CUDA_VISIBLE_DEVICES']}")
+        self._detached = False
+        if await self._try_reattach(runtime, command, api_key):
+            return runtime
+        # Any stale, non-matching llama-server from a previous dashboard run is stopped first.
+        await self._terminate(runtime.id)
+        log_file = _log_path(runtime.id)
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            out = open(log_file, "ab")
+        except OSError:
+            out = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
-                stdout=asyncio.subprocess.PIPE,
+                stdout=out if out is not None else asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.STDOUT,
                 env=_env_for(binary, api_key, gpu_env(runtime)),
                 start_new_session=True,
             )
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not launch llama-server: {exc}") from exc
+        finally:
+            if out is not None:
+                out.close()
         self._procs[runtime.id] = proc
+        save_record(
+            runtime.id,
+            {
+                "pid": proc.pid,
+                "port": int(runtime.port),
+                "host": "127.0.0.1",
+                "model": str(runtime.model),
+                "binary": str(binary),
+                "command": command,
+                "key_fp": _key_fingerprint(api_key),
+                "log": str(log_file),
+                "started_at": time.time(),
+            },
+        )
         if api_key:
             self._launch_keys[runtime.id] = api_key
         else:
             self._launch_keys.pop(runtime.id, None)
-        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc))
+        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc, log_file))
 
         base = f"http://127.0.0.1:{int(runtime.port)}"
         try:
             await self._wait_healthy(runtime, proc, base)
         except BaseException:
-            await self._terminate(runtime.id)
+            if not self._detached:
+                await self._terminate(runtime.id)
             raise
         runtime.status = "running"
         runtime.progress = 100
@@ -368,21 +519,54 @@ class LlamaServerRunner(Runner):
                 await asyncio.sleep(0.5)
         raise HTTPException(status_code=504, detail="llama-server did not become healthy in time.")
 
-    async def _pump(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process) -> None:
+    async def _tail_log(self, runtime: ServerRuntime, path: Path, offset: int) -> int:
+        """Forward any new lines of the llama-server log file to Live Server Logs."""
         from backend.runner.manager import append_log
 
         label = runtime.name or runtime.id
-        assert proc.stdout is not None
-        while True:
-            raw = await proc.stdout.readline()
-            if not raw:
-                break
-            line = raw.decode("utf-8", "replace").rstrip()
+
+        def _read(off: int) -> tuple[bytes, int]:
+            try:
+                with open(path, "rb") as handle:
+                    handle.seek(0, os.SEEK_END)
+                    if handle.tell() < off:
+                        off = 0
+                    handle.seek(off)
+                    chunk = handle.read(1 << 20)
+                    return chunk, off + len(chunk)
+            except OSError:
+                return b"", off
+
+        chunk, offset = await asyncio.to_thread(_read, offset)
+        for raw in chunk.decode("utf-8", "replace").splitlines():
+            line = raw.rstrip()
             if line:
                 append_log(_log_level(line), self.name, label, line[:2000])
+        return offset
+
+    async def _pump(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, log_file: Path | None = None) -> None:
+        from backend.runner.manager import append_log
+
+        label = runtime.name or runtime.id
+        offset = 0
+        if log_file is not None:
+            try:
+                offset = log_file.stat().st_size
+            except OSError:
+                offset = 0
+        while proc.returncode is None:
+            if log_file is not None:
+                offset = await self._tail_log(runtime, log_file, offset)
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=0.4)
+            except asyncio.TimeoutError:
+                pass
+        if log_file is not None:
+            await self._tail_log(runtime, log_file, offset)
         code = await proc.wait()
         if self._procs.get(runtime.id) is proc:
             self._procs.pop(runtime.id, None)
+            clear_record(runtime.id)
             if runtime.status == "running":
                 runtime.status = "error"
                 runtime.error = f"llama-server exited unexpectedly (code {code})."
@@ -396,9 +580,142 @@ class LlamaServerRunner(Runner):
                 except Exception as exc:  # noqa: BLE001
                     append_log("ERROR", "auto-restart", label, f"auto-restart hook failed: {exc}")
 
+    # ---- re-attach support (v1.5.4e) -------------------------------------------------------
+    def attached_pid(self, server_id: str) -> int | None:
+        return self._attached.get(server_id)
+
+    async def _health_status(self, base: str) -> int | None:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                return (await client.get(f"{base}/health")).status_code
+        except httpx.HTTPError:
+            return None
+
+    async def _try_reattach(self, runtime: ServerRuntime, command: list[str], api_key: str | None) -> bool:
+        """Adopt a still-running llama-server recorded by a previous dashboard process."""
+        from backend.runner.manager import append_log
+
+        record = load_records().get(runtime.id)
+        if not record:
+            return False
+        pid = int(record.get("pid") or 0)
+        label = runtime.name or runtime.id
+        if not pid_alive(pid) or not pid_is_llama_server(pid):
+            clear_record(runtime.id)
+            return False
+        same = (
+            record.get("command") == command
+            and int(record.get("port") or 0) == int(runtime.port)
+            and record.get("key_fp") == _key_fingerprint(api_key)
+        )
+        host = record.get("host") or "127.0.0.1"
+        base = f"http://{host}:{int(runtime.port)}"
+        status = await self._health_status(base) if same else None
+        if not same or status not in (200, 503):
+            reason = "settings changed" if not same else "not healthy"
+            append_log("INFO", self.name, label, f"Not re-attaching to llama-server (PID {pid}): {reason}; replacing it")
+            return False
+        self._attached[runtime.id] = pid
+        if api_key:
+            self._launch_keys[runtime.id] = api_key
+        else:
+            self._launch_keys.pop(runtime.id, None)
+        append_log("INFO", self.name, label, f"Re-attached to running llama-server (PID {pid}) on {base}")
+        log_file = Path(record.get("log") or _log_path(runtime.id))
+        try:
+            offset = log_file.stat().st_size
+        except OSError:
+            offset = 0
+        self._monitors[runtime.id] = asyncio.create_task(self._monitor(runtime, pid, log_file, offset))
+        if status != 200:
+            runtime.status_text = f"Loading {runtime.model_name or 'model'}…"
+            deadline = time.monotonic() + start_timeout()
+            while time.monotonic() < deadline:
+                if not pid_alive(pid):
+                    self._attached.pop(runtime.id, None)
+                    clear_record(runtime.id)
+                    raise HTTPException(status_code=500, detail="Re-attached llama-server exited during startup. See Live Server Logs.")
+                if await self._health_status(base) == 200:
+                    break
+                await asyncio.sleep(0.5)
+            else:
+                raise HTTPException(status_code=500, detail="Re-attached llama-server did not become healthy in time.")
+        runtime.status = "running"
+        runtime.progress = 100
+        runtime.status_text = "Running"
+        runtime.endpoint = f"{base}/v1"
+        runtime.error = ""
+        return True
+
+    async def _monitor(self, runtime: ServerRuntime, pid: int, log_file: Path, offset: int) -> None:
+        """PID/health watcher for a re-attached server (no Process handle to await)."""
+        from backend.runner.manager import append_log
+
+        label = runtime.name or runtime.id
+        while self._attached.get(runtime.id) == pid and pid_alive(pid):
+            offset = await self._tail_log(runtime, log_file, offset)
+            await asyncio.sleep(_ATTACH_POLL)
+        if self._attached.get(runtime.id) != pid:
+            return  # stopped or detached deliberately
+        await self._tail_log(runtime, log_file, offset)
+        self._attached.pop(runtime.id, None)
+        self._monitors.pop(runtime.id, None)
+        clear_record(runtime.id)
+        if runtime.status == "running":
+            runtime.status = "error"
+            runtime.error = "llama-server exited unexpectedly."
+            runtime.status_text = runtime.error
+            runtime.endpoint = ""
+            append_log("ERROR", self.name, label, runtime.error)
+            try:
+                from backend.runner.manager import handle_unexpected_exit
+
+                handle_unexpected_exit(runtime, None)
+            except Exception as exc:  # noqa: BLE001
+                append_log("ERROR", "auto-restart", label, f"auto-restart hook failed: {exc}")
+
+    async def _terminate_pid(self, pid: int) -> None:
+        if not _signal_pid(pid, signal.SIGTERM):
+            return
+        deadline = time.monotonic() + STOP_TIMEOUT
+        while time.monotonic() < deadline and pid_alive(pid):
+            await asyncio.sleep(0.1)
+        if pid_alive(pid):
+            _signal_pid(pid, signal.SIGKILL)
+            for _ in range(50):
+                if not pid_alive(pid):
+                    break
+                await asyncio.sleep(0.1)
+
+    def detach_all(self) -> list[str]:
+        """Dashboard shutdown: stop watching but leave every llama-server running."""
+        ids = list(set(self._procs) | set(self._attached))
+        self._detached = True
+        for task in list(self._readers.values()) + list(self._monitors.values()):
+            task.cancel()
+        self._readers.clear()
+        self._monitors.clear()
+        self._attached.clear()
+        self._procs.clear()
+        return ids
+
     async def _terminate(self, server_id: str) -> None:
         proc = self._procs.pop(server_id, None)
         self._launch_keys.pop(server_id, None)
+        pid = self._attached.pop(server_id, None)
+        monitor = self._monitors.pop(server_id, None)
+        if monitor:
+            monitor.cancel()
+        if pid is None and proc is None:
+            # Stale record from a previous dashboard run (e.g. settings changed): stop that process.
+            record = load_records().get(server_id)
+            stale = int((record or {}).get("pid") or 0)
+            if stale and pid_alive(stale) and pid_is_llama_server(stale):
+                pid = stale
+        clear_record(server_id)
+        if pid is not None:
+            await self._terminate_pid(pid)
+            return
         if not proc or proc.returncode is not None:
             return
         try:
@@ -430,7 +747,7 @@ class LlamaServerRunner(Runner):
         return runtime
 
     async def stop_all(self) -> None:
-        for server_id in list(self._procs):
+        for server_id in list(set(self._procs) | set(self._attached)):
             await self._terminate(server_id)
 
     def openai_models(self, runtime: ServerRuntime) -> dict[str, Any]:

@@ -2,9 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
-## v1.5.4d
+## v1.5.4e
 
-- Version bump to test the in-app update-in-progress popout and automatic reload.
+- **Zero-downtime Anvil-LLM updates:** `llama-server` now runs in its own session with output going to `data/runtime-logs/`, and its PID, port, model, binary and start time are persisted to `data/runtime_pids.json`. A dashboard restart (including the in-app self-update) no longer kills running servers; on startup auto-restore re-attaches to a live, healthy (or still loading) `llama-server` instead of reloading the model, with a PID/health monitor. Stopping a re-attached server terminates it by PID (SIGTERM, then SIGKILL). Set `ANVIL_STOP_SERVERS_ON_EXIT=1` to stop servers on exit (pytest/emulated servers always stop).
+- **llama.cpp core updates** still stop (including re-attached) servers and restart them on the new binary.
+- Systemd: `KillMode=process` drop-in (`deploy/llm-dash.service.d/keep-llama.conf`) so systemd leaves the llama-server processes alone when restarting the dashboard.
+- Update confirmation/overlay copy mentions servers stay online and re-attach.
 
 ## v1.5.4b
 
