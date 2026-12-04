@@ -319,11 +319,15 @@ function renderDownloadRow(job) {
   const meta = document.createElement("div");
   meta.className = "notify-meta";
   const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
-  const speed = job.status === "downloading" ? ` · ${formatSpeed(job.speed_bps)}` : "";
-  const status = job.status === "finalising" ? "Finalising" : "Downloading";
+  const finishing = job.status === "finalising";
+  /* v1.5.9a: once every byte is in, say what is happening and drop the (meaningless) speed. */
+  const speed = job.status === "downloading" && Number(job.speed_bps) > 0 ? ` · ${formatSpeed(job.speed_bps)}` : "";
   const dest = job.target_folder ? ` · ${job.target_folder}` : "";
   const repo = job.repo_id ? `${job.repo_id} · ` : "";
-  meta.textContent = `${repo}${status} · ${formatBytes(job.downloaded_bytes)} / ${total}${speed}${dest}`;
+  meta.textContent = finishing
+    ? `${repo}${job.message || "Finishing… (verifying and moving into place)"} · ${total}${dest}`
+    : `${repo}Downloading · ${formatBytes(job.downloaded_bytes)} / ${total}${speed}${dest}`;
+  if (finishing) row.classList.add("is-finishing");
   const track = document.createElement("div");
   track.className = "progress-track";
   const bar = document.createElement("div");

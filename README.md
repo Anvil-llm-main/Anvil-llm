@@ -22,7 +22,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9a"}`.
+
+## v1.5.9a highlights
+
+- **Downloads: a clear finishing step.** Once every byte of a download is in, it shows **Finishing… (verifying and moving into place)** with no speed, instead of sitting at "4.36 GB / 4.36 GB · 72 KB/s", and it is marked done as soon as the file is in place. The "Download finished" notice still appears once.
+- **Image companions are found right away.** A VAE or text encoder fetched with a Download button (for example the Qwen2.5-VL 7B encoder for Qwen-Image) is used for the next image straight away, even if the model was picked before the download finished.
 
 ## v1.5.9 highlights
 
@@ -78,7 +83,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9` … |
+| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a` … |
 | Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:

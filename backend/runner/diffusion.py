@@ -60,8 +60,42 @@ def model_args(runtime: ServerRuntime) -> list[str]:
     return model_args_for(str(runtime.model), settings(runtime))
 
 
+def fill_companions(model: str, cfg: dict[str, Any], library: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """v1.5.9a: fill required companions that have no file selected from the models library.
+
+    Companions used to be wired only when the model was picked, so a VAE / text encoder downloaded
+    *afterwards* (e.g. the Qwen2.5-VL 7B encoder for Qwen-Image via the Download button) was on disk
+    and shown as found, yet generation still failed with diffusion_missing_components until the
+    server or picker was saved again. Explicit selections always win; ``full`` mode adds nothing."""
+    out = dict(cfg or {})
+    if str(out.get("sd_model_mode") or "auto") == "full" or not model:
+        return out
+    from backend.models import diffusion as catalog
+
+    needed = []
+    for cid, required in catalog.required_components(Path(str(model)).name, model_architecture(str(model))):
+        key = FLAG_TO_CONFIG.get(catalog.COMPONENTS[cid][1], "")
+        if required and key and not str(out.get(key) or "").strip():
+            needed.append(key)
+    if not needed:
+        return out
+    if library is None:
+        try:
+            from backend.models.scanner import scan_all_models
+
+            library = scan_all_models()
+        except Exception:  # noqa: BLE001
+            return out
+    found = catalog.sd_config_for(str(model), library, model_architecture(str(model)))
+    for key in needed:
+        if found.get(key) and Path(found[key]).is_file():
+            out[key] = found[key]
+    return out
+
+
 def model_args_for(model: str, cfg: dict[str, Any]) -> list[str]:
     """v1.5.7: shared by diffusion servers and the built-in Image Generation engine."""
+    cfg = fill_companions(model, cfg)
     companions: list[str] = []
     for key, flag in COMPANION_FLAGS:
         value = str(cfg.get(key) or "").strip()
@@ -122,6 +156,7 @@ def missing_components_for(model: str, cfg: dict[str, Any]) -> list[dict[str, An
 
     if str(cfg.get("sd_model_mode") or "auto") == "full":
         return []
+    cfg = fill_companions(model, cfg)
     out = []
     for cid, required in catalog.required_components(Path(str(model)).name, model_architecture(str(model))):
         if not required:

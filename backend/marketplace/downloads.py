@@ -54,6 +54,9 @@ DEFAULT_PIECE_BYTES = 32 * 1024 * 1024
 PIECE_RETRIES = 6
 RESUME_MAX_AGE = 7 * 24 * 60 * 60
 ACTIVE_STATUSES = {"starting", "downloading", "finalising"}
+# v1.5.9a: shown once every byte is in, while the file is flushed, checked and moved into place
+# (a 4 GB file used to sit at "Downloading · 4.36 GB / 4.36 GB · 72 KB/s" for this step).
+FINISHING_MESSAGE = "Finishing… (verifying and moving into place)"
 _CONTENT_RANGE_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.I)
 
 _JOBS: dict[str, dict[str, Any]] = {}
@@ -207,6 +210,7 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "avg_bps": int(job.get("avg_bps") or 0),
         "eta_seconds": estimate_eta(total, done, float(job.get("avg_bps") or 0)) if job["status"] == "downloading" else None,
         "status": job["status"],
+        "message": job.get("message") or "",
         "error": job.get("error") or "",
         "started_at": job.get("started_at") or 0,
         "updated_at": job.get("updated_at") or 0,
@@ -283,6 +287,24 @@ class _RangeLost(Exception):
     """The server stopped honouring Range requests mid-download."""
 
 
+def _mark_finishing(job: dict[str, Any]) -> None:
+    """Caller holds _LOCK. All bytes are in: switch to the finishing state and drop the speed."""
+    if job.get("status") in {"starting", "downloading"}:
+        job["status"] = "finalising"
+        job["message"] = FINISHING_MESSAGE
+        job["finishing_started_at"] = time.time()
+    job["speed_bps"] = 0
+    job["avg_bps"] = 0
+
+
+def _begin_finishing(download_id: str) -> None:
+    with _LOCK:
+        job = _JOBS.get(download_id)
+        if job:
+            _mark_finishing(job)
+            job["updated_at"] = time.time()
+
+
 class _Progress:
     """Shared byte counter + rolling speed for every connection of one job."""
 
@@ -298,6 +320,11 @@ class _Progress:
             if not current:
                 return False
             current["downloaded_bytes"] = int(current.get("downloaded_bytes") or 0) + int(count)
+            total = int(current.get("total_bytes") or 0)
+            if total and current["downloaded_bytes"] >= total:
+                _mark_finishing(current)
+                current["updated_at"] = now
+                return True
             elapsed = max(0.001, now - self.last_tick)
             if now - self.last_tick >= 0.25:
                 delta = current["downloaded_bytes"] - self.last_bytes
@@ -497,7 +524,8 @@ async def _download_parallel(
             await asyncio.gather(*tasks, return_exceptions=True)
             _write_sidecar(part, {**sidecar, "done": sorted(done), "updated_at": time.time()})
             raise
-        os.fsync(fd)
+        _begin_finishing(download_id)
+        await asyncio.to_thread(os.fsync, fd)  # flushing GBs must not block the event loop
     finally:
         os.close(fd)
     with _LOCK:
@@ -549,6 +577,9 @@ async def _download_single(
                         await asyncio.sleep(0)
                 if total and pos < total:
                     raise httpx.RemoteProtocolError("Connection closed before the download finished.")
+                _begin_finishing(download_id)
+                handle.flush()
+                await asyncio.to_thread(os.fsync, handle.fileno())
                 return
             except (httpx.TransportError, httpx.RemoteProtocolError):
                 attempts += 1
@@ -603,22 +634,25 @@ async def _run_download(download_id: str) -> None:
                     raise
             else:
                 await _download_single(download_id, client, url, probe, part, cancel)
+        _begin_finishing(download_id)
         with open(part, "rb") as handle:
             if job.get("format") == "safetensors":
                 inspect_safetensors_header(handle.read(16))
             else:
                 inspect_gguf_header(handle.read(HEADER_PROBE_BYTES), require_full_header=True)
-        _set_job(download_id, status="finalising")
         dest = Path(job["dest_path"])
         dest.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(str(part), str(dest))
+        await asyncio.to_thread(_move_into_place, part, dest)
         _cleanup_part(part)
         ensure_folder_registered(Path(job["target_folder"]))
+        # v1.5.9a: done as soon as the file is in place; the library rescan runs afterwards in a
+        # thread so it neither delays "completed" nor blocks status polling.
+        _set_job(download_id, status="completed", dest_path=str(dest), speed_bps=0, avg_bps=0, message="",
+                 downloaded_bytes=dest.stat().st_size, completed_at=time.time())
         try:
-            scan_all_models()
+            await asyncio.to_thread(scan_all_models)
         except Exception:
             pass
-        _set_job(download_id, status="completed", dest_path=str(dest), speed_bps=0, completed_at=time.time())
     except asyncio.CancelledError:
         _cleanup_part(part)
         _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
@@ -636,6 +670,15 @@ async def _run_download(download_id: str) -> None:
             _set_job(download_id, status="error", error=str(exc) or "Download failed.", speed_bps=0, completed_at=time.time())
     finally:
         _TASKS.pop(download_id, None)
+
+
+def _move_into_place(part: Path, dest: Path) -> None:
+    try:
+        os.replace(str(part), str(dest))
+    except OSError:
+        import shutil  # different filesystem: copy then remove
+
+        shutil.move(str(part), str(dest))
 
 
 def _cleanup_part(part: Path) -> None:

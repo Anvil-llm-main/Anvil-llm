@@ -112,20 +112,20 @@ def _run(coro):
 
 # --------------------------------------------------------------------------------------------
 def test_version_154m():
-    assert __version__ == "1.5.9"
-    assert 'version = "1.5.9"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9' in INDEX
-    assert 'id="dashboard-version">v1.5.9' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9' in INDEX
-    assert "Anvil-LLM v1.5.9" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9"' in APP
-    assert 'href="/css/styles.css?v=1.5.9"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9">' in INDEX
+    assert __version__ == "1.5.9a"
+    assert 'version = "1.5.9a"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9a' in INDEX
+    assert 'id="dashboard-version">v1.5.9a' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9a' in INDEX
+    assert "Anvil-LLM v1.5.9a" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9a"' in APP
+    assert 'href="/css/styles.css?v=1.5.9a"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9a">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.7\n") < changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4l\n")
     assert "Kokoro" in changelog and "kokoro-onnx" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9"' in readme
+    assert '"version": "1.5.9a"' in readme
     assert "## v1.5.7 highlights" in readme
     assert anvil.parse_version("1.5.7") > anvil.parse_version("1.5.4l")
 

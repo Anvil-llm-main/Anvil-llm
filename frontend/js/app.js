@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9";
+    const label = data?.version ? `v${data.version}` : "v1.5.9a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -4503,7 +4503,7 @@ function componentDownloadControls(item, server, box, model) {
   if (job && ["queued", "downloading", "finalising", "starting"].includes(job.status)) {
     const progress = document.createElement("span");
     progress.className = "pill sd-download-progress";
-    progress.textContent = job.status === "starting" ? "Starting…" : `Downloading ${Math.round(Number(job.percent) || 0)}%`;
+    progress.textContent = job.status === "starting" ? "Starting…" : job.status === "finalising" ? "Finishing… (verifying and moving into place)" : `Downloading ${Math.round(Number(job.percent) || 0)}%`;
     wrap.append(progress);
     return wrap;
   }

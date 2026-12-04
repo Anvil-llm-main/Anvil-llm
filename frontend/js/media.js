@@ -334,7 +334,7 @@ function downloadControl(comp) {
   }
   const job = componentJobs[comp.id];
   if (job && ["starting", "queued", "downloading", "finalising"].includes(job.status)) {
-    wrap.append(el("span", "pill sd-download-progress", job.status === "starting" ? "Starting…" : `Downloading ${Math.round(Number(job.percent) || 0)}%`));
+    wrap.append(el("span", "pill sd-download-progress", job.status === "starting" ? "Starting…" : job.status === "finalising" ? "Finishing… (verifying and moving into place)" : `Downloading ${Math.round(Number(job.percent) || 0)}%`));
     return wrap;
   }
   const variant = entry.variants.find((v) => v.default) || entry.variants[0];

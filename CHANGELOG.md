@@ -2,6 +2,21 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9a
+
+Fix: **downloads show their finishing step.** On Aibackend a 4.36 GB text encoder (Qwen2.5-VL-7B) sat at "Downloading · 4.36 GB / 4.36 GB · 72 KB/s" with a full bar while the file was flushed, checked and moved into place.
+
+- As soon as every byte is in, the job switches to `finalising` with `message` "Finishing… (verifying and moving into place)" and speed / average / ETA zeroed (`backend/marketplace/downloads.py`). Notifications, the Marketplace list and button, and the image-model / image-server companion downloads show that text instead of a speed.
+- Flushing (`fsync`) and moving the file run in a worker thread, so they no longer freeze status polling; a move across filesystems falls back to copy-and-remove.
+- The job is marked `completed` as soon as the file is in place; the library rescan runs afterwards in a thread instead of delaying it. The "Download finished" notice still fires once (acknowledged on the server and locally, as since v1.5.5).
+- Tests: `tests/test_v159a_download_finishing.py` (single-connection and parallel downloads).
+
+Fix: **downloaded image companions are used straight away.** On Aibackend Qwen-Image failed with `diffusion_missing_components` "Qwen2.5-VL 7B text encoder (--llm)" although the Download button had saved `models/diffusion/text_encoders/mradermacher/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf` and the picker listed it as found. The scanner and the download target already agreed; the cause was that companions (VAE / text encoders) were only wired into a server or the built-in engine when the model was picked and saved, so one downloaded afterwards was never passed to stable-diffusion.cpp.
+
+- `backend/runner/diffusion.py` `fill_companions`: for every required companion with no file selected, the matching file in the models library is used at run time (generation, server start / Test preflight, `/v1/images`). A file you chose yourself always wins; *full* model mode adds nothing. No restart or re-save needed.
+- A companion that really is missing is still reported (Aibackend's Qwen-Image VAE, for example).
+- Tests: `tests/test_v159a_component_found.py` (the exact path and file name from Aibackend).
+
 ## v1.5.9
 
 Stage 4c-5: **Cluster Control** (Pro). 1 Pro key = 1 master; workers are free and need no key. On Free the Cluster tab shows a "Pro feature" notice, the dashboard cluster API returns 403, workers cannot join, and servers start without `--rpc`.

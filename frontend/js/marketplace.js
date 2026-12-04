@@ -640,7 +640,7 @@ function syncDownloadButtons() {
     const job = active.get(key);
     if (job) {
       const pct = Math.floor(Number(job.percent) || 0);
-      setDownloadButton(button, "downloading", job.status === "finalising" ? "Finalising…" : `Downloading ${pct}%`);
+      setDownloadButton(button, "downloading", job.status === "finalising" ? "Finishing…" : `Downloading ${pct}%`);
       return;
     }
     setDownloadButton(button, "idle", "Download");
@@ -866,6 +866,7 @@ function activeDownloads() {
 
 function downloadStatsText(job) {
   const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
+  if (job.status === "finalising") return `${job.message || "Finishing… (verifying and moving into place)"} · ${total}`; // v1.5.9a
   const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
   const conns = job.status === "downloading" && Number(job.connections) > 1 ? ` · ${job.connections} connections` : "";
   return `${formatBytes(job.downloaded_bytes)} / ${total}${speed}${conns}`;

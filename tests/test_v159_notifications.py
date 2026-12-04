@@ -1,4 +1,4 @@
-"""v1.5.9: Notifications → Clear really clears, and stays cleared after a reload.
+"""v1.5.9a: Notifications → Clear really clears, and stays cleared after a reload.
 
 Reported on a live v1.5.8 install: "Clear notifications doesn't work". Root cause: Recent Activity
 lived only in memory, and Copy to Local re-announced every finished copy job on each page load
