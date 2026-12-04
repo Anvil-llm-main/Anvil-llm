@@ -773,7 +773,15 @@ def describe_info(path: Path, *, size: int | None = None, mtime: float | None = 
             return dict(cached)
         summary = _load_disk_cache().get(disk_key)
     if summary is not None and "context_meta" not in summary:
-        summary = None  # v1.5.5: cached before context metadata was recorded; re-read once
+        # v1.5.5a: never re-read every GGUF on the first listing after upgrade. Doing so
+        # stalled /api/models on NAS libraries, so the Library and the server model
+        # picker stayed empty. Fill in context_meta from the cached keys we already have
+        # (attention/RoPE fields may be 0 until the file changes or a Scan re-reads it).
+        summary = dict(summary)
+        summary["context_meta"] = context_meta(summary.get("metadata") or {})
+        with _CACHE_LOCK:
+            _load_disk_cache()[disk_key] = summary
+            _DISK_DIRTY = True
     if summary is None:
         summary = _header_summary(resolved)
         with _CACHE_LOCK:

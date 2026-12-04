@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.5a
+
+- **Server model picker was empty after the v1.5.5 upgrade** except for a raw model id marked "(unavailable)", even while the server was still running. After upgrading, `/api/models` re-read every GGUF header to add context-length metadata. On a NAS library that request could stall or fail; the Library loads models first and only then the configured-folder list, so both the picker and the folder table stayed blank (Marketplace destination folders were unaffected because they call `/api/models/folders` only). The current model is stored as a 16-character id, which then appeared as an orphan option.
+- **Fix:** reuse the existing header cache (do not re-read every file on first listing), keep listing other models if one file fails, load configured folders even if the model scan fails, and resolve the current model by id or path so the dropdown shows its real name and every LLM GGUF (with favourite / capability markers). Diffusion models stay filtered out of llama-server pickers.
+- **Update/rollback restart no longer hangs the dashboard:** after a successful rollback to v1.5.4m, uvicorn logged "Shutting down / Waiting for background tasks to complete" and never exited, so systemd never restarted the service and nginx returned 502. The updater now sends SIGTERM, then SIGKILL after 8 seconds (on a thread, so a frozen event loop cannot block it). Lifespan shutdown hooks are time-boxed and cancel long-lived background tasks (scheduler, MQTT, telemetry, auto-restore, downloads) so they cannot stall the restart; llama-server processes are still detached first (`KillMode=process`). A systemd drop-in (`deploy/llm-dash.service.d/graceful-shutdown.conf`) sets `TimeoutStopSec=15`. Used backup tarballs (`*.restored.tar.gz`) are ignored when choosing the next rollback archive.
+
 ## v1.5.5
 
 Stage 4c-1 (fixes) + Stage 4c-2 (quick UX wins) in one release.

@@ -22,7 +22,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.5"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.5a"}`.
+
+## v1.5.5a highlights
+
+- **Model picker and Library listing after the v1.5.5 upgrade:** the server model dropdown shows all LLM GGUFs again (and the current model by its real name, not a raw id). The first library load no longer re-reads every GGUF header, which could stall `/api/models` on a NAS and leave the picker and the configured-folder table empty.
+- **Update and rollback always come back up:** if uvicorn sits on "Waiting for background tasks" after an apply or rollback, the updater force-kills itself after 8 seconds so systemd (`Restart=always`) starts the new version. llama-server processes stay running.
 
 ## v1.5.5 highlights
 

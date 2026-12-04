@@ -90,10 +90,10 @@ class _IsolatedData(unittest.TestCase):
 # =============================================================================================
 class VersionTests(unittest.TestCase):
     def test_version_is_153c(self):
-        self.assertEqual(__version__, "1.5.5")
-        self.assertIn('version = "1.5.5"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.5a")
+        self.assertIn('version = "1.5.5a"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.5", index)
+        self.assertIn("v1.5.5a", index)
         self.assertNotIn("v1.5.2<", index)
 
     def test_new_parser_orders_letter_suffix(self):
@@ -586,7 +586,7 @@ class MqttTests(_IsolatedData):
         self.assertEqual(select["options"], ["Qwen3 8B", "Llama 3.1"])
         self.assertEqual(select["device"]["name"], "Anvil-LLM")
         state = ha.state_payload()
-        self.assertEqual(state["version"], "1.5.5")
+        self.assertEqual(state["version"], "1.5.5a")
 
     def test_command_handler(self):
         saved = {"id": "srv-1", "name": "Primary", "start_payload": {"model": "/m/a.gguf", "port": 4000, "name": "Primary"}}
@@ -882,7 +882,7 @@ class RollbackTests(_IsolatedData):
         self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
         meta = anvil.rollback_meta()
         self.assertEqual(meta["status"], "auto-rolled-back")
-        self.assertEqual(meta["previous_version"], "1.5.5")
+        self.assertEqual(meta["previous_version"], "1.5.5a")
         self.assertIn("auto-rollback", json.dumps(meta["history"]))
         self.assertEqual(stat.S_IMODE(anvil._meta_path().stat().st_mode), 0o600)
 
@@ -896,7 +896,7 @@ class RollbackTests(_IsolatedData):
             self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
             info = anvil.rollback_info()
             self.assertTrue(info["available"])
-            self.assertEqual(info["version"], "1.5.5")
+            self.assertEqual(info["version"], "1.5.5a")
             done = _run(anvil.rollback_anvil(restart=False))
             self.assertEqual(done["to_version"], "1.5.4")
         finally:
@@ -1064,7 +1064,7 @@ class FrontendTests(unittest.TestCase):
     def test_thinking_icon_only_when_detected_and_synced(self):
         consts = re.search(r"^const CAPABILITY_ALIASES = .*?;\n^const CAPABILITY_ORDER = .*?;\n", self.app, re.S | re.M).group(0)
         info_only = re.search(r"^const INFO_ONLY_CAPABILITIES = .*?;\n", self.app, re.S | re.M).group(0)
-        funcs = "".join(self._extract(n) for n in ("canonicalCapability", "capabilityList", "modelRecordFor", "capabilitiesForServer",
+        funcs = "".join(self._extract(n) for n in ("canonicalCapability", "capabilityList", "resolveLibraryModel", "modelRecordFor", "capabilitiesForServer",
                                                     "modelSupportsThinking", "normalizeEnabledCapabilities", "enabledCapabilitiesFor"))
         script = consts + info_only + "let libraryModels = [\n" + """
           {path: '/m/huihui.gguf', name: 'Huihui-Qwen3-VL-30B-A3B-Instruct-abliterated.Q4_K_M', capabilities: ['Chat','Vision','Tools','MoE','Uncensored']},

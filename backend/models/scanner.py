@@ -175,7 +175,10 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
     from backend.models.diffusion import annotate as annotate_diffusion, classify as classify_diffusion
 
     is_gguf = resolved.name.lower().endswith(".gguf")
-    info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime) if is_gguf else {}
+    try:
+        info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime) if is_gguf else {}
+    except Exception:  # noqa: BLE001
+        info = {}
     capabilities = list(info.get("capabilities") or [])
     is_projector = bool(info.get("is_projector"))
     diffusion_role = "" if is_projector else classify_diffusion(resolved, info.get("architecture") or "", legacy=legacy)
@@ -491,7 +494,10 @@ def scan_all_models() -> list[dict]:
             continue
         writable = is_folder_writable(root)
         for file_path in iter_model_files(root, recursive=bool(folder.get("recursive", True))):
-            item = describe_model(file_path, str(root), writable=writable)
+            try:
+                item = describe_model(file_path, str(root), writable=writable)
+            except Exception:  # noqa: BLE001
+                continue
             if not item or item["id"] in seen:
                 continue
             seen.add(item["id"])
@@ -501,7 +507,10 @@ def scan_all_models() -> list[dict]:
 
     legacy_root = legacy_dir()
     for file_path in legacy_files():
-        item = describe_model(file_path, str(legacy_root), legacy=True)
+        try:
+            item = describe_model(file_path, str(legacy_root), legacy=True)
+        except Exception:  # noqa: BLE001
+            continue
         if not item or item["id"] in seen:
             continue
         seen.add(item["id"])

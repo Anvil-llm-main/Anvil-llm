@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -132,7 +133,11 @@ def backups_root() -> Path:
 
 
 def _latest_code_backup() -> Path | None:
-    items = sorted(backups_root().glob("anvil-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items = sorted(
+        (path for path in backups_root().glob("anvil-*.tar.gz") if ".restored." not in path.name),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
     return items[0] if items else None
 
 
@@ -449,16 +454,43 @@ def next_run_label(now: datetime | None = None) -> str | None:
 # --------------------------------------------------------------------------------------------
 # apply
 # --------------------------------------------------------------------------------------------
-def _schedule_restart(delay: float = 2.0) -> bool:
-    """Ask systemd (Restart=always) to bring the new code up via a graceful SIGTERM."""
+# After SIGTERM, uvicorn can sit on "Waiting for background tasks to complete" if a
+# request or shutdown hook hangs (a NAS model scan did this on v1.5.5 rollback).
+# systemd Restart=always only starts the new dashboard once this process actually exits.
+GRACEFUL_SHUTDOWN_SECONDS = 8.0
+
+
+def _schedule_restart(delay: float = 2.0, force_after: float | None = None) -> bool:
+    """Ask systemd (Restart=always) to bring the new code up.
+
+    Sends SIGTERM first so lifespan can detach llama-server processes (KillMode=process).
+    If the process is still alive after *force_after* seconds, SIGKILL follows — scheduled
+    with a thread timer so a frozen event loop cannot block the force-restart.
+    """
     if not os.environ.get("INVOCATION_ID") or os.environ.get("LLM_DASH_NO_SELF_RESTART"):
         return False
     try:
         loop = asyncio.get_running_loop()
-        loop.call_later(delay, os.kill, os.getpid(), signal.SIGTERM)
-        return True
     except RuntimeError:
         return False
+    pid = os.getpid()
+    kill_after = delay + (GRACEFUL_SHUTDOWN_SECONDS if force_after is None else force_after)
+
+    def _term() -> None:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+    def _kill() -> None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    loop.call_later(delay, _term)
+    threading.Timer(kill_after, _kill).start()
+    return True
 
 
 def backup_code(label: str = "pre-update") -> Path:

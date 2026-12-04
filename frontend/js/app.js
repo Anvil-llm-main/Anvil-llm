@@ -587,11 +587,30 @@ function updateModelSelectStoragePill(select) {
   pill.setAttribute("aria-label", `${label} model. ${title}`);
 }
 
+function resolveLibraryModel(value) {
+  // v1.5.5a: saved cards may store a model id, a path, a filename or a name.
+  const key = String(value || "");
+  if (!key) return null;
+  return libraryModels.find((item) => item.id === key || item.path === key || item.filename === key || item.name === key) || null;
+}
+
+function currentModelLabel(value, server) {
+  const model = resolveLibraryModel(value);
+  if (model) return model.name;
+  const runtime = server?.id ? runtimeFor(server.id) : null;
+  if (runtime?.model_name) return runtime.model_name;
+  const text = String(value || "");
+  if (text.includes("/") || text.toLowerCase().endsWith(".gguf")) return text.split("/").pop();
+  return text;
+}
+
 function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…", { kind = "llama" } = {}) {
   if (!select) return;
   const owner = { kind };
   if (kind === "diffusion" && emptyLabel === "Select a .gguf model…") emptyLabel = "Select a diffusion model…";
   const previous = current ?? select.value;
+  const resolved = resolveLibraryModel(previous);
+  const previousId = resolved?.id || previous;
   select.replaceChildren();
   const empty = document.createElement("option");
   empty.value = "";
@@ -611,13 +630,13 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
     option.textContent = modelOptionLabel(model);
     select.append(option);
   });
-  if (previous && ![...select.options].some((option) => option.value === previous)) {
+  if (previousId && ![...select.options].some((option) => option.value === previousId)) {
     const orphan = document.createElement("option");
-    orphan.value = previous;
-    orphan.textContent = `${previous} (unavailable)`;
+    orphan.value = previousId;
+    orphan.textContent = `${currentModelLabel(previous, owner)} (unavailable)`;
     select.append(orphan);
   }
-  select.value = previous || "";
+  select.value = previousId || "";
   select.disabled = false;
   updateModelSelectStoragePill(select);
 }
@@ -625,7 +644,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.5";
+    const label = data?.version ? `v${data.version}` : "v1.5.5a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -638,18 +657,50 @@ async function loadVersion() {
 }
 
 async function refreshLibrary({ scan = false } = {}) {
-  const data = scan ? await api("/api/models/scan", { method: "POST" }) : await api("/api/models");
-  const folderPayload = scan ? data : await api("/api/models/folders");
-  const folders = folderPayload.folders || [];
-  libraryModels = data.models || [];
-  modelFolders = folders || [];
+  // v1.5.5a: load configured folders even if the model scan is slow or fails, so the
+  // Library folder table and the server model picker are not left blank together.
+  let data;
+  let folderPayload;
+  if (scan) {
+    data = await api("/api/models/scan", { method: "POST" });
+    folderPayload = data;
+  } else {
+    let folderError = null;
+    const foldersPromise = api("/api/models/folders").catch((error) => {
+      folderError = error;
+      return { folders: modelFolders, upload_folders: uploadFolders, readonly_folders: readonlyFolders };
+    });
+    try {
+      data = await api("/api/models");
+    } catch (error) {
+      folderPayload = await foldersPromise;
+      applyLibraryPayload({ models: libraryModels, folders: folderPayload });
+      throw error;
+    }
+    folderPayload = await foldersPromise;
+    if (folderError) {
+      applyLibraryPayload({ models: data?.models, folders: folderPayload });
+      throw folderError;
+    }
+  }
+  applyLibraryPayload({ models: data?.models, folders: folderPayload });
+  return data;
+}
+
+function applyLibraryPayload({ models, folders }) {
+  if (Array.isArray(models)) libraryModels = models;
+  const folderPayload = folders || {};
+  if (Array.isArray(folderPayload.folders)) modelFolders = folderPayload.folders;
   fillUploadDestinations(folderPayload);
   resetLibraryPager();
   renderFolderTable();
-  renderLibraryTable();
+  try {
+    renderLibraryTable();
+  } catch (error) {
+    console.error(error);
+  }
   refreshModelSelects();
   renderStandbyTable();
-  return data;
 }
 
 function renderFolderTable() {
@@ -994,9 +1045,7 @@ function capabilityList(model) {
 }
 
 function modelRecordFor(server) {
-  const key = String(server?.model || "");
-  if (!key) return null;
-  return libraryModels.find((item) => item.path === key || item.filename === key || item.name === key || item.id === key) || null;
+  return resolveLibraryModel(server?.model);
 }
 
 function capabilitiesForServer(server) {

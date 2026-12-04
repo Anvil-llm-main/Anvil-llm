@@ -167,36 +167,48 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        # v1.5.5a: every shutdown hook is time-boxed so a hung request or a background
+        # task cannot leave uvicorn on "Waiting for background tasks to complete".
+        import asyncio
+
+        async def _bounded(step, timeout: float = 3.0):
+            try:
+                await asyncio.wait_for(step, timeout=timeout)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                pass
+
+        # Detach llama-server first (before other hooks, and before the updater's
+        # SIGKILL backstop) so models stay loaded across the restart.
+        # --- RUNNER WIRING ---
+        try:
+            from backend.runner.manager import shutdown_all
+
+            await _bounded(shutdown_all(), timeout=5.0)
+        except Exception:
+            pass
+        # --- end RUNNER WIRING ---
+        if restore_task is not None and not restore_task.done():
+            restore_task.cancel()
+            await _bounded(restore_task, timeout=1.0)
         try:
             from backend.mqtt.ha import stop_service as stop_mqtt
 
-            await stop_mqtt()
+            await _bounded(stop_mqtt())
         except Exception:
             pass
         try:
             from backend.updater.anvil import stop_scheduler
 
-            await stop_scheduler()
+            await _bounded(stop_scheduler())
         except Exception:
             pass
-        if restore_task is not None and not restore_task.done():
-            restore_task.cancel()
-        # --- RUNNER WIRING ---
-        try:
-            from backend.runner.manager import shutdown_all
-
-            # Keeps desired_running so the servers come back after the restart.
-            await shutdown_all()
-        except Exception:
-            pass
-        # --- end RUNNER WIRING ---
         try:
             from backend.marketplace.downloads import shutdown_downloads
 
-            await shutdown_downloads()
+            await _bounded(shutdown_downloads(), timeout=5.0)
         except Exception:
             pass
-        await stop_collector()
+        await _bounded(stop_collector())
 
 
 app = FastAPI(
