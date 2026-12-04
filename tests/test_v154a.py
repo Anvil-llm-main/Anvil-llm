@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4m: visible Multi-Modal Install & Configure buttons."""
+"""Anvil-LLM v1.5.5: visible Multi-Modal Install & Configure buttons."""
 
 import re
 import subprocess
@@ -23,22 +23,22 @@ def _engines_card():
 
 
 def test_version_154a():
-    assert __version__ == "1.5.4m"
-    assert 'version = "1.5.4m"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4m' in INDEX
-    assert 'id="dashboard-version">v1.5.4m' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4m' in INDEX
-    assert "Anvil-LLM v1.5.4m" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4m"' in APP
-    assert 'href="/css/styles.css?v=1.5.4m"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4m">' in INDEX
+    assert __version__ == "1.5.5"
+    assert 'version = "1.5.5"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.5' in INDEX
+    assert 'id="dashboard-version">v1.5.5' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.5' in INDEX
+    assert "Anvil-LLM v1.5.5" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.5"' in APP
+    assert 'href="/css/styles.css?v=1.5.5"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.5">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4m" in changelog
-    assert changelog.index("## v1.5.4m\n") < changelog.index("## v1.5.4\n")
-    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4")
-    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.3d")
+    assert "## v1.5.5" in changelog
+    assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4\n")
+    assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4")
+    assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.3d")
     health = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4m"' in health
+    assert '"version": "1.5.5"' in health
 
 
 def test_install_buttons_in_engines_collapse_body():

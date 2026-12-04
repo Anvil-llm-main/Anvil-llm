@@ -30,19 +30,45 @@ def _status_kb(pid: int, field: str) -> int:
     return 0
 
 
-def model_mmap_bytes() -> int:
-    """Resident file-backed pages (mmap'd GGUF weights) of the llama-server processes we run."""
-    total = 0
+def model_server_pids() -> list[int]:
+    """PIDs of the llama-server processes Anvil-LLM runs, including re-attached ones.
+
+    v1.5.5: after a zero-downtime self-update the dashboard re-attaches to llama-server by
+    PID (no Process handle), so those PIDs must count too or "Model mmap" reads 0.0 GB.
+    """
+    pids: list[int] = []
     try:
         from backend.runner.llama import get_runner
 
-        procs = list(get_runner()._procs.values())
+        runner = get_runner()
+        for proc in list(getattr(runner, "_procs", {}).values()):
+            if getattr(proc, "returncode", None) is None and getattr(proc, "pid", None):
+                pids.append(int(proc.pid))
+        for pid in list(getattr(runner, "_attached", {}).values()):
+            if pid:
+                pids.append(int(pid))
     except Exception:  # noqa: BLE001
-        return 0
-    for proc in procs:
-        if getattr(proc, "returncode", None) is None and getattr(proc, "pid", None):
-            total += _status_kb(proc.pid, "RssFile") * 1024
-    return total
+        return []
+    seen: set[int] = set()
+    return [pid for pid in pids if not (pid in seen or seen.add(pid))]
+
+
+def _model_memory(field: str) -> int:
+    return sum(_status_kb(pid, field) * 1024 for pid in model_server_pids())
+
+
+def model_mmap_bytes() -> int:
+    """Resident file-backed pages (mmap'd GGUF weights) of the llama-server processes we run."""
+    return _model_memory("RssFile")
+
+
+def model_rss_bytes() -> int:
+    """Total resident memory of our llama-server processes (weights + KV cache + buffers).
+
+    With ``--no-mmap`` / ``--mlock`` the weights are anonymous memory, so RssFile alone
+    reads ~0 while the model really holds many GB; VmRSS covers both cases.
+    """
+    return _model_memory("VmRSS")
 
 
 def memory_breakdown(mem=None) -> dict:
@@ -57,6 +83,7 @@ def memory_breakdown(mem=None) -> dict:
     buffers = int(getattr(mem, "buffers", 0) or 0)
     available = int(getattr(mem, "available", 0) or 0)
     mmap = model_mmap_bytes()
+    rss = model_rss_bytes()
     return {
         "used_gb": _bytes_to_gb(mem.used),
         "total_gb": _bytes_to_gb(mem.total),
@@ -65,6 +92,7 @@ def memory_breakdown(mem=None) -> dict:
         "cached_gb": _bytes_to_gb(cached + buffers),
         "buffers_gb": _bytes_to_gb(buffers),
         "model_mmap_gb": _bytes_to_gb(mmap),
+        "model_rss_gb": _bytes_to_gb(max(rss, mmap)),
     }
 
 
@@ -75,7 +103,7 @@ def read_host() -> dict:
             "cpu_count": 0,
             "cpu_freq_mhz": None,
             "memory": {"used_gb": 0.0, "total_gb": 0.0, "percent": 0.0, "available_gb": 0.0, "cached_gb": 0.0,
-                       "buffers_gb": 0.0, "model_mmap_gb": 0.0},
+                       "buffers_gb": 0.0, "model_mmap_gb": 0.0, "model_rss_gb": 0.0},
             "uptime_seconds": 0,
             "disk": {"path": "/", "used_gb": 0.0, "total_gb": 0.0, "percent": 0.0},
         }

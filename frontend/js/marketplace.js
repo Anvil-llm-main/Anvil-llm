@@ -34,10 +34,74 @@ let marketState = {
   pollKeepAlive: false,
   bound: false,
   listeners: [],
+  /* v1.5.5: Download taps waiting for the server, keyed by source|repo|file. */
+  starting: new Set(),
+  lastSignature: "",
+  /* v1.5.5: completed/failed job ids already announced (persisted, see ACK_KEY). */
+  acked: null,
 };
 
-function api(path, options) {
+/* v1.5.5: the Marketplace view can be opened (e.g. reloading on #marketplace) before app.js
+   calls initMarketplace(). Calls made that early used to throw "hooks.api is not a function",
+   which showed up in the Download To / Save To folder pickers. They now wait for init. */
+let resolveHooksReady = () => {};
+const hooksReady = new Promise((resolve) => {
+  resolveHooksReady = resolve;
+});
+
+async function api(path, options) {
+  if (typeof hooks.api !== "function") await hooksReady;
   return hooks.api(path, options);
+}
+
+const ACK_KEY = "anvil-download-acks";
+const MAX_ACKS = 200;
+
+function ackedIds() {
+  if (marketState.acked) return marketState.acked;
+  let list = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(ACK_KEY) || "[]");
+    if (Array.isArray(raw)) list = raw.map((item) => String(item || "")).filter(Boolean);
+  } catch {
+    list = [];
+  }
+  marketState.acked = new Set(list.slice(-MAX_ACKS));
+  return marketState.acked;
+}
+
+function rememberAck(id) {
+  const set = ackedIds();
+  set.add(String(id));
+  const list = [...set].slice(-MAX_ACKS);
+  marketState.acked = new Set(list);
+  try {
+    localStorage.setItem(ACK_KEY, JSON.stringify(list));
+  } catch {
+    /* private mode / quota */
+  }
+}
+
+export function isDownloadAcknowledged(job) {
+  if (!job?.id) return true;
+  return Boolean(job.acknowledged) || ackedIds().has(String(job.id));
+}
+
+function acknowledgeDownload(job) {
+  if (!job?.id) return;
+  rememberAck(job.id);
+  api(`/api/marketplace/downloads/${encodeURIComponent(job.id)}/ack`, { method: "POST" }).catch(() => {
+    /* localStorage still remembers it on this device */
+  });
+}
+
+export function downloadKey(sourceId, repoId, filename) {
+  const source = !sourceId || sourceId === "hf" || sourceId === "all" ? "huggingface" : String(sourceId);
+  return `${source}|${String(repoId || "").toLowerCase()}|${filename || ""}`;
+}
+
+function jobKey(job) {
+  return downloadKey(job?.source, job?.repo_id, job?.filename);
 }
 
 function formatCount(value) {
@@ -270,6 +334,10 @@ function quantParts(drawer) {
 function renderCards() {
   const grid = document.getElementById("market-grid");
   if (!grid) return;
+  // v1.5.5: keep open quant drawers open across a re-render (mobile search / filters).
+  const reopen = new Set(
+    [...grid.querySelectorAll(".market-files-drawer[open]")].map((drawer) => filesCacheKey(drawer.dataset.sourceId || "huggingface", drawer.dataset.repoId)),
+  );
   grid.replaceChildren();
   const models = marketState.models;
   if (!models.length) {
@@ -348,14 +416,17 @@ function renderCards() {
     list.append(hint);
     body.append(dest, list);
     drawer.append(summary, body);
-    drawer.addEventListener("toggle", () => {
-      if (drawer.open) loadRepoFiles(drawer, model.repo_id, model.source_id || "huggingface");
+    drawer.addEventListener("toggle", async () => {
+      if (!drawer.open) return;
+      if (!writableDestinations().length) await loadDestinations();
+      loadRepoFiles(drawer, model.repo_id, model.source_id || "huggingface");
     });
 
     card.append(header, meta);
     if (caps.childElementCount) card.append(caps);
     card.append(link, drawer);
     grid.append(card);
+    if (reopen.has(filesCacheKey(model.source_id || "huggingface", model.repo_id))) drawer.open = true;
   });
 }
 
@@ -469,12 +540,14 @@ function renderFileList(drawer, repoId, data, sourceId) {
     });
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "btn btn-accent-outline btn-compact";
+    button.className = "btn btn-accent-outline btn-compact market-download-btn";
     button.textContent = "Download";
+    const fileSource = sourceId || data.source_id || "huggingface";
+    button.dataset.downloadKey = downloadKey(fileSource, repoId, file.filename);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       const localDest = row.closest(".market-files-drawer")?.querySelector("select[data-market-dest]")?.value;
-      startDownload(repoId, file.filename, sourceId || data.source_id || "huggingface", localDest);
+      requestDownload(repoId, file.filename, fileSource, localDest);
     });
     const rowActions = document.createElement("div");
     rowActions.className = "market-quant-actions";
@@ -482,6 +555,52 @@ function renderFileList(drawer, repoId, data, sourceId) {
     row.append(info, rowActions);
     list.append(row);
   });
+  syncDownloadButtons();
+}
+
+/* v1.5.5: every Download button reflects the file's state: Starting… while the server runs
+   its pre-flight checks, then the live percentage while it downloads. Locked buttons cannot
+   start a second copy (the server de-duplicates as well). */
+function setDownloadButton(button, state, label) {
+  button.disabled = state !== "idle";
+  button.classList.toggle("is-busy", state !== "idle");
+  button.setAttribute("aria-busy", state === "starting" ? "true" : "false");
+  if (button.textContent !== label) button.textContent = label;
+}
+
+function syncDownloadButtons() {
+  const active = new Map(activeDownloads().map((job) => [jobKey(job), job]));
+  document.querySelectorAll("button[data-download-key]").forEach((button) => {
+    const key = button.dataset.downloadKey;
+    if (marketState.starting.has(key)) {
+      setDownloadButton(button, "starting", "Starting…");
+      return;
+    }
+    const job = active.get(key);
+    if (job) {
+      const pct = Math.floor(Number(job.percent) || 0);
+      setDownloadButton(button, "downloading", job.status === "finalising" ? "Finalising…" : `Downloading ${pct}%`);
+      return;
+    }
+    setDownloadButton(button, "idle", "Download");
+  });
+}
+
+async function requestDownload(repoId, filename, sourceId, destPath) {
+  const key = downloadKey(sourceId, repoId, filename);
+  if (marketState.starting.has(key)) return;
+  if (activeDownloads().some((job) => jobKey(job) === key)) {
+    hooks.showToast?.(`${filename.split("/").pop()} is already downloading.`, "info", "", { notify: false });
+    return;
+  }
+  marketState.starting.add(key);
+  syncDownloadButtons();
+  try {
+    await startDownload(repoId, filename, sourceId, destPath);
+  } finally {
+    marketState.starting.delete(key);
+    syncDownloadButtons();
+  }
 }
 
 function rerenderOpenQuantLists() {
@@ -508,7 +627,7 @@ function searchErrorMessage(error) {
   return error?.message || "Could not reach the marketplace.";
 }
 
-async function searchMarketplace({ silent = false, append = false } = {}) {
+async function searchMarketplace({ silent = false, append = false, typing = false } = {}) {
   const q = document.getElementById("market-search")?.value.trim() ?? marketState.q;
   marketState.q = q;
   const sort = marketState.sort;
@@ -520,22 +639,30 @@ async function searchMarketplace({ silent = false, append = false } = {}) {
     marketState.hasMore = false;
   }
   const offset = append ? marketState.models.length : 0;
+  const params = new URLSearchParams({
+    q,
+    sort,
+    limit: String(marketState.pageSize),
+    offset: String(offset),
+    source,
+  });
+  if (category && category !== "all") params.set("category", category);
+  if (marketState.vram === "hardware") params.set("fit_hardware", "true");
+  else if (activeVramGb() != null) params.set("max_vram_gb", String(activeVramGb()));
+  const signature = params.toString();
+  // v1.5.5: typing on mobile fires input events without a real change (IME, autocorrect);
+  // skip a search identical to the last one instead of re-rendering every card.
+  if (typing && !append && signature === marketState.lastSignature) return;
   const gen = (marketState.searchGen += 1);
   if (!silent) setStatus(append ? "Loading more models…" : "Searching models…");
   marketState.inflight += 1;
+  const grid = document.getElementById("market-grid");
+  grid?.classList.add("is-loading");
+  grid?.setAttribute("aria-busy", "true");
   try {
-    const params = new URLSearchParams({
-      q,
-      sort,
-      limit: String(marketState.pageSize),
-      offset: String(offset),
-      source,
-    });
-    if (category && category !== "all") params.set("category", category);
-    if (marketState.vram === "hardware") params.set("fit_hardware", "true");
-    else if (activeVramGb() != null) params.set("max_vram_gb", String(activeVramGb()));
-    const data = await api(`/api/marketplace/search?${params.toString()}`);
+    const data = await api(`/api/marketplace/search?${signature}`);
     if (gen !== marketState.searchGen) return;
+    if (!append) marketState.lastSignature = signature;
     const incoming = data.models || [];
     marketState.models = append ? marketState.models.concat(incoming) : incoming;
     marketState.warnings = data.warnings || [];
@@ -562,12 +689,18 @@ async function searchMarketplace({ silent = false, append = false } = {}) {
     if (!append) updateLoadMore();
   } finally {
     marketState.inflight = Math.max(0, marketState.inflight - 1);
+    if (gen === marketState.searchGen) {
+      grid?.classList.remove("is-loading");
+      grid?.setAttribute("aria-busy", "false");
+    }
   }
 }
 
+const SEARCH_DEBOUNCE_MS = 400;
+
 function scheduleSearch() {
   window.clearTimeout(marketState.searchTimer);
-  marketState.searchTimer = window.setTimeout(() => searchMarketplace(), 250);
+  marketState.searchTimer = window.setTimeout(() => searchMarketplace({ typing: true }), SEARCH_DEBOUNCE_MS);
 }
 
 function radarSummaryText(radar) {
@@ -612,9 +745,11 @@ async function checkRemoteFile(repoId, filename, sourceId, host) {
 async function startDownload(repoId, filename, sourceId, destPath, { override = false } = {}) {
   const dest = destPath || marketState.dest || document.getElementById("market-dest")?.value;
   if (!dest) {
+    if (!writableDestinations().length) await loadDestinations();
     hooks.showToast?.("Choose a writable destination folder first.", "error");
     return;
   }
+  setStatus(`Starting ${filename.split("/").pop()}… (GGUF-Radar check)`);
   try {
     const result = await api("/api/marketplace/downloads", {
       method: "POST",
@@ -632,11 +767,17 @@ async function startDownload(repoId, filename, sourceId, destPath, { override = 
       emitDownloadsChange();
       beginDownloadPoll();
     }
+    setStatus("");
+    if (result?.deduplicated) {
+      hooks.showToast?.(`${filename.split("/").pop()} is already downloading.`, "info", "", { notify: false });
+      return;
+    }
     const verdict = result?.download?.radar?.verdict;
     const note = verdict ? ` GGUF-Radar: ${verdict}.` : "";
     const kind = verdict === "WARNING" || verdict === "MALICIOUS" ? "warning" : "info";
     hooks.showToast?.(`Downloading ${filename.split("/").pop()}…${note}`, kind, verdict === "WARNING" ? radarSummaryText(result.download.radar) : "", { notify: false });
   } catch (error) {
+    setStatus("");
     const detail = error?.data?.detail;
     if (error?.status === 409 && detail && detail.code === "radar_malicious") {
       const message = `${detail.message}\n\n${radarSummaryText(detail.radar)}\n\nThis file looks dangerous. Download it anyway?`;
@@ -662,67 +803,102 @@ function activeDownloads() {
   return marketState.downloads.filter((item) => item.status === "downloading" || item.status === "finalising");
 }
 
+function downloadStatsText(job) {
+  const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
+  const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
+  const conns = job.status === "downloading" && Number(job.connections) > 1 ? ` · ${job.connections} connections` : "";
+  return `${formatBytes(job.downloaded_bytes)} / ${total}${speed}${conns}`;
+}
+
+function buildDownloadRow(job) {
+  const row = document.createElement("div");
+  row.className = "market-download-row";
+  row.dataset.jobId = job.id;
+  const meta = document.createElement("div");
+  meta.className = "market-download-meta";
+  const title = document.createElement("strong");
+  title.textContent = job.basename || job.filename;
+  const stats = document.createElement("span");
+  stats.className = "market-download-stats";
+  const radarSlot = document.createElement("span");
+  radarSlot.className = "market-download-radar";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-compact market-download-cancel";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (cancel.disabled) return;
+    cancel.disabled = true;
+    cancel.textContent = "Cancelling…";
+    cancelDownload(row.dataset.jobId).finally(() => {
+      cancel.disabled = false;
+      cancel.textContent = "Cancel";
+    });
+  });
+  meta.append(title, stats, radarSlot, cancel);
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const bar = document.createElement("div");
+  bar.className = "progress-bar";
+  track.append(bar);
+  const hint = document.createElement("p");
+  hint.className = "hint market-download-error";
+  hint.hidden = true;
+  row.append(meta, track, hint);
+  return row;
+}
+
+function updateDownloadRow(row, job) {
+  const stats = row.querySelector(".market-download-stats");
+  if (stats) stats.textContent = downloadStatsText(job);
+  const radarSlot = row.querySelector(".market-download-radar");
+  const verdict = job.radar?.verdict || "";
+  if (radarSlot && radarSlot.dataset.verdict !== verdict) {
+    radarSlot.dataset.verdict = verdict;
+    radarSlot.replaceChildren(...(verdict ? [radarVerdictBadge(job.radar)] : []));
+  }
+  const percent = Math.max(0, Math.min(100, Number(job.percent) || 0));
+  const bar = row.querySelector(".progress-bar");
+  if (bar) bar.style.setProperty("--progress", `${percent}%`);
+  const track = row.querySelector(".progress-track");
+  if (track) {
+    const eta = formatEta(job.status === "downloading" ? job.eta_seconds : null).replace(/^ · /, "");
+    track.dataset.eta = eta;
+    track.title = `${Number(job.percent || 0).toFixed(1)}%${eta ? ` · ${eta}` : ""}`;
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", "100");
+    track.setAttribute("aria-valuenow", String(Math.round(percent)));
+  }
+  const hint = row.querySelector(".market-download-error");
+  if (hint) {
+    hint.hidden = !job.error;
+    hint.textContent = job.error || "";
+  }
+}
+
 function renderDownloads() {
   const card = document.getElementById("market-downloads");
   const list = document.getElementById("market-downloads-list");
   const kicker = document.getElementById("market-downloads-kicker");
+  syncDownloadButtons();
   if (!card || !list) return;
-  const active = activeDownloads();
+  const active = activeDownloads().slice(0, 8);
   // Only running downloads stay in the strip; finished ones move to the Notifications bell.
   card.hidden = active.length === 0;
   if (kicker) kicker.textContent = `${active.length} in progress`;
-  list.replaceChildren();
-  active.slice(0, 8).forEach((job) => {
-    const row = document.createElement("div");
-    row.className = "market-download-row";
-    const meta = document.createElement("div");
-    meta.className = "market-download-meta";
-    const title = document.createElement("strong");
-    title.textContent = job.basename || job.filename;
-    const stats = document.createElement("span");
-    const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
-    const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
-    stats.textContent = `${formatBytes(job.downloaded_bytes)} / ${total}${speed}`;
-    meta.append(title, stats);
-    if (job.radar?.verdict) meta.append(radarVerdictBadge(job.radar));
-    if (job.status === "downloading" || job.status === "finalising") {
-      const cancel = document.createElement("button");
-      cancel.type = "button";
-      cancel.className = "btn btn-ghost btn-compact";
-      cancel.textContent = "Cancel";
-      cancel.addEventListener("click", (event) => {
-        event.preventDefault();
-        cancelDownload(job.id);
-      });
-      meta.append(cancel);
-    } else if (job.status === "completed") {
-      const done = document.createElement("span");
-      done.className = "pill";
-      done.textContent = "Completed";
-      meta.append(done);
-    } else if (job.status === "error") {
-      const err = document.createElement("span");
-      err.className = "pill";
-      err.textContent = "Error";
-      meta.append(err);
-    }
-    const track = document.createElement("div");
-    track.className = "progress-track";
-    const bar = document.createElement("div");
-    bar.className = "progress-bar";
-    bar.style.setProperty("--progress", `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`);
-    track.append(bar);
-    const eta = formatEta(job.status === "downloading" ? job.eta_seconds : null).replace(/^ · /, "");
-    track.dataset.eta = eta;
-    track.title = `${Number(job.percent || 0).toFixed(1)}%${eta ? ` · ${eta}` : ""}`;
-    row.append(meta, track);
-    if (job.error) {
-      const hint = document.createElement("p");
-      hint.className = "hint";
-      hint.textContent = job.error;
-      row.append(hint);
-    }
-    list.append(row);
+  // v1.5.5: rows are updated in place (keyed by job id) instead of rebuilt every poll, so a
+  // tap on Cancel is never lost because the button was replaced mid-tap.
+  const keep = new Set(active.map((job) => job.id));
+  [...list.children].forEach((child) => {
+    if (!keep.has(child.dataset?.jobId)) child.remove();
+  });
+  active.forEach((job, index) => {
+    let row = [...list.children].find((child) => child.dataset.jobId === job.id);
+    if (!row) row = buildDownloadRow(job);
+    updateDownloadRow(row, job);
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
 }
 
@@ -739,10 +915,19 @@ async function cancelDownload(id) {
 }
 
 async function handleCompleted(job) {
-  if (!job || marketState.seenCompleted.has(job.id) || job.status !== "completed") return;
+  if (!job || job.status !== "completed") return;
+  // v1.5.5: announce each finished download once — the job id is acknowledged on the server
+  // (shared by every device) and in localStorage, so reloads never bring the notice back.
+  if (marketState.seenCompleted.has(job.id) || isDownloadAcknowledged(job)) {
+    marketState.seenCompleted.add(job.id);
+    return;
+  }
   marketState.seenCompleted.add(job.id);
+  acknowledgeDownload(job);
   const visible = hooks.isMarketplaceVisible ? hooks.isMarketplaceVisible() : true;
-  if (visible) hooks.showBusy?.("Please wait — finalising download & updating model list…");
+  const name = job.basename || String(job.filename || "").split("/").pop();
+  if (visible) hooks.showToast?.("Download finished", "success", name, { notify: true });
+  else hooks.notify?.("Download finished", "success", name);
   try {
     await hooks.refreshLibrary?.({ scan: true });
   } catch {
@@ -751,15 +936,26 @@ async function handleCompleted(job) {
     } catch {
       /* library refresh is best-effort */
     }
-  } finally {
-    hooks.hideBusy?.();
   }
-  const name = job.basename || String(job.filename || "").split("/").pop();
-  if (visible) hooks.showToast?.("Download finished", "success", name, { notify: true });
-  else hooks.notify?.("Download finished", "success", name);
 }
 
+function handleFailed(job) {
+  if (!job || job.status !== "error") return;
+  const seen = `err-${job.id}`;
+  if (marketState.seenCompleted.has(seen) || isDownloadAcknowledged(job)) {
+    marketState.seenCompleted.add(seen);
+    return;
+  }
+  marketState.seenCompleted.add(seen);
+  acknowledgeDownload(job);
+  hooks.showToast?.(job.error || "Download failed.", "error");
+}
+
+let pulling = false;
+
 async function pullDownloads() {
+  if (pulling) return;
+  pulling = true;
   try {
     const data = await api("/api/marketplace/downloads");
     const jobs = data.downloads || [];
@@ -768,14 +964,13 @@ async function pullDownloads() {
     emitDownloadsChange();
     for (const job of jobs) {
       if (job.status === "completed") await handleCompleted(job);
-      if (job.status === "error" && !marketState.seenCompleted.has(`err-${job.id}`)) {
-        marketState.seenCompleted.add(`err-${job.id}`);
-        hooks.showToast?.(job.error || "Download failed.", "error");
-      }
+      if (job.status === "error") handleFailed(job);
     }
     syncDownloadPoll();
   } catch {
     /* polling is best-effort */
+  } finally {
+    pulling = false;
   }
 }
 
@@ -843,7 +1038,10 @@ function bindMarketplace() {
   const form = document.getElementById("market-search-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
+    window.clearTimeout(marketState.searchTimer);
     marketState.q = document.getElementById("market-search")?.value.trim() || "";
+    // Close the on-screen keyboard on mobile so the results are visible.
+    document.getElementById("market-search")?.blur();
     searchMarketplace();
   });
   document.getElementById("market-search")?.addEventListener("input", (event) => {
@@ -901,6 +1099,7 @@ function bindMarketplace() {
 export function initMarketplace(nextHooks) {
   hooks = nextHooks || {};
   bindMarketplace();
+  if (typeof hooks.api === "function") resolveHooksReady();
 }
 
 async function loadSources() {

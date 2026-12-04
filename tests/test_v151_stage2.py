@@ -579,12 +579,12 @@ class FrontendStage2Tests(unittest.TestCase):
         cls.css = (ROOT / "frontend/css/styles.css").read_text()
 
     def test_version_bumped(self):
-        self.assertIn('__version__ = "1.5.4m"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn('version = "1.5.4m"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.4m', self.index)
-        self.assertIn('id="version-pill">v1.5.4m', self.index)
-        self.assertIn("Anvil-LLM v1.5.4m", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.4m"', self.app)
+        self.assertIn('__version__ = "1.5.5"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn('version = "1.5.5"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.5', self.index)
+        self.assertIn('id="version-pill">v1.5.5', self.index)
+        self.assertIn("Anvil-LLM v1.5.5", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.5"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
 
     def test_library_actions_cell_is_a_real_table_cell(self):

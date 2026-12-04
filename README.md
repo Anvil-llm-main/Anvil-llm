@@ -22,7 +22,15 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.4m"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.5"}`.
+
+## v1.5.5 highlights
+
+- **Faster, safer Marketplace downloads:** 8 parallel HTTP range connections by default (1–16, Marketplace → Connections), resumable after a dropped connection or a dashboard restart, with progress/ETA/cancel intact. A double-tapped Download joins the running job instead of starting a duplicate.
+- **Marketplace fixes:** instant "Starting…" feedback on Download, no more "hooks.api is not a function" in the folder picker, a mobile layout pass, and "Download finished" shows exactly once.
+- **Models:** ★ favourites (listed first, shared across devices) and capability markers such as `[T]` `[#]` `[V]` `[#%$]` in every model dropdown.
+- **Server settings:** the Context Length cap follows the model's GGUF context (pill shows the max) with a KV-cache RAM warning, plus RoPE / YaRN and Parallel Slots settings. Creating a server now uses the same full settings panel as editing one.
+- Model RAM readout counts re-attached / `--no-mmap` servers; UI assets are version-stamped so updates never load stale scripts.
 
 ## v1.5.4m highlights
 

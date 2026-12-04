@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from backend.marketplace.downloads import (
     DownloadStart,
+    acknowledge_download,
     cancel_download,
     get_download,
     list_downloads,
@@ -148,6 +149,12 @@ async def marketplace_start_download(body: DownloadStart) -> dict:
         return await start_download(body)
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc
+
+
+@router.post("/downloads/{download_id}/ack")
+def marketplace_ack_download(download_id: str) -> dict:
+    """v1.5.5: the "Download finished" notice was shown; never show it again for this job."""
+    return acknowledge_download(download_id)
 
 
 @router.delete("/downloads/{download_id}")

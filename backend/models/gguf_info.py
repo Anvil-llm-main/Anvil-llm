@@ -693,7 +693,56 @@ def _header_summary(path: Path) -> dict[str, Any]:
         "projection_dim": _int_value(metadata.get("clip.vision.projection_dim")),
         "expert_count": _int_value(_arch_value(metadata, "expert_count")),
         "context_length": _int_value(_arch_value(metadata, "context_length")),
+        "context_meta": context_meta(metadata),
     }
+
+
+def _float_value(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if number == number else 0.0
+
+
+def context_meta(metadata: dict[str, Any]) -> dict[str, Any]:
+    """v1.5.5: what the context-length cap, RoPE/YaRN auto-fill and KV-cache estimate need.
+
+    ``context_length`` is the model's trained context (``<arch>.context_length``). Models that
+    ship with YaRN already baked in also report ``rope.scaling.original_context_length``.
+    """
+    head_count = _int_value(_arch_value(metadata, "attention.head_count"))
+    head_count_kv = _int_value(_arch_value(metadata, "attention.head_count_kv")) or head_count
+    embedding = _int_value(_arch_value(metadata, "embedding_length"))
+    key_length = _int_value(_arch_value(metadata, "attention.key_length"))
+    value_length = _int_value(_arch_value(metadata, "attention.value_length"))
+    if not key_length and head_count and embedding:
+        key_length = embedding // head_count
+    if not value_length:
+        value_length = key_length
+    return {
+        "block_count": _int_value(_arch_value(metadata, "block_count")),
+        "head_count": head_count,
+        "head_count_kv": head_count_kv,
+        "key_length": key_length,
+        "value_length": value_length,
+        "rope_freq_base": _float_value(_arch_value(metadata, "rope.freq_base")),
+        "rope_scaling_type": str(_arch_value(metadata, "rope.scaling.type") or ""),
+        "rope_scaling_factor": _float_value(_arch_value(metadata, "rope.scaling.factor")),
+        "rope_original_context": _int_value(_arch_value(metadata, "rope.scaling.original_context_length")),
+        "sliding_window": _int_value(_arch_value(metadata, "attention.sliding_window")),
+    }
+
+
+def kv_bytes_per_token(meta: dict[str, Any] | None, *, bytes_per_value: float = 2.0) -> int:
+    """f16 K+V cache bytes per token: layers × kv_heads × (key_len + value_len) × 2 bytes."""
+    info = meta or {}
+    layers = int(info.get("block_count") or 0)
+    kv_heads = int(info.get("head_count_kv") or 0)
+    dims = int(info.get("key_length") or 0) + int(info.get("value_length") or 0)
+    if not (layers and kv_heads and dims):
+        return 0
+    return int(layers * kv_heads * dims * bytes_per_value)
 
 
 def _synthetic_template(flags: dict[str, Any]) -> str:
@@ -723,6 +772,8 @@ def describe_info(path: Path, *, size: int | None = None, mtime: float | None = 
         if cached is not None:
             return dict(cached)
         summary = _load_disk_cache().get(disk_key)
+    if summary is not None and "context_meta" not in summary:
+        summary = None  # v1.5.5: cached before context metadata was recorded; re-read once
     if summary is None:
         summary = _header_summary(resolved)
         with _CACHE_LOCK:
@@ -740,7 +791,9 @@ def describe_info(path: Path, *, size: int | None = None, mtime: float | None = 
         "projection_dim": int(summary.get("projection_dim") or 0),
         "expert_count": int(summary.get("expert_count") or 0),
         "context_length": int(summary.get("context_length") or 0),
+        "context_meta": dict(summary.get("context_meta") or {}),
     }
+    payload["kv_bytes_per_token"] = kv_bytes_per_token(payload["context_meta"])
     with _CACHE_LOCK:
         if len(_CACHE) >= _CACHE_LIMIT:
             _CACHE.clear()

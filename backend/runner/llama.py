@@ -214,8 +214,60 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
     command.extend(gpu_args(runtime))
+    command.extend(context_args(runtime))
     command.extend(_extra_args(runtime.extra_flags))
     return command
+
+
+_PARALLEL_FLAGS = {"--parallel", "-np"}
+_ROPE_SCALING_FLAGS = {"--rope-scaling"}
+_ROPE_SCALE_FLAGS = {"--rope-scale"}
+_YARN_ORIG_FLAGS = {"--yarn-orig-ctx"}
+_ROPE_FREQ_FLAGS = {"--rope-freq-base"}
+_ROPE_TYPES = {"none", "linear", "yarn"}
+
+
+def _num_arg(value: Any, cast=float, *, low: float = 0.0, high: float = 1e10) -> Any:
+    try:
+        number = cast(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number <= low or number > high:  # NaN / out of range
+        return None
+    return number
+
+
+def _fmt(number: float) -> str:
+    return f"{float(number):.6g}"
+
+
+def context_args(runtime: ServerRuntime) -> list[str]:
+    """v1.5.5: --parallel and RoPE / YaRN flags from the instance's dedicated settings.
+
+    Values are validated numbers / a fixed set of words (never free text) and are passed as
+    argv entries (no shell). A flag the user already put in Extra flags wins.
+    """
+    cfg = runtime.config or {}
+    user = _user_flags(runtime.extra_flags)
+    args: list[str] = []
+    slots = _num_arg(cfg.get("parallel"), int, low=0, high=64)
+    if slots and not (user & _PARALLEL_FLAGS):
+        args += ["--parallel", str(int(slots))]
+    scaling = str(cfg.get("rope_scaling") or "").strip().lower()
+    if scaling in _ROPE_TYPES and not (user & _ROPE_SCALING_FLAGS):
+        args += ["--rope-scaling", scaling]
+    if scaling in {"linear", "yarn"}:
+        scale = _num_arg(cfg.get("rope_scale"), float, low=0.0, high=64.0)
+        if scale and not (user & _ROPE_SCALE_FLAGS):
+            args += ["--rope-scale", _fmt(scale)]
+        if scaling == "yarn":
+            orig = _num_arg(cfg.get("yarn_orig_ctx"), int, low=0, high=1_048_576)
+            if orig and not (user & _YARN_ORIG_FLAGS):
+                args += ["--yarn-orig-ctx", str(int(orig))]
+    base = _num_arg(cfg.get("rope_freq_base"), float, low=0.0, high=1e10)
+    if base and not (user & _ROPE_FREQ_FLAGS):
+        args += ["--rope-freq-base", _fmt(base)]
+    return args
 
 
 _TENSOR_FLAGS = {"--tensor-split", "-ts"}

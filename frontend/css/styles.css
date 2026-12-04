@@ -6981,3 +6981,236 @@ a.btn[hidden] {
     margin-left: 0;
   }
 }
+
+/* ---- v1.5.5: Marketplace mobile pass + Download button feedback ---- */
+#view-marketplace .btn,
+#view-marketplace summary,
+#view-marketplace select,
+#view-marketplace .chip {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.market-download-btn {
+  position: relative;
+  min-width: 7.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+.market-download-btn.is-busy,
+.market-download-btn:disabled {
+  cursor: progress;
+  opacity: 0.85;
+}
+
+.market-download-btn[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 6px;
+  vertical-align: -0.1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: market-spin 0.8s linear infinite;
+}
+
+@keyframes market-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .market-download-btn[aria-busy="true"]::before {
+    animation: none;
+  }
+}
+
+.market-grid {
+  transition: opacity 0.15s ease;
+}
+
+.market-grid.is-loading {
+  opacity: 0.6;
+}
+
+.market-card,
+.market-card h3,
+.market-quant-info strong,
+.market-download-meta strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.market-download-stats {
+  font-variant-numeric: tabular-nums;
+}
+
+.market-files-body {
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  .market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .market-card {
+    padding: 12px;
+  }
+
+  /* 16px inputs stop iOS Safari zooming the page when a field gets focus. */
+  #view-marketplace input,
+  #view-marketplace select {
+    font-size: 16px;
+  }
+
+  #view-marketplace .btn,
+  .market-files-drawer > summary {
+    min-height: 44px;
+  }
+
+  .market-files-drawer > summary {
+    display: flex;
+    align-items: center;
+  }
+
+  .market-quant-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .market-quant-info strong {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
+  .market-quant-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px;
+    width: 100%;
+  }
+
+  .market-quant-actions .btn {
+    width: 100%;
+  }
+
+  .market-download-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .market-download-meta strong {
+    white-space: normal;
+  }
+
+  .market-quant-dest select,
+  #market-dest {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+/* ---- v1.5.5: favourite stars in the Library ---- */
+.library-name-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.favourite-star {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted, currentColor);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.favourite-star:hover,
+.favourite-star:focus-visible {
+  background: var(--accent-softer, rgba(0, 0, 0, 0.06));
+}
+
+.favourite-star.is-favourite {
+  color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .favourite-star {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ---- v1.5.5: context max pill, RoPE / Parallel Slots fieldset, shared create panel ---- */
+.context-label-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ctx-max-pill {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ctx-warning {
+  color: var(--danger);
+}
+
+.ctx-rope-fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ctx-rope-fieldset legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.ctx-rope-fieldset .field-full {
+  grid-column: 1 / -1;
+}
+
+.ctx-rope-fieldset input:disabled {
+  opacity: 0.55;
+}
+
+.add-server-form {
+  display: grid;
+  gap: 12px;
+}
+
+.add-server-settings .instance-panel.is-create {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .ctx-rope-fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -78,6 +78,8 @@ let servers = [];
 let selectedServerId = null;
 let settingsOpenServerId = null;
 let syncThinkingSupport = () => {};
+/* v1.5.5: unsaved server being created; edited through the shared settings component. */
+let newServerDraft = null;
 let tipAnchor = null;
 let libraryModels = [];
 let modelFolders = [];
@@ -293,7 +295,7 @@ function applyGpuGates() {
   const instField = document.getElementById("instance-gpu-field");
   if (instField) instField.hidden = !isPro();
   if (inst) {
-    const server = selectedServer();
+    const server = inst.closest("#add-server-drawer") ? newServerDraft : selectedServer();
     fillGpuAssignmentSelect(inst, isPro() ? server?.gpuAssignment || "auto" : String(primaryGpuIndex()));
     inst.disabled = !isPro();
     if (!isPro()) inst.value = String(primaryGpuIndex());
@@ -350,6 +352,17 @@ function refreshSupervisionUi() {
   const max = document.getElementById("max-auto-restarts");
   if (max && document.activeElement !== max) max.value = String(appSettings.max_auto_restarts ?? 3);
   if (max) max.disabled = appSettings.auto_restart_enabled === false;
+  const conns = document.getElementById("market-connections");
+  if (conns && document.activeElement !== conns) {
+    const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
+    if (![...conns.options].some((opt) => opt.value === value)) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      conns.append(option);
+    }
+    conns.value = value;
+  }
 }
 
 function setSwitch(id, on) {
@@ -582,14 +595,16 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
   empty.value = "";
   empty.textContent = emptyLabel;
   select.append(empty);
-  libraryModels.forEach((model) => {
+  // v1.5.5: favourites first (★), then capability markers such as [T][#][V] on every option.
+  favouritesFirst(libraryModels).forEach((model) => {
     // v1.5.1: mmproj projector files are paired automatically, never loaded on their own.
     if (model.is_projector) return;
     const option = document.createElement("option");
     option.value = model.id;
     const storage = modelStorageLabel(model);
     option.dataset.storage = storage.toLowerCase();
-    option.textContent = `${model.name} (${model.quantisation} · ${model.size_human}) [${storage}]`;
+    if (model.favourite) option.dataset.favourite = "1";
+    option.textContent = modelOptionLabel(model);
     select.append(option);
   });
   if (previous && ![...select.options].some((option) => option.value === previous)) {
@@ -606,7 +621,7 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.4m";
+    const label = data?.version ? `v${data.version}` : "v1.5.5";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -628,12 +643,7 @@ async function refreshLibrary({ scan = false } = {}) {
   resetLibraryPager();
   renderFolderTable();
   renderLibraryTable();
-  fillModelSelect(document.getElementById("new-server-model"), undefined);
-  fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
-  const instanceModel = document.getElementById("instance-model");
-  const instanceStandby = document.getElementById("instance-standby-model");
-  if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
-  if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
+  refreshModelSelects();
   renderStandbyTable();
   return data;
 }
@@ -714,6 +724,8 @@ function modelMtime(model) {
 function filteredLibraryModels() {
   const query = libraryFilter.trim().toLowerCase();
   const sorted = [...libraryModels].sort((a, b) => {
+    const fav = (b?.favourite ? 1 : 0) - (a?.favourite ? 1 : 0);
+    if (fav) return fav;
     const delta = modelMtime(b) - modelMtime(a);
     if (delta) return delta;
     return String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" });
@@ -891,6 +903,64 @@ const INFO_ONLY_CAPABILITIES = new Set(["MoE", "Uncensored", "Projector"]);
 function canonicalCapability(name) {
   const text = String(name || "").trim();
   return CAPABILITY_ALIASES[text] || text;
+}
+
+/* v1.5.5: compact capability markers for <option> labels (approved set). */
+const CAPABILITY_MARKERS = [
+  ["Thinking", "[T]"],
+  ["Code", "[#]"],
+  ["Vision", "[V]"],
+  ["Uncensored", "[#%$]"],
+  ["Chat", "[C]"],
+  ["Tools", "[⚙]"],
+  ["Embedding", "[E]"],
+  ["MoE", "[M]"],
+  ["Projector", "[P]"],
+];
+const FAVOURITE_MARKER = "[★]";
+
+function capabilityMarkers(model) {
+  const caps = new Set(capabilityList(model));
+  if (model?.mmproj && !model?.is_projector) caps.add("Projector");
+  return CAPABILITY_MARKERS.filter(([cap]) => caps.has(cap)).map(([, marker]) => marker).join("");
+}
+
+function modelOptionLabel(model) {
+  const storage = modelStorageLabel(model);
+  const markers = capabilityMarkers(model);
+  const star = model?.favourite ? `${FAVOURITE_MARKER} ` : "";
+  return `${star}${model.name} (${model.quantisation} · ${model.size_human}) [${storage}]${markers ? ` ${markers}` : ""}`;
+}
+
+function favouritesFirst(models) {
+  return [...models].sort((a, b) => (b?.favourite ? 1 : 0) - (a?.favourite ? 1 : 0));
+}
+
+async function toggleFavourite(model) {
+  if (!model?.id) return;
+  const want = !model.favourite;
+  model.favourite = want;
+  renderLibraryTable();
+  refreshModelSelects();
+  try {
+    await api(`/api/models/${encodeURIComponent(model.id)}/favourite`, {
+      method: "PUT",
+      body: JSON.stringify({ favourite: want }),
+    });
+  } catch (error) {
+    model.favourite = !want;
+    renderLibraryTable();
+    refreshModelSelects();
+    showToast(error.message || "Could not update favourites.", "error");
+  }
+}
+
+function refreshModelSelects() {
+  document.querySelectorAll("#instance-model, #instance-standby-model").forEach((select) => {
+    const owner = select.closest("#add-server-drawer") ? newServerDraft : selectedServer();
+    if (select.id === "instance-model") fillModelSelect(select, owner?.model);
+    else fillModelSelect(select, owner?.standbyModel, "Select a standby .gguf…");
+  });
 }
 
 function capabilityList(model) {
@@ -1279,7 +1349,24 @@ function renderLibraryTable() {
     const name = document.createElement("td");
     const strong = document.createElement("strong");
     strong.textContent = model.name;
-    name.append(strong);
+    // v1.5.5: ★ favourite toggle (saved on the host, listed first everywhere).
+    const star = document.createElement("button");
+    star.type = "button";
+    star.className = `favourite-star${model.favourite ? " is-favourite" : ""}`;
+    star.dataset.favouriteModel = model.id;
+    star.textContent = model.favourite ? "★" : "☆";
+    star.setAttribute("aria-pressed", model.favourite ? "true" : "false");
+    star.setAttribute("aria-label", model.favourite ? `Remove ${model.name} from favourites` : `Add ${model.name} to favourites`);
+    star.title = model.favourite ? "Favourite — listed first" : "Mark as favourite";
+    star.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleFavourite(model);
+    });
+    const nameLine = document.createElement("span");
+    nameLine.className = "library-name-line";
+    nameLine.append(star, strong);
+    name.append(nameLine);
     const caps = capabilityList(model);
     // v1.5.2: one pill row — capabilities, then the GGUF-Radar verdict, then LOCAL / NAS.
     const pills = makeCapabilityPills(caps);
@@ -1818,6 +1905,11 @@ function defaultServer() {
     tensorSplit: "",
     failover: false,
     fallbackServerId: "",
+    parallelSlots: 0,
+    ropeScaling: "",
+    ropeScale: 0,
+    yarnOrigCtx: 0,
+    ropeFreqBase: 0,
   };
 }
 
@@ -1878,7 +1970,19 @@ function normalizeServer(raw, index = 0) {
     tensorSplit: normalizeTensorSplit(raw?.tensorSplit ?? raw?.tensor_split),
     failover: Boolean(raw?.failover),
     fallbackServerId: /^[A-Za-z0-9_.-]{1,80}$/.test(String(raw?.fallbackServerId ?? raw?.fallback_server_id ?? "")) ? String(raw?.fallbackServerId ?? raw?.fallback_server_id) : "",
+    parallelSlots: clampNumber(raw?.parallelSlots ?? raw?.parallel, 0, 64, 0, true),
+    ropeScaling: ["none", "linear", "yarn"].includes(String(raw?.ropeScaling ?? raw?.rope_scaling ?? "")) ? String(raw?.ropeScaling ?? raw?.rope_scaling) : "",
+    ropeScale: clampNumber(raw?.ropeScale ?? raw?.rope_scale, 0, 64, 0),
+    yarnOrigCtx: clampNumber(raw?.yarnOrigCtx ?? raw?.yarn_orig_ctx, 0, 1048576, 0, true),
+    ropeFreqBase: clampNumber(raw?.ropeFreqBase ?? raw?.rope_freq_base, 0, 1e10, 0),
   };
+}
+
+function clampNumber(value, min, max, fallback, integer = false) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.max(min, Math.min(max, num));
+  return integer ? Math.round(clamped) : clamped;
 }
 
 function normalizeTensorSplit(value) {
@@ -2031,7 +2135,7 @@ function presetValues(key, server) {
   const trained = Number(model?.context_length) || 0;
   let context = preset.context;
   if (trained > 0) context = Math.min(context, trained);
-  context = Math.max(512, Math.min(32768, Math.round(context / 512) * 512));
+  context = Math.max(512, Math.min(contextLimitFor(model, server).max, Math.round(context / 512) * 512));
   const values = { temperature: preset.temperature, context };
   if (key === "low-vram") {
     values.layers = serverDefaults.has_gpu ? Math.min(numberOr(server?.layers, serverDefaults.layers), 33) : 0;
@@ -2418,10 +2522,14 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   }
   const ramSub = `${formatGb(ram.used_gb)} / ${formatGb(ram.total_gb)}`;
   const mmapGb = Number(ram.model_mmap_gb) || 0;
+  const modelRssGb = Number(ram.model_rss_gb) || 0;
   const cachedGb = Number(ram.cached_gb) || 0;
+  /* v1.5.5: --no-mmap / re-attached servers: fall back to the model's total resident RAM. */
   const ramCaption = mmapGb > 0
     ? `Model mmap ${formatGb(mmapGb)} · Cached ${formatGb(cachedGb)}`
-    : (cachedGb > 0 ? `Cached ${formatGb(cachedGb)} · Free ${formatGb(ram.available_gb)}` : (disk.total_gb ? `Disk ${disk.percent}% of ${formatGb(disk.total_gb)}` : "System memory"));
+    : modelRssGb > 0
+      ? `Model RAM ${formatGb(modelRssGb)} · Cached ${formatGb(cachedGb)}`
+      : (cachedGb > 0 ? `Cached ${formatGb(cachedGb)} · Free ${formatGb(ram.available_gb)}` : (disk.total_gb ? `Disk ${disk.percent}% of ${formatGb(disk.total_gb)}` : "System memory"));
   setGauge("ram", ram.percent, `${Number(ram.percent || 0).toFixed(1)}%`, ramSub, ramCaption, `System memory ${ram.percent || 0} percent`);
   applyRamBreakdown(ram);
   const cpuSub = host.cpu_count ? `${host.cpu_count} cores` : "CPU";
@@ -2442,7 +2550,13 @@ function applyRamBreakdown(ram) {
   const has = (key) => ram && ram[key] !== undefined && ram[key] !== null;
   set("ram-used", has("used_gb") ? formatGb(ram.used_gb) : "—");
   set("ram-cached", has("cached_gb") ? formatGb(ram.cached_gb) : "—");
-  set("ram-mmap", has("model_mmap_gb") ? formatGb(ram.model_mmap_gb) : "—");
+  const mmapGb = Number(ram?.model_mmap_gb) || 0;
+  const rssGb = Number(ram?.model_rss_gb) || 0;
+  const useRss = mmapGb < 0.05 && rssGb > 0;
+  set("ram-mmap-label", useRss ? "Model RAM" : "Model mmap");
+  set("ram-mmap", useRss ? formatGb(rssGb) : (has("model_mmap_gb") ? formatGb(ram.model_mmap_gb) : "—"));
+  const mmapCell = document.getElementById("ram-mmap");
+  if (mmapCell) mmapCell.title = rssGb > 0 ? `llama-server resident: ${formatGb(rssGb)} total · ${formatGb(mmapGb)} memory-mapped GGUF pages` : "";
   set("ram-available", has("available_gb") ? formatGb(ram.available_gb) : "—");
   const box = document.getElementById("ram-breakdown");
   if (box) box.title = "Cached = Linux page cache + buffers (includes memory-mapped model weights). Model mmap = resident GGUF pages of running llama-server processes.";
@@ -3291,9 +3405,13 @@ function fillMmprojSelect(select, hint, server) {
   }
 }
 
-function renderInstancePanel(server) {
+/* v1.5.5: ONE settings component for both editing an existing server and creating a new one
+   (mode "create" renders the same fields for an unsaved draft), so the two can never drift. */
+function renderInstancePanel(server, { mode = "edit" } = {}) {
+  const creating = mode === "create";
   const panel = document.createElement("div");
-  panel.className = "instance instance-panel";
+  panel.className = `instance instance-panel${creating ? " is-create" : ""}`;
+  panel.dataset.mode = creating ? "create" : "edit";
   panel.innerHTML = `
     <form class="settings-form" action="#" method="get" autocomplete="off">
       <label class="field field-full">
@@ -3344,12 +3462,13 @@ function renderInstancePanel(server) {
         <span>Fail over to</span>
         <select id="instance-fallback" aria-label="Failover target"></select>
       </label>
-      <label class="field field-full field-slider">
+      <label class="field field-full field-slider context-field">
         <span class="slider-label">
-          <span class="label-slot" data-label="context"></span>
+          <span class="context-label-wrap"><span class="label-slot" data-label="context"></span><span class="pill ctx-max-pill" id="ctx-max-pill" hidden></span></span>
           <output id="context-readout" for="context-length">4,096</output>
         </span>
         <input type="range" id="context-length" min="512" max="32768" step="512" data-slider="context" data-readout="context-readout" />
+        <small class="hint ctx-warning" id="ctx-warning" role="status" hidden></small>
       </label>
       <label class="field field-full field-slider">
         <span class="slider-label">
@@ -3384,6 +3503,36 @@ function renderInstancePanel(server) {
     <details class="drawer">
       <summary>Advanced &amp; GPU Settings</summary>
       <div class="drawer-body">
+        <fieldset class="field-full ctx-rope-fieldset">
+          <legend>Context, RoPE &amp; Parallel Slots</legend>
+          <label class="field">
+            <span>Parallel Slots</span>
+            <input type="number" id="instance-parallel" min="0" max="64" step="1" inputmode="numeric" aria-describedby="instance-parallel-hint" />
+          </label>
+          <small class="hint field-full" id="instance-parallel-hint">0 = llama-server default. Passes <code>--parallel N</code>.</small>
+          <label class="field">
+            <span>RoPE scaling</span>
+            <select id="instance-rope-scaling" aria-label="RoPE scaling type">
+              <option value="">Model default</option>
+              <option value="none">None</option>
+              <option value="linear">Linear</option>
+              <option value="yarn">YaRN</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>RoPE scale factor</span>
+            <input type="number" id="instance-rope-scale" min="0" max="64" step="0.25" inputmode="decimal" placeholder="e.g. 4" />
+          </label>
+          <label class="field">
+            <span>YaRN original context</span>
+            <input type="number" id="instance-yarn-orig-ctx" min="0" max="1048576" step="256" inputmode="numeric" placeholder="from model" />
+          </label>
+          <label class="field">
+            <span>RoPE freq base</span>
+            <input type="number" id="instance-rope-freq-base" min="0" step="1" inputmode="decimal" placeholder="model default" />
+          </label>
+          <small class="hint field-full" id="instance-rope-hint">YaRN extends a model past its trained context (<code>--rope-scaling yarn --rope-scale --yarn-orig-ctx</code>); picking it fills these in from the GGUF metadata.</small>
+        </fieldset>
         <label class="check-field field-full">
           <input type="checkbox" id="instance-power-enabled" />
           <span>Enable Custom Power Limit</span>
@@ -3419,7 +3568,7 @@ function renderInstancePanel(server) {
         <p class="hint">Server settings are saved on this host and shared with every device.</p>
       </div>
     </details>
-    <div class="output-log">
+    <div class="output-log"${creating ? " hidden" : ""}>
       <div class="output-log-head">Output Log</div>
       <pre class="console" id="instance-console"></pre>
     </div>
@@ -3486,7 +3635,7 @@ function renderInstancePanel(server) {
   // checkbox is disabled with a hint (the Thinking icon stays hidden for those models).
   const thinkingHint = panel.querySelector(".thinking-hint");
   const thinkingDefaultHint = thinkingHint ? thinkingHint.innerHTML : "";
-  syncThinkingSupport = () => {
+  const syncThinkingLocal = () => {
     if (!thinking) return;
     const supported = !server.model || modelSupportsThinking(server);
     thinking.disabled = !supported;
@@ -3499,8 +3648,9 @@ function renderInstancePanel(server) {
       else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
     }
   };
+  if (!creating) syncThinkingSupport = syncThinkingLocal;
   if (thinking) {
-    syncThinkingSupport();
+    syncThinkingLocal();
     thinking.addEventListener("change", () => {
       server.thinking = Boolean(thinking.checked);
       server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
@@ -3568,7 +3718,8 @@ function renderInstancePanel(server) {
     persistServers();
     refreshServerRowCapabilities(server.id);
     syncMmproj();
-    syncThinkingSupport();
+    syncThinkingLocal();
+    syncContextControls();
   });
   gpuSelect?.addEventListener("change", () => {
     if (!isPro()) {
@@ -3596,7 +3747,7 @@ function renderInstancePanel(server) {
     }
     server.port = next;
     persistServers();
-    renderInstances();
+    if (!creating) renderInstances();
   });
 
   powerEnabled?.addEventListener("change", () => {
@@ -3626,7 +3777,7 @@ function renderInstancePanel(server) {
     if (!standby.checked) server.standbyModel = "";
     if (standbyWrap) standbyWrap.hidden = !standby.checked;
     persistServers();
-    renderInstances();
+    if (!creating) renderInstances();
   });
   standbyModel.addEventListener("change", () => {
     server.standbyModel = standbyModel.value;
@@ -3634,8 +3785,200 @@ function renderInstancePanel(server) {
     renderStandbyTable();
   });
 
+  bindContextControls(panel, server, { creating });
   bindSliders(panel, server);
+  syncContextControls();
   return panel;
+
+  function syncContextControls() {
+    panel.dispatchEvent(new CustomEvent("anvil:context-sync"));
+  }
+}
+
+/* ---- v1.5.5: context cap from GGUF metadata, RoPE / YaRN, Parallel Slots, KV-cache warning ---- */
+const CTX_ABSOLUTE_MAX = 1048576;
+const CTX_UNKNOWN_MAX = 32768;
+const ROPE_TYPES = new Set(["", "none", "linear", "yarn"]);
+
+function nativeContextFor(model) {
+  return Math.max(0, Number(model?.context_length) || 0);
+}
+
+/* Max usable context: the model's trained context, or (with linear / YaRN) orig × scale. */
+function contextLimitFor(model, server) {
+  const native = nativeContextFor(model);
+  const scaling = String(server?.ropeScaling || "");
+  const scale = Number(server?.ropeScale) || 0;
+  const orig = Number(server?.yarnOrigCtx) || Number(model?.context_meta?.rope_original_context) || native;
+  let max = native || CTX_UNKNOWN_MAX;
+  let scaled = false;
+  if ((scaling === "linear" || scaling === "yarn") && scale > 1 && orig > 0) {
+    max = Math.round(orig * scale);
+    scaled = true;
+  }
+  return { native, max: Math.max(2048, Math.min(CTX_ABSOLUTE_MAX, max)), scaled, known: native > 0 };
+}
+
+function formatTokens(value) {
+  return Math.round(Number(value) || 0).toLocaleString("en-GB");
+}
+
+/* f16 KV cache estimate; falls back to a generic 160 KB/token when the header lacks it. */
+function estimateKvBytes(model, ctx) {
+  const perToken = Number(model?.kv_bytes_per_token) || 160 * 1024;
+  return perToken * Math.max(0, Number(ctx) || 0);
+}
+
+function contextMemoryWarning(model, server) {
+  if (!model) return "";
+  const ctx = Number(server?.context) || 0;
+  const kv = estimateKvBytes(model, ctx);
+  const size = Number(model.size_bytes) || 0;
+  const mem = latestTelemetry?.host?.memory || {};
+  const gib = 1024 ** 3;
+  const totalBytes = (Number(mem.total_gb) || 0) * gib;
+  const availBytes = (Number(mem.available_gb) || 0) * gib + (runtimeFor(server.id)?.status === "running" ? size + kv : 0);
+  const vram = (latestTelemetry?.gpu_available ? latestTelemetry?.gpus || [] : []).reduce((sum, gpu) => sum + (Number(gpu?.memory?.total_mb) || 0) * 1024 * 1024, 0);
+  const need = size + kv;
+  const kvLabel = `KV cache ≈ ${formatGb(kv / gib)} at ${formatTokens(ctx)} tokens`;
+  if (totalBytes > 0 && need > totalBytes * 0.92 + vram) {
+    return `${kvLabel} + model ${formatGb(size / gib)} ≈ ${formatGb(need / gib)} — more than this host's ${formatGb((totalBytes + vram) / gib)} of memory. Lower the context or add --cache-type-k q8_0 --cache-type-v q8_0.`;
+  }
+  if (availBytes > 0 && need > availBytes + vram) {
+    return `${kvLabel} + model ${formatGb(size / gib)} ≈ ${formatGb(need / gib)} — more than the ${formatGb((availBytes + vram) / gib)} free right now; it may swap or fail to load.`;
+  }
+  return "";
+}
+
+function bindContextControls(panel, server, { creating = false } = {}) {
+  const context = panel.querySelector("#context-length");
+  const pill = panel.querySelector("#ctx-max-pill");
+  const warning = panel.querySelector("#ctx-warning");
+  const parallel = panel.querySelector("#instance-parallel");
+  const parallelHint = panel.querySelector("#instance-parallel-hint");
+  const scaling = panel.querySelector("#instance-rope-scaling");
+  const scale = panel.querySelector("#instance-rope-scale");
+  const orig = panel.querySelector("#instance-yarn-orig-ctx");
+  const freq = panel.querySelector("#instance-rope-freq-base");
+  if (parallel) parallel.value = String(server.parallelSlots || 0);
+  if (scaling) scaling.value = ROPE_TYPES.has(server.ropeScaling) ? server.ropeScaling : "";
+  if (scale) scale.value = server.ropeScale ? String(server.ropeScale) : "";
+  if (orig) orig.value = server.yarnOrigCtx ? String(server.yarnOrigCtx) : "";
+  if (freq) freq.value = server.ropeFreqBase ? String(server.ropeFreqBase) : "";
+
+  const restartNote = () => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status === "running" || status === "loading") showToast(`Restart ${server.name} to apply context settings.`, "info", "", { notify: false });
+  };
+
+  const sync = () => {
+    const model = modelRecordFor(server);
+    const limit = contextLimitFor(model, server);
+    if (context) {
+      context.max = String(limit.max);
+      if (Number(server.context) > limit.max && limit.known) {
+        server.context = limit.max;
+        persistServers();
+      }
+      context.value = String(server.context);
+      updateSlider(context);
+    }
+    if (pill) {
+      if (!model) {
+        pill.hidden = true;
+      } else {
+        pill.hidden = false;
+        pill.textContent = !limit.known
+          ? "Max unknown"
+          : limit.scaled
+            ? `Max ${formatTokens(limit.max)} (${server.ropeScaling === "yarn" ? "YaRN" : "linear"} ×${Number(server.ropeScale)})`
+            : `Max ${formatTokens(limit.native)}`;
+        pill.title = limit.known
+          ? `Trained context from the GGUF metadata: ${formatTokens(limit.native)} tokens.${limit.scaled ? ` RoPE scaling raises the cap to ${formatTokens(limit.max)}.` : " Use RoPE / YaRN (Advanced) to go further."}`
+          : "This GGUF does not report its trained context length.";
+      }
+    }
+    if (warning) {
+      const text = contextMemoryWarning(model, server);
+      warning.hidden = !text;
+      warning.textContent = text;
+    }
+    if (parallelHint) {
+      const slots = Number(server.parallelSlots) || 0;
+      parallelHint.textContent = slots > 1
+        ? `Context is split across slots: each of the ${slots} slots gets ${formatTokens(Math.floor((Number(server.context) || 0) / slots))} tokens. Raise Context Length to ${slots} × the per-request context you need.`
+        : "0 = llama-server default. Passes --parallel N; the context is shared between slots.";
+    }
+    const yarn = server.ropeScaling === "yarn";
+    const scaled = yarn || server.ropeScaling === "linear";
+    if (scale) scale.disabled = !scaled;
+    if (orig) orig.disabled = !yarn;
+  };
+  panel.addEventListener("anvil:context-sync", sync);
+  context?.addEventListener("input", () => {
+    server.context = Number(context.value) || server.context;
+    const text = contextMemoryWarning(modelRecordFor(server), server);
+    if (warning) {
+      warning.hidden = !text;
+      warning.textContent = text;
+    }
+    if (parallelHint && Number(server.parallelSlots) > 1) sync();
+  });
+
+  parallel?.addEventListener("change", () => {
+    server.parallelSlots = Math.max(0, Math.min(64, Math.round(Number(parallel.value) || 0)));
+    parallel.value = String(server.parallelSlots);
+    persistServers();
+    sync();
+    restartNote();
+  });
+  scaling?.addEventListener("change", () => {
+    const next = ROPE_TYPES.has(scaling.value) ? scaling.value : "";
+    server.ropeScaling = next;
+    const model = modelRecordFor(server);
+    const native = Number(model?.context_meta?.rope_original_context) || nativeContextFor(model);
+    if (next === "yarn" || next === "linear") {
+      // Auto-fill from the GGUF: original ctx = trained ctx, scale = target ctx / native ctx
+      // (target = current context when it is already above native, else the common ×4).
+      if (native > 0) {
+        if (next === "yarn") server.yarnOrigCtx = native;
+        const target = Number(server.context) > native ? Number(server.context) : native * 4;
+        server.ropeScale = Math.max(1, Math.round((target / native) * 100) / 100);
+      }
+    } else {
+      server.ropeScale = 0;
+      server.yarnOrigCtx = 0;
+    }
+    if (scale) scale.value = server.ropeScale ? String(server.ropeScale) : "";
+    if (orig) orig.value = server.yarnOrigCtx ? String(server.yarnOrigCtx) : "";
+    persistServers();
+    sync();
+    restartNote();
+  });
+  scale?.addEventListener("change", () => {
+    const value = Number(scale.value);
+    server.ropeScale = Number.isFinite(value) && value > 0 ? Math.min(64, Math.round(value * 100) / 100) : 0;
+    scale.value = server.ropeScale ? String(server.ropeScale) : "";
+    persistServers();
+    sync();
+    restartNote();
+  });
+  orig?.addEventListener("change", () => {
+    const value = Math.round(Number(orig.value));
+    server.yarnOrigCtx = Number.isFinite(value) && value > 0 ? Math.min(CTX_ABSOLUTE_MAX, value) : 0;
+    orig.value = server.yarnOrigCtx ? String(server.yarnOrigCtx) : "";
+    persistServers();
+    sync();
+    restartNote();
+  });
+  freq?.addEventListener("change", () => {
+    const value = Number(freq.value);
+    server.ropeFreqBase = Number.isFinite(value) && value > 0 ? Math.min(1e10, value) : 0;
+    freq.value = server.ropeFreqBase ? String(server.ropeFreqBase) : "";
+    persistServers();
+    restartNote();
+  });
 }
 
 function beginRename(serverId) {
@@ -3681,8 +4024,23 @@ function isAddDrawerOpen() {
 function closeAddDrawer({ focusButton = true } = {}) {
   const drawer = document.getElementById("add-server-drawer");
   if (drawer) drawer.hidden = true;
+  // Drop the create panel so its #instance-* fields never duplicate an edit panel's ids.
+  document.getElementById("new-server-settings")?.replaceChildren();
+  newServerDraft = null;
   document.getElementById("add-server-btn")?.setAttribute("aria-expanded", "false");
   if (focusButton) document.getElementById("add-server-btn")?.focus();
+}
+
+function newServerDraftDefaults() {
+  return normalizeServer({
+    id: `srv-${Date.now()}`,
+    name: "",
+    port: nextPort(),
+    context: serverDefaults.context,
+    layers: serverDefaults.layers,
+    temperature: 0.7,
+    gpuAssignment: isPro() ? "auto" : String(primaryGpuIndex()),
+  }, servers.length);
 }
 
 function openAddDrawer() {
@@ -3690,40 +4048,23 @@ function openAddDrawer() {
   if (!drawer) return;
   settingsOpenServerId = null;
   renderInstances();
-  document.getElementById("new-server-name").value = "";
-  document.getElementById("new-server-port").value = String(nextPort());
+  newServerDraft = newServerDraftDefaults();
+  newServerDraft.name = "";
+  const nameInput = document.getElementById("new-server-name");
+  if (nameInput) nameInput.value = "";
+  const host = document.getElementById("new-server-settings");
+  if (host) host.replaceChildren(renderInstancePanel(newServerDraft, { mode: "create" }));
   api(`/api/servers/next-port?start=${nextPort()}`).then((data) => {
-    const input = document.getElementById("new-server-port");
-    if (input && data?.port && document.activeElement !== input) input.value = String(data.port);
+    const input = host?.querySelector("#instance-port");
+    if (newServerDraft && data?.port && document.activeElement !== input) {
+      newServerDraft.port = Number(data.port);
+      if (input) input.value = String(data.port);
+    }
   }).catch(() => {});
-  const context = document.getElementById("new-context-length");
-  const layers = document.getElementById("new-gpu-layers");
-  const temp = document.getElementById("new-temperature");
-  if (context) context.value = String(serverDefaults.context);
-  if (layers) layers.value = String(serverDefaults.layers);
-  if (temp) temp.value = "0.7";
-  document.getElementById("new-server-standby").checked = false;
-  document.getElementById("new-standby-wrap").hidden = true;
-  const powerEnabled = document.getElementById("new-server-power-enabled");
-  const powerInput = document.getElementById("new-server-power");
-  if (powerEnabled) powerEnabled.checked = false;
-  if (powerInput) powerInput.value = String(stockPowerWatts());
-  syncPowerLimitControls(
-    powerEnabled,
-    document.getElementById("new-server-power-wrap"),
-    powerInput,
-    document.getElementById("new-server-power-hint"),
-  );
-  const advanced = drawer.querySelector("details.drawer");
-  if (advanced) advanced.open = false;
-  fillModelSelect(document.getElementById("new-server-model"), "");
-  fillModelSelect(document.getElementById("new-server-standby-model"), "", "Select a standby .gguf…");
-  fillGpuAssignmentSelect(document.getElementById("new-server-gpu"), isPro() ? "auto" : String(primaryGpuIndex()));
   applyGpuGates();
-  bindSliders(drawer);
   drawer.hidden = false;
   document.getElementById("add-server-btn")?.setAttribute("aria-expanded", "true");
-  document.getElementById("new-server-name").focus();
+  nameInput?.focus();
 }
 
 function toggleAddDrawer() {
@@ -3862,29 +4203,15 @@ async function swapServerModels(server) {
 }
 
 function addServer(event) {
-  event.preventDefault();
+  event?.preventDefault?.();
   if (!isPro()) {
     showToast("Multiple servers are a Pro feature.");
     return;
   }
+  const draft = newServerDraft;
+  if (!draft) return;
   const name = document.getElementById("new-server-name")?.value.trim().slice(0, 80);
-  const port = Number(document.getElementById("new-server-port")?.value);
-  const model = document.getElementById("new-server-model")?.value || "";
-  const context = Number(document.getElementById("new-context-length")?.value) || serverDefaults.context;
-  const layers = numberOr(document.getElementById("new-gpu-layers")?.value, serverDefaults.layers);
-  const temperature = Number(document.getElementById("new-temperature")?.value);
-  const standbyEnabled = isPro() && Boolean(document.getElementById("new-server-standby")?.checked);
-  const standbyModel = standbyEnabled
-    ? document.getElementById("new-server-standby-model")?.value || ""
-    : "";
-  const gpuAssignment = isPro()
-    ? normalizeGpuAssignment(document.getElementById("new-server-gpu")?.value)
-    : String(primaryGpuIndex());
-  const powerLimitEnabled = Boolean(document.getElementById("new-server-power-enabled")?.checked);
-  const powerLimit = powerLimitEnabled
-    ? (Number(document.getElementById("new-server-power")?.value) || stockPowerWatts())
-    : stockPowerWatts();
-
+  const port = Number(draft.port);
   if (!name) {
     showToast("Please enter a server name.");
     return;
@@ -3897,21 +4224,15 @@ function addServer(event) {
     showToast(`Port ${port} is already in use.`);
     return;
   }
-
+  // Every field the shared settings panel edits is carried over from the draft.
   const server = normalizeServer({
-    id: `srv-${Date.now()}`,
+    ...draft,
     name,
     port,
-    model,
-    context,
-    layers,
-    temperature: Number.isFinite(temperature) ? temperature : 0.7,
-    standbyEnabled,
-    standbyModel,
-    gpuAssignment,
-    powerLimitEnabled,
-    powerLimit,
-  });
+    standbyEnabled: isPro() && Boolean(draft.standbyEnabled),
+    standbyModel: isPro() && draft.standbyEnabled ? draft.standbyModel || "" : "",
+    gpuAssignment: isPro() ? normalizeGpuAssignment(draft.gpuAssignment) : String(primaryGpuIndex()),
+  }, servers.length);
   servers.push(server);
   selectedServerId = server.id;
   persistServers();
@@ -4257,11 +4578,7 @@ async function uploadGguf(file) {
       }
       resetLibraryPager();
       renderLibraryTable();
-      fillModelSelect(document.getElementById("new-server-standby-model"), undefined, "Select a standby .gguf…");
-      const instanceModel = document.getElementById("instance-model");
-      const instanceStandby = document.getElementById("instance-standby-model");
-      if (instanceModel) fillModelSelect(instanceModel, selectedServer()?.model);
-      if (instanceStandby) fillModelSelect(instanceStandby, selectedServer()?.standbyModel, "Select a standby .gguf…");
+      refreshModelSelects();
       renderStandbyTable();
       await refreshLibrary();
     } finally {
@@ -4433,6 +4750,11 @@ function serverStartPayload(server) {
     tensor_split: isPro() ? normalizeTensorSplit(server.tensorSplit) : "",
     failover: isPro() && Boolean(server.failover),
     fallback_server_id: isPro() && server.failover ? server.fallbackServerId || "" : "",
+    parallel: clampNumber(server.parallelSlots, 0, 64, 0, true),
+    rope_scaling: ["none", "linear", "yarn"].includes(server.ropeScaling) ? server.ropeScaling : "",
+    rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
+    yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
+    rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
   };
 }
 
@@ -5354,18 +5676,9 @@ function init() {
       showToast(error.message || "Could not update the license tier.");
     });
   });
-  document.getElementById("add-server-form")?.addEventListener("submit", addServer);
-  document.getElementById("new-server-standby")?.addEventListener("change", (event) => {
-    const wrap = document.getElementById("new-standby-wrap");
-    if (wrap) wrap.hidden = !event.target.checked;
-  });
-  document.getElementById("new-server-power-enabled")?.addEventListener("change", () => {
-    syncPowerLimitControls(
-      document.getElementById("new-server-power-enabled"),
-      document.getElementById("new-server-power-wrap"),
-      document.getElementById("new-server-power"),
-      document.getElementById("new-server-power-hint"),
-    );
+  document.getElementById("add-server-submit")?.addEventListener("click", addServer);
+  document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") addServer(event);
   });
   document.getElementById("toast")?.addEventListener("click", (event) => {
     if (event.target.closest("#toast-card") || event.target.id === "toast") hideToast();
@@ -5518,6 +5831,12 @@ function init() {
       saveSettings({ [key]: want }, `${label} ${want ? "on" : "off"}.`).catch((error) => {
         showToast(error.message || "Could not update settings.", "error");
       });
+    });
+  });
+  document.getElementById("market-connections")?.addEventListener("change", (event) => {
+    const value = Math.max(1, Math.min(16, Math.round(Number(event.target.value) || 8)));
+    saveSettings({ download_connections: value }, `Downloads use ${value} connection${value === 1 ? "" : "s"}.`).catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
     });
   });
   document.getElementById("max-auto-restarts")?.addEventListener("change", (event) => {

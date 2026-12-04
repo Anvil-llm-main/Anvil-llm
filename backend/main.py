@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from backend import __version__
+from backend import asset_versions
 from backend.config import (
     VALID_TIERS,
     ensure_layout,
@@ -279,6 +280,7 @@ class SettingsUpdate(BaseModel):
     auto_restart_enabled: bool | None = None
     max_auto_restarts: int | None = None
     radar_predownload_enabled: bool | None = None
+    download_connections: int | None = None
 
 
 @app.get("/api/license")
@@ -366,7 +368,28 @@ async def telemetry_socket(ws: WebSocket):
 
 
 app.mount("/css", StaticFiles(directory=FRONTEND_DIR / "css"), name="css")
-app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
+
+
+def _versioned_response(request: Request, body: str, etag: str, media_type: str) -> Response:
+    if etag in (request.headers.get("if-none-match") or ""):
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(content=body if request.method != "HEAD" else b"", media_type=media_type, headers={"ETag": etag})
+
+
+@app.api_route("/js/{asset_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+def js_module(asset_path: str, request: Request) -> Response:
+    """v1.5.5: ES modules with version-stamped relative imports (see backend/asset_versions.py)."""
+    path = asset_versions.safe_js_path(FRONTEND_DIR / "js", asset_path)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    body, etag = asset_versions.render_js(path)
+    return _versioned_response(request, body, etag, "text/javascript")
+
+
+def _html_page(name: str, request: Request) -> Response:
+    body, etag = asset_versions.render_html(FRONTEND_DIR / name)
+    return _versioned_response(request, body, etag, "text/html")
+
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
 
 
@@ -377,18 +400,18 @@ def favicon() -> FileResponse:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "index.html")
+def index(request: Request) -> Response:
+    return _html_page("index.html", request)
 
 
 @app.get("/login")
-def login_page() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "login.html")
+def login_page(request: Request) -> Response:
+    return _html_page("login.html", request)
 
 
 @app.get("/licenses")
-def licenses() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "licenses.html")
+def licenses(request: Request) -> Response:
+    return _html_page("licenses.html", request)
 
 
 def run() -> None:

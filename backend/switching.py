@@ -293,7 +293,9 @@ def estimate_bytes(model: dict[str, Any], ctx_size: int) -> int:
             size = Path(model.get("path") or "").stat().st_size
         except OSError:
             size = 0
-    return int(size * MODEL_OVERHEAD) + int(max(0, ctx_size) * KV_BYTES_PER_TOKEN)
+    # v1.5.5: use the model's real f16 KV-cache size per token when its GGUF header has it.
+    per_token = int(model.get("kv_bytes_per_token") or 0) or KV_BYTES_PER_TOKEN
+    return int(size * MODEL_OVERHEAD) + int(max(0, ctx_size) * per_token)
 
 
 def available_memory_bytes() -> int:

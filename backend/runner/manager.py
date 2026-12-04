@@ -35,6 +35,7 @@ _LOG_LIMIT = 500
 _TASKS: dict[str, asyncio.Task] = {}
 TENSOR_SPLIT_RE = re.compile(r"^\d{1,4}(\.\d{1,4})?(,\d{1,4}(\.\d{1,4})?){0,15}$")
 GPU_LIST_RE = re.compile(r"^\d{1,2}(,\d{1,2}){0,15}$")
+ROPE_SCALING_TYPES = {"none", "linear", "yarn"}
 _FAILOVER_EVENTS: list[dict[str, Any]] = []
 
 
@@ -66,6 +67,22 @@ class ServerStartBody(BaseModel):
     tensor_split: str = Field(default="", max_length=128)
     failover: bool = False
     fallback_server_id: str = Field(default="", max_length=80)
+    # v1.5.5: dedicated Parallel Slots + RoPE / YaRN context-extension settings (0/"" = model default).
+    parallel: int = Field(default=0, ge=0, le=64)
+    rope_scaling: str = Field(default="", max_length=10)
+    rope_scale: float = Field(default=0.0, ge=0.0, le=64.0)
+    yarn_orig_ctx: int = Field(default=0, ge=0, le=1_048_576)
+    rope_freq_base: float = Field(default=0.0, ge=0.0, le=1e10)
+
+    @field_validator("rope_scaling")
+    @classmethod
+    def _check_rope_scaling(cls, value: str) -> str:
+        text = str(value or "").strip().lower()
+        if text in {"", "default", "auto"}:
+            return ""
+        if text not in ROPE_SCALING_TYPES:
+            raise ValueError("rope_scaling must be none, linear or yarn.")
+        return text
 
     @field_validator("tensor_split")
     @classmethod

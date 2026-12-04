@@ -106,7 +106,7 @@ class StandbySwapAndUxTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.4m")
+        self.assertEqual(self.health.get("version"), "1.5.5")
 
     def _wait_running(self, server_id: str):
         deadline = time.time() + 8
@@ -236,11 +236,13 @@ class StandbySwapAndUxTests(unittest.TestCase):
         self.assertNotIn("add-server-modal", index)
         self.assertNotIn("add-server-modal", app)
         self.assertIn('id="add-server-drawer"', index)
-        self.assertIn('id="new-server-model"', index)
-        self.assertIn("new-context-length", index)
-        self.assertIn("new-gpu-layers", index)
-        self.assertIn("new-temperature", index)
-        self.assertIn("Enable Custom Power Limit", index)
+        # v1.5.5: Add Server renders the shared settings panel (same fields as editing).
+        self.assertIn('id="new-server-settings"', index)
+        self.assertIn('renderInstancePanel(newServerDraft, { mode: "create" })', app)
+        self.assertIn('id="context-length"', app)
+        self.assertIn('id="gpu-layers"', app)
+        self.assertIn('id="temperature"', app)
+        self.assertIn("Enable Custom Power Limit", app)
         self.assertIn("data-close-add", index)
         self.assertIn("<th>Actions</th>", index)
         self.assertIn("toggleAddDrawer", app)

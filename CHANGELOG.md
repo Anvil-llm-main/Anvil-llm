@@ -2,6 +2,28 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.5
+
+Stage 4c-1 (fixes) + Stage 4c-2 (quick UX wins) in one release.
+
+### Fixes (4c-1)
+- **Download button feedback + no duplicates:** tapping Download switches the button to a spinning **Starting…** state and locks it (then **Downloading N%** while it runs). The server de-duplicates too: a second start for the same source/repo/file/folder — whether the first is still in its GGUF-Radar pre-flight or already downloading — returns the existing job (`"deduplicated": true`) instead of starting another copy.
+- **"hooks.api is not a function" in the Download To / Save To pickers:** opening or reloading the dashboard on `#marketplace` ran the Marketplace's folder/source loaders before `initMarketplace()` had wired its API hook, so the folder picker showed the TypeError and stayed disabled. Marketplace API calls now wait for init, the picker reloads when a quant drawer opens with no folders, and a missing folder no longer blocks a download silently.
+- **Marketplace mobile pass:** single-column cards, 44 px tap targets, 16 px inputs (no iOS focus zoom), `touch-action: manipulation`, Check/Download as a two-column row, long names wrap, quieter search (400 ms debounce, identical searches skipped, open quant drawers stay open, keyboard closes on Search), and the progress strip updates rows in place so a tap on Cancel is never lost to the 1-second poll.
+- **"Download finished" only once:** each finished (or failed) download is acknowledged on the host (`POST /api/marketplace/downloads/{id}/ack`, shared by every device) and in `localStorage`, so reloads no longer replay the notice, the blocking "finalising" overlay is gone and the library refresh runs in the background.
+- **Model RAM readout:** telemetry now counts llama-server processes re-attached after a zero-downtime update (the "Model mmap 0.0 GB" bug) and reports total resident memory (`model_rss_gb`) so `--no-mmap` / `--mlock` models show **Model RAM** instead of 0.
+- **Cache-busting tied to the version:** HTML shells get `?v=<version>` on every CSS/JS reference at serve time (an outdated `?v=` is corrected), and ES modules under `/js` are served with version-stamped relative imports, so the whole module graph refreshes after an update and every module resolves to one URL. Strong ETags keep revalidation cheap.
+- **Create Server uses the full settings panel:** the Add Server drawer now renders the same settings component as editing a server (model, preset, port, GPU, context + max pill, layers, threads, temperature, vision projector, thinking, power limit, extra flags, LAN bind, standby, Parallel Slots and RoPE/YaRN), so the two forms cannot drift.
+
+### Quick UX wins (4c-2)
+- **★ Favourite models:** a star on every Library row; favourites are stored on the host (`PUT /api/models/{id}/favourite`, `GET /api/models/favourites`), listed first in the Library and every model dropdown, and marked `[★]`.
+- **Capability markers in model dropdowns:** `[T]` Thinking, `[#]` Code, `[V]` Vision, `[#%$]` Uncensored, `[C]` Chat, `[⚙]` Tools, `[E]` Embedding, `[M]` MoE, `[P]` Projector (from `detect_capabilities` and the paired mmproj).
+- **Context length follows the model:** the slider cap is the model's trained context from the GGUF (`<arch>.context_length`) instead of a fixed 32,768, rising to `orig × scale` with RoPE scaling. A pill next to **Context Length** shows the max, and a warning appears when model + f16 KV cache (estimated from the GGUF's layers / KV heads / head size) would exceed the host's memory.
+- **RoPE / YaRN settings:** RoPE scaling (model default / none / linear / YaRN), scale factor, YaRN original context and RoPE freq base in Advanced & GPU Settings. Picking YaRN fills the original context from the GGUF and sets scale = target ctx / native ctx. Values are validated numbers / a fixed word list passed as argv (`--rope-scaling`, `--rope-scale`, `--yarn-orig-ctx`, `--rope-freq-base`); a flag already in Extra flags wins.
+- **Parallel Slots:** a dedicated `--parallel` setting with a hint showing the per-slot context.
+- **Parallel multi-connection downloads:** the Marketplace downloader probes with a Range request, then fetches 32 MB pieces over 8 connections by default (Marketplace → **Connections**, 1–16, `download_connections` setting) written straight into the `.part` file. Pieces retry and resume after a dropped connection, signed CDN redirects are re-resolved when they expire, an interrupted download resumes its finished pieces when started again (even after a dashboard restart), and servers without Range support fall back to a single stream. Progress, ETA and Cancel work as before; the strip shows the connection count.
+- The `/v1` memory guard uses the model's real KV-cache size per token when its header reports it.
+
 ## v1.5.4m
 
 - **Kokoro TTS is installable and works alongside Piper:** Install & Configure with the **Kokoro** backend creates a private venv under `engines/tts/kokoro/venv` (`pip install kokoro-onnx soundfile`; `kokoro-onnx` bundles espeak-ng through `espeakng-loader`, so no system package is needed and it runs CPU-only), writes a `bin/kokoro-tts` launcher (`--model --voices --voice --speed --output`, text from stdin or `--text`), downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the `thewh1teagle/kokoro-onnx` `model-files-v1.0` release and runs a test synthesis before reporting Ready.

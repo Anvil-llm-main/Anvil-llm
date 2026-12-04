@@ -194,6 +194,9 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "architecture": info.get("architecture") or "",
         "expert_count": int(info.get("expert_count") or 0),
         "context_length": int(info.get("context_length") or 0),
+        # v1.5.5: RoPE / KV-cache metadata for the context cap, YaRN auto-fill and RAM warning.
+        "context_meta": info.get("context_meta") or {},
+        "kv_bytes_per_token": int(info.get("kv_bytes_per_token") or 0),
     }
 
 
@@ -701,12 +704,76 @@ def library_delete_payload(deleted, failed=None) -> dict:
     return result
 
 
+# --- v1.5.5: favourite models (★), stored in SQLite so every device sees the same set ------
+FAVOURITES_KEY = "favourite_models"
+MODEL_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+MAX_FAVOURITES = 500
+
+
+class FavouriteBody(BaseModel):
+    favourite: bool = True
+
+
+def favourite_ids() -> list[str]:
+    import json
+
+    from backend.config import get_setting
+
+    try:
+        raw = json.loads(get_setting(FAVOURITES_KEY, "[]") or "[]")
+    except ValueError:
+        return []
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip().lower()
+        if MODEL_ID_RE.fullmatch(text) and text not in out:
+            out.append(text)
+    return out[:MAX_FAVOURITES]
+
+
+def set_favourite(model_id: str, favourite: bool) -> list[str]:
+    import json
+
+    from backend.config import set_setting
+
+    text = str(model_id or "").strip().lower()
+    if not MODEL_ID_RE.fullmatch(text):
+        raise HTTPException(status_code=400, detail="Invalid model id.")
+    ids = [item for item in favourite_ids() if item != text]
+    if favourite:
+        ids.append(text)
+    set_setting(FAVOURITES_KEY, json.dumps(ids[-MAX_FAVOURITES:]))
+    return ids
+
+
+def annotate_favourites(models: list[dict]) -> list[dict]:
+    """Mark favourites and list them first (stable: newest-first order is kept within groups)."""
+    favs = set(favourite_ids())
+    for item in models:
+        item["favourite"] = item.get("id") in favs
+    return sorted(models, key=lambda item: 0 if item.get("favourite") else 1)
+
+
+@router.get("/favourites")
+def list_favourites() -> dict:
+    ids = favourite_ids()
+    return {"favourites": ids, "count": len(ids)}
+
+
+@router.put("/{model_id}/favourite")
+def update_favourite(model_id: str, body: FavouriteBody) -> dict:
+    ids = set_favourite(model_id, body.favourite)
+    return {"ok": True, "id": model_id.lower(), "favourite": body.favourite, "favourites": ids}
+
+
 @router.get("")
 @router.get("/")
 def list_models() -> dict:
     from backend.radar.router import annotate_models
 
-    models = annotate_models(scan_all_models())
+    models = annotate_favourites(annotate_models(scan_all_models()))
     return {"models": models, "count": len(models)}
 
 
@@ -715,7 +782,7 @@ def scan_models() -> dict:
     from backend.radar.router import annotate_models
 
     payload = list_folder_payload()
-    models = annotate_models(scan_all_models())
+    models = annotate_favourites(annotate_models(scan_all_models()))
     return {
         "folders": payload["folders"],
         "upload_folders": payload["upload_folders"],

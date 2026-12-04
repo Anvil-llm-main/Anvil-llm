@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.4m: auto-close Settings cards; Local/Remote labels on Select Model."""
+"""Anvil-LLM v1.5.5: auto-close Settings cards; Local/Remote labels on Select Model."""
 
 import re
 import subprocess
@@ -34,27 +34,27 @@ def _function_src(src: str, name: str) -> str:
 
 
 def test_version_154f():
-    assert __version__ == "1.5.4m"
-    assert 'version = "1.5.4m"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.4m' in INDEX
-    assert 'id="dashboard-version">v1.5.4m' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.4m' in INDEX
-    assert "Anvil-LLM v1.5.4m" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.4m"' in APP
-    assert 'href="/css/styles.css?v=1.5.4m"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.4m">' in INDEX
+    assert __version__ == "1.5.5"
+    assert 'version = "1.5.5"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.5' in INDEX
+    assert 'id="dashboard-version">v1.5.5' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.5' in INDEX
+    assert "Anvil-LLM v1.5.5" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.5"' in APP
+    assert 'href="/css/styles.css?v=1.5.5"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.5">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert "## v1.5.4m" in changelog
-    assert changelog.index("## v1.5.4m\n") < changelog.index("## v1.5.4e\n")
+    assert "## v1.5.5" in changelog
+    assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4e\n")
     assert changelog.index("## v1.5.4e\n") < changelog.index("## v1.5.4b\n")
     assert "auto-collapse" in changelog.lower() or "auto-close" in changelog.lower() or "stay closed" in changelog.lower() or "collapses every Settings card" in changelog
     assert "[Local]" in changelog and "[Remote]" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.4m"' in readme
-    assert "## v1.5.4m highlights" in readme
-    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4e")
-    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4d")
-    assert anvil.parse_version("1.5.4m") > anvil.parse_version("1.5.4")
+    assert '"version": "1.5.5"' in readme
+    assert "## v1.5.5 highlights" in readme
+    assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4e")
+    assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4d")
+    assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4")
 
 
 def test_collapse_helper_exported_and_clears_persistence():
@@ -156,7 +156,10 @@ def test_model_select_local_remote_labels():
     """Select Model (and standby pickers) show [Local]/[Remote] options plus a storage pill."""
     fill = _function_src(APP, "fillModelSelect")
     assert "modelStorageLabel" in fill
-    assert "[${storage}]" in fill or "[Local]" in fill
+    # v1.5.5: the option text moved into the shared modelOptionLabel helper.
+    label = _function_src(APP, "modelOptionLabel")
+    assert "modelOptionLabel" in fill
+    assert "[${storage}]" in label or "[Local]" in label
     assert "dataset.storage" in fill
     assert "updateModelSelectStoragePill(select)" in fill
 
@@ -186,15 +189,14 @@ def test_model_select_local_remote_labels():
     # Server settings + add-server + standby pickers all use fillModelSelect / the same wrap.
     assert 'id="instance-model"' in APP
     assert 'id="instance-standby-model"' in APP
-    assert 'id="new-server-model"' in INDEX
-    assert 'id="new-server-standby-model"' in INDEX
+    # v1.5.5: Add Server mounts the same panel (renderInstancePanel in "create" mode).
+    assert 'id="new-server-settings"' in INDEX
+    assert 'renderInstancePanel(newServerDraft, { mode: "create" })' in APP
     for marker in (
         'id="instance-model"',
         'id="instance-standby-model"',
-        'id="new-server-model"',
-        'id="new-server-standby-model"',
     ):
-        src = APP if marker.startswith('id="instance') else INDEX
+        src = APP
         pos = src.index(marker)
         window = src[max(0, pos - 400) : pos + 500]
         assert "select-with-location" in window, marker
