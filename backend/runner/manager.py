@@ -17,7 +17,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-from backend.config import get_license
+from backend.licensing import feature_allowed
 from backend.runner.base import (
     KNOWN_CAPABILITIES,
     Runner,
@@ -321,8 +321,7 @@ def _model_label(model: str) -> str:
 
 
 def _enforce_license(server_id: str) -> None:
-    license_info = get_license()
-    if license_info.get("tier") == "pro" or license_info.get("features", {}).get("multi_server"):
+    if feature_allowed("multi_server"):
         return
     for item in running_servers():
         if item.id != server_id:
@@ -529,8 +528,7 @@ def schedule_failover(runtime: ServerRuntime, reason: str) -> bool:
     cfg = runtime.config or {}
     if not cfg.get("failover") or runtime.config.get("_failover_from"):
         return False
-    lic = get_license()
-    if lic.get("tier") != "pro":
+    if not feature_allowed("failover"):
         append_log("WARN", "failover", runtime.name or runtime.id, "auto-failover is a Pro feature; skipped")
         return False
     fallback_id = str(cfg.get("fallback_server_id") or "").strip()

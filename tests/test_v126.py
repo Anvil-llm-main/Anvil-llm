@@ -261,7 +261,6 @@ class EmulatorApiTests(unittest.TestCase):
 
     def test_free_tier_blocks_second_server(self):
         _request(self.base, "/api/dev-emulator", method="POST", payload={"enabled": True})
-        _request(self.base, "/api/license", method="POST", payload={"tier": "free"})
         first = _request(
             self.base,
             "/api/servers/srv-a/start",
@@ -285,7 +284,6 @@ class EmulatorApiTests(unittest.TestCase):
                 break
             time.sleep(0.2)
         _request(self.base, "/api/servers/srv-a/stop", method="POST")
-        _request(self.base, "/api/license", method="POST", payload={"tier": "free"})
 
 
 if __name__ == "__main__":

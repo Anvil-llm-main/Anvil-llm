@@ -129,12 +129,21 @@ let appSettings = {
 let busyCount = 0;
 let license = {
   tier: "free",
-  features: { multi_server: false, standby_models: false, multi_gpu: false },
-  mode: "dev-toggle",
+  features: { multi_server: false, standby_models: false, multi_gpu: false, failover: false },
+  mode: "licence",
+  licence: null,
+  badge: "FREE",
 };
 
 function isPro() {
   return license.tier === "pro";
+}
+
+/* The one frontend feature gate. The answers come from the backend (GET /api/license `features`,
+   computed by backend/licensing/gate.py), so Free/Pro rules live in a single list. */
+function featureAllowed(name) {
+  if (name in license.features) return Boolean(license.features[name]);
+  return isPro();
 }
 
 function showBusy(message) {
@@ -179,40 +188,35 @@ function isPrimaryServer(server) {
 }
 
 function isServerLocked(server) {
-  return !isPro() && !isPrimaryServer(server);
+  return !featureAllowed("multi_server") && !isPrimaryServer(server);
 }
 
 function applyLicense(payload) {
   if (!payload?.tier) return;
   license = {
     tier: payload.tier === "pro" ? "pro" : "free",
-    features: {
-      multi_server: Boolean(payload.features?.multi_server),
-      standby_models: Boolean(payload.features?.standby_models),
-      multi_gpu: Boolean(payload.features?.multi_gpu),
-    },
-    mode: payload.mode || "dev-toggle",
+    features: Object.fromEntries(Object.entries(payload.features || {}).map(([k, v]) => [k, Boolean(v)])),
+    mode: payload.mode || "licence",
+    licence: payload.licence || null,
+    badge: payload.badge || (payload.tier === "pro" ? "PRO" : "FREE"),
   };
   document.documentElement.dataset.tier = license.tier;
   const badge = document.getElementById("tier-badge");
   if (badge) {
-    badge.textContent = license.tier.toUpperCase();
+    badge.textContent = license.badge;
+    badge.title = license.licence?.message || "";
     badge.classList.toggle("tier-pro", isPro());
     badge.classList.toggle("tier-free", !isPro());
   }
-  document.querySelectorAll("[data-tier]").forEach((btn) => {
-    const active = btn.dataset.tier === license.tier;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-checked", active ? "true" : "false");
-  });
+  renderLicencePanel();
   const addBadge = document.getElementById("add-server-pro-badge");
-  if (addBadge) addBadge.hidden = isPro();
+  if (addBadge) addBadge.hidden = featureAllowed("multi_server");
   const nudge = document.getElementById("pro-nudge");
-  if (nudge && isPro()) nudge.hidden = true;
+  if (nudge && featureAllowed("multi_server")) nudge.hidden = true;
   applyStandbyGate();
   applyGpuGates();
   if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
-  if (!isPro() && selectedServer() && isServerLocked(selectedServer()) && primaryServer()) {
+  if (!featureAllowed("multi_server") && selectedServer() && isServerLocked(selectedServer()) && primaryServer()) {
     selectedServerId = primaryServer().id;
     persistServers();
   }
@@ -221,7 +225,7 @@ function applyLicense(payload) {
 }
 
 function canInspectMultipleGpus() {
-  return isPro() || (hostGpus.count || 0) <= 1;
+  return featureAllowed("multi_gpu") || (hostGpus.count || 0) <= 1;
 }
 
 function normalizeGpuAssignment(value) {
@@ -280,26 +284,26 @@ function applyGpuGates() {
   fillPrimaryGpuSelect();
   const inspect = document.getElementById("telemetry-gpu");
   const inspectField = document.getElementById("telemetry-gpu-field");
-  if (inspectField) inspectField.hidden = !isPro();
-  if (inspect) inspect.disabled = !isPro();
+  if (inspectField) inspectField.hidden = !featureAllowed("multi_gpu");
+  if (inspect) inspect.disabled = !featureAllowed("multi_gpu");
   const add = document.getElementById("new-server-gpu");
   const addBadge = document.getElementById("new-gpu-pro-badge");
   const addField = document.getElementById("new-gpu-field");
-  if (addField) addField.hidden = !isPro();
+  if (addField) addField.hidden = !featureAllowed("multi_gpu");
   if (add) {
-    fillGpuAssignmentSelect(add, isPro() ? add.value : String(primaryGpuIndex()));
-    add.disabled = !isPro();
-    if (!isPro()) add.value = String(primaryGpuIndex());
+    fillGpuAssignmentSelect(add, featureAllowed("multi_gpu") ? add.value : String(primaryGpuIndex()));
+    add.disabled = !featureAllowed("multi_gpu");
+    if (!featureAllowed("multi_gpu")) add.value = String(primaryGpuIndex());
   }
   if (addBadge) addBadge.hidden = true;
   const inst = document.getElementById("instance-gpu");
   const instField = document.getElementById("instance-gpu-field");
-  if (instField) instField.hidden = !isPro();
+  if (instField) instField.hidden = !featureAllowed("multi_gpu");
   if (inst) {
     const server = inst.closest("#add-server-drawer") ? newServerDraft : selectedServer();
-    fillGpuAssignmentSelect(inst, isPro() ? server?.gpuAssignment || "auto" : String(primaryGpuIndex()));
-    inst.disabled = !isPro();
-    if (!isPro()) inst.value = String(primaryGpuIndex());
+    fillGpuAssignmentSelect(inst, featureAllowed("multi_gpu") ? server?.gpuAssignment || "auto" : String(primaryGpuIndex()));
+    inst.disabled = !featureAllowed("multi_gpu");
+    if (!featureAllowed("multi_gpu")) inst.value = String(primaryGpuIndex());
   }
   const instBadge = document.getElementById("instance-gpu-pro-badge");
   if (instBadge) instBadge.hidden = true;
@@ -409,7 +413,7 @@ async function setPrimaryGpu(index) {
   const previous = primaryGpuIndex();
   const data = await saveSettings({ primary_gpu_index: next });
   const running = servers.filter((server) => server.status === "running");
-  if (!isPro() && running.length && previous !== next) {
+  if (!featureAllowed("multi_gpu") && running.length && previous !== next) {
     running.forEach((server) => {
       appendLog("INFO", server.name, server.id, `restarted on ${gpuDisplayLabel(next)}`);
     });
@@ -453,7 +457,7 @@ function isMobileNav() {
 }
 
 function applyStandbyGate() {
-  const locked = !isPro();
+  const locked = !featureAllowed("standby_models");
   const lock = document.getElementById("standby-pro-lock");
   const wrap = document.getElementById("standby-table-wrap");
   const badge = document.getElementById("standby-pro-badge");
@@ -473,19 +477,86 @@ function applyStandbyGate() {
   if (label) label.classList.toggle("is-locked", locked);
 }
 
+function fmtDate(epoch) {
+  return epoch ? new Date(epoch * 1000).toLocaleString() : "";
+}
+
+function renderLicencePanel() {
+  const lic = license.licence;
+  if (!lic) return;
+  const pill = document.getElementById("licence-pill");
+  if (pill) {
+    pill.textContent = license.badge;
+    pill.classList.toggle("tier-pro", isPro());
+    pill.classList.toggle("tier-free", !isPro());
+  }
+  const status = document.getElementById("licence-status");
+  if (status) {
+    status.textContent = lic.message || "";
+    status.dataset.state = lic.state || "";
+  }
+  const hwid = document.getElementById("licence-hwid");
+  if (hwid) hwid.textContent = lic.machine_code || "unavailable";
+  document.getElementById("licence-remove")?.toggleAttribute("hidden", !lic.has_key);
+  document.getElementById("licence-deregister")?.toggleAttribute("hidden", !lic.has_key);
+  const dereg = document.getElementById("licence-dereg");
+  const code = lic.deregistered?.code || "";
+  if (dereg) dereg.hidden = !code || lic.has_key;
+  const codeBox = document.getElementById("licence-dereg-code");
+  if (codeBox) codeBox.value = code;
+}
+
+function bindLicencePanel() {
+  document.getElementById("licence-copy-hwid")?.addEventListener("click", () => {
+    const text = license.licence?.machine_code || "";
+    if (!text) return;
+    copyText(text).then(() => showToast("Machine code copied."), () => showToast("Could not copy. Select the code and copy it by hand."));
+  });
+  document.getElementById("licence-copy-dereg")?.addEventListener("click", () => {
+    const text = document.getElementById("licence-dereg-code")?.value || "";
+    if (!text) return;
+    copyText(text).then(() => showToast("Deregistration code copied."), () => showToast("Could not copy. Select the code and copy it by hand."));
+  });
+  document.getElementById("licence-activate")?.addEventListener("click", async () => {
+    const input = document.getElementById("licence-key-input");
+    const key = (input?.value || "").trim();
+    if (!key) {
+      showToast("Paste your licence key first.");
+      return;
+    }
+    try {
+      const data = await api("/api/license/key", { method: "POST", body: JSON.stringify({ key }) });
+      applyLicense(data);
+      if (input) input.value = "";
+      showToast(data.licence?.message || "Licence activated.");
+    } catch (error) {
+      showToast(error.message || "That licence key was not accepted.");
+    }
+  });
+  document.getElementById("licence-remove")?.addEventListener("click", async () => {
+    if (!window.confirm("Remove the licence key from this machine? You'll be on Free. Use 'Deregister this machine' instead if you are moving the licence to another machine.")) return;
+    try {
+      applyLicense(await api("/api/license/key", { method: "DELETE" }));
+      showToast("Licence key removed. You're on Free.");
+    } catch (error) {
+      showToast(error.message || "Could not remove the key.");
+    }
+  });
+  document.getElementById("licence-deregister")?.addEventListener("click", async () => {
+    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). You'll get a deregistration code to send to the seller for a new key. You can't use this key here again afterwards.")) return;
+    try {
+      const data = await api("/api/license/deregister", { method: "POST", body: JSON.stringify({ confirm: true }) });
+      applyLicense(data);
+      showToast("Machine deregistered. Send the code to the seller.");
+    } catch (error) {
+      showToast(error.message || "Could not deregister.");
+    }
+  });
+}
+
 async function loadLicense() {
   const data = await api("/api/license");
   applyLicense(data);
-  return data;
-}
-
-async function setLicenseTier(tier) {
-  const data = await api("/api/license", {
-    method: "POST",
-    body: JSON.stringify({ tier }),
-  });
-  applyLicense(data);
-  showToast(isPro() ? "Pro features unlocked for testing." : "Switched to Free for testing.");
   return data;
 }
 
@@ -2632,7 +2703,7 @@ function applyTheme(theme) {
 
 
 function telemetryGpuSelection() {
-  if (!isPro()) return String(primaryGpuIndex());
+  if (!featureAllowed("multi_gpu")) return String(primaryGpuIndex());
   return selectedTelemetryGpu || "all";
 }
 
@@ -3294,7 +3365,7 @@ function closeMenu() {
 
 function openLoadMenu(anchor) {
   const modelId = anchor.dataset.modelId;
-  if (!isPro()) {
+  if (!featureAllowed("multi_server")) {
     const primary = primaryServer();
     if (!modelId) {
       showToast("Scan a .gguf library first, then load a model into a server.");
@@ -3404,7 +3475,7 @@ function renderStandbyTable() {
     const select = document.createElement("select");
     select.setAttribute("aria-label", `Standby model for ${server.name}`);
     fillStandbySelect(select, server.standbyModel);
-    select.disabled = locked || !isPro();
+    select.disabled = locked || !featureAllowed("standby_models");
     select.addEventListener("change", () => {
       server.standbyModel = select.value;
       server.standbyEnabled = true;
@@ -3423,7 +3494,7 @@ function renderStandbyTable() {
     swap.type = "button";
     swap.className = "btn btn-accent-outline btn-compact";
     swap.textContent = "Swap Model";
-    swap.disabled = locked || !isPro() || !server.model || !server.standbyModel;
+    swap.disabled = locked || !featureAllowed("standby_models") || !server.model || !server.standbyModel;
     swap.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -3450,7 +3521,7 @@ function renderInstances() {
     selectedServerId = servers[0].id;
   }
 
-  if (!isPro() && primaryServer()) {
+  if (!featureAllowed("multi_server") && primaryServer()) {
     selectedServerId = primaryServer().id;
   }
 
@@ -4040,10 +4111,10 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   syncPowerLimitControls(powerEnabled, powerWrap, power, powerHint, server);
   flags.value = server.extraFlags;
   if (threads) threads.value = String(server.threads || 0);
-  standby.checked = server.standbyEnabled && isPro();
-  standby.disabled = !isPro();
+  standby.checked = server.standbyEnabled && featureAllowed("standby_models");
+  standby.disabled = !featureAllowed("standby_models");
   standbyWrap.hidden = !standby.checked;
-  if (!isPro()) {
+  if (!featureAllowed("standby_models")) {
     const gate = document.createElement("span");
     gate.className = "pro-badge";
     gate.textContent = "PRO";
@@ -4055,13 +4126,13 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   fillModelSelect(modelSelect, server.model, undefined, { kind: serverKind(server) });
   fillStandbySelect(standbyModel, server.standbyModel);
   const syncDiffusion = bindDiffusionControls(panel, server);
-  fillGpuAssignmentSelect(gpuSelect, isPro() ? server.gpuAssignment : String(primaryGpuIndex()));
+  fillGpuAssignmentSelect(gpuSelect, featureAllowed("multi_gpu") ? server.gpuAssignment : String(primaryGpuIndex()));
   if (gpuSelect) {
-    gpuSelect.disabled = !isPro();
-    if (!isPro()) gpuSelect.value = "0";
+    gpuSelect.disabled = !featureAllowed("multi_gpu");
+    if (!featureAllowed("multi_gpu")) gpuSelect.value = "0";
   }
-  if (gpuBadge) gpuBadge.hidden = isPro();
-  panel.querySelector("#instance-gpu-field")?.classList.toggle("is-locked", !isPro());
+  if (gpuBadge) gpuBadge.hidden = featureAllowed("multi_gpu");
+  panel.querySelector("#instance-gpu-field")?.classList.toggle("is-locked", !featureAllowed("multi_gpu"));
   modelSelect?.addEventListener("change", () => {
     server.model = modelSelect.value;
     if (server.mmproj && server.mmproj !== "auto" && server.mmproj !== "none") server.mmproj = "auto";
@@ -4077,7 +4148,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     }
   });
   gpuSelect?.addEventListener("change", () => {
-    if (!isPro()) {
+    if (!featureAllowed("multi_gpu")) {
       gpuSelect.value = "0";
       return;
     }
@@ -4738,7 +4809,7 @@ function newServerDraftDefaults() {
     context: serverDefaults.context,
     layers: serverDefaults.layers,
     temperature: 0.7,
-    gpuAssignment: isPro() ? "auto" : String(primaryGpuIndex()),
+    gpuAssignment: featureAllowed("multi_gpu") ? "auto" : String(primaryGpuIndex()),
   }, servers.length);
 }
 
@@ -4903,7 +4974,7 @@ async function swapServerModels(server) {
 
 function addServer(event) {
   event?.preventDefault?.();
-  if (!isPro()) {
+  if (!featureAllowed("multi_server")) {
     showToast("Multiple servers are a Pro feature.");
     return;
   }
@@ -4928,9 +4999,9 @@ function addServer(event) {
     ...draft,
     name,
     port,
-    standbyEnabled: isPro() && Boolean(draft.standbyEnabled),
-    standbyModel: isPro() && draft.standbyEnabled ? draft.standbyModel || "" : "",
-    gpuAssignment: isPro() ? normalizeGpuAssignment(draft.gpuAssignment) : String(primaryGpuIndex()),
+    standbyEnabled: featureAllowed("standby_models") && Boolean(draft.standbyEnabled),
+    standbyModel: featureAllowed("standby_models") && draft.standbyEnabled ? draft.standbyModel || "" : "",
+    gpuAssignment: featureAllowed("multi_gpu") ? normalizeGpuAssignment(draft.gpuAssignment) : String(primaryGpuIndex()),
   }, servers.length);
   servers.push(server);
   selectedServerId = server.id;
@@ -5367,7 +5438,7 @@ function initUploadShell() {
 
 
 function bindMultiGpuFields(panel, server) {
-  const pro = isPro();
+  const pro = featureAllowed("multi_gpu");
   panel.querySelectorAll("[data-pro-only]").forEach((badge) => { badge.hidden = pro; });
   const mainGpu = panel.querySelector("#instance-main-gpu");
   const split = panel.querySelector("#instance-tensor-split");
@@ -5434,7 +5505,7 @@ function serverStartPayload(server) {
     layers: numberOr(server.layers, serverDefaults.layers),
     threads: Number(server.threads) || 0,
     temperature: Number(server.temperature) || 0.7,
-    gpu_assignment: isPro() ? server.gpuAssignment : String(primaryGpuIndex()),
+    gpu_assignment: featureAllowed("multi_gpu") ? server.gpuAssignment : String(primaryGpuIndex()),
     extra_flags: server.extraFlags || "",
     power_limit_enabled: Boolean(server.powerLimitEnabled),
     power_limit: Number(server.powerLimit) || 0,
@@ -5445,10 +5516,10 @@ function serverStartPayload(server) {
     lan_bind: Boolean(server.lanBind),
     mmproj: normalizeMmprojChoice(server.mmproj),
     thinking: server.thinking !== false,
-    main_gpu: isPro() && Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
-    tensor_split: isPro() ? normalizeTensorSplit(server.tensorSplit) : "",
-    failover: isPro() && Boolean(server.failover),
-    fallback_server_id: isPro() && server.failover ? server.fallbackServerId || "" : "",
+    main_gpu: featureAllowed("multi_gpu") && Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
+    tensor_split: featureAllowed("multi_gpu") ? normalizeTensorSplit(server.tensorSplit) : "",
+    failover: featureAllowed("failover") && Boolean(server.failover),
+    fallback_server_id: featureAllowed("failover") && server.failover ? server.fallbackServerId || "" : "",
     parallel: clampNumber(server.parallelSlots, 0, 64, 0, true),
     rope_scaling: ["none", "linear", "yarn"].includes(server.ropeScaling) ? server.ropeScaling : "",
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
@@ -6639,7 +6710,7 @@ function init() {
 
   document.getElementById("add-server-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
-    if (!isPro()) {
+    if (!featureAllowed("multi_server")) {
       const nudge = document.getElementById("pro-nudge");
       if (nudge) nudge.hidden = false;
       return;
@@ -6654,13 +6725,7 @@ function init() {
       goToLicenseSettings();
     }
   });
-  document.getElementById("tier-switch")?.addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-tier]");
-    if (!btn) return;
-    setLicenseTier(btn.dataset.tier).catch((error) => {
-      showToast(error.message || "Could not update the license tier.");
-    });
-  });
+  bindLicencePanel();
   document.getElementById("add-server-submit")?.addEventListener("click", addServer);
   document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") addServer(event);
@@ -6787,7 +6852,7 @@ function init() {
     renderLibraryTable();
   });
   document.getElementById("telemetry-gpu")?.addEventListener("change", (event) => {
-    if (!isPro()) {
+    if (!featureAllowed("multi_gpu")) {
       fillTelemetryGpuSelect();
       if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
       return;

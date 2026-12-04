@@ -136,25 +136,19 @@ class V112ApiTests(unittest.TestCase):
         self.assertEqual(_request(self.base, "/css/styles.css")[0], 200)
         self.assertEqual(_request(self.base, "/js/app.js")[0], 200)
 
-    def test_license_toggle_persists(self):
+    def test_licence_is_free_without_a_key_and_has_no_tier_switch(self):
         status, payload, _ = _request(self.base, "/api/license")
         self.assertEqual(status, 200)
         self.assertEqual(payload["tier"], "free")
         self.assertFalse(payload["features"]["multi_gpu"])
         self.assertFalse(payload["features"]["multi_server"])
-        self.assertEqual(payload["mode"], "dev-toggle")
-        status, payload, _ = _request(self.base, "/api/license", "POST", {"tier": "pro"})
-        self.assertEqual(status, 200)
-        self.assertEqual(payload["tier"], "pro")
-        self.assertTrue(payload["features"]["multi_gpu"])
-        status, payload, _ = _request(self.base, "/api/license")
-        self.assertEqual(payload["tier"], "pro")
-        status, payload, _ = _request(self.base, "/api/license", "POST", {"tier": "free"})
-        self.assertEqual(payload["tier"], "free")
+        self.assertEqual(payload["mode"], "licence")
+        self.assertEqual(payload["licence"]["state"], "none")
+        # The old dev toggle is gone: nobody can pick a tier.
+        status, _, _ = _request(self.base, "/api/license", "POST", {"tier": "pro"})
+        self.assertIn(status, (404, 405))
         status, payload, _ = _request(self.base, "/api/license")
         self.assertEqual(payload["tier"], "free")
-        status, payload, _ = _request(self.base, "/api/license", "POST", {"tier": "gold"})
-        self.assertEqual(status, 400)
 
     def test_gpus_fallback(self):
         status, payload, _ = _request(self.base, "/api/system/gpus")

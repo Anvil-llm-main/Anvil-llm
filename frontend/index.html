@@ -471,7 +471,7 @@
                   <span class="pro-badge" id="standby-pro-badge" hidden>PRO</span>
                 </header>
                 <div class="pro-lock" id="standby-pro-lock" hidden>
-                  <p>Standby and fallback models are part of Pro. Flip the License toggle in Settings to try them.</p>
+                  <p>Standby and fallback models are part of Pro. Add a licence key in Settings to unlock them.</p>
                   <button type="button" class="btn btn-ghost" data-open-license>Open License settings</button>
                 </div>
                 <div class="table-wrap" id="standby-table-wrap">
@@ -677,18 +677,39 @@
               <article class="card settings-collapsible card-span-2" id="license-card">
                 <header class="card-head">
                   <div>
-                    <h2>License &amp; Tier</h2>
-                    <p class="card-kicker">Dev test toggle — saved on this host, used to preview Free and Pro gating</p>
+                    <h2>Licence</h2>
+                    <p class="card-kicker">Free is fully usable. A Pro licence key unlocks the Pro extras on this machine.</p>
                   </div>
-                  <span class="pill">Dev toggle</span>
+                  <span class="pill tier-badge tier-free" id="licence-pill">FREE</span>
                 </header>
-                <div class="segmented" id="tier-switch" role="radiogroup" aria-label="License tier">
-                  <button type="button" class="segment is-active" data-tier="free" aria-checked="true">Free</button>
-                  <button type="button" class="segment" data-tier="pro" aria-checked="false">Pro</button>
+                <p class="licence-status" id="licence-status" role="status">Checking licence…</p>
+                <label class="field field-full">
+                  <span>Machine code</span>
+                  <div class="licence-hwid-row">
+                    <code class="licence-hwid" id="licence-hwid">…</code>
+                    <button type="button" class="btn btn-ghost btn-compact" id="licence-copy-hwid">Copy</button>
+                  </div>
+                  <small>Send this to the seller when you buy or move a licence. It identifies this machine; it isn't secret.</small>
+                </label>
+                <label class="field field-full" id="licence-key-field">
+                  <span>Licence key</span>
+                  <textarea id="licence-key-input" rows="3" spellcheck="false" autocomplete="off" placeholder="ANVIL-XXXXXX-XXXXXX-…"></textarea>
+                </label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="licence-activate">Activate key</button>
+                  <button type="button" class="btn btn-ghost" id="licence-remove" hidden>Remove key</button>
+                  <button type="button" class="btn btn-ghost" id="licence-deregister" hidden>Deregister this machine</button>
                 </div>
-                <ul class="feature-list license-features">
+                <div class="licence-dereg" id="licence-dereg" hidden>
+                  <p><strong>Deregistration code</strong>: send this to the seller to get a key for your new machine. It is also what proves this machine let go of the licence.</p>
+                  <textarea id="licence-dereg-code" rows="4" readonly spellcheck="false"></textarea>
+                  <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="licence-copy-dereg">Copy code</button></div>
+                </div>
+                <ul class="feature-list license-features" id="licence-features">
                   <li>Multiple concurrent server instances <span class="pro-badge">PRO</span></li>
-                  <li>Standby / fallback models <span class="pro-badge">PRO</span></li>
+                  <li>Standby / fallback models and automatic failover <span class="pro-badge">PRO</span></li>
+                  <li>Multi-GPU pinning and tensor split <span class="pro-badge">PRO</span></li>
+                  <li>Dynamic model switching <span class="pro-badge">PRO</span></li>
                 </ul>
               </article>
               <article id="appearance-card" class="card settings-collapsible card-span-2">

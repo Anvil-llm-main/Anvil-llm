@@ -38,6 +38,7 @@ from backend.mqtt import ha  # noqa: E402
 from backend.runner import llama, manager  # noqa: E402
 from backend.runner.base import ServerRuntime  # noqa: E402
 from backend.updater import anvil, radar  # noqa: E402
+import licence_testing  # noqa: E402
 from ggufutil import write_gguf_with_metadata  # noqa: E402
 from test_v150_stage1 import _free_port, _LiveServer, call  # noqa: E402
 
@@ -245,7 +246,7 @@ class SwitchingUnitTests(_IsolatedData):
         self.assertFalse(switching.active())
 
     def test_memory_check_507_and_lru_eviction(self):
-        config.set_tier("pro")
+        licence_testing.grant_pro(self)
         model = {"name": "big", "path": "/m/big.gguf", "size_bytes": 20 * 1024**3}
         settings = switching.get_settings()
         a = ServerRuntime(id="t153-old", name="Old", status="running", model="/m/a.gguf", model_name="a")
@@ -298,12 +299,13 @@ class SwitchingLiveTests(unittest.TestCase):
             "LLM_DASH_TLS_AUTOGEN": "0",
             "LLM_DASH_MQTT": "0",
             "LLM_DASH_NO_SELF_RESTART": "1",
+            "ANVIL_TEST_PRO": "1",
         })
         cls.server.start()
         cls.base = cls.server.base
         assert call(cls.base, "/api/dev-emulator", "POST", {"enabled": True})[0] == 200
         assert call(cls.base, "/api/settings", "POST", {"unified_router_enabled": True})[0] == 200
-        assert call(cls.base, "/api/license", "POST", {"tier": "pro"})[0] == 200
+        assert call(cls.base, "/api/license")[1]["tier"] == "pro"
         assert call(cls.base, "/api/models/folders", "POST", {"path": str(models), "recursive": True})[0] == 200
         call(cls.base, "/api/switching", "POST", {"keepalive_seconds": 1, "memory_check": False})
         cls.alpha = str(models / "alpha-chat-7b.Q4_K_M.gguf")
@@ -433,10 +435,13 @@ class MultiGpuTests(unittest.TestCase):
                 manager.ServerStartBody(**bad)
 
     def test_pro_features_flags(self):
-        self.assertTrue(config.TIER_FEATURES["pro"]["dynamic_switching"])
-        self.assertTrue(config.TIER_FEATURES["pro"]["failover"])
-        self.assertTrue(config.TIER_FEATURES["pro"]["unlimited_instances"])
-        self.assertFalse(config.TIER_FEATURES["free"]["failover"])
+        from backend import licensing
+
+        pro = licensing.features_map("pro")
+        free = licensing.features_map("free")
+        for name in ("dynamic_switching", "failover", "unlimited_instances", "multi_server", "multi_gpu", "standby_models"):
+            self.assertTrue(pro[name], name)
+            self.assertFalse(free[name], name)
 
     def test_failover_switches_to_standby(self):
         rt = ServerRuntime(id="t153-fo", name="FO", status="error", model="/m/a.gguf", model_name="a", port=4321)
@@ -450,7 +455,7 @@ class MultiGpuTests(unittest.TestCase):
 
         async def go():
             with mock.patch.object(manager, "start_server", fake_start), \
-                 mock.patch.object(manager, "get_license", return_value={"tier": "pro"}):
+                 mock.patch.object(manager, "feature_allowed", return_value=True):
                 self.assertTrue(manager.schedule_failover(rt, "crashed"))
                 self.assertFalse(manager.schedule_failover(ServerRuntime(id="t153-nofo", status="error"), "x"))
                 await asyncio.sleep(0.3)

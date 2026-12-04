@@ -193,6 +193,8 @@ def ensure_layout() -> list[dict]:
         _init_schema(conn)
         pre_existing = _existing_install(conn)
         _migrate_legacy_json(conn)
+        # "tier" is only a legacy marker (used by the first-run wizard guard). It no longer picks Free/Pro:
+        # the tier comes from the licence key, see backend/licensing.
         if conn.execute("SELECT value FROM settings WHERE key = ?", ("tier",)).fetchone() is None:
             conn.execute(
                 "INSERT INTO settings (key, value) VALUES (?, ?)",
@@ -223,15 +225,6 @@ def ensure_layout() -> list[dict]:
     return _rows_to_folders(rows)
 
 
-VALID_TIERS = {"free", "pro"}
-TIER_FEATURES = {
-    "free": {"multi_server": False, "standby_models": False, "multi_gpu": False,
-             "dynamic_switching": False, "failover": False, "unlimited_instances": False},
-    "pro": {"multi_server": True, "standby_models": True, "multi_gpu": True,
-            "dynamic_switching": True, "failover": True, "unlimited_instances": True},
-}
-
-
 def get_setting(key: str, default: str | None = None) -> str | None:
     with connect() as conn:
         _init_schema(conn)
@@ -250,24 +243,11 @@ def set_setting(key: str, value: str) -> str:
     return value
 
 
-def license_payload(tier: str) -> dict:
-    resolved = "pro" if tier == "pro" else "free"
-    return {
-        "tier": resolved,
-        "features": dict(TIER_FEATURES[resolved]),
-        "mode": "dev-toggle",
-    }
-
-
 def get_license() -> dict:
-    return license_payload(get_setting("tier", "free") or "free")
+    """Current tier + feature map, from the licence key (backend.licensing is the single feature gate)."""
+    from backend.licensing import license_payload
 
-
-def set_tier(tier: str) -> dict:
-    if tier not in VALID_TIERS:
-        raise ValueError("tier must be 'free' or 'pro'.")
-    set_setting("tier", tier)
-    return get_license()
+    return license_payload()
 
 
 DEFAULT_APP_SETTINGS = {
