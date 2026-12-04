@@ -331,6 +331,58 @@ function quantParts(drawer) {
   };
 }
 
+/* v1.5.5 (item 15): diffusion repos show their architecture and the companions they need,
+   each marked present / missing in this host's models folders. */
+export const DIFFUSION_REPO_RE = /stable[-_ ]?diffusion|(?:^|[^a-z0-9])sd[-_]?(?:v?1[-_.]?[45]|v?2[-_.]?[01]|xl|3(?:[-_.]5)?|turbo)(?:[^a-z0-9]|$)|sdxl|flux|qwen[-_]?image|hidream|chroma|wan2|z[-_]image|kontext/i;
+const diffusionInfoCache = new Map();
+let diffusionQueue = Promise.resolve();
+
+export function looksLikeDiffusionRepo(model) {
+  return DIFFUSION_REPO_RE.test(`${model?.repo_id || ""} ${model?.name || ""}`);
+}
+
+function fetchDiffusionInfo(name) {
+  if (diffusionInfoCache.has(name)) return diffusionInfoCache.get(name);
+  const promise = (diffusionQueue = diffusionQueue
+    .catch(() => {})
+    .then(() => api(`/api/models/diffusion/requirements?${new URLSearchParams({ name }).toString()}`)));
+  diffusionInfoCache.set(name, promise);
+  promise.catch(() => diffusionInfoCache.delete(name));
+  return promise;
+}
+
+export function renderDiffusionInfo(host, info) {
+  host.replaceChildren();
+  if (!info?.is_diffusion) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const pill = document.createElement("span");
+  pill.className = "pill diffusion-pill";
+  pill.textContent = "DIFFUSION";
+  const arch = document.createElement("strong");
+  arch.className = "sd-arch";
+  arch.textContent = info.architecture && info.architecture !== "Unknown" ? info.architecture : "Unknown architecture";
+  host.append(pill, " ", arch);
+  const components = Array.isArray(info.components) ? info.components : [];
+  const list = document.createElement("span");
+  list.className = "sd-components-inline";
+  if (!components.length) {
+    list.textContent = "single file — no extra VAE or text encoder needed";
+  }
+  components.forEach((item) => {
+    const chip = document.createElement("span");
+    const state = item.present ? "present" : item.required ? "missing" : "optional";
+    chip.className = `sd-component-chip is-${state}`;
+    chip.dataset.component = item.id;
+    chip.textContent = `${state === "present" ? "✓" : state === "missing" ? "✗" : "○"} ${item.label}`;
+    chip.title = state === "present" ? `Already in your models folder: ${item.matches?.[0] || ""}` : state === "missing" ? `Also needed: ${item.label} (${item.flag})` : "Optional";
+    list.append(chip);
+  });
+  host.append(list);
+}
+
 function renderCards() {
   const grid = document.getElementById("market-grid");
   if (!grid) return;
@@ -424,6 +476,15 @@ function renderCards() {
 
     card.append(header, meta);
     if (caps.childElementCount) card.append(caps);
+    if (looksLikeDiffusionRepo(model)) {
+      const sd = document.createElement("div");
+      sd.className = "market-diffusion";
+      sd.hidden = true;
+      card.append(sd);
+      fetchDiffusionInfo(model.repo_id || model.name || "")
+        .then((info) => renderDiffusionInfo(sd, info))
+        .catch(() => {});
+    }
     card.append(link, drawer);
     grid.append(card);
     if (reopen.has(filesCacheKey(model.source_id || "huggingface", model.repo_id))) drawer.open = true;

@@ -236,6 +236,7 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
             "enabledCapabilities": payload.get("enabled_capabilities") or {},
             "mmproj": payload.get("mmproj") or "auto",
             "thinking": payload.get("thinking", True) is not False,
+            "kind": payload.get("kind") or "llama",
             # A browser's richer card replaces this stub during the one-time migration.
             "autoCreated": True,
         }
@@ -270,3 +271,38 @@ def migrated() -> bool:
 
 def mark_migrated() -> None:
     set_setting(MIGRATED_KEY, "true")
+
+
+_PATH_CARD_KEYS = ("model", "standbyModel", "standby_model", "sdVae", "sdClipL", "sdClipG", "sdT5xxl", "sdLlm")
+_PATH_PAYLOAD_KEYS = ("model", "standby_model", "sd_vae", "sd_clip_l", "sd_clip_g", "sd_t5xxl", "sd_llm")
+
+
+def rewrite_model_paths(mapping: dict[str, str]) -> int:
+    """v1.5.5: after a user-triggered model move, point saved cards and start payloads at the new paths."""
+    if not mapping:
+        return 0
+    changed = 0
+    for item in list_configs():
+        card = dict(item["card"] or {})
+        payload = dict(item["start_payload"] or {})
+        touched = False
+        for key in _PATH_CARD_KEYS:
+            if isinstance(card.get(key), str) and card[key] in mapping:
+                card[key] = mapping[card[key]]
+                touched = True
+        for key in _PATH_PAYLOAD_KEYS:
+            if isinstance(payload.get(key), str) and payload[key] in mapping:
+                payload[key] = mapping[payload[key]]
+                touched = True
+        model = mapping.get(item["model"], item["model"])
+        standby = mapping.get(item["standby_model"], item["standby_model"])
+        if not touched and model == item["model"] and standby == item["standby_model"]:
+            continue
+        with connect() as conn:
+            init_schema(conn)
+            conn.execute(
+                "UPDATE server_configs SET model = ?, standby_model = ?, card = ?, start_payload = ?, updated_at = ? WHERE id = ?",
+                (model, standby, json.dumps(card), json.dumps(payload), time.time(), item["id"]),
+            )
+        changed += 1
+    return changed

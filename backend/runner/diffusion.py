@@ -1,0 +1,132 @@
+"""v1.5.5: Stable Diffusion (stable-diffusion.cpp) as a regular server in the Servers list.
+
+A diffusion server is a saved card with ``kind="diffusion"``: one image model plus optional
+companions (VAE, CLIP-L/G, T5-XXL, LLM text encoder) and generation defaults (steps, CFG,
+size, sampler, negative prompt). stable-diffusion.cpp runs once per request, so "Start"
+validates the binary and files and marks the server Ready; ``/v1/images/generations`` then
+uses the running diffusion server's model and defaults. With no diffusion server running the
+old Image Generation engine settings are used, so existing image clients keep working.
+"""
+
+from __future__ import annotations
+
+import shlex
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+from backend.runner.base import Runner, ServerRuntime
+
+KIND = "diffusion"
+SAMPLERS = (
+    "euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "ipndm", "ipndm_v",
+    "lcm", "ddim_trailing", "tcd",
+)
+COMPANION_FLAGS = (
+    ("sd_vae", "--vae"),
+    ("sd_clip_l", "--clip_l"),
+    ("sd_clip_g", "--clip_g"),
+    ("sd_t5xxl", "--t5xxl"),
+    ("sd_llm", "--llm"),
+)
+MODEL_MODES = ("auto", "full", "diffusion")
+DEFAULTS = {
+    "sd_steps": 20,
+    "sd_cfg_scale": 7.0,
+    "sd_width": 512,
+    "sd_height": 512,
+    "sd_sampler": "",
+    "sd_negative_prompt": "",
+    "sd_seed": -1,
+    "sd_model_mode": "auto",
+}
+
+
+def is_diffusion(runtime_or_body: Any) -> bool:
+    kind = getattr(runtime_or_body, "kind", None)
+    if kind is None and isinstance(runtime_or_body, dict):
+        kind = runtime_or_body.get("kind")
+    return str(kind or "").lower() == KIND
+
+
+def settings(runtime: ServerRuntime) -> dict[str, Any]:
+    cfg = runtime.config or {}
+    return {**DEFAULTS, **{key: cfg[key] for key in (*DEFAULTS, *(k for k, _ in COMPANION_FLAGS)) if key in cfg}}
+
+
+def model_args(runtime: ServerRuntime) -> list[str]:
+    """``-m`` for a full checkpoint, ``--diffusion-model`` for split FLUX / Qwen-Image weights."""
+    cfg = settings(runtime)
+    companions: list[str] = []
+    for key, flag in COMPANION_FLAGS:
+        value = str(cfg.get(key) or "").strip()
+        if value:
+            companions.extend([flag, value])
+    mode = str(cfg.get("sd_model_mode") or "auto")
+    has_encoders = any(str(cfg.get(key) or "").strip() for key in ("sd_clip_l", "sd_t5xxl", "sd_llm", "sd_clip_g"))
+    split = mode == "diffusion" or (mode == "auto" and has_encoders)
+    return [("--diffusion-model" if split else "-m"), str(runtime.model), *companions]
+
+
+def extra_args(runtime: ServerRuntime) -> list[str]:
+    text = str(runtime.extra_flags or "")
+    try:
+        args = shlex.split(text)
+    except ValueError:
+        return []
+    threads = int((runtime.config or {}).get("threads") or 0)
+    if threads > 0 and "-t" not in args and "--threads" not in args:
+        args = ["-t", str(threads), *args]
+    return args
+
+
+def missing_files(runtime: ServerRuntime) -> list[str]:
+    cfg = settings(runtime)
+    paths = [runtime.model] + [str(cfg.get(key) or "") for key, _ in COMPANION_FLAGS]
+    return [item for item in paths if item and not Path(item).is_file()]
+
+
+class DiffusionRunner(Runner):
+    name = "stable-diffusion.cpp"
+
+    async def start(self, runtime: ServerRuntime) -> ServerRuntime:
+        from backend.engines import registry
+
+        if not runtime.model:
+            raise HTTPException(status_code=400, detail="Pick a diffusion model for this server first.")
+        missing = missing_files(runtime)
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Model file not found: {missing[0]}")
+        binary = registry.find_binary("image")
+        if not binary:
+            raise HTTPException(
+                status_code=503,
+                detail="stable-diffusion.cpp is not installed — install it from Settings → Add-ons → Image Generation.",
+            )
+        runtime.status = "running"
+        runtime.progress = 100
+        runtime.error = ""
+        runtime.endpoint = "/v1/images/generations"
+        runtime.status_text = f"Ready · {runtime.model_name or Path(runtime.model).name} (runs per request)"
+        return runtime
+
+    async def stop(self, runtime: ServerRuntime) -> ServerRuntime:
+        runtime.status = "stopped"
+        runtime.progress = 0
+        runtime.endpoint = ""
+        return runtime
+
+    def openai_models(self, runtime: ServerRuntime) -> dict[str, Any]:
+        model = runtime.model_name or Path(str(runtime.model or "")).name or runtime.id
+        return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "anvilllm", "kind": KIND}]}
+
+
+_runner: DiffusionRunner | None = None
+
+
+def get_runner() -> DiffusionRunner:
+    global _runner
+    if _runner is None:
+        _runner = DiffusionRunner()
+    return _runner

@@ -78,6 +78,8 @@ class ServerRuntime:
     mmproj: str = "auto"
     mmproj_path: str = ""
     thinking: bool = True
+    # v1.5.5: "llama" (llama-server) or "diffusion" (stable-diffusion.cpp image server).
+    kind: str = "llama"
 
     def public(self) -> dict[str, Any]:
         return {
@@ -101,6 +103,7 @@ class ServerRuntime:
             "mmproj": self.mmproj or "auto",
             "mmproj_path": self.mmproj_path or "",
             "thinking": bool(self.thinking),
+            "kind": self.kind or "llama",
         }
 
 

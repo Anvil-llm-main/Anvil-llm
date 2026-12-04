@@ -31,6 +31,7 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 - **Models:** ★ favourites (listed first, shared across devices) and capability markers such as `[T]` `[#]` `[V]` `[#%$]` in every model dropdown.
 - **Server settings:** the Context Length cap follows the model's GGUF context (pill shows the max) with a KV-cache RAM warning, plus RoPE / YaRN and Parallel Slots settings. Creating a server now uses the same full settings panel as editing one.
 - Model RAM readout counts re-attached / `--no-mmap` servers; UI assets are version-stamped so updates never load stale scripts.
+- **Image generation is a regular server:** add an **Image · Stable Diffusion** server next to your LLM servers, pick the model from a dropdown, set steps / CFG / size defaults and Start it. Diffusion models (SD/SDXL/Flux/Qwen-Image GGUF or safetensors, plus VAE / text encoders) live in the main models folder with a **DIFFUSION** pill, their architecture, and which companion files are present or missing. Files in the old image-model folder still work, and **Move to main models folder** moves them when you choose.
 
 ## v1.5.4m highlights
 

@@ -78,25 +78,58 @@ def parse_size(value: Any, default: tuple[int, int] = (512, 512)) -> tuple[int, 
     return (w // 64) * 64 or 64, (h // 64) * 64 or 64
 
 
+def resolve_image_server(model: Any = None):
+    """v1.5.5: the running diffusion server for an image request (by name/model), else the first one."""
+    from backend.runner.manager import diffusion_servers
+
+    running = diffusion_servers()
+    if not running:
+        return None
+    needle = str(model or "").strip()
+    if needle:
+        for item in running:
+            names = {item.id, item.name, item.model_name, item.model, Path(str(item.model or "")).name, Path(str(item.model or "")).stem}
+            if needle in {name for name in names if name}:
+                return item
+    return running[0]
+
+
 async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     binary = registry.find_binary("image")
-    model = registry.find_model("image")
+    server = resolve_image_server(body.get("model"))
+    if server is not None:
+        from backend.runner import diffusion
+
+        defaults = diffusion.settings(server)
+        model = Path(server.model)
+        model_argv = diffusion.model_args(server)
+        extra = diffusion.extra_args(server)
+        if not model.is_file():
+            raise HTTPException(status_code=503, detail=f"{server.name or 'Diffusion server'}: model file not found ({model}).")
+    else:
+        # Legacy path: no diffusion server running, use the Image Generation engine settings.
+        defaults = dict(_LEGACY_IMAGE_DEFAULTS)
+        model = registry.find_model("image")
+        model_argv = ["-m", str(model)] if model else []
+        extra = _extra("image")
     if not binary or not model:
         raise _not_ready("image")
-    width, height = parse_size(body.get("size"))
+    width, height = parse_size(body.get("size"), default=(int(defaults["sd_width"]), int(defaults["sd_height"])))
     if body.get("width") and body.get("height"):
         width, height = parse_size(f"{body['width']}x{body['height']}")
     try:
-        steps = max(1, min(150, int(body.get("steps") or 20)))
+        steps = max(1, min(150, int(body.get("steps") or defaults["sd_steps"])))
         count = max(1, min(4, int(body.get("n") or 1)))
-        cfg = float(body.get("cfg_scale") or 7.0)
-        seed = int(body.get("seed") if body.get("seed") is not None else -1)
+        cfg = float(body.get("cfg_scale") if body.get("cfg_scale") not in (None, "") else defaults["sd_cfg_scale"])
+        seed_value = body.get("seed")
+        seed = int(seed_value if seed_value is not None else defaults.get("sd_seed", -1))
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="steps, n, cfg_scale and seed must be numbers.") from None
-    negative = str(body.get("negative_prompt") or "")[:2000]
+    negative = str(body.get("negative_prompt") or defaults.get("sd_negative_prompt") or "")[:2000]
+    sampler = str(body.get("sampler") or body.get("sampling_method") or defaults.get("sd_sampler") or "").strip()
     started = time.perf_counter()
     images = []
     async with _locks["image"]:
@@ -104,13 +137,15 @@ async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
             for index in range(count):
                 out = Path(tmp) / f"image-{index}.png"
                 argv = [
-                    str(binary), "-m", str(model), "-p", prompt[:4000], "-W", str(width), "-H", str(height),
+                    str(binary), *model_argv, "-p", prompt[:4000], "-W", str(width), "-H", str(height),
                     "--steps", str(steps), "--cfg-scale", f"{cfg:g}", "-s", str(seed + index if seed >= 0 else -1),
                     "-o", str(out),
                 ]
                 if negative:
                     argv.extend(["-n", negative])
-                argv.extend(_extra("image"))
+                if sampler and re.fullmatch(r"[a-z0-9_+]{1,20}", sampler):
+                    argv.extend(["--sampling-method", sampler])
+                argv.extend(extra)
                 code, _, err = await _run(argv, timeout=IMAGE_TIMEOUT, cwd=tmp)
                 if code != 0 or not out.is_file():
                     raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {_tail(err) or f'exit {code}'}")
@@ -119,14 +154,23 @@ async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
     data = [{"b64_json": item, "revised_prompt": prompt} for item in images]
     if fmt == "url":
         data = [{"url": f"data:image/png;base64,{item}", "revised_prompt": prompt} for item in images]
-    return {
+    result = {
         "created": int(time.time()),
         "data": data,
-        "model": model.name,
+        "model": (server.model_name if server is not None and server.model_name else model.name),
         "size": f"{width}x{height}",
         "steps": steps,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
     }
+    if server is not None:
+        result["server"] = server.id
+    return result
+
+
+_LEGACY_IMAGE_DEFAULTS = {
+    "sd_width": 512, "sd_height": 512, "sd_steps": 20, "sd_cfg_scale": 7.0, "sd_seed": -1,
+    "sd_negative_prompt": "", "sd_sampler": "",
+}
 
 
 # --------------------------------------------------------------------------------------------

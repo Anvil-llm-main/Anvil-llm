@@ -29,13 +29,24 @@ def _embeddings_status() -> dict:
 @router.get("")
 def list_engines() -> dict:
     from backend.engines import addons, voices
+    from backend.runner.manager import diffusion_servers
 
+    image = registry.engine_status("image")
+    # v1.5.5: diffusion servers in the Servers list drive /v1/images/generations when running.
+    servers = [
+        {"id": item.id, "name": item.name, "model": item.model_name or item.model, "status": item.status}
+        for item in diffusion_servers(running_only=False)
+    ]
+    running = [item for item in servers if item["status"] == "running"]
+    if running and image["installed"]:
+        image = {**image, "ready": True, "message": f"Ready · served by {running[0]['name'] or running[0]['id']}"}
     return {
         "embeddings": _embeddings_status(),
         "image": {
-            **registry.engine_status("image"),
+            **image,
             "route": "/v1/images/generations",
             "model_presets": addons.image_model_presets(),
+            "servers": servers,
         },
         "stt": {**registry.engine_status("stt"), "route": "/v1/audio/transcriptions"},
         "tts": {

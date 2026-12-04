@@ -73,6 +73,56 @@ class ServerStartBody(BaseModel):
     rope_scale: float = Field(default=0.0, ge=0.0, le=64.0)
     yarn_orig_ctx: int = Field(default=0, ge=0, le=1_048_576)
     rope_freq_base: float = Field(default=0.0, ge=0.0, le=1e10)
+    # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
+    kind: str = Field(default="llama", max_length=12)
+    sd_steps: int = Field(default=20, ge=1, le=150)
+    sd_cfg_scale: float = Field(default=7.0, ge=0.0, le=30.0)
+    sd_width: int = Field(default=512, ge=64, le=2048)
+    sd_height: int = Field(default=512, ge=64, le=2048)
+    sd_sampler: str = Field(default="", max_length=20)
+    sd_negative_prompt: str = Field(default="", max_length=2000)
+    sd_seed: int = Field(default=-1, ge=-1, le=2**32)
+    sd_model_mode: str = Field(default="auto", max_length=10)
+    sd_vae: str = Field(default="", max_length=4096)
+    sd_clip_l: str = Field(default="", max_length=4096)
+    sd_clip_g: str = Field(default="", max_length=4096)
+    sd_t5xxl: str = Field(default="", max_length=4096)
+    sd_llm: str = Field(default="", max_length=4096)
+
+    @field_validator("kind")
+    @classmethod
+    def _check_kind(cls, value: str) -> str:
+        text = str(value or "llama").strip().lower()
+        if text in {"", "llm", "llama", "llama-server"}:
+            return "llama"
+        if text in {"diffusion", "image", "sd"}:
+            return "diffusion"
+        raise ValueError("kind must be llama or diffusion.")
+
+    @field_validator("sd_sampler")
+    @classmethod
+    def _check_sampler(cls, value: str) -> str:
+        from backend.runner.diffusion import SAMPLERS
+
+        text = str(value or "").strip().lower()
+        if text in {"", "default", "auto"}:
+            return ""
+        if text not in SAMPLERS:
+            raise ValueError(f"sd_sampler must be one of: {', '.join(SAMPLERS)}.")
+        return text
+
+    @field_validator("sd_model_mode")
+    @classmethod
+    def _check_model_mode(cls, value: str) -> str:
+        from backend.runner.diffusion import MODEL_MODES
+
+        text = str(value or "auto").strip().lower()
+        return text if text in MODEL_MODES else "auto"
+
+    @field_validator("sd_width", "sd_height")
+    @classmethod
+    def _round_size(cls, value: int) -> int:
+        return max(64, (int(value) // 64) * 64)
 
     @field_validator("rope_scaling")
     @classmethod
@@ -153,6 +203,10 @@ def active_runner() -> Runner:
 
 def runner_for(runtime: ServerRuntime) -> Runner:
     """Runner that owns an existing runtime, even if the mode changed since it started."""
+    if getattr(runtime, "kind", "llama") == "diffusion":
+        from backend.runner.diffusion import get_runner as diffusion_runner
+
+        return diffusion_runner()
     if runtime.emulated:
         try:
             from backend.runner import dev_emulator
@@ -227,13 +281,29 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.lan_bind = bool(body.lan_bind)
         current.mmproj = str(body.mmproj or "auto")
         current.thinking = bool(body.thinking)
+        current.kind = body.kind or "llama"
         _RUNTIMES[server_id] = current
         return current
 
 
-def running_servers() -> list[ServerRuntime]:
+def running_servers(*, include_diffusion: bool = False) -> list[ServerRuntime]:
+    """Running/loading llama-server instances (diffusion servers only when asked)."""
     with _LOCK:
-        return [item for item in _RUNTIMES.values() if item.status in {"running", "loading"}]
+        return [
+            item
+            for item in _RUNTIMES.values()
+            if item.status in {"running", "loading"} and (include_diffusion or item.kind != "diffusion")
+        ]
+
+
+def diffusion_servers(*, running_only: bool = True) -> list[ServerRuntime]:
+    """v1.5.5: diffusion (image) servers, in Servers-list order of creation."""
+    with _LOCK:
+        return [
+            item
+            for item in _RUNTIMES.values()
+            if item.kind == "diffusion" and (not running_only or item.status == "running")
+        ]
 
 
 def _model_label(model: str) -> str:
@@ -719,7 +789,8 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     if not sid:
         raise _http_error(400, "Server id is required.")
     _enforce_license(sid)
-    _enforce_unique_port(sid, body.port)
+    if body.kind != "diffusion":  # diffusion servers run per request and never bind a port
+        _enforce_unique_port(sid, body.port)
     runtime = upsert_runtime(body, sid)
     _persist_start(sid, body)
     if runtime.status == "running":
@@ -727,7 +798,7 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     if runtime.status == "loading":
         return {"ok": True, "server": runtime.public()}
 
-    runner = active_runner()
+    runner = runner_for(runtime) if runtime.kind == "diffusion" else active_runner()
     runtime.status = "loading"
     runtime.progress = 0
     runtime.error = ""
@@ -805,7 +876,7 @@ async def shutdown_all() -> None:
 
     keep = llama.keep_servers_on_exit()
     if keep and any(
-        (rt := get_runtime(i["id"])) and not rt.emulated and rt.status in {"running", "loading"}
+        (rt := get_runtime(i["id"])) and not rt.emulated and rt.kind != "diffusion" and rt.status in {"running", "loading"}
         for i in list_runtimes()
     ):
         # Detach first so cancelled start tasks / readers never terminate the processes.
@@ -814,7 +885,7 @@ async def shutdown_all() -> None:
         keep = False
     for item in list_runtimes():
         runtime = get_runtime(item["id"])
-        if keep and runtime and not runtime.emulated and runtime.status in {"running", "loading"}:
+        if keep and runtime and not runtime.emulated and runtime.kind != "diffusion" and runtime.status in {"running", "loading"}:
             _cancel_restart(item["id"])
             task = _TASKS.pop(item["id"], None)
             if task:

@@ -248,7 +248,7 @@ def library_models(force: bool = False) -> list[dict[str, Any]]:
     from backend.models.scanner import scan_all_models
 
     try:
-        items = [item for item in scan_all_models() if not item.get("is_projector")]
+        items = [item for item in scan_all_models() if not item.get("is_projector") and item.get("kind") != "diffusion"]
     except Exception:  # noqa: BLE001
         items = []
     _library_cache = (time.monotonic(), items)

@@ -121,14 +121,32 @@ def _is_gguf_file(name: str) -> bool:
     return lower.endswith(".gguf")
 
 
+def _is_model_file(name: str) -> bool:
+    """v1.5.5: GGUF files plus diffusion .safetensors / .ckpt weights."""
+    if _is_gguf_file(name):
+        return True
+    from backend.models.diffusion import is_side_file
+
+    return is_side_file(name)
+
+
+def iter_model_files(folder: Path, *, recursive: bool):
+    """Every model file the Library lists: GGUF (LLMs and diffusion) plus diffusion side files."""
+    yield from _iter_files(folder, recursive=recursive, accept=_is_model_file)
+
+
 def iter_gguf_files(folder: Path, *, recursive: bool):
+    yield from _iter_files(folder, recursive=recursive, accept=_is_gguf_file)
+
+
+def _iter_files(folder: Path, *, recursive: bool, accept):
     if not folder.is_dir():
         return
     if recursive:
         for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
             dirnames[:] = [name for name in dirnames if not name.startswith(".")]
             for name in filenames:
-                if _is_gguf_file(name):
+                if accept(name):
                     yield Path(dirpath) / name
     else:
         try:
@@ -136,11 +154,11 @@ def iter_gguf_files(folder: Path, *, recursive: bool):
         except OSError:
             return
         for entry in entries:
-            if entry.is_file() and _is_gguf_file(entry.name):
+            if entry.is_file() and accept(entry.name):
                 yield entry
 
 
-def describe_model(path: Path, configured_folder: str, writable: bool | None = None) -> dict | None:
+def describe_model(path: Path, configured_folder: str, writable: bool | None = None, *, legacy: bool = False) -> dict | None:
     try:
         resolved = path.resolve()
         stat = resolved.stat()
@@ -154,12 +172,18 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         writable = is_folder_writable(parent)
     from backend.models.gguf_info import describe_info
 
-    info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime)
+    from backend.models.diffusion import annotate as annotate_diffusion, classify as classify_diffusion
+
+    is_gguf = resolved.name.lower().endswith(".gguf")
+    info = describe_info(resolved, size=stat.st_size, mtime=stat.st_mtime) if is_gguf else {}
     capabilities = list(info.get("capabilities") or [])
     is_projector = bool(info.get("is_projector"))
+    diffusion_role = "" if is_projector else classify_diffusion(resolved, info.get("architecture") or "", legacy=legacy)
+    if diffusion_role:
+        capabilities = []  # LLM badges never apply to image weights
     mmproj_path = ""
     mmproj_candidates: list[str] = []
-    if not is_projector:
+    if is_gguf and not is_projector and not diffusion_role:
         from backend.models.gguf_info import find_mmproj, projector_candidates
 
         mmproj_candidates = [str(item) for item in projector_candidates(resolved)]
@@ -170,7 +194,7 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
                 from backend.models.gguf_info import _CAP_ORDER
 
                 capabilities = [tag for tag in _CAP_ORDER if tag in {*capabilities, "Vision"}]
-    return {
+    item = {
         "id": model_id_for(resolved),
         "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
         "filename": resolved.name,
@@ -198,6 +222,8 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "context_meta": info.get("context_meta") or {},
         "kv_bytes_per_token": int(info.get("kv_bytes_per_token") or 0),
     }
+    # v1.5.5: DIFFUSION pill, [D] marker, and which server kind may use this file.
+    return annotate_diffusion(item, diffusion_role, legacy=legacy)
 
 
 def _model_location(folder: Path) -> str:
@@ -403,7 +429,7 @@ def folder_status(entry: dict) -> dict:
         disk = folder_disk(path)
     count = 0
     if exists and readable:
-        count = sum(1 for _ in iter_gguf_files(path, recursive=bool(entry.get("recursive", True))))
+        count = sum(1 for _ in iter_model_files(path, recursive=bool(entry.get("recursive", True))))
     return {
         "path": str(path.resolve()) if exists else str(path),
         "exists": exists,
@@ -464,13 +490,26 @@ def scan_all_models() -> list[dict]:
         if not root.is_dir():
             continue
         writable = is_folder_writable(root)
-        for file_path in iter_gguf_files(root, recursive=bool(folder.get("recursive", True))):
+        for file_path in iter_model_files(root, recursive=bool(folder.get("recursive", True))):
             item = describe_model(file_path, str(root), writable=writable)
             if not item or item["id"] in seen:
                 continue
             seen.add(item["id"])
             models.append(item)
+    # v1.5.5: still read the old Image Generation model folder (read-only until the user migrates).
+    from backend.models.diffusion import legacy_dir, legacy_files
+
+    legacy_root = legacy_dir()
+    for file_path in legacy_files():
+        item = describe_model(file_path, str(legacy_root), legacy=True)
+        if not item or item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        models.append(item)
     models.sort(key=lambda item: (-float(item.get("mtime") or 0), item["name"].lower()))
+    from backend.models.diffusion import annotate_requirements
+
+    annotate_requirements(models)
     try:
         from backend.models.gguf_info import flush_disk_cache
 
@@ -754,6 +793,36 @@ def annotate_favourites(models: list[dict]) -> list[dict]:
     for item in models:
         item["favourite"] = item.get("id") in favs
     return sorted(models, key=lambda item: 0 if item.get("favourite") else 1)
+
+
+@router.get("/diffusion/legacy")
+def diffusion_legacy_status() -> dict:
+    """v1.5.5: files still in the old image-model folder (offer "Move to main models folder")."""
+    from backend.models.diffusion import legacy_status
+
+    return legacy_status()
+
+
+@router.get("/diffusion/requirements")
+def diffusion_requirements(name: str = Query(..., min_length=1, max_length=400), architecture: str = Query(default="", max_length=40)) -> dict:
+    """v1.5.5: architecture + required companions for a file name (Marketplace cards), present/missing here."""
+    from backend.models.diffusion import classify, describe_requirements
+
+    info = describe_requirements(name, architecture, scan_all_models())
+    role = classify(Path(name).name, architecture) if Path(name).suffix.lower() in {".gguf", ".safetensors", ".ckpt", ".sft"} else ""
+    info["is_diffusion"] = bool(role) or info["architecture"] != "Unknown"
+    info["role"] = role
+    return info
+
+
+@router.post("/diffusion/migrate")
+def diffusion_migrate() -> dict:
+    """v1.5.5: user-triggered move of the old image-model folder into the main models folder."""
+    from backend.models.diffusion import migrate_legacy
+
+    result = migrate_legacy()
+    result["models"] = annotate_favourites(scan_all_models())
+    return result
 
 
 @router.get("/favourites")

@@ -587,8 +587,10 @@ function updateModelSelectStoragePill(select) {
   pill.setAttribute("aria-label", `${label} model. ${title}`);
 }
 
-function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…") {
+function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…", { kind = "llama" } = {}) {
   if (!select) return;
+  const owner = { kind };
+  if (kind === "diffusion" && emptyLabel === "Select a .gguf model…") emptyLabel = "Select a diffusion model…";
   const previous = current ?? select.value;
   select.replaceChildren();
   const empty = document.createElement("option");
@@ -599,6 +601,8 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
   favouritesFirst(libraryModels).forEach((model) => {
     // v1.5.1: mmproj projector files are paired automatically, never loaded on their own.
     if (model.is_projector) return;
+    // v1.5.5: diffusion models only for diffusion servers, LLMs only for llama servers.
+    if (!modelFitsServer(model, owner)) return;
     const option = document.createElement("option");
     option.value = model.id;
     const storage = modelStorageLabel(model);
@@ -916,12 +920,14 @@ const CAPABILITY_MARKERS = [
   ["Embedding", "[E]"],
   ["MoE", "[M]"],
   ["Projector", "[P]"],
+  ["Diffusion", "[D]"],
 ];
 const FAVOURITE_MARKER = "[★]";
 
 function capabilityMarkers(model) {
   const caps = new Set(capabilityList(model));
   if (model?.mmproj && !model?.is_projector) caps.add("Projector");
+  if (isDiffusionModel(model)) caps.add("Diffusion");
   return CAPABILITY_MARKERS.filter(([cap]) => caps.has(cap)).map(([, marker]) => marker).join("");
 }
 
@@ -929,6 +935,12 @@ function modelOptionLabel(model) {
   const storage = modelStorageLabel(model);
   const markers = capabilityMarkers(model);
   const star = model?.favourite ? `${FAVOURITE_MARKER} ` : "";
+  if (isDiffusionModel(model)) {
+    // v1.5.5: architecture first for image models, plus what is still missing.
+    const arch = model.diffusion_arch && model.diffusion_arch !== "Unknown" ? model.diffusion_arch : model.quantisation;
+    const missing = Array.isArray(model.diffusion_missing) && model.diffusion_missing.length ? ` · needs ${model.diffusion_missing.join(", ")}` : "";
+    return `${star}${model.name} (${arch} · ${model.size_human}) [${storage}]${markers ? ` ${markers}` : ""}${missing}`;
+  }
   return `${star}${model.name} (${model.quantisation} · ${model.size_human}) [${storage}]${markers ? ` ${markers}` : ""}`;
 }
 
@@ -958,8 +970,13 @@ async function toggleFavourite(model) {
 function refreshModelSelects() {
   document.querySelectorAll("#instance-model, #instance-standby-model").forEach((select) => {
     const owner = select.closest("#add-server-drawer") ? newServerDraft : selectedServer();
-    if (select.id === "instance-model") fillModelSelect(select, owner?.model);
-    else fillModelSelect(select, owner?.standbyModel, "Select a standby .gguf…");
+    const kind = serverKind(owner);
+    if (select.id === "instance-model") fillModelSelect(select, owner?.model, undefined, { kind });
+    else fillModelSelect(select, owner?.standbyModel, "Select a standby .gguf…", { kind });
+  });
+  document.querySelectorAll("[data-sd-companion]").forEach((select) => {
+    const owner = select.closest("#add-server-drawer") ? newServerDraft : selectedServer();
+    if (owner) fillCompanionSelect(select, owner);
   });
 }
 
@@ -1283,6 +1300,89 @@ async function radarSanitizeModel(model) {
   }
 }
 
+/* v1.5.5 (item 15): architecture + required components (present / missing) in the Library. */
+function libraryDiffusionDetails(model) {
+  const wrap = document.createElement("div");
+  wrap.className = "library-diffusion";
+  const arch = document.createElement("span");
+  arch.className = "sd-arch";
+  if (model.diffusion_role === "model") {
+    arch.textContent = model.diffusion_arch && model.diffusion_arch !== "Unknown" ? model.diffusion_arch : "Unknown architecture";
+    wrap.append(arch);
+    const items = diffusionRequirementItems(model);
+    if (items.length) {
+      const list = document.createElement("span");
+      list.className = "sd-components-inline";
+      items.forEach((item) => {
+        const chip = document.createElement("span");
+        chip.className = `sd-component-chip is-${item.state}`;
+        chip.dataset.component = item.id;
+        chip.textContent = `${item.state === "missing" ? "✗" : item.state === "optional" ? "○" : "✓"} ${item.label}`;
+        chip.title = item.state === "missing" ? `Missing — put a ${item.label} file in your models folder` : (item.matches?.[0] || item.label);
+        list.append(chip);
+      });
+      wrap.append(list);
+    } else {
+      const note = document.createElement("span");
+      note.className = "sd-components-inline";
+      note.textContent = "single file — nothing else needed";
+      wrap.append(note);
+    }
+  } else {
+    arch.textContent = model.diffusion_arch || model.diffusion_label || "Diffusion component";
+    wrap.append(arch);
+  }
+  if (model.legacy_image_dir) {
+    const move = document.createElement("button");
+    move.type = "button";
+    move.className = "btn btn-ghost btn-compact";
+    move.dataset.migrateDiffusion = "1";
+    move.textContent = "Move to main models folder";
+    move.title = "This file is in the old Image Generation folder. Move every file from there into the main models folder.";
+    move.addEventListener("click", (event) => {
+      event.preventDefault();
+      migrateLegacyDiffusion();
+    });
+    wrap.append(move);
+  }
+  return wrap;
+}
+
+async function migrateLegacyDiffusion() {
+  let status;
+  try {
+    status = await api("/api/models/diffusion/legacy");
+  } catch (error) {
+    showToast(error.message || "Could not read the old image-model folder.", "error");
+    return;
+  }
+  if (!status?.count) {
+    showToast("The old image-model folder is already empty.");
+    return;
+  }
+  const ok = window.confirm(`Move ${status.count} file(s) from ${status.legacy_dir} to ${status.target_dir}? Diffusion servers and the Image Generation setting are updated to the new paths.`);
+  if (!ok) return;
+  try {
+    const result = await api("/api/models/diffusion/migrate", { method: "POST" });
+    const mapping = Object.fromEntries((result?.moved || []).map((item) => [item.from, item.to]));
+    servers.forEach((server) => {
+      SD_COMPANIONS.forEach(([key]) => {
+        if (mapping[server[key]]) server[key] = mapping[server[key]];
+      });
+      if (mapping[server.model]) server.model = mapping[server.model];
+    });
+    persistServers();
+    if (Array.isArray(result?.models)) libraryModels = result.models;
+    renderLibraryTable();
+    refreshModelSelects();
+    const skipped = (result?.skipped || []).length;
+    const failed = (result?.failed || []).length;
+    showToast(`Moved ${(result?.moved || []).length} file(s) to ${result?.target_dir}.${skipped ? ` ${skipped} skipped (already there).` : ""}${failed ? ` ${failed} failed.` : ""}`, failed ? "error" : "success");
+  } catch (error) {
+    showToast(error.message || "Could not move the files.", "error");
+  }
+}
+
 function renderLibraryTable() {
   const body = document.getElementById("library-table-body");
   const pill = document.getElementById("library-count-pill");
@@ -1372,7 +1472,15 @@ function renderLibraryTable() {
     const pills = makeCapabilityPills(caps);
     pills.classList.add("library-pills");
     pills.append(radarBadge(model.radar, { compact: true }), makeLocationPill(model));
+    if (isDiffusionModel(model)) {
+      const diffusionPill = document.createElement("span");
+      diffusionPill.className = "pill diffusion-pill";
+      diffusionPill.textContent = "DIFFUSION";
+      diffusionPill.title = model.diffusion_label || "Image generation (stable-diffusion.cpp)";
+      pills.prepend(diffusionPill);
+    }
     name.append(pills);
+    if (isDiffusionModel(model)) name.append(libraryDiffusionDetails(model));
     if (!model.is_projector && model.mmproj) {
       const paired = document.createElement("span");
       paired.className = "mmproj-note";
@@ -1559,7 +1667,14 @@ function assignModelToServer(modelId, serverId) {
     showToast("That model or server is no longer available.");
     return;
   }
+  if (!modelFitsServer(model, server)) {
+    showToast(isDiffusionModel(model)
+      ? `${model.name} is a diffusion model — add an Image · Stable Diffusion server to load it.`
+      : `${serverLabel(server)} is an image server — it only takes diffusion models.`, "error");
+    return;
+  }
   server.model = model.id;
+  if (serverKind(server) === "diffusion") autoFillCompanions(server, model);
   selectedServerId = server.id;
   persistServers();
   renderInstances();
@@ -1910,6 +2025,68 @@ function defaultServer() {
     ropeScale: 0,
     yarnOrigCtx: 0,
     ropeFreqBase: 0,
+    ...DIFFUSION_DEFAULTS,
+    kind: "llama",
+  };
+}
+
+/* v1.5.5: diffusion (stable-diffusion.cpp) servers share the Servers list with llama-server. */
+const SERVER_KINDS = { llama: "LLM · llama-server", diffusion: "Image · Stable Diffusion" };
+const SD_SAMPLERS = ["euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "ipndm", "ipndm_v", "lcm", "ddim_trailing", "tcd"];
+const SD_COMPANIONS = [
+  ["sdVae", "sd_vae", "VAE", "--vae", ["vae_sd", "vae_ae", "vae_qwen", "vae_wan"]],
+  ["sdClipL", "sd_clip_l", "CLIP-L", "--clip_l", ["clip_l"]],
+  ["sdClipG", "sd_clip_g", "CLIP-G", "--clip_g", ["clip_g"]],
+  ["sdT5xxl", "sd_t5xxl", "T5-XXL / UMT5", "--t5xxl", ["t5xxl", "umt5"]],
+  ["sdLlm", "sd_llm", "LLM text encoder", "--llm", ["qwen25vl", "llama31", "qwen3_4b"]],
+];
+const DIFFUSION_DEFAULTS = {
+  sdSteps: 20,
+  sdCfgScale: 7,
+  sdWidth: 512,
+  sdHeight: 512,
+  sdSampler: "",
+  sdNegativePrompt: "",
+  sdSeed: -1,
+  sdModelMode: "auto",
+  sdVae: "",
+  sdClipL: "",
+  sdClipG: "",
+  sdT5xxl: "",
+  sdLlm: "",
+};
+
+function serverKind(server) {
+  return server?.kind === "diffusion" ? "diffusion" : "llama";
+}
+
+function isDiffusionModel(model) {
+  return model?.kind === "diffusion";
+}
+
+function modelFitsServer(model, server) {
+  if (!model) return false;
+  if (serverKind(server) === "diffusion") return isDiffusionModel(model) && model.diffusion_role === "model";
+  return !isDiffusionModel(model);
+}
+
+function normalizeDiffusionFields(raw) {
+  const size = (value) => Math.max(64, Math.floor(clampNumber(value, 64, 2048, 512, true) / 64) * 64);
+  const path = (value) => (typeof value === "string" && value.length <= 4096 ? value : "");
+  return {
+    sdSteps: clampNumber(raw?.sdSteps ?? raw?.sd_steps, 1, 150, 20, true),
+    sdCfgScale: clampNumber(raw?.sdCfgScale ?? raw?.sd_cfg_scale, 0, 30, 7),
+    sdWidth: size(raw?.sdWidth ?? raw?.sd_width),
+    sdHeight: size(raw?.sdHeight ?? raw?.sd_height),
+    sdSampler: SD_SAMPLERS.includes(String(raw?.sdSampler ?? raw?.sd_sampler ?? "")) ? String(raw?.sdSampler ?? raw?.sd_sampler) : "",
+    sdNegativePrompt: String(raw?.sdNegativePrompt ?? raw?.sd_negative_prompt ?? "").slice(0, 2000),
+    sdSeed: clampNumber(raw?.sdSeed ?? raw?.sd_seed, -1, 4294967296, -1, true),
+    sdModelMode: ["auto", "full", "diffusion"].includes(String(raw?.sdModelMode ?? raw?.sd_model_mode ?? "")) ? String(raw?.sdModelMode ?? raw?.sd_model_mode) : "auto",
+    sdVae: path(raw?.sdVae ?? raw?.sd_vae),
+    sdClipL: path(raw?.sdClipL ?? raw?.sd_clip_l),
+    sdClipG: path(raw?.sdClipG ?? raw?.sd_clip_g),
+    sdT5xxl: path(raw?.sdT5xxl ?? raw?.sd_t5xxl),
+    sdLlm: path(raw?.sdLlm ?? raw?.sd_llm),
   };
 }
 
@@ -1975,6 +2152,8 @@ function normalizeServer(raw, index = 0) {
     ropeScale: clampNumber(raw?.ropeScale ?? raw?.rope_scale, 0, 64, 0),
     yarnOrigCtx: clampNumber(raw?.yarnOrigCtx ?? raw?.yarn_orig_ctx, 0, 1048576, 0, true),
     ropeFreqBase: clampNumber(raw?.ropeFreqBase ?? raw?.rope_freq_base, 0, 1e10, 0),
+    kind: serverKind(raw),
+    ...normalizeDiffusionFields(raw),
   };
 }
 
@@ -3078,11 +3257,17 @@ function openLoadMenu(anchor) {
     empty.disabled = true;
     menu.append(empty);
   } else {
+    const menuModel = modelById(modelId);
     servers.forEach((server) => {
       const item = document.createElement("button");
       item.type = "button";
       item.setAttribute("role", "menuitem");
       item.textContent = serverLabel(server);
+      // v1.5.5: diffusion models load into diffusion servers only (and LLMs into llama servers).
+      if (menuModel && !modelFitsServer(menuModel, server)) {
+        item.disabled = true;
+        item.title = isDiffusionModel(menuModel) ? "Image models load into Image · Stable Diffusion servers" : "LLMs load into llama-server servers";
+      }
       item.addEventListener("click", (event) => {
         event.preventDefault();
         closeMenu();
@@ -3230,7 +3415,14 @@ function renderInstances() {
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(Port ${server.port})`;
+    if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
+    if (serverKind(server) === "diffusion") {
+      const kindPill = document.createElement("span");
+      kindPill.className = "pill diffusion-pill";
+      kindPill.textContent = "DIFFUSION";
+      title.append(" ", kindPill);
+    }
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarRecord = modelRecordFor(server)?.radar;
     if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
@@ -3414,6 +3606,14 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   panel.dataset.mode = creating ? "create" : "edit";
   panel.innerHTML = `
     <form class="settings-form" action="#" method="get" autocomplete="off">
+      <label class="field field-full server-kind-field">
+        <span>Server type</span>
+        <select id="instance-kind" aria-label="Server type" aria-describedby="instance-kind-hint">
+          <option value="llama">LLM · llama-server</option>
+          <option value="diffusion">Image · Stable Diffusion</option>
+        </select>
+        <small class="hint" id="instance-kind-hint"></small>
+      </label>
       <label class="field field-full">
         <span class="label-slot" data-label="model"></span>
         <div class="select-with-location">
@@ -3423,6 +3623,55 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <span class="location-pill model-storage-pill" hidden></span>
         </div>
       </label>
+      <fieldset class="field-full diffusion-fieldset diffusion-only">
+        <legend>Image generation defaults</legend>
+        <div class="sd-requirements field-full" id="sd-requirements" role="status" aria-live="polite"></div>
+        <label class="field">
+          <span>Steps</span>
+          <input type="number" id="sd-steps" min="1" max="150" step="1" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>CFG scale</span>
+          <input type="number" id="sd-cfg" min="0" max="30" step="0.5" inputmode="decimal" />
+        </label>
+        <label class="field">
+          <span>Width</span>
+          <input type="number" id="sd-width" min="64" max="2048" step="64" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>Height</span>
+          <input type="number" id="sd-height" min="64" max="2048" step="64" inputmode="numeric" />
+        </label>
+        <label class="field">
+          <span>Sampler</span>
+          <select id="sd-sampler" aria-label="Sampling method">
+            <option value="">Model default</option>
+            ${SD_SAMPLERS.map((name) => `<option value="${name}">${name}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">
+          <span>Seed</span>
+          <input type="number" id="sd-seed" min="-1" step="1" inputmode="numeric" placeholder="-1 = random" />
+        </label>
+        <label class="field field-full">
+          <span>Negative prompt</span>
+          <input type="text" id="sd-negative" maxlength="2000" placeholder="blurry, low quality" />
+        </label>
+        <label class="field field-full">
+          <span>Weights type</span>
+          <select id="sd-model-mode" aria-label="Weights type">
+            <option value="auto">Auto (split weights when text encoders are set)</option>
+            <option value="full">Full checkpoint (-m)</option>
+            <option value="diffusion">Diffusion weights only (--diffusion-model)</option>
+          </select>
+        </label>
+        ${SD_COMPANIONS.map(([key, , label, flag]) => `
+        <label class="field field-full">
+          <span>${label} <code>${flag}</code></span>
+          <select data-sd-companion="${key}" id="sd-${key.slice(2).toLowerCase()}" aria-label="${label}"></select>
+        </label>`).join("")}
+        <small class="hint field-full">These defaults apply when an image request leaves them out. stable-diffusion.cpp runs once per request, so Start checks the files and marks this server Ready for <code>/v1/images/generations</code>.</small>
+      </fieldset>
       <div class="field field-full preset-field">
         <span>Model Preset</span>
         <div class="preset-chips" role="group" aria-label="Built-in model presets">
@@ -3589,6 +3838,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     const key = slot.dataset.label;
     slot.replaceWith(labelled(labelMap[key], key));
   });
+  applyServerKindLayout(panel, server, { creating });
 
   const port = panel.querySelector("#instance-port");
   const context = panel.querySelector("#context-length");
@@ -3703,8 +3953,9 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   const modelSelect = panel.querySelector("#instance-model");
   const gpuSelect = panel.querySelector("#instance-gpu");
   const gpuBadge = panel.querySelector("#instance-gpu-pro-badge");
-  fillModelSelect(modelSelect, server.model);
+  fillModelSelect(modelSelect, server.model, undefined, { kind: serverKind(server) });
   fillStandbySelect(standbyModel, server.standbyModel);
+  const syncDiffusion = bindDiffusionControls(panel, server);
   fillGpuAssignmentSelect(gpuSelect, isPro() ? server.gpuAssignment : String(primaryGpuIndex()));
   if (gpuSelect) {
     gpuSelect.disabled = !isPro();
@@ -3720,6 +3971,11 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     syncMmproj();
     syncThinkingLocal();
     syncContextControls();
+    if (serverKind(server) === "diffusion") {
+      autoFillCompanions(server, modelRecordFor(server));
+      persistServers();
+      syncDiffusion();
+    }
   });
   gpuSelect?.addEventListener("change", () => {
     if (!isPro()) {
@@ -3848,6 +4104,188 @@ function contextMemoryWarning(model, server) {
     return `${kvLabel} + model ${formatGb(size / gib)} ≈ ${formatGb(need / gib)} — more than the ${formatGb((availBytes + vram) / gib)} free right now; it may swap or fail to load.`;
   }
   return "";
+}
+
+/* v1.5.5: one shared panel for both server kinds; LLM-only fields hide on diffusion servers. */
+const LLAMA_ONLY_SELECTORS = [
+  ".preset-field", "#instance-port", "#instance-gpu-field", "#instance-main-gpu-field", "#instance-tensor-split-field",
+  ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
+  "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
+  "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
+  "#instance-standby-wrap",
+];
+
+function applyServerKindLayout(panel, server, { creating = false } = {}) {
+  const kind = serverKind(server);
+  panel.dataset.kind = kind;
+  LLAMA_ONLY_SELECTORS.forEach((selector) => {
+    panel.querySelectorAll(selector).forEach((el) => {
+      const host = el.matches("input, select") ? el.closest("label.field, label.check-field, .field") || el : el;
+      host.classList.add("llama-only");
+    });
+  });
+  const kindSelect = panel.querySelector("#instance-kind");
+  const kindHint = panel.querySelector("#instance-kind-hint");
+  if (kindSelect) {
+    kindSelect.value = kind;
+    kindSelect.disabled = !creating;
+    if (kindHint) {
+      kindHint.textContent = creating
+        ? (kind === "diffusion" ? "Image server: picks only diffusion models (SD / SDXL / Flux / Qwen-Image)." : "LLM server: picks only .gguf language models.")
+        : "Fixed for this server — add a new server to use the other type.";
+    }
+    kindSelect.addEventListener("change", () => {
+      if (!creating) return;
+      server.kind = kindSelect.value === "diffusion" ? "diffusion" : "llama";
+      server.model = "";
+      const host = panel.parentElement;
+      if (host) host.replaceChildren(renderInstancePanel(server, { mode: "create" }));
+    });
+  }
+  const flags = panel.querySelector("#instance-flags");
+  if (flags && kind === "diffusion") {
+    flags.placeholder = "--vae-tiling --diffusion-fa";
+    const label = flags.closest("label")?.querySelector("span");
+    if (label) label.textContent = "Extra sd-cli flags";
+  }
+}
+
+const SD_LLM_ENCODER_RE = /qwen[-_]?2[._]?5[-_]?vl|llama[-_]?3[._]?1.*8b|qwen[-_]?3[-_]?4b/i;
+
+function companionCandidates(key) {
+  const spec = SD_COMPANIONS.find(([name]) => name === key);
+  const ids = spec ? spec[4] : [];
+  const role = key === "sdVae" ? "vae" : "text_encoder";
+  const list = libraryModels.filter((model) => {
+    if (isDiffusionModel(model) && model.diffusion_role === role) return true;
+    return key === "sdLlm" && !isDiffusionModel(model) && !model.is_projector && SD_LLM_ENCODER_RE.test(model.filename || model.name || "");
+  });
+  return list.sort((a, b) => (ids.includes(b.diffusion_component) ? 1 : 0) - (ids.includes(a.diffusion_component) ? 1 : 0));
+}
+
+function fillCompanionSelect(select, server) {
+  const key = select.dataset.sdCompanion;
+  const current = server?.[key] || "";
+  select.replaceChildren();
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "None (built into the model)";
+  select.append(none);
+  companionCandidates(key).forEach((model) => {
+    const option = document.createElement("option");
+    option.value = model.path;
+    option.textContent = `${model.name} (${model.size_human}) [${modelStorageLabel(model)}]`;
+    select.append(option);
+  });
+  if (current && ![...select.options].some((option) => option.value === current)) {
+    const orphan = document.createElement("option");
+    orphan.value = current;
+    orphan.textContent = `${current.split("/").pop()} (missing)`;
+    select.append(orphan);
+  }
+  select.value = current;
+}
+
+const FLAG_TO_COMPANION = Object.fromEntries(SD_COMPANIONS.map(([key, , , flag]) => [flag, key]));
+
+function autoFillCompanions(server, model) {
+  if (!server || !model || !Array.isArray(model.diffusion_components)) return [];
+  const filled = [];
+  model.diffusion_components.forEach((component) => {
+    const key = FLAG_TO_COMPANION[component.flag];
+    if (!key || server[key] || !component.present || !component.matches?.length) return;
+    if (!component.required) return; // optional VAEs stay "built in" unless picked by hand
+    server[key] = component.matches[0];
+    filled.push(component.label);
+  });
+  return filled;
+}
+
+function diffusionRequirementItems(model, server = null) {
+  if (!model || !Array.isArray(model.diffusion_components)) return [];
+  return model.diffusion_components.map((component) => {
+    const key = FLAG_TO_COMPANION[component.flag];
+    const chosen = key && server ? server[key] : "";
+    const state = chosen ? "selected" : component.present ? "present" : component.required ? "missing" : "optional";
+    return { ...component, state, chosen };
+  });
+}
+
+function renderDiffusionRequirements(box, model, server = null) {
+  if (!box) return;
+  box.replaceChildren();
+  if (!model) {
+    box.textContent = "Pick a diffusion model to see its architecture and the files it needs.";
+    return;
+  }
+  const head = document.createElement("div");
+  head.className = "sd-arch-line";
+  const pill = document.createElement("span");
+  pill.className = "pill diffusion-pill";
+  pill.textContent = "DIFFUSION";
+  const arch = document.createElement("strong");
+  arch.textContent = model.diffusion_arch && model.diffusion_arch !== "Unknown" ? model.diffusion_arch : "Unknown architecture";
+  head.append(pill, " ", arch);
+  box.append(head);
+  const items = diffusionRequirementItems(model, server);
+  if (!items.length) {
+    const note = document.createElement("small");
+    note.className = "hint";
+    note.textContent = "Single-file checkpoint — no extra VAE or text encoder needed.";
+    box.append(note);
+    return;
+  }
+  const list = document.createElement("ul");
+  list.className = "sd-components";
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    li.className = `sd-component is-${item.state}`;
+    li.dataset.component = item.id;
+    const mark = { selected: "✓", present: "✓", missing: "✗", optional: "○" }[item.state];
+    const where = item.chosen ? item.chosen.split("/").pop() : item.matches?.[0]?.split("/").pop() || "";
+    const text = {
+      selected: `selected: ${where}`,
+      present: `present: ${where}`,
+      missing: "missing — download it into your models folder",
+      optional: "optional (built into most checkpoints)",
+    }[item.state];
+    li.textContent = `${mark} ${item.label} (${item.flag}) — ${text}`;
+    list.append(li);
+  });
+  box.append(list);
+}
+
+function bindDiffusionControls(panel, server) {
+  const box = panel.querySelector("#sd-requirements");
+  const sync = () => {
+    if (serverKind(server) !== "diffusion") return;
+    panel.querySelectorAll("[data-sd-companion]").forEach((select) => fillCompanionSelect(select, server));
+    renderDiffusionRequirements(box, modelRecordFor(server), server);
+  };
+  const fields = [
+    ["#sd-steps", "sdSteps"], ["#sd-cfg", "sdCfgScale"], ["#sd-width", "sdWidth"], ["#sd-height", "sdHeight"],
+    ["#sd-sampler", "sdSampler"], ["#sd-seed", "sdSeed"], ["#sd-negative", "sdNegativePrompt"], ["#sd-model-mode", "sdModelMode"],
+  ];
+  fields.forEach(([selector, key]) => {
+    const input = panel.querySelector(selector);
+    if (!input) return;
+    input.value = String(server[key] ?? "");
+    input.addEventListener("change", () => {
+      const next = normalizeDiffusionFields({ ...server, [key]: input.matches("input[type=number]") ? Number(input.value) : input.value });
+      server[key] = next[key];
+      input.value = String(server[key]);
+      persistServers();
+    });
+  });
+  panel.querySelectorAll("[data-sd-companion]").forEach((select) => {
+    select.addEventListener("change", () => {
+      server[select.dataset.sdCompanion] = select.value;
+      persistServers();
+      renderDiffusionRequirements(box, modelRecordFor(server), server);
+    });
+  });
+  sync();
+  return sync;
 }
 
 function bindContextControls(panel, server, { creating = false } = {}) {
@@ -4755,7 +5193,27 @@ function serverStartPayload(server) {
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
+    kind: serverKind(server),
+    ...(serverKind(server) === "diffusion" ? diffusionStartFields(server) : {}),
   };
+}
+
+function diffusionStartFields(server) {
+  const fields = normalizeDiffusionFields(server);
+  const payload = {
+    sd_steps: fields.sdSteps,
+    sd_cfg_scale: fields.sdCfgScale,
+    sd_width: fields.sdWidth,
+    sd_height: fields.sdHeight,
+    sd_sampler: fields.sdSampler,
+    sd_negative_prompt: fields.sdNegativePrompt,
+    sd_seed: fields.sdSeed,
+    sd_model_mode: fields.sdModelMode,
+  };
+  SD_COMPANIONS.forEach(([key, apiKey]) => {
+    payload[apiKey] = fields[key] || "";
+  });
+  return payload;
 }
 
 const lastRuntimeStatus = {};
