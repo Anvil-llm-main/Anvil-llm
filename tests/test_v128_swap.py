@@ -96,7 +96,7 @@ class StandbySwapAndUxTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.7")
+        self.assertEqual(self.health.get("version"), "1.5.8")
 
     def _wait_running(self, server_id: str):
         deadline = time.time() + 8

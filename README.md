@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.7"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.8"}`.
+
+## v1.5.8 highlights
+
+- **Licensing (Free and Pro):** Settings → Licence shows your machine code (with Copy), lets you paste a licence key, remove it, or **Deregister this machine** (gives a code to send to the seller when you move to new hardware). Keys are checked offline; no account or internet needed. **Free is fully usable**: with no key, an expired trial or a key for another machine you simply stay on Free and nothing is deleted. Pro unlocks running several servers at once, standby/fallback models and failover, multi-GPU pinning and tensor split, and dynamic model switching. Trial keys show "Trial, N days left" and fall back to Free when they end. The media features from v1.5.7 are all Free. The old Free/Pro test switch is gone. See `docs/LICENSING-PLAN.md`.
 
 ## v1.5.7 highlights
 
@@ -53,17 +57,17 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.6`, `1.5.6a`, `1.5.7` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.7-beta.1`, `1.5.7-beta.2` … |
+| Stable (default) | `main` | `1.5.6`, `1.5.7`, `1.5.8` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 
 1. `git switch beta && git merge --ff-only main` (beta always starts from the current release).
-2. Commit the preview work and set `__version__` in `backend/__init__.py` (and `pyproject.toml`) to the *next* version with a beta suffix, e.g. `1.5.7-beta.1`. Add a `## v1.5.7-beta.1` CHANGELOG entry.
+2. Commit the preview work and set `__version__` in `backend/__init__.py` (and `pyproject.toml`) to the *next* version with a beta suffix, e.g. `1.5.9-beta.1`. Add a `## v1.5.9-beta.1` CHANGELOG entry.
 3. `git push origin beta`. Beta users see it on their next check; Stable users never do.
-4. Promote: when it is ready, set the version to `1.5.7`, then `git switch main && git merge --ff-only beta && git push origin main`.
+4. Promote: when it is ready, set the version to `1.5.9`, then `git switch main && git merge --ff-only beta && git push origin main`.
 
-Rules: never force-push `beta` (the git updater fast-forwards). A beta sorts *below* its final release (`1.5.7-beta.2` < `1.5.7`), so Beta users are offered the final build. A Beta user switching back to Stable is not downgraded; they stay put until Stable passes their version. If the `beta` branch does not exist yet, the Beta channel reports "No Beta builds are published yet".
+Rules: never force-push `beta` (the git updater fast-forwards). A beta sorts *below* its final release (`1.5.9-beta.2` < `1.5.9`), so Beta users are offered the final build. A Beta user switching back to Stable is not downgraded; they stay put until Stable passes their version. If the `beta` branch does not exist yet, the Beta channel reports "No Beta builds are published yet".
 
 llama.cpp channels: *Stable* follows the `latest` GitHub release (`v1.1.x`, whose `nightly-tag.txt` names the matching build); *Nightly* picks the newest `bNNNN` prerelease that has an asset for this host.
 
