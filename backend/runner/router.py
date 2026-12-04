@@ -49,16 +49,33 @@ def _active_instances() -> list:
     return [item for item in running_servers() if item.status == "running"]
 
 
+def _remote_instances() -> list:
+    """Stage 4c-5 (PRO-CANDIDATE, not gated): endpoints advertised by online cluster workers."""
+    try:
+        from backend.cluster.master import remote_runtimes
+
+        return remote_runtimes()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def resolve_runtime(model: str | None = None):
+    """Local instances first; then OpenAI endpoints hosted on cluster workers."""
     active = _active_instances()
-    if not active:
-        raise HTTPException(status_code=503, detail="No inference instance is running.")
     needle = str(model or "").strip()
-    if not needle:
+    if active and not needle:
         return active[0]
     for item in active:
         if needle in _model_ids(item):
             return item
+    remote = _remote_instances()
+    if remote and not needle and not active:
+        return remote[0]
+    for item in remote:
+        if needle and needle in _model_ids(item):
+            return item
+    if not active and not remote:
+        raise HTTPException(status_code=503, detail="No inference instance is running.")
     raise HTTPException(status_code=404, detail="No running instance is serving that model.")
 
 
@@ -82,9 +99,33 @@ def _base_url(runtime) -> str:
 
 
 def _headers_for(runtime) -> dict[str, str]:
+    remote_key = (getattr(runtime, "config", None) or {}).get("_remote_key")
+    if (getattr(runtime, "config", None) or {}).get("_cluster_worker"):
+        return {"Authorization": f"Bearer {remote_key}"} if remote_key else {}
     from backend.runner.llama import get_runner as llama_runner
 
     return llama_runner().upstream_headers(runtime)
+
+
+# Stage 4c-5: fail fast when a cluster worker's endpoint is unreachable.
+CONNECT_TIMEOUT = 10.0
+
+
+def _request_timeout(runtime, read):
+    """Cluster worker endpoints get a short connect timeout so a dead worker fails fast."""
+    if (getattr(runtime, "config", None) or {}).get("_cluster_worker"):
+        return httpx.Timeout(read, connect=CONNECT_TIMEOUT)
+    return read
+
+
+def _note_remote_failure(runtime, exc) -> None:
+    if (getattr(runtime, "config", None) or {}).get("_cluster_worker"):
+        try:
+            from backend.cluster.master import note_remote_failure
+
+            note_remote_failure(runtime, f"{type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _open_stream(runtime, path: str, body: dict[str, Any]):
@@ -93,10 +134,11 @@ async def _open_stream(runtime, path: str, body: dict[str, Any]):
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream", **_headers_for(runtime)}
     client = httpx.AsyncClient(timeout=None, follow_redirects=True)
     try:
-        request = client.build_request("POST", url, json=body, headers=headers)
+        request = client.build_request("POST", url, json=body, headers=headers, timeout=_request_timeout(runtime, None))
         response = await client.send(request, stream=True)
     except Exception as exc:  # noqa: BLE001
         await client.aclose()
+        _note_remote_failure(runtime, exc)
         raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
     if response.status_code >= 400:
         detail = await response.aread()
@@ -136,7 +178,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
     try:
         started = time.perf_counter()
         async with httpx.AsyncClient(timeout=600.0, follow_redirects=True) as client:
-            response = await client.post(url, json=body, headers=headers)
+            response = await client.post(url, json=body, headers=headers, timeout=_request_timeout(runtime, 600.0))
             if response.status_code >= 400:
                 raise HTTPException(
                     status_code=response.status_code,
@@ -149,6 +191,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
+        _note_remote_failure(runtime, exc)
         raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
     finally:
         inflight.finish(req)
@@ -246,6 +289,15 @@ def _sse(payloads: list[dict[str, Any]], req=None, *, kind: str = "chat") -> Str
 def list_unified_models() -> dict:
     _require_enabled()
     data = [_model_entry(item) for item in _active_instances()]
+    seen = {entry["id"] for entry in data}
+    for item in _remote_instances():
+        entry = _model_entry(item)
+        if entry["id"] in seen:
+            continue
+        seen.add(entry["id"])
+        entry["owned_by"] = "anvil-worker"
+        entry["worker_id"] = item.config.get("_cluster_worker")
+        data.append(entry)
     return {"object": "list", "data": data}
 
 

@@ -193,6 +193,13 @@ def embedding_mode(runtime: ServerRuntime) -> bool:
 
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
+    rpc_endpoints = list(runtime.rpc_endpoints or [])
+    if rpc_endpoints:
+        # Stage 4c-5: layers must be "offloaded" for llama.cpp to place them on RPC devices,
+        # even on a CPU-only master. 0 means "all" here.
+        if "--rpc" in _user_flags(runtime.extra_flags):
+            raise HTTPException(status_code=400, detail="Remove --rpc from Extra flags: cluster workers are chosen in the server's Cluster section.")
+        layers = int(runtime.layers or 0) or 999
     threads = int(runtime.config.get("threads") or 0) or default_threads()
     command = [
         str(binary),
@@ -216,6 +223,10 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     command.extend(gpu_args(runtime))
     command.extend(context_args(runtime))
     command.extend(moe_command_args(runtime, binary))
+    if rpc_endpoints:
+        from backend.cluster.master import rpc_command_args
+
+        command.extend(rpc_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
     return command
 
@@ -477,6 +488,13 @@ def _signal_pid(pid: int, sig: int) -> bool:
             return False
 
 
+def _running_text(runtime: ServerRuntime) -> str:
+    count = len(runtime.rpc_endpoints or [])
+    if not count:
+        return "Running"
+    return f"Running · split over {count} worker{'s' if count != 1 else ''}"
+
+
 class LlamaServerRunner(Runner):
     name = "llama-server"
 
@@ -507,6 +525,10 @@ class LlamaServerRunner(Runner):
         if not runtime.model or not model.is_file():
             raise HTTPException(status_code=400, detail="Choose a .gguf model that exists on this host before starting.")
         runtime.emulated = False
+        # Stage 4c-5: pick reachable cluster workers (probes rpc-server; may raise on policy "fail").
+        from backend.cluster.master import resolve_rpc_endpoints
+
+        await resolve_rpc_endpoints(runtime)
         command = build_command(binary, runtime)
         from backend.inference_key import active_key
 
@@ -572,7 +594,7 @@ class LlamaServerRunner(Runner):
             raise
         runtime.status = "running"
         runtime.progress = 100
-        runtime.status_text = "Running"
+        runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
         append_log("INFO", self.name, label, f"healthy on {base}")
         return runtime
@@ -718,7 +740,7 @@ class LlamaServerRunner(Runner):
                 raise HTTPException(status_code=500, detail="Re-attached llama-server did not become healthy in time.")
         runtime.status = "running"
         runtime.progress = 100
-        runtime.status_text = "Running"
+        runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
         runtime.error = ""
         return True

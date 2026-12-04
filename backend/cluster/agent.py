@@ -1,0 +1,996 @@
+#!/usr/bin/env python3
+"""anvil-worker: the light Anvil-LLM cluster worker agent (Stage 4c-5).
+
+Stdlib only, single file, so a worker needs nothing but Python 3.8+. It:
+
+* joins an Anvil-LLM master with the master's address + join token,
+* runs llama.cpp's ``rpc-server`` (the same llama.cpp build as the master; downloaded if
+  missing) and restarts it if it crashes,
+* sends a heartbeat with telemetry (CPU, RAM, GPUs, rpc-server state) every few seconds,
+* serves a small local status page (default http://<worker>:50070/).
+
+Run with no arguments for the guided menu:
+  1) Add this worker to a master   2) Remove it from the master   3) Uninstall   4) Status
+
+Non-interactive: ``anvil-worker setup --master https://192.168.1.143 --token anvj_… [--insecure]``.
+
+PRO-CANDIDATE: workers are free; Cluster Control on the master is a Pro candidate (not gated).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+AGENT_VERSION = "1.0.0"
+DEFAULT_RPC_PORT = 50052
+DEFAULT_AGENT_PORT = 50070
+LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
+GITHUB_API = os.environ.get("ANVIL_GITHUB_API", "https://api.github.com").rstrip("/")
+SERVICE_NAME = "anvil-worker"
+SERVICE_USER = "anvil-worker"
+EXCLUDE_TOKENS = ("cuda", "rocm", "hip", "sycl", "openvino", "kleidiai", "musa", "cann", "s390x", "xcframework")
+
+
+# ---------------------------------------------------------------------------------------
+# paths + config
+# ---------------------------------------------------------------------------------------
+def is_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def home_dir() -> Path:
+    override = os.environ.get("ANVIL_WORKER_HOME")
+    if override:
+        return Path(override).expanduser()
+    if is_root() or Path("/opt/anvil-worker/anvil_worker.py").exists():
+        return Path("/opt/anvil-worker")
+    return Path.home() / ".local" / "share" / "anvil-worker"
+
+
+def config_path() -> Path:
+    override = os.environ.get("ANVIL_WORKER_CONFIG")
+    if override:
+        return Path(override).expanduser()
+    if os.environ.get("ANVIL_WORKER_HOME"):
+        return home_dir() / "config.json"
+    if is_root() or Path("/etc/anvil-worker/config.json").exists():
+        return Path("/etc/anvil-worker/config.json")
+    return Path.home() / ".config" / "anvil-worker" / "config.json"
+
+
+def load_config() -> dict:
+    try:
+        data = json.loads(config_path().read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(cfg: dict) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    if is_root():
+        _chown_service_user(path)
+
+
+def _chown_service_user(path: Path) -> None:
+    try:
+        import pwd
+
+        entry = pwd.getpwnam(SERVICE_USER)
+        os.chown(path, entry.pw_uid, entry.pw_gid)
+    except (KeyError, ImportError, OSError):
+        pass
+
+
+def joined(cfg: dict) -> bool:
+    return bool(cfg.get("master") and cfg.get("worker_id") and cfg.get("secret"))
+
+
+# ---------------------------------------------------------------------------------------
+# HTTP to the master
+# ---------------------------------------------------------------------------------------
+class MasterError(Exception):
+    def __init__(self, status: int, message: str, payload: object = None):
+        super().__init__(message)
+        self.status = status
+        self.payload = payload
+
+
+def _ssl_context(cfg: dict):
+    if cfg.get("ca_file"):
+        return ssl.create_default_context(cafile=cfg["ca_file"])
+    if cfg.get("insecure"):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    return ssl.create_default_context()
+
+
+def master_request(cfg: dict, method: str, path: str, body: dict | None = None, *, auth: bool = True, timeout: float = 10.0) -> dict:
+    url = str(cfg.get("master") or "").rstrip("/") + path
+    data = json.dumps(body or {}).encode() if body is not None else None
+    headers = {"Content-Type": "application/json", "User-Agent": f"anvil-worker/{AGENT_VERSION}"}
+    if auth:
+        headers["X-Anvil-Worker"] = str(cfg.get("worker_id") or "")
+        headers["Authorization"] = f"Bearer {cfg.get('secret') or ''}"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    kwargs = {"timeout": timeout}
+    if url.startswith("https://"):
+        kwargs["context"] = _ssl_context(cfg)
+    try:
+        with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (master URL is user-chosen)
+            raw = response.read()
+            return json.loads(raw.decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode() or "{}")
+        except Exception:  # noqa: BLE001
+            payload = {}
+        detail = payload.get("detail") if isinstance(payload, dict) else None
+        message = detail.get("message") if isinstance(detail, dict) else detail
+        raise MasterError(exc.code, str(message or exc.reason), payload) from None
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise MasterError(0, f"could not reach the master at {cfg.get('master')}: {reason}") from None
+
+
+def normalize_master(value: str) -> str:
+    text = str(value or "").strip().rstrip("/")
+    if not text:
+        return ""
+    if not re.match(r"^https?://", text):
+        text = "https://" + text
+    return text
+
+
+def local_ip_towards(master: str) -> str:
+    """The address this machine uses to reach the master (what the master should dial)."""
+    host = urllib.parse.urlparse(master).hostname or "8.8.8.8"
+    try:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.connect((host, 9))
+            return sock.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return ""
+
+
+def machine_id() -> str:
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            text = Path(path).read_text().strip()
+            if text:
+                return hashlib.sha256(text.encode()).hexdigest()[:32]
+        except OSError:
+            continue
+    return hashlib.sha256(socket.gethostname().encode()).hexdigest()[:32]
+
+
+# ---------------------------------------------------------------------------------------
+# telemetry
+# ---------------------------------------------------------------------------------------
+_CPU_PREV: tuple[int, int] | None = None
+
+
+def _cpu_times() -> tuple[int, int] | None:
+    try:
+        parts = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+        values = [int(x) for x in parts]
+    except (OSError, ValueError, IndexError):
+        return None
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    return sum(values), idle
+
+
+def cpu_percent() -> float | None:
+    global _CPU_PREV
+    now = _cpu_times()
+    if now is None:
+        return None
+    prev, _CPU_PREV = _CPU_PREV, now
+    if prev is None:
+        return None
+    total = now[0] - prev[0]
+    idle = now[1] - prev[1]
+    return round(100.0 * (total - idle) / total, 1) if total > 0 else 0.0
+
+
+def meminfo() -> dict:
+    out: dict = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, rest = line.partition(":")
+            out[key] = int(rest.strip().split()[0]) * 1024
+    except (OSError, ValueError, IndexError):
+        return {}
+    total = out.get("MemTotal", 0)
+    available = out.get("MemAvailable", out.get("MemFree", 0))
+    return {"ram_total": total, "ram_used": max(0, total - available), "ram_available": available}
+
+
+def gpu_stats() -> list[dict]:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    try:
+        proc = subprocess.run(
+            [exe, "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=4, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    gpus = []
+    for line in proc.stdout.splitlines():
+        cols = [c.strip() for c in line.split(",")]
+        if len(cols) < 6:
+            continue
+
+        def num(value: str):
+            try:
+                return float(value)
+            except ValueError:
+                return None
+
+        gpus.append({
+            "index": int(num(cols[0]) or 0), "name": cols[1], "util": num(cols[2]),
+            "vram_used": int((num(cols[3]) or 0) * 1024 * 1024), "vram_total": int((num(cols[4]) or 0) * 1024 * 1024),
+            "temp": num(cols[5]),
+        })
+    return gpus
+
+
+def host_info() -> dict:
+    cpu_model = ""
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.lower().startswith("model name"):
+                cpu_model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    gpus = gpu_stats()
+    return {
+        "hostname": socket.gethostname(),
+        "os": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine(),
+        "cpu_model": cpu_model,
+        "cpu_count": os.cpu_count() or 1,
+        "ram_total": meminfo().get("ram_total", 0),
+        "gpus": [{"name": g["name"], "vram_total": g["vram_total"]} for g in gpus],
+        "agent_version": AGENT_VERSION,
+        "python": platform.python_version(),
+    }
+
+
+def telemetry() -> dict:
+    mem = meminfo()
+    try:
+        load = list(os.getloadavg())
+    except (OSError, AttributeError):
+        load = []
+    return {"cpu_percent": cpu_percent(), **mem, "load": load, "gpus": gpu_stats(), "ts": time.time()}
+
+
+# ---------------------------------------------------------------------------------------
+# llama.cpp rpc-server: find, download, supervise
+# ---------------------------------------------------------------------------------------
+def _executable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def find_rpc_server(cfg: dict | None = None) -> Path | None:
+    cfg = cfg or {}
+    candidates: list[Path] = []
+    for value in (os.environ.get("ANVIL_RPC_SERVER"), cfg.get("rpc_server")):
+        if value:
+            candidates.append(Path(value).expanduser())
+    llama_dir = home_dir() / "llama"
+    build = str(cfg.get("llama_build") or "")
+    if build and (llama_dir / build).is_dir():
+        candidates.extend(sorted((llama_dir / build).rglob("rpc-server")))
+    if llama_dir.is_dir():
+        candidates.extend(sorted(llama_dir.rglob("rpc-server"), reverse=True))
+    anvil_core = Path("/opt/llm-dash/data/llama-core/current")
+    if anvil_core.is_dir():
+        candidates.extend(sorted(anvil_core.rglob("rpc-server")))
+    which = shutil.which("rpc-server")
+    if which:
+        candidates.append(Path(which))
+    for path in candidates:
+        if _executable(path):
+            return path
+    return None
+
+
+def _arch_token() -> str:
+    machine = platform.machine().lower()
+    if machine in {"x86_64", "amd64"}:
+        return "x64"
+    if machine in {"aarch64", "arm64"}:
+        return "arm64"
+    return machine
+
+
+def _has_token(name: str, token: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", name) is not None
+
+
+def pick_asset(assets: list[dict], backend: str = "cpu", arch: str | None = None, system: str | None = None) -> dict | None:
+    """Pick the llama.cpp release archive for this host (Linux: ``…-bin-ubuntu-<arch>``)."""
+    arch = arch or _arch_token()
+    system = (system or platform.system()).lower()
+    os_tokens = ("ubuntu", "linux") if system == "linux" else ("macos",) if system == "darwin" else (system,)
+    backend = (backend or "cpu").lower()
+    best = None
+    for asset in assets or []:
+        name = str(asset.get("name") or "").lower()
+        if not (name.endswith(".zip") or name.endswith(".tar.gz")):
+            continue
+        if not any(_has_token(name, tok) for tok in os_tokens) or not _has_token(name, arch):
+            continue
+        if any(_has_token(name, tok) for tok in EXCLUDE_TOKENS):
+            continue
+        has_vulkan = _has_token(name, "vulkan")
+        if backend == "vulkan" and not has_vulkan:
+            continue
+        if backend != "vulkan" and has_vulkan:
+            continue
+        if best is None or len(name) < len(str(best.get("name") or "")):
+            best = asset
+    return best
+
+
+def _github_json(url: str) -> dict:
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "anvil-worker"})
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        return json.loads(response.read().decode())
+
+
+def _safe_extract(archive: Path, dest: Path) -> None:
+    dest = dest.resolve()
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            for member in zf.infolist():
+                target = (dest / member.filename).resolve()
+                if not str(target).startswith(str(dest)):
+                    raise RuntimeError(f"unsafe path in archive: {member.filename}")
+                zf.extract(member, dest)
+                mode = (member.external_attr >> 16) & 0o777
+                if mode:
+                    os.chmod(target, mode)
+    else:
+        with tarfile.open(archive) as tf:
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(dest, filter="data")
+            else:
+                safe = []
+                for member in tf.getmembers():
+                    target = (dest / member.name).resolve()
+                    if not str(target).startswith(str(dest)):
+                        raise RuntimeError(f"unsafe path in archive: {member.name}")
+                    if member.issym() or member.islnk():
+                        base = target.parent if member.issym() else dest
+                        if not str((base / member.linkname).resolve()).startswith(str(dest)):
+                            raise RuntimeError(f"unsafe link in archive: {member.name}")
+                    if member.isdev():
+                        continue
+                    safe.append(member)
+                tf.extractall(dest, members=safe)  # noqa: S202 (members checked above)
+    for path in dest.rglob("*"):
+        if path.is_file() and (path.name in {"rpc-server", "llama-server", "llama-cli"} or path.suffix == ".so" or ".so." in path.name):
+            path.chmod(path.stat().st_mode | 0o755)
+
+
+def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
+    """Download the llama.cpp release (same build as the master when known) and return rpc-server."""
+    url = f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/tags/{build}" if build else f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/latest"
+    try:
+        release = _github_json(url)
+    except Exception as exc:  # noqa: BLE001
+        if not build:
+            raise RuntimeError(f"could not read llama.cpp releases: {exc}") from exc
+        say(f"  Build {build} not found ({exc}); using the latest release instead.")
+        release = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/latest")
+    tag = str(release.get("tag_name") or build or "latest")
+    asset = pick_asset(release.get("assets") or [], backend)
+    if not asset:
+        raise RuntimeError(f"llama.cpp {tag} has no {backend} build for {platform.system()} {_arch_token()}")
+    dest = home_dir() / "llama" / tag
+    dest.mkdir(parents=True, exist_ok=True)
+    say(f"  Downloading {asset['name']} …")
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / asset["name"]
+        request = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "anvil-worker"})
+        with urllib.request.urlopen(request, timeout=600) as response, open(archive, "wb") as out:  # noqa: S310
+            shutil.copyfileobj(response, out, 1024 * 1024)
+        _safe_extract(archive, dest)
+    found = sorted(dest.rglob("rpc-server"))
+    if not found:
+        raise RuntimeError(f"{asset['name']} does not contain rpc-server")
+    return found[0]
+
+
+def port_open(host: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+class RpcSupervisor:
+    """Keeps llama.cpp rpc-server running; restarts it with backoff when it exits."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.proc: subprocess.Popen | None = None
+        self.restarts = 0
+        self.error = ""
+        self.started_at = 0.0
+        self.binary: Path | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def port(self) -> int:
+        return int(self.cfg.get("rpc_port") or DEFAULT_RPC_PORT)
+
+    def command(self, binary: Path) -> list[str]:
+        cmd = [str(binary), "-H", str(self.cfg.get("rpc_bind") or "0.0.0.0"), "-p", str(self.port)]
+        if self.cfg.get("rpc_cache"):
+            cmd.append("-c")
+        if int(self.cfg.get("rpc_threads") or 0) > 0:
+            cmd += ["-t", str(int(self.cfg["rpc_threads"]))]
+        if self.cfg.get("rpc_device"):
+            cmd += ["-d", str(self.cfg["rpc_device"])]
+        return cmd
+
+    def _spawn(self) -> None:
+        binary = find_rpc_server(self.cfg)
+        self.binary = binary
+        if binary is None:
+            self.error = "rpc-server not found; run 'anvil-worker setup' to download llama.cpp"
+            return
+        log_path = home_dir() / "logs" / "rpc-server.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log = open(log_path, "ab")
+        except OSError:
+            log = subprocess.DEVNULL
+        env = dict(os.environ)
+        env["LD_LIBRARY_PATH"] = str(binary.parent) + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        try:
+            self.proc = subprocess.Popen(self.command(binary), stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            self.started_at = time.time()
+            self.error = ""
+        except OSError as exc:
+            self.error = f"could not start rpc-server: {exc}"
+            self.proc = None
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()
+
+    def _loop(self) -> None:
+        backoff = 1.0
+        while not self._stop.is_set():
+            with self._lock:
+                if self.proc is None or self.proc.poll() is not None:
+                    if self.proc is not None:
+                        code = self.proc.returncode
+                        self.error = f"rpc-server exited (code {code}); restarting"
+                        self.restarts += 1
+                        self.proc = None
+                        if time.time() - self.started_at > 60:
+                            backoff = 1.0
+                    self._spawn()
+                    wait = backoff
+                    backoff = min(30.0, backoff * 2)
+                else:
+                    wait = 1.0
+            self._stop.wait(wait)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="rpc-supervisor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            proc, self.proc = self.proc, None
+        if proc and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    def state(self) -> dict:
+        running = bool(self.proc and self.proc.poll() is None)
+        listening = running and port_open("127.0.0.1", self.port, 0.5)
+        return {
+            "running": bool(running and listening),
+            "process": running,
+            "listening": listening,
+            "pid": self.proc.pid if running and self.proc else None,
+            "port": self.port,
+            "restarts": self.restarts,
+            "error": "" if listening else (self.error or ("starting" if running else "not running")),
+            "binary": str(self.binary or ""),
+            "build": str(self.cfg.get("llama_build") or ""),
+        }
+
+
+# ---------------------------------------------------------------------------------------
+# daemon: heartbeats + local status page
+# ---------------------------------------------------------------------------------------
+class Agent:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.rpc = RpcSupervisor(cfg)
+        self.master_state = "starting"
+        self.master_error = ""
+        self.last_ok = 0.0
+        self.interval = float(cfg.get("heartbeat_interval") or 10)
+        self.removed = False
+        self.disabled = False
+        self.last_telemetry: dict = {}
+        self._info_sent = False
+        self._stop = threading.Event()
+        self.httpd: ThreadingHTTPServer | None = None
+
+    def payload(self) -> dict:
+        self.last_telemetry = telemetry()
+        return {
+            "telemetry": self.last_telemetry,
+            "rpc": self.rpc.state(),
+            "endpoints": list(self.cfg.get("endpoints") or []),
+            "host": self.cfg.get("host") or "",
+            "rpc_port": self.rpc.port,
+            **({} if self._info_sent else {"info": host_info()}),
+        }
+
+    def heartbeat_once(self) -> bool:
+        try:
+            reply = master_request(self.cfg, "POST", "/api/cluster/heartbeat", self.payload())
+        except MasterError as exc:
+            if exc.status == 404:
+                self.removed = True
+                self.master_state = "removed"
+                self.master_error = "This worker was removed on the master. Run 'anvil-worker' and choose 1 to add it again."
+                self.rpc.stop()
+                return False
+            self.master_state = "unreachable" if exc.status == 0 else "error"
+            self.master_error = str(exc)
+            return False
+        self.master_state = "connected"
+        self._info_sent = True
+        self.master_error = ""
+        self.last_ok = time.time()
+        self.disabled = not reply.get("enabled", True)
+        self.interval = max(1.0, min(300.0, float(reply.get("heartbeat_interval") or self.interval)))
+        build = str(reply.get("llama_build") or "")
+        if build and build != self.cfg.get("master_llama_build"):
+            self.cfg["master_llama_build"] = build
+        return True
+
+    def serve_status(self) -> None:
+        agent = self
+        port = int(self.cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):  # quiet
+                return
+
+            def _send(self, code: int, body: bytes, ctype: str) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):  # noqa: N802
+                status = agent.status()
+                if self.path.startswith("/status"):
+                    self._send(200, json.dumps(status).encode(), "application/json")
+                elif self.path in {"/", "/index.html"}:
+                    self._send(200, render_status_page(status).encode(), "text/html; charset=utf-8")
+                else:
+                    self._send(404, b"not found", "text/plain")
+
+        try:
+            self.httpd = ThreadingHTTPServer((str(self.cfg.get("agent_bind") or "0.0.0.0"), port), Handler)
+        except OSError as exc:
+            print(f"status page disabled: {exc}", file=sys.stderr)
+            return
+        threading.Thread(target=self.httpd.serve_forever, name="status-page", daemon=True).start()
+
+    def status(self) -> dict:
+        return {
+            "agent_version": AGENT_VERSION,
+            "name": self.cfg.get("name") or socket.gethostname(),
+            "worker_id": self.cfg.get("worker_id") or "",
+            "master": self.cfg.get("master") or "",
+            "master_state": self.master_state,
+            "master_error": self.master_error,
+            "last_heartbeat": self.last_ok,
+            "disabled_on_master": self.disabled,
+            "rpc": self.rpc.state(),
+            "llama_build": self.cfg.get("llama_build") or "",
+            "master_llama_build": self.cfg.get("master_llama_build") or "",
+            "telemetry": self.last_telemetry or telemetry(),
+            "endpoints": [{"model": e.get("model"), "url": e.get("url")} for e in self.cfg.get("endpoints") or []],
+        }
+
+    def run(self) -> None:
+        signal.signal(signal.SIGTERM, lambda *_: self._stop.set())
+        signal.signal(signal.SIGINT, lambda *_: self._stop.set())
+        cpu_percent()
+        self.serve_status()
+        if joined(self.cfg):
+            self.rpc.start()
+        failures = 0
+        while not self._stop.is_set():
+            if not joined(self.cfg) or self.removed:
+                self._stop.wait(5)
+                continue
+            ok = self.heartbeat_once()
+            failures = 0 if ok else failures + 1
+            # Back off gently while the master is unreachable; rpc-server keeps running.
+            wait = self.interval if ok else min(60.0, self.interval * (1 + min(failures, 5)))
+            self._stop.wait(wait)
+        self.rpc.stop()
+        if self.httpd:
+            self.httpd.shutdown()
+
+
+def render_status_page(status: dict) -> str:
+    esc = lambda v: html.escape(str(v if v is not None else ""))  # noqa: E731
+    tele = status.get("telemetry") or {}
+    rpc = status.get("rpc") or {}
+
+    def gb(value) -> str:
+        try:
+            return f"{float(value) / 1024 ** 3:.1f} GB"
+        except (TypeError, ValueError):
+            return "–"
+
+    gpus = "".join(
+        f"<tr><td>{esc(g.get('name'))}</td><td>{esc(g.get('util'))}%</td><td>{gb(g.get('vram_used'))} / {gb(g.get('vram_total'))}</td><td>{esc(g.get('temp'))}°C</td></tr>"
+        for g in tele.get("gpus") or []
+    ) or "<tr><td colspan=4>No NVIDIA GPU detected</td></tr>"
+    good = status.get("master_state") == "connected"
+    rpc_ok = rpc.get("running")
+    ago = f"{time.time() - status['last_heartbeat']:.0f}s ago" if status.get("last_heartbeat") else "never"
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="5">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>anvil-worker · {esc(status.get('name'))}</title>
+<style>body{{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:2rem;max-width:56rem}}
+.card{{background:#1c1c1c;border:1px solid #333;border-radius:10px;padding:1rem 1.25rem;margin:0 0 1rem}}
+.ok{{color:#5fd38d}}.bad{{color:#ff7b72}}td,th{{padding:.25rem .75rem .25rem 0;text-align:left}}h1{{font-size:1.4rem}}</style></head><body>
+<h1>Anvil-LLM worker · {esc(status.get('name'))}</h1>
+<div class="card"><b>Master:</b> {esc(status.get('master') or 'not joined')} —
+<span class="{'ok' if good else 'bad'}">{esc(status.get('master_state'))}</span> (last heartbeat {esc(ago)})
+{('<br><span class="bad">' + esc(status.get('master_error')) + '</span>') if status.get('master_error') else ''}
+{('<br><span class="bad">Disabled on the master.</span>') if status.get('disabled_on_master') else ''}</div>
+<div class="card"><b>rpc-server:</b> <span class="{'ok' if rpc_ok else 'bad'}">{'running' if rpc_ok else 'down'}</span>
+on port {esc(rpc.get('port'))} · build {esc(status.get('llama_build') or '?')} (master {esc(status.get('master_llama_build') or '?')})
+· restarts {esc(rpc.get('restarts'))}{(' · ' + esc(rpc.get('error'))) if rpc.get('error') else ''}</div>
+<div class="card"><b>CPU</b> {esc(tele.get('cpu_percent'))}% · <b>RAM</b> {gb(tele.get('ram_used'))} / {gb(tele.get('ram_total'))}
+· <b>Load</b> {esc(', '.join(f'{x:.2f}' for x in tele.get('load') or []))}
+<table><tr><th>GPU</th><th>Use</th><th>VRAM</th><th>Temp</th></tr>{gpus}</table></div>
+<p style="color:#888">anvil-worker {esc(status.get('agent_version'))} · JSON at <a style="color:#8ab4f8" href="/status">/status</a></p>
+</body></html>"""
+
+
+# ---------------------------------------------------------------------------------------
+# install / join / leave / uninstall
+# ---------------------------------------------------------------------------------------
+def ask(prompt: str, default: str = "") -> str:
+    suffix = f" [{default}]" if default else ""
+    try:
+        value = input(f"{prompt}{suffix}: ").strip()
+    except EOFError:
+        value = ""
+    return value or default
+
+
+def install_deps(backend: str, say=print) -> None:
+    if os.environ.get("ANVIL_WORKER_SKIP_DEPS") == "1" or not is_root() or not shutil.which("apt-get"):
+        return
+    packages = ["ca-certificates", "libgomp1", "libcurl4"]
+    if backend == "vulkan":
+        packages += ["libvulkan1", "mesa-vulkan-drivers"]
+    say("  Installing libraries: " + " ".join(packages))
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    subprocess.run(["apt-get", "update", "-qq"], check=False, env=env)
+    result = subprocess.run(["apt-get", "install", "-y", "-qq", *packages], check=False, env=env)
+    if result.returncode != 0:
+        # libcurl4 was renamed libcurl4t64 on Ubuntu 24.04+.
+        alt = [p if p != "libcurl4" else "libcurl4t64" for p in packages]
+        subprocess.run(["apt-get", "install", "-y", "-qq", *alt], check=False, env=env)
+
+
+def default_backend() -> str:
+    if shutil.which("nvidia-smi") or (Path("/dev/dri/renderD128").exists() and shutil.which("vulkaninfo")):
+        return "vulkan"
+    return "cpu"
+
+
+def install_service(say=print) -> bool:
+    """Copy the agent to /opt/anvil-worker and register the systemd service (root only)."""
+    if not is_root() or not shutil.which("systemctl") or os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1":
+        say("  (No systemd/root: run 'anvil-worker run' yourself to keep the worker online.)")
+        return False
+    home = home_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    target = home / "anvil_worker.py"
+    if Path(__file__).resolve() != target.resolve():
+        shutil.copy2(__file__, target)
+    target.chmod(0o755)
+    wrapper = Path("/usr/local/bin/anvil-worker")
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {target} \"$@\"\n")
+    wrapper.chmod(0o755)
+    if shutil.which("useradd") and subprocess.run(["id", SERVICE_USER], capture_output=True).returncode != 0:
+        subprocess.run(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", SERVICE_USER], check=False)
+    for group in ("video", "render"):
+        subprocess.run(["usermod", "-aG", group, SERVICE_USER], capture_output=True, check=False)
+    subprocess.run(["chown", "-R", f"{SERVICE_USER}:{SERVICE_USER}", str(home)], check=False)
+    _chown_service_user(config_path())
+    unit = f"""[Unit]
+Description=Anvil-LLM cluster worker (rpc-server + telemetry)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={SERVICE_USER}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={sys.executable} {target} run
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
+"""
+    Path(f"/etc/systemd/system/{SERVICE_NAME}.service").write_text(unit)
+    subprocess.run(["systemctl", "daemon-reload"], check=False)
+    subprocess.run(["systemctl", "enable", "--now", SERVICE_NAME], check=False)
+    subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False)
+    return True
+
+
+def cmd_join(args, say=print) -> int:
+    cfg = load_config()
+    interactive = not (args.master and args.token)
+    master = normalize_master(args.master or (ask("Master address (e.g. https://192.168.1.143)", cfg.get("master", "")) if interactive else ""))
+    token = args.token or (ask("Join token (Cluster tab on the master)") if interactive else "")
+    if not master or not token:
+        say("A master address and join token are both needed.")
+        return 2
+    insecure = bool(args.insecure or cfg.get("insecure"))
+    if interactive and master.startswith("https://") and not args.insecure and not cfg.get("ca_file"):
+        insecure = ask("The master uses a self-signed certificate. Trust it? (y/n)", "y").lower().startswith("y")
+    name = args.name or (ask("Name for this worker", cfg.get("name") or socket.gethostname()) if interactive else cfg.get("name") or socket.gethostname())
+    rpc_port = int(args.rpc_port or cfg.get("rpc_port") or DEFAULT_RPC_PORT)
+    agent_port = int(args.agent_port or cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    backend = (args.backend or cfg.get("backend") or default_backend()).lower()
+    cfg.update({"master": master, "insecure": insecure, "name": name, "rpc_port": rpc_port, "agent_port": agent_port, "backend": backend})
+    if args.ca_file:
+        cfg["ca_file"] = args.ca_file
+    host = args.host or cfg.get("host") or local_ip_towards(master)
+    cfg["host"] = host
+    say(f"Joining {master} as '{name}' ({host}, rpc port {rpc_port}) …")
+    try:
+        reply = master_request(cfg, "POST", "/api/cluster/join", {
+            "token": token, "name": name, "host": host, "rpc_port": rpc_port, "agent_port": agent_port,
+            "machine_id": machine_id(), "info": host_info(),
+        }, auth=False)
+    except MasterError as exc:
+        say(f"Join failed: {exc}")
+        return 1
+    cfg.update({
+        "worker_id": reply["worker_id"], "secret": reply["secret"], "name": reply.get("name") or name,
+        "host": reply.get("host") or host, "heartbeat_interval": reply.get("heartbeat_interval") or 10,
+        "master_llama_build": reply.get("llama_build") or "",
+    })
+    save_config(cfg)
+    say(f"  Joined. Worker id {cfg['worker_id']}.")
+    # rpc-server must be the same llama.cpp build as the master (the RPC protocol is versioned).
+    if not args.skip_llama:
+        install_deps(backend, say)
+        build = str(reply.get("llama_build") or "")
+        existing = find_rpc_server(cfg)
+        if existing and (not build or build == cfg.get("llama_build")):
+            say(f"  Using rpc-server at {existing}")
+        else:
+            try:
+                path = download_llama(build, backend, say)
+                cfg["llama_build"] = path.relative_to(home_dir() / "llama").parts[0]
+                cfg["rpc_server"] = str(path)
+                save_config(cfg)
+                say(f"  rpc-server ready: {path}")
+            except Exception as exc:  # noqa: BLE001
+                say(f"  Could not download llama.cpp ({exc}). Put rpc-server on PATH or set ANVIL_RPC_SERVER.")
+    if not args.no_service:
+        if install_service(say):
+            say(f"  Service '{SERVICE_NAME}' installed and started.")
+    say(f"Done. Status page: http://{cfg['host']}:{agent_port}/  — it will show on the master's Cluster tab within a few seconds.")
+    say("Note: rpc-server has no password. Keep the worker on your LAN/Tailscale only.")
+    return 0
+
+
+def cmd_leave(args, say=print) -> int:
+    cfg = load_config()
+    if not joined(cfg):
+        say("This worker is not joined to a master.")
+        return 0
+    try:
+        master_request(cfg, "POST", "/api/cluster/leave", {})
+        say(f"Removed from {cfg.get('master')}.")
+    except MasterError as exc:
+        if exc.status not in (401, 404) and not getattr(args, "force", False):
+            say(f"Could not tell the master ({exc}). Use --force to forget it anyway.")
+            return 1
+        say(f"Master said: {exc}. Forgetting it locally.")
+    for key in ("worker_id", "secret"):
+        cfg.pop(key, None)
+    save_config(cfg)
+    if is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
+        subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
+    return 0
+
+
+def cmd_uninstall(args, say=print) -> int:
+    cfg = load_config()
+    if joined(cfg):
+        args.force = True
+        cmd_leave(args, say)
+    if is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
+        subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
+        Path(f"/etc/systemd/system/{SERVICE_NAME}.service").unlink(missing_ok=True)
+        subprocess.run(["systemctl", "daemon-reload"], check=False)
+        Path("/usr/local/bin/anvil-worker").unlink(missing_ok=True)
+        if shutil.which("userdel"):
+            subprocess.run(["userdel", SERVICE_USER], check=False, capture_output=True)
+    shutil.rmtree(home_dir(), ignore_errors=True)
+    path = config_path()
+    path.unlink(missing_ok=True)
+    try:
+        path.parent.rmdir()
+    except OSError:
+        pass
+    say("anvil-worker removed (llama.cpp download, config and service).")
+    return 0
+
+
+def cmd_status(_args, say=print) -> int:
+    cfg = load_config()
+    if not cfg:
+        say("Not set up yet. Run 'anvil-worker' and choose 1.")
+        return 0
+    port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=3) as response:  # noqa: S310
+            status = json.loads(response.read().decode())
+    except Exception:  # noqa: BLE001
+        status = None
+    say(f"Name:    {cfg.get('name')}")
+    say(f"Master:  {cfg.get('master') or '-'} ({'joined' if joined(cfg) else 'not joined'})")
+    say(f"Address: {cfg.get('host')}  rpc {cfg.get('rpc_port') or DEFAULT_RPC_PORT}  status page {port}")
+    if status:
+        rpc = status.get("rpc") or {}
+        say(f"Service: running · master {status.get('master_state')} · rpc-server {'up' if rpc.get('running') else 'down'} {rpc.get('error') or ''}")
+    else:
+        say("Service: not running")
+    return 0
+
+
+def menu(args) -> int:
+    while True:
+        cfg = load_config()
+        state = f"joined to {cfg.get('master')}" if joined(cfg) else "not joined"
+        print(f"\nAnvil-LLM worker — {cfg.get('name') or socket.gethostname()} ({state})")
+        print("  1) Add this worker to a master")
+        print("  2) Remove this worker from its master")
+        print("  3) Uninstall anvil-worker")
+        print("  4) Show status")
+        print("  0) Exit")
+        choice = ask("Choose", "4" if joined(cfg) else "1")
+        if choice == "1":
+            cmd_join(args)
+        elif choice == "2":
+            cmd_leave(args)
+        elif choice == "3":
+            if ask("Really uninstall? (y/n)", "n").lower().startswith("y"):
+                return cmd_uninstall(args)
+        elif choice == "4":
+            cmd_status(args)
+        elif choice in {"0", "q", "exit"}:
+            return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
+    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run"])
+    parser.add_argument("--master", default="")
+    parser.add_argument("--token", default="")
+    parser.add_argument("--name", default="")
+    parser.add_argument("--host", default="", help="address the master should use to reach this worker")
+    parser.add_argument("--rpc-port", type=int, default=0)
+    parser.add_argument("--agent-port", type=int, default=0)
+    parser.add_argument("--backend", default="", choices=["", "cpu", "vulkan"])
+    parser.add_argument("--insecure", action="store_true", help="trust the master's self-signed HTTPS certificate")
+    parser.add_argument("--ca-file", default="")
+    parser.add_argument("--skip-llama", action="store_true", help="do not download llama.cpp")
+    parser.add_argument("--no-service", action="store_true", help="do not install the systemd service")
+    parser.add_argument("--force", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "run":
+        cfg = load_config()
+        if not cfg:
+            print("Not set up yet. Run 'anvil-worker setup --master … --token …'.", file=sys.stderr)
+            return 2
+        Agent(cfg).run()
+        return 0
+    if args.command != "status" and str(config_path()).startswith("/etc/") and not is_root():
+        print("Please run this with sudo (anvil-worker is installed system-wide).", file=sys.stderr)
+        return 1
+    if args.command in {"setup", "join"}:
+        return cmd_join(args)
+    if args.command == "leave":
+        return cmd_leave(args)
+    if args.command == "uninstall":
+        return cmd_uninstall(args)
+    if args.command == "status":
+        return cmd_status(args)
+    return menu(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

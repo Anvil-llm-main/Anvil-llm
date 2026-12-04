@@ -2,6 +2,18 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## Unreleased — Stage 4c-5 Cluster Control (branch `feature/cluster`)
+
+Pro candidate (1 Pro key = 1 master, unlimited free workers); **not gated** yet.
+
+- **Workers join with a token:** `GET /api/cluster` (workers, health, telemetry, events), `GET /api/cluster/token`, `POST /api/cluster/token/rotate`, `GET /api/cluster/join-command`, `PATCH`/`DELETE /api/cluster/workers/{id}`, `POST /api/cluster/workers/{id}/probe`. Agent-facing `POST /api/cluster/join` (join token), `/heartbeat` and `/leave` (per-worker secret, stored hashed in `DATA_DIR/cluster/workers.json`, 0600). Re-joining from the same machine keeps the worker id.
+- **`anvil-worker` agent** (`backend/cluster/agent.py`, Python stdlib only; served by the master at `/cluster/anvil_worker.py`, installer at `/cluster/anvil-worker.sh`). Guided menu: 1 add to master, 2 remove from master, 3 uninstall, 4 status. Setup installs libraries (apt), downloads the **same llama.cpp build as the master** (the RPC protocol must match), runs `rpc-server` under a supervisor that restarts it, installs a systemd service (`anvil-worker`, own system user) and serves a local status page on port 50070 (`/` HTML, `/status` JSON).
+- **Health:** online / RPC down / late / offline / disabled from heartbeats (every 10 s; late after 30 s, offline after 60 s; `ANVIL_CLUSTER_*` env overrides), plus TCP probes of `rpc-server`. Workers on a different llama.cpp build are flagged.
+- **Distributed inference:** a server's settings get a **Cluster** section to tick workers. On start Anvil probes them and launches `llama-server --rpc host:port,…` (layers forced onto devices even on a CPU-only master; refused clearly if the core lacks RPC or Extra flags already has `--rpc`). Policy *skip* (default) leaves unreachable workers out; *fail* refuses to start. The card reads "Running · split over N workers".
+- **Failure handling:** a monitor loop watches workers. When a worker a running server uses goes offline, reports rpc-server down, is disabled or removed, llama-server is stopped and either auto-restarted without that worker (skip) or left stopped and handed to failover (fail). Removing a worker in use asks first (409).
+- **Routing:** workers can advertise OpenAI-compatible endpoints (e.g. their own llama-server); the unified `/v1` router lists them and routes to them when no local server serves that model, with a 10 s connect timeout and per-worker failure counts. Offline workers drop out of routing.
+- **Cluster tab** in the dashboard: one-line install command, join token (show / copy / new), workers table with CPU / RAM / GPU / RPC / used-by and Test, Disable, Rename, Remove.
+
 ## v1.5.6a
 
 - Renamed the update rollback buttons: "Rollback llama.cpp" and "Rollback Anvil-LLM to vX".

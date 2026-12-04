@@ -53,6 +53,12 @@ PUBLIC_API_PATHS = {
     "/api/auth/login",
     "/api/auth/setup",
     "/api/auth/reset-password",
+    # Stage 4c-5: cluster worker agent endpoints (authenticated by join token / worker secret).
+    "/api/cluster/join",
+    "/api/cluster/heartbeat",
+    "/api/cluster/leave",
+    "/cluster/anvil-worker.sh",
+    "/cluster/anvil_worker.py",
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}

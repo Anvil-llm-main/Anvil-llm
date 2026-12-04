@@ -1,0 +1,338 @@
+/* Stage 4c-5: Cluster Control (master side UI).
+ * PRO-CANDIDATE: planned for the Pro tier; intentionally not gated yet. */
+
+let ctx = { api: null, showToast: () => {}, getServers: () => [], persistServers: () => {}, runtimeFor: () => ({}) };
+let bound = false;
+let pollTimer = null;
+let lastState = null;
+let revealedToken = "";
+
+const STATUS_LABEL = {
+  online: "Online",
+  degraded: "RPC down",
+  stale: "Late",
+  offline: "Offline",
+  disabled: "Disabled",
+};
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("data-")) node.setAttribute(key, value);
+    else if (key === "hidden") node.hidden = Boolean(value);
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function gb(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "–";
+  return `${(num / 1024 ** 3).toFixed(1)} GB`;
+}
+
+function ago(seconds) {
+  if (seconds === null || seconds === undefined) return "never";
+  const s = Math.max(0, Math.round(Number(seconds)));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${Math.round(s / 3600)}h ago`;
+}
+
+export function clusterWorkers() {
+  return lastState?.workers || [];
+}
+
+function masterAddress() {
+  return window.location.origin;
+}
+
+async function loadCluster({ quiet = true } = {}) {
+  if (!ctx.api) return null;
+  try {
+    lastState = await ctx.api("/api/cluster");
+    renderCluster();
+    window.dispatchEvent(new CustomEvent("anvil:cluster", { detail: lastState }));
+  } catch (error) {
+    if (!quiet) ctx.showToast(`Cluster: ${error.message}`, "error");
+  }
+  return lastState;
+}
+
+function workerRow(worker) {
+  const tele = worker.telemetry || {};
+  const info = worker.info || {};
+  const gpus = (tele.gpus && tele.gpus.length ? tele.gpus : info.gpus || []).map((gpu) => {
+    const used = gpu.vram_used !== undefined ? `${gb(gpu.vram_used)} / ` : "";
+    const util = gpu.util !== undefined && gpu.util !== null ? ` · ${gpu.util}%` : "";
+    return `${gpu.name || "GPU"} ${used}${gb(gpu.vram_total)}${util}`;
+  });
+  const rpc = worker.rpc || {};
+  const probe = worker.probe || {};
+  const status = worker.status || "offline";
+  const dot = el("span", { class: `status-dot cluster-dot is-${status}`, "aria-hidden": "true" });
+  const rpcText = rpc.running
+    ? `rpc ${worker.rpc_endpoint}${probe.latency_ms !== undefined && probe.ok ? ` · ${probe.latency_ms} ms` : ""}`
+    : `rpc down${rpc.error ? ` — ${rpc.error}` : ""}`;
+  const usedBy = (worker.servers || []).map((s) => s.name).join(", ");
+  const actions = el(
+    "div",
+    { class: "btn-row cluster-actions" },
+    el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "probe", "data-worker": worker.id, text: "Test" }),
+    el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": worker.enabled ? "disable" : "enable", "data-worker": worker.id, text: worker.enabled ? "Disable" : "Enable" }),
+    el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "rename", "data-worker": worker.id, text: "Rename" }),
+    el("button", { type: "button", class: "btn btn-ghost btn-compact btn-danger", "data-cluster-action": "remove", "data-worker": worker.id, text: "Remove" }),
+  );
+  return el(
+    "tr",
+    { "data-worker-row": worker.id },
+    el("td", {}, el("div", { class: "cluster-name" }, dot, el("strong", { text: worker.name || worker.id })), el("small", { class: "hint", text: `${info.hostname || ""} ${info.arch || ""}`.trim() })),
+    el("td", {}, el("span", { class: `pill cluster-pill is-${status}`, text: STATUS_LABEL[status] || status }), el("br"), el("small", { class: "hint", text: `seen ${ago(worker.last_seen_ago)}` })),
+    el("td", {}, `${tele.cpu_percent ?? "–"}%`, el("br"), el("small", { class: "hint", text: `${info.cpu_count || "?"} threads` })),
+    el("td", {}, `${gb(tele.ram_used)} / ${gb(tele.ram_total || info.ram_total)}`),
+    el("td", {}, gpus.length ? gpus.join("; ") : "CPU only"),
+    el(
+      "td",
+      {},
+      rpcText,
+      worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: `llama.cpp ${rpc.build} ≠ master ${lastState?.llama_build} — re-run setup on the worker` }) : null,
+      !rpc.running ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
+    ),
+    el("td", {}, usedBy || el("span", { class: "hint", text: "—" })),
+    el("td", {}, actions),
+  );
+}
+
+function renderCluster() {
+  const root = document.getElementById("cluster-root");
+  if (!root || !lastState) return;
+  const counts = lastState.counts || {};
+  const summary = document.getElementById("cluster-summary");
+  if (summary) {
+    const total = (lastState.workers || []).length;
+    summary.textContent = total
+      ? `${total} worker${total === 1 ? "" : "s"} · ${counts.online || 0} online${counts.offline ? ` · ${counts.offline} offline` : ""}${counts.degraded ? ` · ${counts.degraded} RPC down` : ""}`
+      : "No workers yet";
+  }
+  const tokenBox = document.getElementById("cluster-token");
+  if (tokenBox) tokenBox.value = revealedToken || lastState.join_token_masked || "";
+  const build = document.getElementById("cluster-build");
+  if (build) build.textContent = lastState.llama_build ? `llama.cpp ${lastState.llama_build}` : "llama.cpp core not installed";
+  const body = document.getElementById("cluster-workers-body");
+  const empty = document.getElementById("cluster-empty");
+  if (!body) return;
+  body.replaceChildren(...(lastState.workers || []).map(workerRow));
+  if (empty) empty.hidden = (lastState.workers || []).length > 0;
+  const events = document.getElementById("cluster-events");
+  if (events) {
+    events.replaceChildren(
+      ...(lastState.events || []).slice(0, 8).map((evt) =>
+        el("li", {}, el("time", { text: new Date(evt.ts * 1000).toLocaleTimeString() }), ` ${evt.worker || ""}: ${evt.message}`),
+      ),
+    );
+  }
+}
+
+async function onAction(event) {
+  const button = event.target.closest("[data-cluster-action]");
+  if (!button) return;
+  const action = button.dataset.clusterAction;
+  const id = button.dataset.worker;
+  const worker = clusterWorkers().find((w) => w.id === id);
+  try {
+    if (action === "probe") {
+      button.disabled = true;
+      const result = await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}/probe`, { method: "POST" });
+      ctx.showToast(
+        result.ok ? `${worker?.name}: rpc-server answered in ${result.probe.latency_ms} ms` : `${worker?.name}: rpc-server did not answer (${result.probe.error})`,
+        result.ok ? "success" : "error",
+      );
+    } else if (action === "enable" || action === "disable") {
+      await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ enabled: action === "enable" }) });
+    } else if (action === "rename") {
+      const name = window.prompt("Worker name", worker?.name || "");
+      if (!name) return;
+      await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+    } else if (action === "remove") {
+      if (!window.confirm(`Remove ${worker?.name || id} from the cluster? Its rpc-server stops being used; run 'anvil-worker' on it to rejoin.`)) return;
+      try {
+        await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}`, { method: "DELETE" });
+      } catch (error) {
+        if (error.status !== 409 || !window.confirm(`${error.message}\n\nRemove anyway? Servers using it will restart without it.`)) throw error;
+        await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}?force=1`, { method: "DELETE" });
+      }
+      ctx.showToast(`${worker?.name || id} removed from the cluster.`, "info");
+    }
+  } catch (error) {
+    ctx.showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
+    loadCluster();
+  }
+}
+
+async function revealToken() {
+  try {
+    const data = await ctx.api("/api/cluster/token");
+    revealedToken = data.token;
+    renderCluster();
+  } catch (error) {
+    ctx.showToast(error.message, "error");
+  }
+}
+
+async function rotateToken() {
+  if (!window.confirm("Make a new join token? Workers already joined stay joined; the old token stops working for new workers.")) return;
+  try {
+    const data = await ctx.api("/api/cluster/token/rotate", { method: "POST" });
+    revealedToken = data.token;
+    await loadCluster();
+    await showJoinCommand();
+    ctx.showToast("New join token created.", "success");
+  } catch (error) {
+    ctx.showToast(error.message, "error");
+  }
+}
+
+async function showJoinCommand() {
+  const box = document.getElementById("cluster-command");
+  if (!box) return;
+  try {
+    const data = await ctx.api(`/api/cluster/join-command?master=${encodeURIComponent(masterAddress())}`);
+    box.value = data.command;
+    box.hidden = false;
+  } catch (error) {
+    ctx.showToast(error.message, "error");
+  }
+}
+
+async function copyField(id) {
+  const field = document.getElementById(id);
+  if (!field?.value) return;
+  try {
+    await navigator.clipboard.writeText(field.value);
+    ctx.showToast("Copied.", "success", "", { notify: false });
+  } catch {
+    field.select();
+  }
+}
+
+function bind() {
+  document.getElementById("cluster-workers-body")?.addEventListener("click", onAction);
+  document.getElementById("cluster-token-reveal")?.addEventListener("click", revealToken);
+  document.getElementById("cluster-token-rotate")?.addEventListener("click", rotateToken);
+  document.getElementById("cluster-token-copy")?.addEventListener("click", async () => {
+    if (!revealedToken) await revealToken();
+    copyField("cluster-token");
+  });
+  document.getElementById("cluster-command-show")?.addEventListener("click", showJoinCommand);
+  document.getElementById("cluster-command-copy")?.addEventListener("click", async () => {
+    await showJoinCommand();
+    copyField("cluster-command");
+  });
+  document.getElementById("cluster-refresh")?.addEventListener("click", () => loadCluster({ quiet: false }));
+}
+
+export function initCluster(nextCtx) {
+  ctx = { ...ctx, ...(nextCtx || {}) };
+  if (!bound) {
+    bound = true;
+    bind();
+  }
+  loadCluster();
+}
+
+/** Called when the Cluster tab opens / closes: poll every 5 s only while it is visible. */
+export function setClusterVisible(visible) {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (visible) {
+    loadCluster();
+    pollTimer = setInterval(() => {
+      if (!document.hidden) loadCluster();
+    }, 5000);
+  }
+}
+
+/* ---- server settings: "Cluster (RPC)" section --------------------------------------- */
+export function clusterFieldset() {
+  return `
+        <fieldset class="field-full cluster-fieldset" id="instance-cluster-fieldset" hidden>
+          <legend>Cluster · split across workers <span class="pill" title="Pro candidate (not gated yet)">PRO</span></legend>
+          <div class="cluster-pick field-full" id="instance-cluster-workers"></div>
+          <label class="field">
+            <span>If a worker is unreachable</span>
+            <select id="instance-rpc-policy">
+              <option value="skip">Leave it out and start anyway</option>
+              <option value="fail">Don't start (show an error)</option>
+            </select>
+          </label>
+          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC (<code>--rpc</code>). If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). Applies on next start.</small>
+        </fieldset>`;
+}
+
+export function bindClusterControls(panel, server, { save } = {}) {
+  const box = panel.querySelector("#instance-cluster-fieldset");
+  if (!box) return;
+  const list = box.querySelector("#instance-cluster-workers");
+  const policy = box.querySelector("#instance-rpc-policy");
+  if (!Array.isArray(server.rpcWorkers)) server.rpcWorkers = [];
+  if (policy) {
+    policy.value = server.rpcPolicy === "fail" ? "fail" : "skip";
+    policy.addEventListener("change", () => {
+      server.rpcPolicy = policy.value === "fail" ? "fail" : "skip";
+      save?.();
+    });
+  }
+  const paint = (state) => {
+    const workers = state?.workers || [];
+    const kind = server.kind || "llama";
+    box.hidden = kind !== "llama" || (!workers.length && !server.rpcWorkers.length);
+    const known = new Set(workers.map((w) => w.id));
+    const rows = workers.map((worker) => {
+      const input = el("input", { type: "checkbox", value: worker.id, "data-rpc-worker": worker.id });
+      input.checked = server.rpcWorkers.includes(worker.id);
+      const gpu = (worker.info?.gpus || [])[0];
+      const detail = `${worker.rpc_endpoint} · ${STATUS_LABEL[worker.status] || worker.status}${gpu ? ` · ${gpu.name}` : ""} · ${gb(worker.info?.ram_total)} RAM`;
+      return el("label", { class: "check-field" }, input, el("span", {}, el("span", { class: `status-dot cluster-dot is-${worker.status}`, "aria-hidden": "true" }), ` ${worker.name} `, el("small", { class: "hint", text: detail })));
+    });
+    for (const id of server.rpcWorkers.filter((wid) => !known.has(wid))) {
+      const input = el("input", { type: "checkbox", value: id, "data-rpc-worker": id });
+      input.checked = true;
+      rows.push(el("label", { class: "check-field" }, input, el("span", { text: `${id} (removed from the cluster)` })));
+    }
+    list?.replaceChildren(...rows);
+  };
+  list?.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-rpc-worker]");
+    if (!input) return;
+    const id = input.dataset.rpcWorker;
+    server.rpcWorkers = input.checked ? [...new Set([...server.rpcWorkers, id])] : server.rpcWorkers.filter((wid) => wid !== id);
+    save?.();
+  });
+  paint(lastState);
+  if (!lastState) loadCluster().then(paint);
+  const onUpdate = (event) => {
+    if (!panel.isConnected) {
+      window.removeEventListener("anvil:cluster", onUpdate);
+      return;
+    }
+    if (!list?.contains(document.activeElement)) paint(event.detail);
+  };
+  window.addEventListener("anvil:cluster", onUpdate);
+}
+
+export function clusterStartFields(server) {
+  if ((server.kind || "llama") !== "llama") return {};
+  const ids = Array.isArray(server.rpcWorkers) ? server.rpcWorkers.filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(String(id))) : [];
+  return { rpc_workers: ids, rpc_policy: server.rpcPolicy === "fail" ? "fail" : "skip" };
+}

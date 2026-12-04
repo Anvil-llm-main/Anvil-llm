@@ -7354,3 +7354,29 @@ a.btn[hidden] {
   border: var(--border-width, 1px) solid var(--border, #333);
 }
 .diffusion-test-card img { width: 100%; max-width: 512px; image-rendering: auto; border-radius: 6px; }
+
+/* Stage 4c-5: Cluster tab (Pro candidate, not gated) */
+.cluster-root { display: grid; gap: 16px; }
+.cluster-steps { margin: 0 0 8px; padding-left: 20px; color: var(--text-dim); }
+.cluster-copy-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin: 8px 0; }
+.cluster-command { width: 100%; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; resize: vertical; }
+.cluster-table td { vertical-align: top; }
+.cluster-name { display: flex; align-items: center; gap: 8px; }
+.cluster-actions { flex-wrap: wrap; gap: 6px; }
+.cluster-dot { display: inline-block; vertical-align: middle; }
+.cluster-dot.is-online { background: var(--ok); }
+.cluster-dot.is-degraded, .cluster-dot.is-stale { background: var(--accent); }
+.cluster-dot.is-offline { background: var(--danger); }
+.cluster-dot.is-disabled { background: var(--text-dim); }
+.cluster-pill.is-online { color: var(--ok); }
+.cluster-pill.is-degraded, .cluster-pill.is-stale { color: var(--accent); }
+.cluster-pill.is-offline { color: var(--danger); }
+.cluster-warn { color: var(--danger); }
+.cluster-events { list-style: none; margin: 12px 0 0; padding: 0; font-size: 12px; color: var(--text-dim); }
+.cluster-events time { font-variant-numeric: tabular-nums; }
+.cluster-fieldset .cluster-pick { display: grid; gap: 6px; }
+@media (max-width: 720px) {
+  .cluster-copy-row { grid-template-columns: 1fr; }
+  .cluster-table th:nth-child(3), .cluster-table td:nth-child(3),
+  .cluster-table th:nth-child(5), .cluster-table td:nth-child(5) { display: none; }
+}

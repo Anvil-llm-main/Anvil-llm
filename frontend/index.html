@@ -94,6 +94,7 @@
             <button type="button" role="tab" id="tab-dashboard" data-tab="dashboard" aria-selected="true" aria-controls="view-dashboard">Dashboard</button>
             <button type="button" role="tab" id="tab-models" data-tab="models" aria-selected="false" aria-controls="view-models">Models</button>
             <button type="button" role="tab" id="tab-marketplace" data-tab="marketplace" aria-selected="false" aria-controls="view-marketplace">Marketplace</button>
+            <button type="button" role="tab" id="tab-cluster" data-tab="cluster" aria-selected="false" aria-controls="view-cluster">Cluster</button>
             <button type="button" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="view-logs">Logs</button>
             <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="false" aria-controls="view-settings">Settings</button>
           </nav>
@@ -633,6 +634,63 @@
           </section>
 
           <!-- Logs -->
+          <!-- Cluster (Stage 4c-5, Pro candidate, not gated) -->
+          <section id="view-cluster" class="view" role="tabpanel" aria-labelledby="tab-cluster" data-view="cluster" hidden>
+            <div id="cluster-root" class="cluster-root">
+              <article class="card cluster-join-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Add a worker</h2>
+                    <p class="card-kicker">Other machines lend their CPU/GPU to this dashboard over llama.cpp RPC.</p>
+                  </div>
+                  <span class="pill" id="cluster-build"></span>
+                </header>
+                <ol class="cluster-steps">
+                  <li>On the worker (Debian/Ubuntu), paste this one line as a user with sudo. It installs the <code>anvil-worker</code> agent, downloads the same llama.cpp build as this master and starts <code>rpc-server</code>.</li>
+                </ol>
+                <div class="cluster-copy-row">
+                  <textarea id="cluster-command" class="cluster-command" rows="3" readonly placeholder="Press Show command"></textarea>
+                  <div class="btn-row">
+                    <button type="button" class="btn btn-ghost btn-compact" id="cluster-command-show">Show command</button>
+                    <button type="button" class="btn btn-accent btn-compact" id="cluster-command-copy">Copy command</button>
+                  </div>
+                </div>
+                <p class="hint">Or run <code>anvil-worker</code> on the worker and pick <strong>1) Add this worker to a master</strong>, then enter this address and the join token below.</p>
+                <div class="cluster-copy-row">
+                  <label class="field">
+                    <span>Join token</span>
+                    <input type="text" id="cluster-token" readonly />
+                  </label>
+                  <div class="btn-row">
+                    <button type="button" class="btn btn-ghost btn-compact" id="cluster-token-reveal">Show</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="cluster-token-copy">Copy</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="cluster-token-rotate">New token</button>
+                  </div>
+                </div>
+                <p class="hint">rpc-server has no password of its own: only add workers on your home network or Tailscale.</p>
+              </article>
+              <article class="card cluster-workers-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Workers</h2>
+                    <p class="card-kicker" id="cluster-summary">Loading…</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-compact" id="cluster-refresh">Refresh</button>
+                </header>
+                <div class="table-wrap">
+                  <table class="data-table cluster-table">
+                    <thead>
+                      <tr><th>Worker</th><th>Status</th><th>CPU</th><th>RAM</th><th>GPU</th><th>RPC</th><th>Used by</th><th></th></tr>
+                    </thead>
+                    <tbody id="cluster-workers-body"></tbody>
+                  </table>
+                </div>
+                <p class="hint" id="cluster-empty">No workers have joined yet. To split a model across workers, open a server's settings and tick them under <strong>Cluster</strong>.</p>
+                <ul class="cluster-events" id="cluster-events"></ul>
+              </article>
+            </div>
+          </section>
+
           <section id="view-logs" class="view" role="tabpanel" aria-labelledby="tab-logs" data-view="logs" hidden>
             <article class="card logs-card">
               <header class="card-head logs-toolbar">

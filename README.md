@@ -24,6 +24,21 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 `GET /api/health` should return `{"status": "ok", "version": "1.5.6a"}`.
 
+## Cluster Control (Stage 4c-5, branch `feature/cluster`)
+
+Run one Anvil-LLM as the **master** and add other machines as **workers** that lend their CPU/GPU over llama.cpp RPC. (Planned Pro feature; not gated yet.)
+
+**Add a worker**
+
+1. On the master open the **Cluster** tab and press **Copy command**. It looks like:
+   `curl -fsSL -k https://<master>/cluster/anvil-worker.sh | sudo bash -s -- --master https://<master> --token anvj_… --insecure`
+2. Paste it on the worker (Debian/Ubuntu, any user with sudo). It installs Python if needed, joins the master, downloads the same llama.cpp build as the master, starts `rpc-server` (port 50052) and installs the `anvil-worker` service. The worker appears in the Cluster tab within ~10 seconds.
+3. To use it, open a server's settings → **Cluster**, tick the worker(s) and start (or restart) the server.
+
+Later, run `sudo anvil-worker` on the worker for the menu: **1** add to a master, **2** remove from the master, **3** uninstall, **4** status. The worker's own status page is `http://<worker>:50070/`.
+
+`rpc-server` has no password: keep workers on your LAN or Tailscale. Open TCP 50052 (RPC) and 50070 (status page) from the master if the worker has a firewall.
+
 ## v1.5.6a highlights
 
 - **Clearer rollback buttons:** Settings → Updates now says **Rollback llama.cpp** (engine) and **Rollback Anvil-LLM to vX** (dashboard), instead of two buttons both called Rollback.

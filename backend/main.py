@@ -165,6 +165,13 @@ async def lifespan(_app: FastAPI):
     except Exception:
         pass
     try:
+        # Stage 4c-5 (PRO-CANDIDATE, not gated): watch cluster workers and recover servers.
+        from backend.cluster.master import start_monitor as start_cluster_monitor
+
+        start_cluster_monitor()
+    except Exception:
+        pass
+    try:
         yield
     finally:
         # v1.5.5a: every shutdown hook is time-boxed so a hung request or a background
@@ -187,6 +194,12 @@ async def lifespan(_app: FastAPI):
         except Exception:
             pass
         # --- end RUNNER WIRING ---
+        try:
+            from backend.cluster.master import stop_monitor as stop_cluster_monitor
+
+            await _bounded(stop_cluster_monitor(), timeout=2.0)
+        except Exception:
+            pass
         if restore_task is not None and not restore_task.done():
             restore_task.cancel()
             await _bounded(restore_task, timeout=1.0)
@@ -280,6 +293,9 @@ app.include_router(moe_router)
 from backend.models.diffusion_components import router as diffusion_components_router
 
 app.include_router(diffusion_components_router)
+from backend.cluster.master import router as cluster_router
+
+app.include_router(cluster_router)
 # --- end RUNNER WIRING ---
 
 

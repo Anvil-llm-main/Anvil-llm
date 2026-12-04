@@ -5,6 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
+import { bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 
@@ -20,6 +21,10 @@ const VIEWS = {
   marketplace: {
     title: "Marketplace",
     subtitle: "Browse and download GGUF models from Hugging Face, Ollama Library, and ModelScope.",
+  },
+  cluster: {
+    title: "Cluster",
+    subtitle: "Worker machines, their health, and splitting models across them.",
   },
   logs: {
     title: "Logs",
@@ -2080,6 +2085,8 @@ function defaultServer() {
     moeNCpu: 0,
     moeCacheMib: 0,
     moeCacheCpuShare: -1,
+    rpcWorkers: [],
+    rpcPolicy: "skip",
     ...DIFFUSION_DEFAULTS,
     kind: "llama",
   };
@@ -2211,6 +2218,8 @@ function normalizeServer(raw, index = 0) {
     moeNCpu: clampNumber(raw?.moeNCpu ?? raw?.n_cpu_moe, 0, 4096, 0, true),
     moeCacheMib: clampNumber(raw?.moeCacheMib ?? raw?.moe_cache_mib, 0, 1048576, 0, true),
     moeCacheCpuShare: clampNumber(raw?.moeCacheCpuShare ?? raw?.moe_cache_cpu_share, -1, 1, -1),
+    rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
+    rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
@@ -2607,6 +2616,7 @@ function switchTab(name, { updateHash = true } = {}) {
     }
   }
 
+  setClusterVisible(name === "cluster");
   if (name === "dashboard") paintIdleCharts();
   if (name === "settings") ensureEngineInstallButtons();
   if (name === "marketplace") {
@@ -3880,7 +3890,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </div>
           <small class="hint field-full" id="moe-tune-status" aria-live="polite"></small>
           <pre class="moe-tune-log field-full" id="moe-tune-log" hidden></pre>
-        </fieldset>
+        </fieldset>${clusterFieldset()}
         <label class="check-field field-full">
           <input type="checkbox" id="instance-power-enabled" />
           <span>Enable Custom Power Limit</span>
@@ -4142,6 +4152,15 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
 
   bindContextControls(panel, server, { creating });
   bindMoeControls(panel, server, { creating });
+  bindClusterControls(panel, server, {
+    save: () => {
+      persistServers();
+      if (!creating) {
+        const state = runtimeFor(server.id).status;
+        if (state === "running" || state === "loading") showToast(`Restart ${server.name} to apply cluster workers.`, "info", "", { notify: false });
+      }
+    },
+  });
   bindSliders(panel, server);
   syncContextControls();
   return panel;
@@ -5455,6 +5474,7 @@ function serverStartPayload(server) {
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
     ...moeStartFields(server),
+    ...clusterStartFields(server),
     kind: serverKind(server),
     ...(serverKind(server) === "diffusion" ? diffusionStartFields(server) : {}),
   };
@@ -6941,6 +6961,7 @@ function loadDashboardData() {
     refreshLibrary: () => refreshLibrary(),
     reloadAll: () => window.location.reload(),
   });
+  initCluster({ api, showToast });
   initStage4({
     api,
     showToast,
