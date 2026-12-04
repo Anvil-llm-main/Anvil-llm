@@ -78,6 +78,10 @@ class ServerStartBody(BaseModel):
     n_cpu_moe: int = Field(default=0, ge=0, le=4096)
     moe_cache_mib: int = Field(default=0, ge=0, le=1_048_576)
     moe_cache_cpu_share: float = Field(default=-1.0, ge=-1.0, le=1.0)
+    # Stage 4c-5 (Pro: cluster_control): split the model across cluster workers with
+    # llama.cpp RPC. "skip" leaves unreachable workers out; "fail" refuses to start.
+    rpc_workers: list[str] = Field(default_factory=list, max_length=32)
+    rpc_policy: str = Field(default="skip", max_length=8)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -103,6 +107,26 @@ class ServerStartBody(BaseModel):
         if text in {"diffusion", "image", "sd"}:
             return "diffusion"
         raise ValueError("kind must be llama or diffusion.")
+
+    @field_validator("rpc_workers")
+    @classmethod
+    def _check_rpc_workers(cls, value: list[str]) -> list[str]:
+        out: list[str] = []
+        for item in value or []:
+            text = str(item or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,40}", text):
+                raise ValueError("Invalid cluster worker id.")
+            if text not in out:
+                out.append(text)
+        return out
+
+    @field_validator("rpc_policy")
+    @classmethod
+    def _check_rpc_policy(cls, value: str) -> str:
+        text = str(value or "skip").strip().lower()
+        if text not in {"skip", "fail"}:
+            raise ValueError("rpc_policy must be skip or fail.")
+        return text
 
     @field_validator("sd_sampler")
     @classmethod
@@ -799,6 +823,11 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     sid = (body.id or server_id).strip()
     if not sid:
         raise _http_error(400, "Server id is required.")
+    if body.kind == "diffusion" and body.model:
+        from backend.models.diffusion import is_video_model, video_rejection
+
+        if is_video_model(body.model):  # v1.5.9: video-only models can't serve images
+            raise _http_error(400, video_rejection(body.model))
     _enforce_license(sid)
     if body.kind != "diffusion":  # diffusion servers run per request and never bind a port
         _enforce_unique_port(sid, body.port)

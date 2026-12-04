@@ -62,12 +62,51 @@ function activeCopies() {
   return jobs.filter((job) => ACTIVE.has(job.status));
 }
 
+/* v1.5.9: finished copies are announced once. The job is acknowledged on the server (shared by every
+   device) and in localStorage; before this every page load re-announced every finished copy, so
+   "Clear" in Notifications never stuck. */
+const COPY_ACK_KEY = "llm-dash-copy-acks";
+
+function copyAcks() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COPY_ACK_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function isCopyAcknowledged(job) {
+  if (!job?.id) return true;
+  return Boolean(job.acknowledged) || copyAcks().has(String(job.id));
+}
+
+function acknowledgeCopy(job) {
+  if (!job?.id) return;
+  try {
+    const list = [...copyAcks(), String(job.id)].slice(-100);
+    localStorage.setItem(COPY_ACK_KEY, JSON.stringify([...new Set(list)]));
+  } catch {
+    /* private mode */
+  }
+  api(`/api/models/copy-local/jobs/${encodeURIComponent(job.id)}/ack`, { method: "POST" }).catch(() => {
+    /* localStorage still remembers it on this device */
+  });
+}
+
 function notifyTerminal(job) {
   if (!job || seenTerminal.has(job.id) || ACTIVE.has(job.status)) return;
   seenTerminal.add(job.id);
+  if (isCopyAcknowledged(job)) {
+    updateModalProgress(job);
+    return;
+  }
+  acknowledgeCopy(job);
+  const key = `copy:${job.id}:${job.status}`;
   const name = job.name || job.current_file || "model";
   if (job.status === "done") {
     hooks.pushNotification?.({
+      key,
       title: `Copied ${name} to local disk`,
       detail: job.message || "The original file on remote storage was left untouched.",
       kind: "success",
@@ -76,6 +115,7 @@ function notifyTerminal(job) {
     hooks.refreshLibrary?.();
   } else if (job.status === "error") {
     hooks.pushNotification?.({
+      key,
       title: `Copy to Local failed: ${name}`,
       detail: job.error || job.message || "The copy did not finish.",
       kind: "error",
@@ -83,6 +123,7 @@ function notifyTerminal(job) {
     hooks.showToast?.(job.error || `Could not copy ${name}.`, "error");
   } else if (job.status === "cancelled") {
     hooks.pushNotification?.({
+      key,
       title: `Copy cancelled: ${name}`,
       detail: "The original file on remote storage was left untouched.",
       kind: "warning",

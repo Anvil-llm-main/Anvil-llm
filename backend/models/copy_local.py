@@ -215,6 +215,7 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "copied_files": list(job.get("copied_files") or []),
         "error": job.get("error") or "",
         "message": job.get("message") or "",
+        "acknowledged": bool(job.get("acknowledged")),
     }
 
 
@@ -229,6 +230,19 @@ def get_job(job_id: str) -> dict[str, Any]:
         if not job:
             raise HTTPException(status_code=404, detail="Copy job not found.")
         return _public_job(job)
+
+
+def acknowledge_job(job_id: str) -> dict[str, Any]:
+    """v1.5.9: mark a finished copy's notification as shown (shared by every device), so a page
+    reload does not announce it again after the user cleared Notifications."""
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Copy job not found.")
+        if job.get("status") in ACTIVE_STATUSES:
+            raise HTTPException(status_code=409, detail="Copy is still running.")
+        job["acknowledged"] = True
+        return {"ok": True, "job": _public_job(job)}
 
 
 def _update(job_id: str, **fields: Any) -> None:
@@ -394,6 +408,11 @@ def copy_jobs_endpoint() -> dict[str, Any]:
     jobs = list_jobs()
     active = [job for job in jobs if job["status"] in ACTIVE_STATUSES]
     return {"jobs": jobs, "active": active, "count": len(jobs)}
+
+
+@router.post("/copy-local/jobs/{job_id}/ack")
+def ack_copy_endpoint(job_id: str) -> dict[str, Any]:
+    return acknowledge_job(job_id)
 
 
 @router.get("/copy-local/jobs/{job_id}")

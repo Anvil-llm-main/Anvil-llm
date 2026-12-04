@@ -22,7 +22,13 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.8"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9"}`.
+
+## v1.5.9 highlights
+
+- **Cluster Control (Pro):** add other machines as workers with the `anvil-worker` agent, see their health and telemetry on the new **Cluster** tab, and split big models across them with llama.cpp RPC. Workers that drop out are handled automatically (restart without them, or stop and fail over). Workers can also offer their own models through the `/v1` router. On Free the Cluster tab shows a "Pro feature" notice. See **Cluster Control** below.
+- **Fix: video models are not image models.** Wan 2.x (T2V / I2V / TI2V), LTX-Video, HunyuanVideo and other video-only diffusion models are now shown as "Video model, not supported for images" and can't be picked for images or image servers. If one was already picked, images use your best image model instead and tell you so.
+- **Fix: Clear notifications now stays cleared.** Cleared items no longer come back after a page reload (finished Copy to Local jobs used to be announced again on every load), the list itself survives a reload, and a repeated message shows a count instead of new rows.
 
 ## v1.5.8 highlights
 
@@ -36,6 +42,21 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 - **Upload your own Piper voices** (`.onnx` + `.onnx.json`) in Text-to-Speech, chunked so 100 MB+ "high" voices get past nginx. The ONNX header and the config (sample rate, phoneme map) are checked before anything is installed; uploaded voices can be deleted again. New in-app guide (and `docs/MEDIA.md`) on making audiobooks and training your own voice.
 - **Generated Content** (Settings → Advanced): images and speech you make are kept under `data/generated/` (images, audio, scripts, files) with per-type **Clear**, **Clear all**, a size limit (default 2 GB) and auto-delete after N days (default 30). Auto-purge runs after every save and hourly. Saving API output can be switched off.
 - **Parallel downloads checked:** the 8–16 connection resumable downloads from v1.5.5 are present and tested (configurable in Marketplace → Connections; resume from `.part` + piece map; progress, ETA and cancel unchanged).
+
+## Cluster Control (Stage 4c-5, Pro)
+
+Run one Anvil-LLM as the **master** and add other machines as **workers** that lend their CPU/GPU over llama.cpp RPC. **Pro feature**: the master needs a Pro licence (1 Pro key = 1 master, unlimited workers); workers are free and need no key. On Free the Cluster tab shows a "Pro feature" notice.
+
+**Add a worker**
+
+1. On the master open the **Cluster** tab and press **Copy command**. It looks like:
+   `curl -fsSL -k https://<master>/cluster/anvil-worker.sh | sudo bash -s -- --master https://<master> --token anvj_… --insecure`
+2. Paste it on the worker (Debian/Ubuntu, any user with sudo). It installs Python if needed, joins the master, downloads the same llama.cpp build as the master, starts `rpc-server` (port 50052) and installs the `anvil-worker` service. The worker appears in the Cluster tab within ~10 seconds.
+3. To use it, open a server's settings → **Cluster**, tick the worker(s) and start (or restart) the server.
+
+Later, run `sudo anvil-worker` on the worker for the menu: **1** add to a master, **2** remove from the master, **3** uninstall, **4** status. The worker's own status page is `http://<worker>:50070/`.
+
+`rpc-server` has no password: keep workers on your LAN or Tailscale. Open TCP 50052 (RPC) and 50070 (status page) from the master if the worker has a firewall.
 
 ## v1.5.6a highlights
 
@@ -57,7 +78,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.6`, `1.5.7`, `1.5.8` … |
+| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9` … |
 | Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:

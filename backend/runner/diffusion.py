@@ -140,6 +140,10 @@ def preflight(runtime: ServerRuntime) -> Path:
 
     if not runtime.model:
         raise HTTPException(status_code=400, detail="Pick a diffusion model for this server first.")
+    from backend.models.diffusion import is_video_model, video_rejection
+
+    if is_video_model(str(runtime.model)):
+        raise HTTPException(status_code=400, detail=video_rejection(str(runtime.model)))
     missing = missing_files(runtime)
     if missing:
         raise HTTPException(status_code=400, detail=f"Model file not found: {missing[0]}")

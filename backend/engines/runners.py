@@ -101,10 +101,19 @@ async def generate_images(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     binary = registry.find_binary("image")
+    from backend.models.diffusion import is_video_model, video_rejection
+
+    requested = str(body.get("model") or "").strip()
+    if requested and is_video_model(requested):
+        # v1.5.9: refuse video-only models (Wan 2.x, LTX-Video …) before sd.cpp does.
+        raise HTTPException(status_code=400, detail=video_rejection(requested))
+    notice = ""
     server = server_override if server_override is not None else resolve_image_server(body.get("model"))
     if server is not None:
         from backend.runner import diffusion
 
+        if is_video_model(str(server.model or "")):
+            raise HTTPException(status_code=400, detail=f"{server.name or 'Image server'}: " + video_rejection(str(server.model)))
         defaults = diffusion.settings(server)
         model = Path(server.model)
         model_argv = diffusion.model_args(server)
@@ -121,6 +130,26 @@ async def generate_images(
             from backend.runner import diffusion
 
             sd_cfg = registry.image_sd_config()
+            if is_video_model(str(model)):
+                # v1.5.9: a video model saved as the image model (picked before this check existed):
+                # fall back to the best image model in the library, and say so.
+                from backend.models.diffusion import image_fallback, sd_config_for
+                from backend.models.scanner import scan_all_models
+
+                library = scan_all_models()
+                alt = image_fallback(library, exclude=str(model))
+                if alt is None:
+                    raise HTTPException(status_code=400, detail=video_rejection(str(model)) + " No image model was found to use instead.")
+                notice = (f"{model.name} is a video model and can't make images; used "
+                          f"{alt.get('name') or Path(alt['path']).name} instead. Pick an image model under Image Generation → Image model.")
+                try:
+                    from backend.runner.manager import append_log
+
+                    append_log("WARN", "image", "image", notice)
+                except Exception:  # noqa: BLE001
+                    pass
+                model = Path(alt["path"])
+                sd_cfg = sd_config_for(str(model), library, alt.get("architecture") or "")
             model_argv = diffusion.model_args_for(str(model), sd_cfg)
             missing = diffusion.missing_components_for(str(model), sd_cfg)
             if missing and binary:
@@ -198,6 +227,7 @@ async def generate_images(
         "data": data,
         "model": (server.model_name if server is not None and server.model_name else model.name),
         "size": f"{width}x{height}",
+        **({"notice": notice} if notice else {}),
         "steps": steps,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
         "seed": seed,

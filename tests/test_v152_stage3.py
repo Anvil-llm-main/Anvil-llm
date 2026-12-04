@@ -111,13 +111,13 @@ class FrontendContractTests(unittest.TestCase):
         cls.licenses = (ROOT / "frontend/licenses.html").read_text()
 
     def test_version_strings(self):
-        self.assertEqual(__version__, "1.5.8")
-        self.assertIn('version = "1.5.8"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="version-pill">v1.5.8', self.index)
-        self.assertIn('id="dashboard-version">v1.5.8', self.index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.8', self.index)
-        self.assertIn("Anvil-LLM v1.5.8", self.licenses)
-        self.assertIn('"v1.5.8"', self.app)
+        self.assertEqual(__version__, "1.5.9")
+        self.assertIn('version = "1.5.9"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn('id="version-pill">v1.5.9', self.index)
+        self.assertIn('id="dashboard-version">v1.5.9', self.index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.9', self.index)
+        self.assertIn("Anvil-LLM v1.5.9", self.licenses)
+        self.assertIn('"v1.5.9"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
         self.assertNotIn("v1.5.1<", self.index)
 
@@ -417,7 +417,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertIn("Faster things", result["notes"])
         self.assertEqual(result["commits"], ["abcdef1 Stage 4"])
         status = self.client.get("/api/updates/status").json()
-        self.assertEqual(status["app_version"], "1.5.8")
+        self.assertEqual(status["app_version"], "1.5.9")
         self.assertTrue(status["anvil"]["update_available"])
         self.assertIn("schedule", status)
         notices = [n for n in status["notices"] if n["component"] == "Anvil-LLM"]
@@ -425,7 +425,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertEqual(notices[0]["apply_url"], "/api/updates/anvil/apply")
 
     def test_check_up_to_date(self):
-        self._publish("1.5.8")
+        self._publish("1.5.9")
         result = _run(anvil.check_anvil())
         self.assertFalse(result["update_available"])
         self.assertEqual(result["status"], "up-to-date")
@@ -740,7 +740,7 @@ class BackupTests(_IsolatedData):
         data = resp.json()
         text = resp.text
         self.assertEqual(data["format"], "anvil-llm-backup")
-        self.assertEqual(data["app_version"], "1.5.8")
+        self.assertEqual(data["app_version"], "1.5.9")
         self.assertNotIn("sk-anvil-SECRET", text)
         self.assertNotIn("password_hash", text)
         self.assertNotIn("ben", json.dumps(data["settings"]))
@@ -1122,7 +1122,7 @@ class LiveServiceTests(unittest.TestCase):
 
     def test_fresh_install_endpoints(self):
         base = self.start()
-        self.assertEqual(call(base, "/api/health")[1]["version"], "1.5.8")
+        self.assertEqual(call(base, "/api/health")[1]["version"], "1.5.9")
         time.sleep(2.5)
         status, hist, _ = call(base, "/api/telemetry/history?window=300&series=cpu")
         self.assertEqual(status, 200)
@@ -1133,7 +1133,7 @@ class LiveServiceTests(unittest.TestCase):
         self.assertEqual(backup["format"], "anvil-llm-backup")
         status, updates, _ = call(base, "/api/updates/status")
         self.assertEqual(status, 200)
-        self.assertEqual(updates["app_version"], "1.5.8")
+        self.assertEqual(updates["app_version"], "1.5.9")
         self.assertIn("anvil", updates)
         self.assertFalse(updates["schedule"]["enabled"])
         self.assertTrue(call(base, "/api/setup/status")[1]["show_wizard"])
@@ -1143,7 +1143,7 @@ class LiveServiceTests(unittest.TestCase):
             csp = resp.headers.get("Content-Security-Policy", "")
             page = resp.read().decode()
         self.assertIn("media-src 'self' data: blob:", csp)
-        self.assertIn('src="/js/app.js?v=1.5.8"', page)
+        self.assertIn('src="/js/app.js?v=1.5.9"', page)
 
     def test_existing_install_does_not_trigger_wizard(self):
         data = self.root / "data"

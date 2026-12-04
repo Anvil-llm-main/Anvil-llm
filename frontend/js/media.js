@@ -177,6 +177,7 @@ async function generateImage() {
     }
     const extra = data.mode && data.mode !== "txt2img" ? ` · ${data.mode}${data.strength !== undefined ? ` ${data.strength}` : ""}` : "";
     setText("image-test-result", `${data.size} · ${data.steps} steps · ${data.elapsed_seconds}s · ${data.model}${extra}${data.saved?.length ? " · saved" : ""}`, "ok");
+    if (data.notice) toast(data.notice, "error"); // v1.5.9: saved image model was a video model
     const used = $("image-used-prompt");
     if (used) {
       used.hidden = data.prompt_mode === "original";
@@ -242,6 +243,8 @@ function selectedModel() {
 }
 
 export function modelOptionLabel(model) {
+  // v1.5.9: video-only models (Wan 2.x, LTX-Video …) are listed but can't be picked.
+  if (model.video) return `${model.current ? "● " : ""}${model.name} (${model.size_human || "?"}) · ${model.architecture} — ${model.note || "Video model, not supported for images"}`;
   const missing = model.missing?.length ? ` — needs ${model.missing.join(", ")}` : "";
   const arch = model.architecture && model.architecture !== "Unknown" ? ` · ${model.architecture}` : "";
   return `${model.current ? "● " : ""}${model.name} (${model.size_human || "?"})${arch}${missing}`;
@@ -260,10 +263,15 @@ function renderModelSelect() {
   imageModels.models.forEach((model) => {
     const option = el("option", "", modelOptionLabel(model));
     option.value = model.path;
+    if (model.video || model.selectable === false) {
+      option.disabled = true;
+      option.dataset.video = "1";
+    }
     select.append(option);
   });
-  const current = imageModels.models.find((item) => item.current)?.path;
-  select.value = [...select.options].some((o) => o.value === keep) && keep ? keep : current || select.options[0]?.value || "";
+  const usable = (path) => [...select.options].some((o) => o.value === path && !o.disabled);
+  const current = imageModels.models.find((item) => item.current && !item.video)?.path || imageModels.fallback || "";
+  select.value = keep && usable(keep) ? keep : current && usable(current) ? current : [...select.options].find((o) => !o.disabled)?.value || "";
   renderRequirements();
 }
 
@@ -405,9 +413,14 @@ async function loadImageModels() {
     imageModels = (await ctx.api("/api/media/image-models")) || imageModels;
     renderModelSelect();
     const served = imageModels.served_by;
-    setText("image-model-status", served
-      ? `Images are being served by ${served.name || served.id} right now; this picker sets the built-in engine used when no image server is running.`
-      : "", served ? "" : "");
+    if (imageModels.notice) {
+      // v1.5.9: the saved image model is a video model — say what is used instead.
+      setText("image-model-status", imageModels.notice, "error");
+    } else {
+      setText("image-model-status", served
+        ? `Images are being served by ${served.name || served.id} right now; this picker sets the built-in engine used when no image server is running.`
+        : "", served ? "" : "");
+    }
   } catch (error) {
     setText("image-model-status", error.message || "Could not list image models.", "error");
   }

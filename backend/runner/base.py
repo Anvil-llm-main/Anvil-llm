@@ -80,6 +80,10 @@ class ServerRuntime:
     thinking: bool = True
     # v1.5.5: "llama" (llama-server) or "diffusion" (stable-diffusion.cpp image server).
     kind: str = "llama"
+    # Stage 4c-5 (Pro: cluster_control): cluster workers this server is split across.
+    rpc_workers: list[str] = field(default_factory=list)
+    rpc_endpoints: list[str] = field(default_factory=list)
+    rpc_skipped: list[str] = field(default_factory=list)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -104,6 +108,9 @@ class ServerRuntime:
             "mmproj_path": self.mmproj_path or "",
             "thinking": bool(self.thinking),
             "kind": self.kind or "llama",
+            "rpc_workers": list(self.rpc_workers or []),
+            "rpc_endpoints": list(self.rpc_endpoints or []),
+            "rpc_skipped": list(self.rpc_skipped or []),
         }
 
 

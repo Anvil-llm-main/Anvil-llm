@@ -71,11 +71,24 @@ def image_models_payload() -> dict[str, Any]:
     from backend.models.scanner import scan_all_models
     from backend.runner.manager import diffusion_servers
 
+    from backend.models.diffusion import VIDEO_NOTE, image_fallback, is_video_model
+
     cfg = registry.get_config("image")
     current = cfg.get("model") or ""
+    library = scan_all_models()
     models = []
-    for item in scan_all_models():
+    for item in library:
         if item.get("kind") != "diffusion" or item.get("diffusion_role") != "model":
+            continue
+        if item.get("video_model"):
+            # v1.5.9: listed so Ben can see why it is not offered, but never selectable.
+            models.append({
+                "path": item["path"], "name": item.get("name"), "filename": item.get("filename"),
+                "size_human": item.get("size_human"), "quantisation": item.get("quantisation"),
+                "location": item.get("location"), "architecture": item.get("video_family") or "Video",
+                "components": [], "missing": [], "current": item["path"] == current,
+                "video": True, "selectable": False, "note": VIDEO_NOTE,
+            })
             continue
         components = []
         for comp in item.get("diffusion_components") or []:
@@ -93,10 +106,23 @@ def image_models_payload() -> dict[str, Any]:
             "components": components,
             "missing": [c["label"] for c in components if c.get("required") and not c.get("present")],
             "current": item["path"] == current,
+            "video": False,
+            "selectable": True,
         })
     running = [{"id": s.id, "name": s.name, "model": s.model_name or s.model} for s in diffusion_servers()]
+    notice = ""
+    fallback = None
+    if current and is_video_model(current):
+        alt = image_fallback(library, exclude=current)
+        fallback = alt["path"] if alt else None
+        notice = (f"{Path(current).name} is a video model and can't make images. "
+                  + (f"Using {alt.get('name') or Path(alt['path']).name} instead until you pick an image model."
+                     if alt else "Pick an image model (SD / SDXL / Flux / Qwen-Image) to generate images."))
     return {
         "models": models,
+        "current_is_video": bool(current and is_video_model(current)),
+        "fallback": fallback,
+        "notice": notice,
         "current": {k: cfg.get(k, "") for k in ("model", "vae", "clip_l", "clip_g", "t5xxl", "llm", "model_mode")},
         "served_by": running[0] if running else None,
     }
@@ -130,6 +156,10 @@ def select_image_model(body: ImageModelBody) -> dict:
     record = next((item for item in library if item.get("path") == str(path)), None)
     if record is None or record.get("kind") != "diffusion":
         raise HTTPException(status_code=400, detail="That file is not a diffusion (image) model.")
+    from backend.models.diffusion import is_video_model, video_rejection
+
+    if record.get("video_model") or is_video_model(path.name, record.get("architecture") or ""):
+        raise HTTPException(status_code=400, detail=video_rejection(path.name, record.get("architecture") or ""))
     info = describe_requirements(record.get("filename") or path.name, record.get("architecture") or "", library)
     patch: dict[str, Any] = {"model": str(path), "vae": "", "clip_l": "", "clip_g": "", "t5xxl": "", "llm": ""}
     filled = []

@@ -38,15 +38,15 @@ def _upload_card() -> str:
 
 
 def test_version_154g():
-    assert __version__ == "1.5.8"
-    assert 'version = "1.5.8"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.8' in INDEX
-    assert 'id="dashboard-version">v1.5.8' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.8' in INDEX
-    assert "Anvil-LLM v1.5.8" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.8"' in APP
-    assert 'href="/css/styles.css?v=1.5.8"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.8">' in INDEX
+    assert __version__ == "1.5.9"
+    assert 'version = "1.5.9"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9' in INDEX
+    assert 'id="dashboard-version">v1.5.9' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9' in INDEX
+    assert "Anvil-LLM v1.5.9" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9"' in APP
+    assert 'href="/css/styles.css?v=1.5.9"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
     assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4f\n")
@@ -54,7 +54,7 @@ def test_version_154g():
     assert "collapsible" in changelog.lower() or "pop-down" in changelog.lower() or "popdown" in changelog.lower()
     assert "progress" in changelog.lower()
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.8"' in readme
+    assert '"version": "1.5.9"' in readme
     assert "## v1.5.5 highlights" in readme
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4f")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4e")

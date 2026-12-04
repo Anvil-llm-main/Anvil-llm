@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
@@ -40,6 +41,10 @@ def list_engines() -> dict:
     running = [item for item in servers if item["status"] == "running"]
     if running and image["installed"]:
         image = {**image, "ready": True, "message": f"Ready · served by {running[0]['name'] or running[0]['id']}"}
+    elif image.get("model") and _is_video(str(image["model"])):
+        # v1.5.9: a video model saved as the image model; generation falls back to an image model.
+        image = {**image, "video_model": True,
+                 "message": f"{Path(str(image['model'])).name} is a video model and can't make images — pick an image model under Image model."}
     elif image.get("ready") and image.get("model"):
         # v1.5.7: a split-weights model (Qwen-Image, FLUX …) is not ready until its companions are set.
         try:
@@ -303,3 +308,12 @@ async def read_audio_request(request: Request) -> tuple[bytes, str, dict[str, st
 
 def speech_response(audio: bytes, media: str) -> Response:
     return Response(content=audio, media_type=media)
+
+
+def _is_video(model: str) -> bool:
+    try:
+        from backend.models.diffusion import is_video_model
+
+        return is_video_model(model)
+    except Exception:  # noqa: BLE001
+        return False

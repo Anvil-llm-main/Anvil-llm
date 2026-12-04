@@ -24,7 +24,7 @@ FEATURES: dict[str, dict] = {
     "failover":            {"needs": "pro", "label": "Automatic failover"},
     "multi_gpu":           {"needs": "pro", "label": "Multi-GPU pinning and tensor split"},
     "dynamic_switching":   {"needs": "pro", "label": "Dynamic model switching"},
-    "cluster_control":     {"needs": "pro", "label": "Cluster Control (planned)"},
+    "cluster_control":     {"needs": "pro", "label": "Cluster Control"},
 }
 
 

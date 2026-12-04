@@ -2,6 +2,35 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9
+
+Stage 4c-5: **Cluster Control** (Pro). 1 Pro key = 1 master; workers are free and need no key. On Free the Cluster tab shows a "Pro feature" notice, the dashboard cluster API returns 403, workers cannot join, and servers start without `--rpc`.
+
+- **Workers join with a token:** `GET /api/cluster` (workers, health, telemetry, events), `GET /api/cluster/token`, `POST /api/cluster/token/rotate`, `GET /api/cluster/join-command`, `PATCH`/`DELETE /api/cluster/workers/{id}`, `POST /api/cluster/workers/{id}/probe`. Agent-facing `POST /api/cluster/join` (join token), `/heartbeat` and `/leave` (per-worker secret, stored hashed in `DATA_DIR/cluster/workers.json`, 0600). Re-joining from the same machine keeps the worker id.
+- **`anvil-worker` agent** (`backend/cluster/agent.py`, Python stdlib only; served by the master at `/cluster/anvil_worker.py`, installer at `/cluster/anvil-worker.sh`). Guided menu: 1 add to master, 2 remove from master, 3 uninstall, 4 status. Setup installs libraries (apt), downloads the **same llama.cpp build as the master** (the RPC protocol must match), runs `rpc-server` under a supervisor that restarts it, installs a systemd service (`anvil-worker`, own system user) and serves a local status page on port 50070 (`/` HTML, `/status` JSON).
+- **Health:** online / RPC down / late / offline / disabled from heartbeats (every 10 s; late after 30 s, offline after 60 s; `ANVIL_CLUSTER_*` env overrides), plus TCP probes of `rpc-server`. Workers on a different llama.cpp build are flagged.
+- **Distributed inference:** a server's settings get a **Cluster** section to tick workers. On start Anvil probes them and launches `llama-server --rpc host:port,…` (layers forced onto devices even on a CPU-only master; refused clearly if the core lacks RPC or Extra flags already has `--rpc`). Policy *skip* (default) leaves unreachable workers out; *fail* refuses to start. The card reads "Running · split over N workers".
+- **Failure handling:** a monitor loop watches workers. When a worker a running server uses goes offline, reports rpc-server down, is disabled or removed, llama-server is stopped and either auto-restarted without that worker (skip) or left stopped and handed to failover (fail). Removing a worker in use asks first (409).
+- **Routing:** workers can advertise OpenAI-compatible endpoints (e.g. their own llama-server); the unified `/v1` router lists them and routes to them when no local server serves that model, with a 10 s connect timeout and per-worker failure counts. Offline workers drop out of routing.
+- **Cluster tab** in the dashboard: one-line install command, join token (show / copy / new), workers table with CPU / RAM / GPU / RPC / used-by and Test, Disable, Rename, Remove.
+- **Pro gate:** `cluster_control` in `backend/licensing/gate.py` (one list for backend and UI). Backend: dashboard cluster endpoints answer 403 "Cluster Control is a Pro feature…"; `/api/cluster/join` and `/heartbeat` are refused (a worker joined under an expired licence is paused, and can still leave); `rpc_policy` *skip* starts on this machine only, *fail* refuses; `/v1` ignores worker endpoints; the monitor does nothing. UI (`featureAllowed("cluster_control")` from `/api/license`): the Cluster tab shows a "Pro feature" notice with **Open License settings** and a PRO badge, makes no cluster API calls, hides the server's Cluster section and sends no `rpc_workers`. The agent files stay downloadable.
+- Tests: `tests/test_v159_cluster.py` (24 tests, mock workers, Pro granted with a throwaway signed key).
+
+Fix: **video models are no longer offered as image models.** Picking Wan 2.2 I2V in the v1.5.7 image model picker made generation fail with "[E] Wan 2.2 I2V cannot be run with generate_image()". Video-only stable-diffusion.cpp families (Wan 2.x T2V / I2V / TI2V, LTX-Video, HunyuanVideo, Mochi, CogVideoX, Cosmos) are now detected by GGUF architecture or filename (`backend/models/diffusion.py`: `video_family`, `is_video_model`).
+
+- The image model picker lists them greyed out as "Video model, not supported for images" (`video: true`, `selectable: false`); `POST /api/media/image-model` refuses them (400). The server model list marks them unselectable for image servers.
+- Starting an image (diffusion) server with one, its preflight (auto-restore and Test), and `/v1/images/generations` / `/v1/images/edits` with `"model"` naming one all answer 400 with a clear message before sd.cpp is run.
+- If a video model is already saved as the built-in image model, generation falls back to the best image model in the library and says so (`notice` in the response, a toast in the UI, a WARN log line, a notice under the picker and in the engine status). With no image model to fall back to it answers 400 with the message.
+- Tests: `tests/test_v159_video_models.py`. Video generation itself is not supported yet.
+
+Fix: **Notifications → Clear now sticks.** Recent Activity lived only in the page's memory, and Copy to Local re-announced every finished copy on each page load (the server keeps finished jobs; the browser forgot it had shown them), so cleared notifications and the bell badge came back after a reload.
+
+- Recent Activity and Clear persist in the browser (`localStorage`); a reload shows the same list, and Clear in one tab clears other open tabs.
+- Event notifications carry a stable key (`copy:<job>:<status>`) and are never re-added once cleared.
+- Finished copies are acknowledged once, on the server (`POST /api/models/copy-local/jobs/{id}/ack`, shared by every device; `acknowledged` in the job list) and locally, the same way downloads have been since v1.5.5. The "Copied … to local disk" toast no longer repeats on reload either.
+- The same message repeated (e.g. a recurring error) is counted (×3) instead of filling the list.
+- Tests: `tests/test_v159_notifications.py`.
+
 ## v1.5.8
 
 - **Licensing:** offline Ed25519 licence keys bound to the machine code (matches the standalone generator). Settings > Licence panel: status, machine code + Copy, activate key, remove key, **Deregister this machine** (gives a code for the seller and drops to Free). Trial keys show "Trial, N days left" (also in the header badge) and fall back to Free when they end, with nothing deleted. One feature gate (`backend/licensing/gate.py`, `featureAllowed()` in the UI). The old Free/Pro dev toggle is removed: the tier now comes only from a valid key. New requirement: `cryptography`. See `docs/LICENSING-PLAN.md`.

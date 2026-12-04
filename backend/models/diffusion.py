@@ -343,8 +343,81 @@ def annotate_requirements(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
             item["diffusion_arch"] = info["architecture"]
             item["diffusion_components"] = info["components"]
             item["diffusion_missing"] = info["missing"]
+            family = video_family(item.get("filename") or item.get("path") or "", item.get("architecture") or "")
+            item["video_model"] = bool(family)
+            if family:
+                item["video_family"] = family
         else:
             item["diffusion_component"] = component_for_file(item.get("filename") or item.get("path") or "")
             cid = item["diffusion_component"]
             item["diffusion_arch"] = COMPONENTS[cid][0] if cid else item.get("diffusion_label", "")
     return models
+
+
+# ---------------------------------------------------------------------------------------
+# v1.5.9: video-only diffusion families. stable-diffusion.cpp refuses them in generate_image()
+# ("Wan 2.2 I2V cannot be run with generate_image(); use generate_video() or --mode vid_gen"),
+# so they are never offered or run as image models.
+# ---------------------------------------------------------------------------------------
+VIDEO_ARCHS = {"wan", "ltxv", "ltx_video", "hyvid", "hunyuan_video", "cosmos", "mochi", "cogvideox"}
+_VIDEO_NAME_RE = re.compile(
+    r"wan[-_. ]?2|(?:^|[^a-z0-9])wan[-_. ]?(?:2|t2v|i2v|ti2v|flf2v|vace|fun)"
+    r"|(?:^|[^a-z0-9])(?:t2v|i2v|ti2v|flf2v|s2v|vace)(?:[^a-z0-9]|$)"
+    r"|ltx[-_]?v(?:ideo)?(?:[^a-z]|$)|hunyuan[-_]?video|hyvid|mochi|cogvideo|cosmos[-_].*(?:video|2world|t2w|v2w)",
+    re.I,
+)
+VIDEO_NOTE = "Video model, not supported for images"
+
+
+def video_family(name: str, architecture: str = "") -> str:
+    """'' for image models; otherwise a short family label (e.g. 'Wan 2.2 I2V')."""
+    arch = str(architecture or "").strip().lower()
+    base = Path(str(name or "")).name
+    if arch not in VIDEO_ARCHS and not _VIDEO_NAME_RE.search(base):
+        return ""
+    lower = base.lower()
+    if arch == "wan" or "wan" in lower:
+        version = re.search(r"wan[-_. ]?(2(?:[._]\d)?)", lower)
+        mode = re.search(r"(?:^|[^a-z0-9])(ti2v|flf2v|t2v|i2v|s2v|vace)(?:[^a-z0-9]|$)", lower)
+        label = "Wan" + (f" {version.group(1).replace('_', '.')}" if version else "")
+        return label + (f" {mode.group(1).upper()}" if mode else "")
+    for key, label in (("ltx", "LTX-Video"), ("hunyuan", "HunyuanVideo"), ("hyvid", "HunyuanVideo"),
+                       ("mochi", "Mochi"), ("cogvideo", "CogVideoX"), ("cosmos", "Cosmos")):
+        if key in lower or key in arch:
+            return label
+    return "Video model"
+
+
+def is_video_model(name: str, architecture: str = "") -> bool:
+    return bool(video_family(name, architecture))
+
+
+def video_rejection(name: str, architecture: str = "") -> str:
+    family = video_family(name, architecture) or "This"
+    return (f"{Path(str(name)).name} is a {family} video model. stable-diffusion.cpp can only run it as video "
+            "(not image) generation, which Anvil-LLM does not support yet. Pick an image model "
+            "(SD / SDXL / Flux / Qwen-Image / Z-Image).")
+
+
+def image_fallback(library: list[dict[str, Any]], exclude: str = "") -> dict[str, Any] | None:
+    """The best image (not video) diffusion model in a scan: complete ones first."""
+    candidates = [
+        item for item in library
+        if item.get("kind") == "diffusion" and item.get("diffusion_role") == "model"
+        and not item.get("video_model") and item.get("path") != exclude
+    ]
+    candidates.sort(key=lambda item: (bool(item.get("diffusion_missing")), str(item.get("name") or "").lower()))
+    return candidates[0] if candidates else None
+
+
+def sd_config_for(path: str, library: list[dict[str, Any]], architecture: str = "") -> dict[str, str]:
+    """``sd_*`` companion settings for a model, from the files present in the library."""
+    flag_to_key = {"--vae": "sd_vae", "--clip_l": "sd_clip_l", "--clip_g": "sd_clip_g", "--t5xxl": "sd_t5xxl", "--llm": "sd_llm"}
+    cfg = {key: "" for key in flag_to_key.values()}
+    cfg["sd_model_mode"] = "auto"
+    info = describe_requirements(Path(path).name, architecture, library)
+    for comp in info["components"]:
+        key = flag_to_key.get(comp["flag"])
+        if key and comp["required"] and comp["present"] and comp["matches"]:
+            cfg[key] = comp["matches"][0]
+    return cfg

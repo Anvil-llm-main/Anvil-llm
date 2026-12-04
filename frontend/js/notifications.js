@@ -26,6 +26,12 @@ const MAX_ITEMS = 50;
    (e.g. anvil:1.5.3c, llama:b12775, radar:1.2.0) so they stay cleared across refreshes and
    background polls, then reappear automatically when a newer version/tag is detected. */
 const DISMISSED_UPDATES_KEY = "llm-dash-dismissed-updates";
+/* v1.5.9: Recent Activity survives a reload, and Clear is remembered. Before this the list lived only
+   in memory and pollers re-announced finished jobs (Copy to Local) on every page load, so cleared
+   notifications came straight back. Items pushed with a stable `key` are never re-added once cleared. */
+const ACTIVITY_KEY = "llm-dash-notify-activity";
+const CLEARED_KEYS_KEY = "llm-dash-notify-cleared";
+const MAX_CLEARED_KEYS = 200;
 const MAX_DISMISSED_KEYS = 50;
 let updateNotices = [];
 
@@ -97,6 +103,52 @@ function rememberDismissedKey(key, dismissed = readDismissedUpdateKeys()) {
 export function filterVisibleUpdateNotices(list, dismissed = readDismissedUpdateKeys()) {
   const incoming = Array.isArray(list) ? list : [];
   return incoming.filter((notice) => !isUpdateNoticeDismissed(notice, dismissed)).slice(0, 4);
+}
+
+function readJson(key, fallback) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || "null");
+    return raw ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* private mode / quota */
+  }
+}
+
+export function readClearedKeys() {
+  const raw = readJson(CLEARED_KEYS_KEY, []);
+  return Array.isArray(raw) ? raw.map((k) => String(k || "")).filter(Boolean) : [];
+}
+
+function rememberClearedKeys(keys) {
+  const merged = readClearedKeys();
+  keys.forEach((key) => {
+    const text = String(key || "").trim();
+    if (text && !merged.includes(text)) merged.push(text);
+  });
+  if (merged.length > MAX_CLEARED_KEYS) merged.splice(0, merged.length - MAX_CLEARED_KEYS);
+  writeJson(CLEARED_KEYS_KEY, merged);
+}
+
+function saveActivity() {
+  writeJson(ACTIVITY_KEY, { items: activity, unread, nextId });
+}
+
+function loadActivity() {
+  const saved = readJson(ACTIVITY_KEY, null);
+  if (!saved || !Array.isArray(saved.items)) return;
+  activity = saved.items
+    .filter((item) => item && typeof item.title === "string" && item.title)
+    .slice(0, MAX_ITEMS);
+  unread = Math.max(0, Math.min(Number(saved.unread) || 0, activity.length));
+  nextId = Math.max(nextId, Number(saved.nextId) || 1);
 }
 
 function formatBytes(value) {
@@ -340,6 +392,12 @@ function renderActivityList() {
     const title = document.createElement("strong");
     title.textContent = item.title;
     titleWrap.append(dot, title);
+    if (item.count > 1) {
+      const count = document.createElement("span");
+      count.className = "notify-count";
+      count.textContent = `×${item.count}`;
+      titleWrap.append(count);
+    }
     const time = document.createElement("span");
     time.className = "notify-time";
     time.textContent = item.time;
@@ -449,20 +507,35 @@ export function renderNotifications() {
   positionPopover();
 }
 
-export function pushNotification({ title, detail = "", kind = "info" } = {}) {
+export function pushNotification({ title, detail = "", kind = "info", key = "" } = {}) {
   const text = String(title || "").trim();
-  if (!text) return;
-  activity.unshift({
-    id: `n-${nextId}`,
-    time: nowLabel(),
-    kind: kind || "info",
-    title: text,
-    detail: detail ? String(detail) : "",
-  });
-  nextId += 1;
-  if (activity.length > MAX_ITEMS) activity.length = MAX_ITEMS;
+  if (!text) return false;
+  const stableKey = String(key || "").trim();
+  if (stableKey && (readClearedKeys().includes(stableKey) || activity.some((item) => item.key === stableKey))) {
+    return false; // already shown, or cleared by the user: never bring it back
+  }
+  const info = detail ? String(detail) : "";
+  const top = activity[0];
+  if (!stableKey && top && !top.key && top.title === text && top.detail === info && top.kind === (kind || "info")) {
+    // The same message again (e.g. a repeating error): bump a counter instead of flooding the list.
+    top.count = (Number(top.count) || 1) + 1;
+    top.time = nowLabel();
+  } else {
+    activity.unshift({
+      id: `n-${nextId}`,
+      time: nowLabel(),
+      kind: kind || "info",
+      title: text,
+      detail: info,
+      ...(stableKey ? { key: stableKey } : {}),
+    });
+    nextId += 1;
+    if (activity.length > MAX_ITEMS) activity.length = MAX_ITEMS;
+  }
   if (!isOpen()) unread += 1;
+  saveActivity();
   renderNotifications();
+  return true;
 }
 
 export function closeNotifications() {
@@ -487,6 +560,7 @@ export function openNotifications() {
   btn.setAttribute("aria-expanded", "true");
   open = true;
   unread = 0;
+  saveActivity();
   setDownloadPollKeepAlive(true);
   beginDownloadPoll();
   setCopyPollKeepAlive(true);
@@ -500,9 +574,16 @@ export function toggleNotifications() {
   else openNotifications();
 }
 
+/* v1.5.9: read-only copy of Recent Activity (tests, other modules). */
+export function getActivity() {
+  return activity.map((item) => ({ ...item }));
+}
+
 export function clearActivity() {
+  rememberClearedKeys(activity.map((item) => item.key).filter(Boolean));
   activity = [];
   unread = 0;
+  saveActivity();
   /* Dismiss currently shown update notices, but never hide or cancel active/running transfers. */
   dismissVisibleUpdateNotices();
   renderNotifications();
@@ -529,10 +610,20 @@ function bindNotifications() {
   window.addEventListener("resize", () => {
     if (isOpen()) positionPopover();
   });
+  /* Clear (or a new notification) in another tab updates this one too, so a second open tab
+     cannot write the old list back. */
+  window.addEventListener("storage", (event) => {
+    if (event.key !== ACTIVITY_KEY && event.key !== null) return;
+    activity = [];
+    unread = 0;
+    loadActivity();
+    renderNotifications();
+  });
 }
 
 export function initNotifications(nextHooks) {
   hooks = nextHooks || {};
+  loadActivity();
   mountPopover();
   bindNotifications();
   onDownloadsChange(() => {
