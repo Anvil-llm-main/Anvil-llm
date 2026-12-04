@@ -2,6 +2,17 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9b
+
+Fix: **an image server switched to another model no longer passes the old model's files to sd.cpp.** On Aibackend the server "Image" was switched from a Wan setup to SD1.5 but kept `sd_vae` = `wan_2.1_vae.safetensors` and `sd_t5xxl` = `umt5_xxl_fp8_e4m3fn_scaled.safetensors`. In *auto* mode any text-encoder field switched the launch to `--diffusion-model` (split weights) with no `-m`, so stable-diffusion.cpp had no main model to read and failed with "get sd version from file failed: ''" (HTTP 502 on Test and `/v1/images/generations`).
+
+- `-m` vs `--diffusion-model` is now chosen by the model's architecture: SD 1.x / 2.x / SDXL always load with `-m`; split families (Qwen-Image, Z-Image, Flux, Chroma, HiDream, Wan, SD3) use `--diffusion-model` when their encoders are given; *diffusion* / *full* modes still force it (`backend/runner/diffusion.py` `plan_model_args`).
+- Only companions the architecture uses are passed (`allowed_components` / `companion_fits` in `backend/models/diffusion.py`). Stale ones are ignored with a WARN log line and a notice on Test and image results; a missing stale file no longer blocks the start either.
+- Changing a server's model in the editor (or assigning a model to it) clears companion files the new architecture does not use, with a short notice. The built-in picker already did this.
+- The picker no longer lists Wan / Qwen / FLUX VAEs as an SD VAE: a companion only matches if the file is that component.
+- An empty model path is refused with a clear 400 before sd.cpp runs.
+- Tests: `tests/test_v159b_stale_companions.py` (the exact Aibackend config).
+
 ## v1.5.9a
 
 Fix: **downloads show their finishing step.** On Aibackend a 4.36 GB text encoder (Qwen2.5-VL-7B) sat at "Downloading · 4.36 GB / 4.36 GB · 72 KB/s" with a full bar while the file was flushed, checked and moved into place.

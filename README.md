@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9a"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9b"}`.
+
+## v1.5.9b highlights
+
+- **Fix: switching an image server to another model.** Files left over from the previous model (for example a Wan VAE and UMT5 encoder after switching to SD1.5) are no longer passed to stable-diffusion.cpp, which made Test and image generation fail with "get sd version from file failed". They are ignored with a short notice, and cleared when you change the model in the server editor. SD 1.5 / SDXL models always load as full checkpoints.
 
 ## v1.5.9a highlights
 
@@ -83,7 +87,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a` … |
+| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b` … |
 | Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:

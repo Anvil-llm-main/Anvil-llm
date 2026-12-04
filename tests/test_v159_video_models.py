@@ -1,4 +1,4 @@
-"""v1.5.9a: video-only diffusion models (Wan 2.x T2V/I2V/TI2V, LTX-Video, HunyuanVideo …) are never
+"""v1.5.9: video-only diffusion models (Wan 2.x T2V/I2V/TI2V, LTX-Video, HunyuanVideo …) are never
 offered or run as image models. Reported on Aibackend: picking Wan 2.2 I2V in the image model
 picker failed with "[E] Wan 2.2 I2V cannot be run with generate_image(); use generate_video()"."""
 

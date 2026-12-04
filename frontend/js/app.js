@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9a";
+    const label = data?.version ? `v${data.version}` : "v1.5.9b";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1809,7 +1809,10 @@ function assignModelToServer(modelId, serverId) {
     return;
   }
   server.model = model.id;
-  if (serverKind(server) === "diffusion") autoFillCompanions(server, model);
+  if (serverKind(server) === "diffusion") {
+    noteClearedCompanions(server, model, resetIncompatibleCompanions(server, model));
+    autoFillCompanions(server, model);
+  }
   selectedServerId = server.id;
   persistServers();
   renderInstances();
@@ -4160,7 +4163,9 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     syncThinkingLocal();
     syncContextControls();
     if (serverKind(server) === "diffusion") {
-      autoFillCompanions(server, modelRecordFor(server));
+      const record = modelRecordFor(server);
+      noteClearedCompanions(server, record, resetIncompatibleCompanions(server, record));
+      autoFillCompanions(server, record);
       persistServers();
       syncDiffusion();
     }
@@ -4385,6 +4390,33 @@ function fillCompanionSelect(select, server) {
 }
 
 const FLAG_TO_COMPANION = Object.fromEntries(SD_COMPANIONS.map(([key, , , flag]) => [flag, key]));
+
+/* v1.5.9b: when a server's model changes, drop companion files the new architecture does not use
+   (e.g. a Wan VAE / UMT5 encoder left over after switching to SD1.5). Returns the cleared labels. */
+function resetIncompatibleCompanions(server, model) {
+  if (!server || !model || !Array.isArray(model.diffusion_components) || model.diffusion_arch === "Unknown") return [];
+  const allowed = {};
+  model.diffusion_components.forEach((component) => {
+    (allowed[component.flag] ||= new Set()).add(component.id);
+  });
+  const cleared = [];
+  SD_COMPANIONS.forEach(([key, , label, flag]) => {
+    const value = server[key];
+    if (!value) return;
+    const record = libraryModels.find((item) => item.path === value);
+    const cid = record?.diffusion_component || "";
+    if (!allowed[flag] || (cid && !allowed[flag].has(cid))) {
+      server[key] = "";
+      cleared.push(label);
+    }
+  });
+  return cleared;
+}
+
+function noteClearedCompanions(server, model, cleared) {
+  if (!cleared.length) return;
+  showToast(`Cleared ${cleared.join(", ")}: not used by ${model?.diffusion_arch || "this"} models.`, "info", "", { notify: false });
+}
 
 function autoFillCompanions(server, model) {
   if (!server || !model || !Array.isArray(model.diffusion_components)) return [];
@@ -6018,6 +6050,7 @@ async function testDiffusionServer(server) {
     const result = await api(`/api/servers/${encodeURIComponent(server.id)}/test`, { method: "POST" });
     serverTestState[server.id] = { busy: false, result: { ...result, ok: true } };
     showToast(`${server.name}: test image rendered in ${Number(result.elapsed_seconds || 0).toFixed(1)} s`, "success", "", { notify: false });
+    if (result.notice) showToast(`${server.name}: ${result.notice}`, "warning", "", { notify: false }); // v1.5.9b
     showDiffusionTestImage(result);
   } catch (error) {
     const missing = error?.data?.detail?.missing;

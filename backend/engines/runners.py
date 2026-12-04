@@ -116,7 +116,9 @@ async def generate_images(
             raise HTTPException(status_code=400, detail=f"{server.name or 'Image server'}: " + video_rejection(str(server.model)))
         defaults = diffusion.settings(server)
         model = Path(server.model)
-        model_argv = diffusion.model_args(server)
+        model_argv = diffusion.model_args(server)  # logs a WARN for ignored companions
+        _, ignored = diffusion.plan_model_args(str(server.model), diffusion.settings(server))
+        notice = diffusion.companion_notice(str(server.model), ignored)
         extra = diffusion.extra_args(server)
         if not model.is_file():
             raise HTTPException(status_code=503, detail=f"{server.name or 'Diffusion server'}: model file not found ({model}).")
@@ -151,6 +153,9 @@ async def generate_images(
                 model = Path(alt["path"])
                 sd_cfg = sd_config_for(str(model), library, alt.get("architecture") or "")
             model_argv = diffusion.model_args_for(str(model), sd_cfg)
+            _, ignored = diffusion.plan_model_args(str(model), sd_cfg)
+            extra_notice = diffusion.companion_notice(str(model), ignored)
+            notice = " ".join(part for part in (notice, extra_notice) if part)
             missing = diffusion.missing_components_for(str(model), sd_cfg)
             if missing and binary:
                 names = ", ".join(f"{item['label']} ({item['flag']})" for item in missing)

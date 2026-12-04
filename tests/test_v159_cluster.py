@@ -1,4 +1,4 @@
-"""v1.5.9a / Stage 4c-5: Cluster Control — worker join/leave, health + telemetry, llama.cpp RPC
+"""v1.5.9 / Stage 4c-5: Cluster Control — worker join/leave, health + telemetry, llama.cpp RPC
 launch, /v1 routing to worker endpoints, failure handling, and the Pro gate. Workers are mocked
 (fake rpc-server sockets, fake master / OpenAI servers). Pro is granted the way a customer gets
 it: a signed licence key (throwaway test key pair, tests/licence_testing.py)."""

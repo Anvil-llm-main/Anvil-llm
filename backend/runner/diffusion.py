@@ -93,9 +93,42 @@ def fill_companions(model: str, cfg: dict[str, Any], library: list[dict[str, Any
     return out
 
 
-def model_args_for(model: str, cfg: dict[str, Any]) -> list[str]:
-    """v1.5.7: shared by diffusion servers and the built-in Image Generation engine."""
-    cfg = fill_companions(model, cfg)
+def compatible_companions(model: str, cfg: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """v1.5.9b: drop selected companions the model's architecture does not use.
+
+    Aibackend: an image server switched from Wan to SD1.5 kept a Wan VAE and a UMT5 encoder; they were
+    passed to sd.cpp and (see model_args_for) flipped it into split mode, which failed with
+    "get sd version from file failed: ''". Returns (cleaned cfg, ignored [{key, flag, path, label}])."""
+    from backend.models import diffusion as catalog
+
+    out = dict(cfg or {})
+    allowed = catalog.allowed_components(Path(str(model)).name, model_architecture(str(model)))
+    ignored = []
+    for key, flag in COMPANION_FLAGS:
+        value = str(out.get(key) or "").strip()
+        if value and not catalog.companion_fits(value, flag, allowed):
+            ignored.append({"key": key, "flag": flag, "path": value, "label": Path(value).name})
+            out[key] = ""
+    return out, ignored
+
+
+def companion_notice(model: str, ignored: list[dict[str, str]]) -> str:
+    if not ignored:
+        return ""
+    from backend.models import diffusion as catalog
+
+    arch = catalog.architecture_for(Path(str(model)).name, model_architecture(str(model)))
+    names = ", ".join(f"{item['label']} ({item['flag']})" for item in ignored)
+    return f"Ignored {names}: not used by {arch} models (left over from an earlier model). Clear it in the server's Image generation defaults."
+
+
+def plan_model_args(model: str, cfg: dict[str, Any]) -> tuple[list[str], list[dict[str, str]]]:
+    """sd.cpp model argv plus the companions that were ignored as incompatible."""
+    if not str(model or "").strip():
+        raise HTTPException(status_code=400, detail="No image model is selected for this server — pick a diffusion model first.")
+    cfg, ignored = compatible_companions(model, fill_companions(model, cfg))
+    from backend.models import diffusion as catalog
+
     companions: list[str] = []
     for key, flag in COMPANION_FLAGS:
         value = str(cfg.get(key) or "").strip()
@@ -103,8 +136,29 @@ def model_args_for(model: str, cfg: dict[str, Any]) -> list[str]:
             companions.extend([flag, value])
     mode = str(cfg.get("sd_model_mode") or "auto")
     has_encoders = any(str(cfg.get(key) or "").strip() for key in ("sd_clip_l", "sd_t5xxl", "sd_llm", "sd_clip_g"))
-    split = mode == "diffusion" or (mode == "auto" and has_encoders)
-    return [("--diffusion-model" if split else "-m"), str(model), *companions]
+    arch = catalog.architecture_for(Path(str(model)).name, model_architecture(str(model)))
+    if mode == "diffusion":
+        split = True
+    elif mode == "full" or arch in catalog.CHECKPOINT_ARCHS:
+        split = False  # SD 1.x / 2.x / SDXL are always full checkpoints (-m)
+    elif arch in catalog.SPLIT_ARCHS:
+        split = has_encoders  # separate encoders → --diffusion-model; an all-in-one file → -m
+    else:
+        split = has_encoders
+    return [("--diffusion-model" if split else "-m"), str(model), *companions], ignored
+
+
+def model_args_for(model: str, cfg: dict[str, Any]) -> list[str]:
+    """v1.5.7: shared by diffusion servers and the built-in Image Generation engine."""
+    argv, ignored = plan_model_args(model, cfg)
+    if ignored:
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("WARN", "image", "image", companion_notice(model, ignored))
+        except Exception:  # noqa: BLE001
+            pass
+    return argv
 
 
 def extra_args(runtime: ServerRuntime) -> list[str]:
@@ -120,7 +174,7 @@ def extra_args(runtime: ServerRuntime) -> list[str]:
 
 
 def missing_files(runtime: ServerRuntime) -> list[str]:
-    cfg = settings(runtime)
+    cfg, _ignored = compatible_companions(str(runtime.model or ""), settings(runtime))
     paths = [runtime.model] + [str(cfg.get(key) or "") for key, _ in COMPANION_FLAGS]
     return [item for item in paths if item and not Path(item).is_file()]
 
@@ -223,6 +277,7 @@ async def run_test(runtime: ServerRuntime) -> dict[str, Any]:
     image = (result.get("data") or [{}])[0].get("b64_json") or ""
     elapsed = time.perf_counter() - started
     return {
+        **({"notice": result["notice"]} if result.get("notice") else {}),
         "ok": True,
         "kind": KIND,
         "image": f"data:image/png;base64,{image}",

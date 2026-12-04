@@ -303,6 +303,33 @@ def component_for_file(name: str) -> str:
     return ""
 
 
+# v1.5.9b: architectures whose weights are normally split (transformer + separate encoders/VAE) and
+# so load with --diffusion-model; SD 1.x / 2.x / SDXL checkpoints always load with -m.
+SPLIT_ARCHS = {"Qwen-Image", "Z-Image", "HiDream", "Chroma", "Flux", "Wan", "SD3"}
+CHECKPOINT_ARCHS = {"SD1.5", "SD2", "SDXL"}
+
+
+def allowed_components(name: str, architecture: str = "") -> dict[str, set[str]] | None:
+    """sd.cpp flag -> component ids this architecture uses; None when the architecture is unknown."""
+    label = architecture_for(name, architecture)
+    if label == "Unknown":
+        return None
+    out: dict[str, set[str]] = {}
+    for cid, _required in required_components(name, architecture):
+        out.setdefault(COMPONENTS[cid][1], set()).add(cid)
+    return out
+
+
+def companion_fits(path: str, flag: str, allowed: dict[str, set[str]] | None) -> bool:
+    """Whether a selected companion file may be passed to a model with these allowed components."""
+    if allowed is None:
+        return True  # unknown architecture: trust the user's choice
+    if flag not in allowed:
+        return False
+    cid = component_for_file(path)
+    return not cid or cid in allowed[flag]
+
+
 def describe_requirements(name: str, architecture: str = "", available: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Architecture label plus each component, marked present (with matching paths) or missing."""
     files = available if available is not None else []
@@ -314,6 +341,8 @@ def describe_requirements(name: str, architecture: str = "", available: list[dic
             for item in files
             if item.get("path") and Path(str(item["path"])).name != Path(str(name)).name
             and re.search(pattern, Path(str(item["path"])).name.lower(), re.I)
+            # v1.5.9b: the file must *be* this component (wan_2.1_vae is a Wan VAE, never an SD VAE).
+            and component_for_file(str(item["path"])) == cid
             and (item.get("diffusion_role") in {"vae", "text_encoder"} or flag == "--llm")
         ]
         components.append({
