@@ -121,13 +121,27 @@ def _http_error(status: int, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
 
-def sanitize_repo_path(raw: str) -> str:
+GGUF_ONLY = (".gguf",)
+# v1.5.6: diffusion companion files (VAE / text encoders) from the verified catalogue only.
+COMPONENT_SUFFIXES = (".gguf", ".safetensors")
+
+
+def inspect_safetensors_header(header: bytes) -> None:
+    """A .safetensors file starts with a little-endian u64 JSON-header length, then '{'."""
+    if len(header) < 9:
+        raise _http_error(400, "Downloaded file is not a valid .safetensors file.")
+    length = int.from_bytes(header[:8], "little")
+    if not (2 <= length <= 100 * 1024 * 1024) or header[8:9] != b"{":
+        raise _http_error(400, "Downloaded file is not a valid .safetensors file.")
+
+
+def sanitize_repo_path(raw: str, suffixes: tuple[str, ...] = GGUF_ONLY) -> str:
     text = unquote(str(raw or "")).strip().replace("\\", "/")
     if not text or text.startswith("/") or ".." in Path(text).parts or "\x00" in text:
         raise _http_error(400, "Filename must not contain a path.")
     if Path(text).name.startswith("."):
         raise _http_error(400, "Filename must not start with a dot.")
-    if not text.lower().endswith(".gguf"):
+    if not text.lower().endswith(tuple(suffixes)):
         raise _http_error(400, "Only .gguf model files can be downloaded.")
     return text
 
@@ -568,9 +582,13 @@ async def _run_download(download_id: str) -> None:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits) as client:
             probe = await probe_download(client, url)
             header = probe.get("header") or b""
-            if len(header) < 8:
-                raise _http_error(400, INVALID_GGUF_MESSAGE)
-            inspect_gguf_header(header, require_full_header=len(header) >= HEADER_PROBE_BYTES)
+            safetensors = job.get("format") == "safetensors"
+            if safetensors:
+                inspect_safetensors_header(header)
+            else:
+                if len(header) < 8:
+                    raise _http_error(400, INVALID_GGUF_MESSAGE)
+                inspect_gguf_header(header, require_full_header=len(header) >= HEADER_PROBE_BYTES)
             total = int(probe.get("total") or 0)
             if probe.get("ranges") and connections > 1 and total > piece_bytes():
                 try:
@@ -586,7 +604,10 @@ async def _run_download(download_id: str) -> None:
             else:
                 await _download_single(download_id, client, url, probe, part, cancel)
         with open(part, "rb") as handle:
-            inspect_gguf_header(handle.read(HEADER_PROBE_BYTES), require_full_header=True)
+            if job.get("format") == "safetensors":
+                inspect_safetensors_header(handle.read(16))
+            else:
+                inspect_gguf_header(handle.read(HEADER_PROBE_BYTES), require_full_header=True)
         _set_job(download_id, status="finalising")
         dest = Path(job["dest_path"])
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -628,10 +649,12 @@ def _cleanup_part(part: Path) -> None:
         pass
 
 
-async def resolve_source_url(repo_id_raw: str, filename: str, source_raw: str = "huggingface") -> tuple[str, str]:
+async def resolve_source_url(
+    repo_id_raw: str, filename: str, source_raw: str = "huggingface", *, suffixes: tuple[str, ...] = GGUF_ONLY
+) -> tuple[str, str]:
     """Validate a marketplace file reference and return (download URL, repo_id)."""
     source = str(source_raw or "huggingface").strip() or "huggingface"
-    rel_path = sanitize_repo_path(filename)
+    rel_path = sanitize_repo_path(filename, suffixes)
     if source in {"huggingface", "hf", ""}:
         repo_id = validate_repo_id(repo_id_raw)
         url = download_url_for(repo_id, rel_path)
@@ -733,8 +756,8 @@ def _swallow(future: asyncio.Future) -> None:
         future.exception()
 
 
-async def start_download(body: DownloadStart) -> dict[str, Any]:
-    rel_path = sanitize_repo_path(body.filename)
+async def start_download(body: DownloadStart, *, suffixes: tuple[str, ...] = GGUF_ONLY) -> dict[str, Any]:
+    rel_path = sanitize_repo_path(body.filename, suffixes)
     folder = resolve_download_folder(body.target_folder)
     key = download_key(body.source, body.repo_id, rel_path, folder)
     existing = _active_job_for(key)
@@ -764,8 +787,9 @@ async def start_download(body: DownloadStart) -> dict[str, Any]:
 
 async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key: tuple[str, ...]) -> dict[str, Any]:
     basename = sanitize_filename(Path(rel_path).name)
-    url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source)
-    radar = await _radar_precheck(url, f"{repo_id}/{rel_path}")
+    file_format = "safetensors" if rel_path.lower().endswith(".safetensors") else "gguf"
+    url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source, suffixes=(Path(rel_path).suffix.lower(),))
+    radar = await _radar_precheck(url, f"{repo_id}/{rel_path}") if file_format == "gguf" else None
     if radar is not None:
         from backend.runner.manager import append_log
 
@@ -819,6 +843,7 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
         "connections": 1,
         "resumed_pieces": resumed_pieces,
         "acknowledged": False,
+        "format": file_format,
     }
     with _LOCK:
         _JOBS[download_id] = job

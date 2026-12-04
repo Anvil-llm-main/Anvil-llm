@@ -22,7 +22,37 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.5a"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.6"}`.
+
+## v1.5.6 highlights
+
+- **MoE offload settings:** LLM servers running a Mixture-of-Experts model (`[M]`) get a **Mixture of Experts** section in Advanced settings: *Experts on CPU* (`--cpu-moe`), *Expert layers on CPU* (`--n-cpu-moe N`), *GPU expert cache* (`--moe-cache-mib`) and *CPU share of cache misses* (`--moe-cache-cpu-share`). Flags were checked against llama.cpp `b12774`; Anvil reads `llama-server --help` and disables any flag the installed core does not support, with a hint. The two cache flags need a GPU and are not passed on CPU-only hosts.
+- **Tune MoE cache:** runs llama.cpp's own `scripts/moe-cache-tune.py` (bundled, MIT) against the stopped server's model and shows the recommended cache size / CPU share with an **Apply** button. Needs a GPU; on a CPU-only host it explains that it will work once one is installed.
+- **Update channels** (Advanced → Update Channels): llama.cpp *Stable* (the `v1.1.x` release line) or *Nightly* (newest `bNNNN` build), and Anvil-LLM *Stable* (`main`) or *Beta* (`beta` branch). Update checks and the updater follow the chosen channel.
+- **Zero-downtime updates:** after an update or rollback the browser shows a "Restarting…" banner and reloads itself when the new version answers; running servers (including image servers) are handed over to the new process. Optional nginx page for the restart gap (see `deploy/nginx-llm-dash.conf`).
+- **Image Generation settings** are greyed out while an image server is running ("Images are being served by …").
+- **Download missing diffusion components:** each missing VAE / text encoder on an image server has a **Download** button (size shown, quant picker where there is a choice) plus **Download all missing**, using the Marketplace engine. Finished files are wired into the server automatically.
+- **Test on image servers** no longer calls the llama-server health check (image servers have no port). It checks for missing components first, then renders a tiny 256×256, 4-step image and shows it, or shows sd.cpp's real error output. The status pill reads **Ready**, and Restart becomes **Re-check**.
+
+## Update channels and Beta builds
+
+Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels):
+
+| Channel | Branch | Versions |
+|---|---|---|
+| Stable (default) | `main` | `1.5.6`, `1.5.6a`, `1.5.7` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.7-beta.1`, `1.5.7-beta.2` … |
+
+Publishing a Beta:
+
+1. `git switch beta && git merge --ff-only main` (beta always starts from the current release).
+2. Commit the preview work and set `__version__` in `backend/__init__.py` (and `pyproject.toml`) to the *next* version with a beta suffix, e.g. `1.5.7-beta.1`. Add a `## v1.5.7-beta.1` CHANGELOG entry.
+3. `git push origin beta`. Beta users see it on their next check; Stable users never do.
+4. Promote: when it is ready, set the version to `1.5.7`, then `git switch main && git merge --ff-only beta && git push origin main`.
+
+Rules: never force-push `beta` (the git updater fast-forwards). A beta sorts *below* its final release (`1.5.7-beta.2` < `1.5.7`), so Beta users are offered the final build. A Beta user switching back to Stable is not downgraded; they stay put until Stable passes their version. If the `beta` branch does not exist yet, the Beta channel reports "No Beta builds are published yet".
+
+llama.cpp channels: *Stable* follows the `latest` GitHub release (`v1.1.x`, whose `nightly-tag.txt` names the matching build); *Nightly* picks the newest `bNNNN` prerelease that has an asset for this host.
 
 ## v1.5.5a highlights
 

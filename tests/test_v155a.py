@@ -1,4 +1,4 @@
-"""Anvil-LLM v1.5.5a: model picker and Library must still list LLM GGUFs after the 1.5.5 upgrade."""
+"""Anvil-LLM v1.5.6: model picker and Library must still list LLM GGUFs after the 1.5.5 upgrade."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from tests.test_v155 import APP, INDEX, ROOT, _Isolated
 # version
 # --------------------------------------------------------------------------------------------
 def test_version_155a():
-    assert __version__ == "1.5.5a"
-    assert 'version = "1.5.5a"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.5a' in INDEX
-    assert anvil.parse_version("1.5.5a") > anvil.parse_version("1.5.5")
+    assert __version__ == "1.5.6"
+    assert 'version = "1.5.6"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.6' in INDEX
+    assert anvil.parse_version("1.5.6") > anvil.parse_version("1.5.5")
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    assert changelog.index("## v1.5.5a\n") < changelog.index("## v1.5.5\n")
+    assert changelog.index("## v1.5.6\n") < changelog.index("## v1.5.5\n")
 
 
 # --------------------------------------------------------------------------------------------

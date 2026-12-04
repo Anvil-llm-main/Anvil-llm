@@ -46,7 +46,7 @@ async def _run(argv: list[str], *, timeout: float, stdin: bytes | None = None, c
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
-        raise HTTPException(status_code=504, detail="The engine timed out.") from None
+        raise HTTPException(status_code=504, detail=f"The engine timed out after {int(timeout)} s.") from None
     return proc.returncode or 0, out or b"", err or b""
 
 
@@ -58,8 +58,8 @@ def _extra(engine: str) -> list[str]:
         return []
 
 
-def _tail(data: bytes) -> str:
-    return data.decode("utf-8", "replace").strip()[-400:]
+def _tail(data: bytes, chars: int = 400) -> str:
+    return data.decode("utf-8", "replace").strip()[-chars:]
 
 
 # --------------------------------------------------------------------------------------------
@@ -94,12 +94,14 @@ def resolve_image_server(model: Any = None):
     return running[0]
 
 
-async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
+async def generate_images(
+    body: dict[str, Any], *, server_override: Any = None, timeout: float = IMAGE_TIMEOUT, error_chars: int = 400
+) -> dict[str, Any]:
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     binary = registry.find_binary("image")
-    server = resolve_image_server(body.get("model"))
+    server = server_override if server_override is not None else resolve_image_server(body.get("model"))
     if server is not None:
         from backend.runner import diffusion
 
@@ -146,9 +148,10 @@ async def generate_images(body: dict[str, Any]) -> dict[str, Any]:
                 if sampler and re.fullmatch(r"[a-z0-9_+]{1,20}", sampler):
                     argv.extend(["--sampling-method", sampler])
                 argv.extend(extra)
-                code, _, err = await _run(argv, timeout=IMAGE_TIMEOUT, cwd=tmp)
+                code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp)
                 if code != 0 or not out.is_file():
-                    raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {_tail(err) or f'exit {code}'}")
+                    detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
+                    raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {detail}")
                 images.append(base64.b64encode(out.read_bytes()).decode("ascii"))
     fmt = str(body.get("response_format") or "b64_json")
     data = [{"b64_json": item, "revised_prompt": prompt} for item in images]

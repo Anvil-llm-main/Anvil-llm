@@ -274,6 +274,12 @@ app.include_router(unified_router, prefix="/v1")
 from backend.runner.manager import router as runner_router
 
 app.include_router(runner_router)
+from backend.runner.moe import router as moe_router
+
+app.include_router(moe_router)
+from backend.models.diffusion_components import router as diffusion_components_router
+
+app.include_router(diffusion_components_router)
 # --- end RUNNER WIRING ---
 
 
@@ -367,6 +373,9 @@ async def telemetry_socket(ws: WebSocket):
         await ws.send_json({"type": "hello", **get_payload("all")})
         while True:
             sample = await queue.get()
+            if isinstance(sample, dict) and isinstance(sample.get("__event__"), dict):
+                await ws.send_json(sample["__event__"])  # v1.5.6: e.g. {"type": "restarting"}
+                continue
             await ws.send_json({"type": "sample", "current": sample})
     except WebSocketDisconnect:
         return

@@ -215,12 +215,19 @@ async def updates_check() -> dict:
     host = host_update_platform(backend)
     url = f"{github_base()}/repos/{REPO}/releases/latest"
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    from backend.updater.channels import llama_channel
+
+    channel = llama_channel()
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
-            response = await client.get(url)
-            response.raise_for_status()
-            raw = response.json()
-            raw, asset = await _resolve_build(client, raw if isinstance(raw, dict) else {}, backend, host=host)
+            raw, asset = ({}, None)
+            if channel == "nightly":
+                raw, asset = await _resolve_nightly(client, backend, host=host)
+            if not asset:
+                response = await client.get(url)
+                response.raise_for_status()
+                raw = response.json()
+                raw, asset = await _resolve_build(client, raw if isinstance(raw, dict) else {}, backend, host=host)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -235,6 +242,7 @@ async def updates_check() -> dict:
         "asset": None,
         "backend": backend,
         "host": host,
+        "channel": channel,
     }
     if asset:
         release["asset"] = {
@@ -291,6 +299,25 @@ async def _resolve_build(
             if asset:
                 return item, asset
     return latest, None
+
+
+async def _resolve_nightly(
+    client: httpx.AsyncClient,
+    backend: str,
+    host: dict[str, str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """v1.5.6 Nightly channel: the newest ``bNNNN`` build (prerelease) with an asset for this host."""
+    host = host or host_update_platform(backend)
+    response = await client.get(f"{github_base()}/repos/{REPO}/releases", params={"per_page": 15})
+    if response.status_code != 200:
+        return {}, None
+    for item in response.json() or []:
+        if not isinstance(item, dict) or not re.fullmatch(r"b\d+", str(item.get("tag_name") or "")):
+            continue
+        asset = pick_release_asset(list(item.get("assets") or []), os_name=host["os"], arch=host["arch"], backend=host["backend"])
+        if asset:
+            return item, asset
+    return {}, None
 
 
 class StageBody(BaseModel):

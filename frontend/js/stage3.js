@@ -123,6 +123,7 @@ export function applyOverview(payload) {
   if (!payload) return;
   overview = { ...(overview || {}), ...payload };
   const data = overview;
+  applyChannels(data.channels);
   const release = data.release || {};
   const llama = data.llama_update || {};
   const anvil = data.anvil || {};
@@ -184,6 +185,51 @@ function applySchedule(schedule) {
     const node = $(id);
     if (node) node.disabled = !schedule.enabled;
   });
+}
+
+/* v1.5.6: update channels (Settings → Advanced → Update Channels). */
+function applyChannels(channels) {
+  if (!channels) return;
+  [["llama", channels.llama || "stable"], ["anvil", channels.anvil || "stable"]].forEach(([kind, value]) => {
+    document.querySelectorAll(`[data-channel-${kind}]`).forEach((btn) => {
+      const on = btn.dataset[`channel${kind[0].toUpperCase()}${kind.slice(1)}`] === value;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  });
+  const status = $("update-channels-status");
+  if (status && !status.dataset.busy) {
+    const llama = channels.llama === "nightly" ? "llama.cpp Nightly" : "llama.cpp Stable";
+    const anvil = channels.anvil === "beta" ? `Anvil-LLM Beta (${channels.beta_branch || "beta"} branch)` : "Anvil-LLM Stable (main)";
+    status.textContent = `Following ${llama} and ${anvil}.`;
+  }
+}
+
+async function setChannel(kind, value) {
+  const status = $("update-channels-status");
+  if (kind === "llama" && value === "nightly" && !window.confirm("Switch llama.cpp to Nightly? Nightly builds land several times a day and can occasionally break. Rollback keeps the previous core.")) return;
+  if (kind === "anvil" && value === "beta" && !window.confirm("Switch Anvil-LLM to Beta? Beta builds get new features earlier but are less tested. Every update still backs up your code and database, and Rollback stays available.")) return;
+  try {
+    if (status) {
+      status.dataset.busy = "1";
+      status.textContent = "Saving channel and checking for updates…";
+    }
+    const channels = await ctx.api("/api/updates/channels", { method: "POST", body: JSON.stringify({ [kind]: value }) });
+    overview = { ...(overview || {}), channels };
+    applyChannels(channels);
+    await checkAllUpdates().catch(() => loadOverview().catch(() => {}));
+    toast(`Update channel: ${kind === "llama" ? "llama.cpp" : "Anvil-LLM"} ${value[0].toUpperCase()}${value.slice(1)}.`, "success", "", { notify: false });
+  } catch (error) {
+    toast(error.message || "Could not change the update channel.", "error");
+  } finally {
+    if (status) delete status.dataset.busy;
+    applyChannels(overview?.channels);
+  }
+}
+
+function bindChannels() {
+  document.querySelectorAll("[data-channel-llama]").forEach((btn) => btn.addEventListener("click", () => setChannel("llama", btn.dataset.channelLlama)));
+  document.querySelectorAll("[data-channel-anvil]").forEach((btn) => btn.addEventListener("click", () => setChannel("anvil", btn.dataset.channelAnvil)));
 }
 
 export async function loadOverview() {
@@ -1110,10 +1156,49 @@ function applyEngines(data) {
       });
     }
   });
+  applyImageOverride(data?.image);
   window.dispatchEvent(new CustomEvent("anvil:engines", { detail: data }));
   const running = Object.values(data || {}).some((info) => info?.install?.state === "running");
   clearTimeout(enginesTimer);
   if (running) enginesTimer = setTimeout(() => loadEngines(), 2000);
+}
+
+/* v1.5.6: while a diffusion server (Servers list) is running it serves every image request, so the
+ * built-in Image Generation engine settings are greyed out with a note naming that server. */
+export function imageOverrideServer(image) {
+  const list = Array.isArray(image?.servers) ? image.servers : [];
+  return list.find((item) => item?.status === "running") || null;
+}
+
+function applyImageOverride(image) {
+  const panel = document.querySelector('[data-engine-panel="image"]');
+  if (!panel) return;
+  const active = imageOverrideServer(image);
+  panel.classList.toggle("is-overridden", Boolean(active));
+  let note = panel.querySelector("[data-engine-override]");
+  if (!active) {
+    note?.remove();
+  } else {
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "hint engine-override-note";
+      note.dataset.engineOverride = "image";
+      note.setAttribute("role", "status");
+      const anchor = panel.querySelector('[data-engine-message="image"]');
+      if (anchor) anchor.after(note);
+      else panel.querySelector(".engine-head")?.after(note);
+    }
+    note.textContent = `Images are being served by ${active.name || active.id}. These built-in settings are paused until that server stops.`;
+  }
+  panel.querySelectorAll('[data-engine-config="image"] input, [data-engine-config="image"] select, [data-engine-config="image"] button, [data-addon-install="image"]').forEach((el) => {
+    if (active) {
+      if (!el.dataset.overrideDisabled) el.dataset.overrideDisabled = el.disabled ? "keep" : "set";
+      el.disabled = true;
+    } else if (el.dataset.overrideDisabled) {
+      if (el.dataset.overrideDisabled === "set") el.disabled = false;
+      delete el.dataset.overrideDisabled;
+    }
+  });
 }
 
 async function loadEngines() {
@@ -1259,6 +1344,7 @@ export function initStage3(nextCtx) {
   bindModals();
   bindUpdateOverlay();
   bindUpdates();
+  bindChannels();
   bindTelemetryHistory();
   bindMounts();
   bindBackup();

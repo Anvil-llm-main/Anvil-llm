@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from backend import __version__
 from backend import config
 from backend.updater import core
+from backend.updater.channels import ChannelsBody as ChannelsBodyRef
 
 router = core.router
 
@@ -64,8 +65,20 @@ def repo_slug() -> str:
 
 
 def branch() -> str:
-    value = os.environ.get("LLM_DASH_ANVIL_BRANCH") or config.get_setting("anvil_update_branch", DEFAULT_BRANCH) or DEFAULT_BRANCH
+    """Branch the updater follows: env override > Beta channel's branch > ``anvil_update_branch``."""
+    from backend.updater import channels
+
+    value = os.environ.get("LLM_DASH_ANVIL_BRANCH")
+    if not value and channels.anvil_channel() == "beta":
+        value = channels.beta_branch()
+    value = value or config.get_setting("anvil_update_branch", DEFAULT_BRANCH) or DEFAULT_BRANCH
     return value if re.fullmatch(r"[A-Za-z0-9_./-]{1,100}", value) else DEFAULT_BRANCH
+
+
+def channel() -> str:
+    from backend.updater import channels
+
+    return "custom" if os.environ.get("LLM_DASH_ANVIL_BRANCH") else channels.anvil_channel()
 
 
 def _token_file() -> Path:
@@ -83,18 +96,35 @@ def github_token() -> str:
 
 
 def parse_version(text: str | None) -> tuple[int, ...]:
-    """(major, minor, patch[, suffix]) — ``1.5.3a`` > ``1.5.3`` > ``1.5.2``; ``1.5.3b`` > ``1.5.3a``.
+    """(major, minor, patch[, suffix]) — ``1.5.3a`` > ``1.5.3`` > ``1.5.3-beta.2`` > ``1.5.2``.
 
     The letter suffix is a 4th component (a=1, b=2, ...; none=0) so stage builds such as
     ``1.5.3a`` sort after the plain patch. Older v1.5.2 parsers ignore the suffix and still see
     (1, 5, 3) > (1, 5, 2).
+
+    v1.5.6: Beta-channel builds are ``X.Y.Z-beta.N``. They must sort *before* the final
+    ``X.Y.Z`` but after every earlier release, so they encode as
+    ``(X, Y, Z-1, 999, N)`` — e.g. ``1.5.7-beta.2`` → ``(1, 5, 6, 999, 2)``, which is greater
+    than ``1.5.6``/``1.5.6a`` and less than ``(1, 5, 7)``. Plain versions keep the old shape so
+    the 1.5.5a updater (which compares tuples the same way) sees identical values.
     """
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?([a-z])?", str(text or "").lower())
+    raw = str(text or "").lower()
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?([a-z](?![a-z]))?", raw)
     if not match:
         return ()
     major, minor, patch, suffix = match.groups()
     base = (int(major), int(minor), int(patch or 0))
+    beta = re.search(r"^-?(?:beta|rc|pre)[.\-]?(\d+)?", raw[match.end():])
+    if beta:
+        return (base[0], base[1], base[2] - 1, 999, int(beta.group(1) or 0))
     return base + (ord(suffix) - ord("a") + 1,) if suffix else base
+
+
+def _ahead_note(latest: str | None) -> str:
+    """Message for a Beta build that is newer than what the chosen channel offers."""
+    if latest and parse_version(__version__) > parse_version(latest):
+        return f" You are on v{__version__}, newer than {branch()} (v{latest}); you will be offered the next release that passes it."
+    return ""
 
 
 def _version_from_init(text: str) -> str | None:
@@ -181,15 +211,20 @@ def _base_result() -> dict[str, Any]:
         "commits": [],
         "repo": repo_slug(),
         "branch": branch(),
+        "channel": channel(),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
 
 def _check_git() -> dict[str, Any]:
     result = _base_result()
-    fetch = _git("fetch", "--quiet", "origin", branch(), timeout=30.0)
+    fetch = _git("fetch", "--quiet", "origin", f"+refs/heads/{branch()}:refs/remotes/origin/{branch()}", timeout=30.0)
     if fetch.returncode != 0:
-        result.update(status="offline", message=f"git fetch failed: {(fetch.stderr or '').strip()[:200] or 'remote unreachable'}")
+        err = (fetch.stderr or "").strip()
+        if "couldn't find remote ref" in err.lower() and channel() == "beta":
+            result.update(status="up-to-date", message=f"No Beta builds are published yet (no '{branch()}' branch). You stay on v{__version__}.")
+            return result
+        result.update(status="offline", message=f"git fetch failed: {err[:200] or 'remote unreachable'}")
         return result
     remote_ref = f"origin/{branch()}"
     remote_init = _git("show", f"{remote_ref}:backend/__init__.py")
@@ -203,7 +238,7 @@ def _check_git() -> dict[str, Any]:
     result["update_available"] = bool(newer or count > 0)
     result["status"] = "update-available" if result["update_available"] else "up-to-date"
     result["message"] = (
-        f"{count} new commit{'s' if count != 1 else ''} on {remote_ref}." if count else "Anvil-LLM is up to date."
+        f"{count} new commit{'s' if count != 1 else ''} on {remote_ref}." if count else "Anvil-LLM is up to date." + _ahead_note(latest)
     )
     return result
 
@@ -216,6 +251,13 @@ async def _check_github(client: httpx.AsyncClient | None = None) -> dict[str, An
     client = client or httpx.AsyncClient(timeout=20.0, follow_redirects=True)
     try:
         resp = await client.get(f"{base}/repos/{slug}/contents/backend/__init__.py", params={"ref": branch()}, headers=_headers(raw=True))
+        if resp.status_code == 404 and channel() == "beta" and not github_token():
+            probe = await client.get(f"{base}/repos/{slug}/branches/{branch()}", headers=_headers())
+            if probe.status_code == 404:
+                repo_ok = await client.get(f"{base}/repos/{slug}", headers=_headers())
+                if repo_ok.status_code == 200:
+                    result.update(status="up-to-date", message=f"No Beta builds are published yet (no '{branch()}' branch). You stay on v{__version__}.")
+                    return result
         if resp.status_code in {401, 403, 404}:
             token = bool(github_token())
             result.update(
@@ -259,7 +301,7 @@ async def _check_github(client: httpx.AsyncClient | None = None) -> dict[str, An
         result["update_available"] = bool(newer)
         result["status"] = "update-available" if newer else "up-to-date"
         result["message"] = (
-            f"Anvil-LLM v{latest} is available (you have v{__version__})." if newer else f"Anvil-LLM v{__version__} is up to date."
+            f"Anvil-LLM v{latest} is available (you have v{__version__})." if newer else f"Anvil-LLM v{__version__} is up to date." + _ahead_note(latest)
         )
         if latest is None:
             result.update(status="unknown", message="Could not read the Anvil-LLM version from GitHub.")
@@ -296,6 +338,7 @@ def anvil_status() -> dict[str, Any]:
     cached.update(
         repo=repo_slug(),
         branch=branch(),
+        channel=channel(),
         token_configured=bool(github_token()),
         can_apply=bool(_git_checkout() or github_token() or cached.get("status") == "update-available"),
         backup_available=_latest_code_backup() is not None,
@@ -460,6 +503,17 @@ def next_run_label(now: datetime | None = None) -> str | None:
 GRACEFUL_SHUTDOWN_SECONDS = 8.0
 
 
+def announce_restart(reason: str = "restart", to_version: str | None = None) -> int:
+    """v1.5.6: tell every open dashboard tab a restart is coming, so it shows "Updating…" and
+    reconnects by itself instead of hitting a 502 from nginx."""
+    try:
+        from backend.telemetry.collector import publish_event
+
+        return publish_event({"type": "restarting", "reason": reason, "from_version": __version__, "to_version": to_version or ""})
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def _schedule_restart(delay: float = 2.0, force_after: float | None = None) -> bool:
     """Ask systemd (Restart=always) to bring the new code up.
 
@@ -473,6 +527,12 @@ def _schedule_restart(delay: float = 2.0, force_after: float | None = None) -> b
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return False
+    try:
+        from backend.runner import manager as _manager
+
+        _manager.mark_restart_pending()
+    except Exception:  # noqa: BLE001
+        pass
     pid = os.getpid()
     kill_after = delay + (GRACEFUL_SHUTDOWN_SECONDS if force_after is None else force_after)
 
@@ -824,6 +884,8 @@ async def apply_anvil(*, restart: bool = True) -> dict[str, Any]:
         cache.pop("anvil", None)
         _write_cache(cache)
         restarting = _schedule_restart() if restart else False
+        if restarting:
+            announce_restart("update", new_version)
         return {
             "ok": True,
             "from_version": __version__,
@@ -869,6 +931,8 @@ async def rollback_anvil(*, restart: bool = True) -> dict[str, Any]:
         cache.pop("anvil", None)
         _write_cache(cache)
         restarting = _schedule_restart() if restart else False
+        if restarting:
+            announce_restart("rollback", version)
         _log("INFO", f"self-update rolled back to v{version}")
         return {"ok": True, "from_version": __version__, "to_version": version, "restarting": restarting, "restart_required": not restarting}
 
@@ -1035,7 +1099,26 @@ def updates_overview() -> dict:
         "radar": _radar_status(),
         "schedule": get_schedule(),
         "notices": notices(status),
+        "channels": _channels(),
     }
+
+
+def _channels() -> dict[str, Any]:
+    from backend.updater import channels
+
+    return channels.get_channels()
+
+
+@router.get("/channels")
+def channels_get() -> dict:
+    return _channels()
+
+
+@router.post("/channels")
+def channels_set(body: ChannelsBodyRef) -> dict:
+    from backend.updater import channels
+
+    return channels.set_channels(body)
 
 
 def _radar_status() -> dict[str, Any] | None:

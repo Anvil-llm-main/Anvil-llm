@@ -87,23 +87,113 @@ def missing_files(runtime: ServerRuntime) -> list[str]:
     return [item for item in paths if item and not Path(item).is_file()]
 
 
+# v1.5.6: server-card key per sd.cpp flag (frontend SD_COMPANIONS / config keys).
+FLAG_TO_CONFIG = {flag: key for key, flag in COMPANION_FLAGS}
+TEST_PROMPT = "a red apple on a wooden table, studio light"
+TEST_SIZE = 256
+TEST_STEPS = 4
+TEST_TIMEOUT = 1200.0  # big models on CPU (e.g. Qwen-Image) can take many minutes even at 256 px
+
+
+def model_architecture(path: str) -> str:
+    if not str(path).lower().endswith(".gguf"):
+        return ""
+    try:
+        from backend.models.gguf_info import read_gguf_metadata
+
+        return str(read_gguf_metadata(Path(path)).get("general.architecture") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def missing_components(runtime: ServerRuntime) -> list[dict[str, Any]]:
+    """Required companions (by architecture) that this server has no file selected for."""
+    from backend.models import diffusion as catalog
+    from backend.models.diffusion_components import CATALOGUE
+
+    cfg = settings(runtime)
+    if str(cfg.get("sd_model_mode") or "auto") == "full":
+        return []
+    out = []
+    for cid, required in catalog.required_components(Path(str(runtime.model)).name, model_architecture(str(runtime.model))):
+        if not required:
+            continue
+        label, flag, _ = catalog.COMPONENTS[cid]
+        key = FLAG_TO_CONFIG.get(flag, "")
+        if key and str(cfg.get(key) or "").strip():
+            continue
+        out.append({"id": cid, "label": label, "flag": flag, "downloadable": cid in CATALOGUE})
+    return out
+
+
+def preflight(runtime: ServerRuntime) -> Path:
+    """Validate binary, model file, companion files and required components; return the binary."""
+    from backend.engines import registry
+
+    if not runtime.model:
+        raise HTTPException(status_code=400, detail="Pick a diffusion model for this server first.")
+    missing = missing_files(runtime)
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Model file not found: {missing[0]}")
+    binary = registry.find_binary("image")
+    if not binary:
+        raise HTTPException(
+            status_code=503,
+            detail="stable-diffusion.cpp is not installed — install it from Settings → Add-ons → Image Generation.",
+        )
+    components = missing_components(runtime)
+    if components:
+        names = ", ".join(f"{item['label']} ({item['flag']})" for item in components)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "diffusion_missing_components",
+                "message": f"This model needs {names}. Download them from the server's Image generation defaults (Download buttons), then test again.",
+                "missing": components,
+            },
+        )
+    return Path(binary)
+
+
+async def run_test(runtime: ServerRuntime) -> dict[str, Any]:
+    """v1.5.6: Test for a diffusion server — never an HTTP health check (there is no port).
+
+    Validates binary + files + components, then renders one tiny low-step image with
+    stable-diffusion.cpp and returns it (or the real sd.cpp stderr on failure).
+    """
+    import time
+
+    from backend.engines import runners
+
+    preflight(runtime)
+    started = time.perf_counter()
+    result = await runners.generate_images(
+        {"prompt": TEST_PROMPT, "size": f"{TEST_SIZE}x{TEST_SIZE}", "steps": TEST_STEPS, "n": 1, "seed": 42},
+        server_override=runtime,
+        timeout=TEST_TIMEOUT,
+        error_chars=2000,
+    )
+    image = (result.get("data") or [{}])[0].get("b64_json") or ""
+    elapsed = time.perf_counter() - started
+    return {
+        "ok": True,
+        "kind": KIND,
+        "image": f"data:image/png;base64,{image}",
+        "size": result.get("size"),
+        "steps": result.get("steps"),
+        "elapsed_seconds": round(elapsed, 2),
+        "latency_ms": round(elapsed * 1000.0, 1),
+        "model": result.get("model"),
+    }
+
+
 class DiffusionRunner(Runner):
     name = "stable-diffusion.cpp"
 
     async def start(self, runtime: ServerRuntime) -> ServerRuntime:
-        from backend.engines import registry
-
-        if not runtime.model:
-            raise HTTPException(status_code=400, detail="Pick a diffusion model for this server first.")
-        missing = missing_files(runtime)
-        if missing:
-            raise HTTPException(status_code=400, detail=f"Model file not found: {missing[0]}")
-        binary = registry.find_binary("image")
-        if not binary:
-            raise HTTPException(
-                status_code=503,
-                detail="stable-diffusion.cpp is not installed — install it from Settings → Add-ons → Image Generation.",
-            )
+        # v1.5.6: Start runs the same checks as Test (incl. required VAE / text encoders), so
+        # "Ready" really means an image request can run.
+        preflight(runtime)
         runtime.status = "running"
         runtime.progress = 100
         runtime.error = ""

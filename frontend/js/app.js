@@ -5,6 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
+import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 
 const VIEWS = {
@@ -644,7 +645,8 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
 async function loadVersion() {
   try {
     const data = await api("/api/health");
-    const label = data?.version ? `v${data.version}` : "v1.5.5a";
+    if (data?.version) setLoadedVersion(data.version);
+    const label = data?.version ? `v${data.version}` : "v1.5.6";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2074,6 +2076,10 @@ function defaultServer() {
     ropeScale: 0,
     yarnOrigCtx: 0,
     ropeFreqBase: 0,
+    moeCpu: false,
+    moeNCpu: 0,
+    moeCacheMib: 0,
+    moeCacheCpuShare: -1,
     ...DIFFUSION_DEFAULTS,
     kind: "llama",
   };
@@ -2201,6 +2207,10 @@ function normalizeServer(raw, index = 0) {
     ropeScale: clampNumber(raw?.ropeScale ?? raw?.rope_scale, 0, 64, 0),
     yarnOrigCtx: clampNumber(raw?.yarnOrigCtx ?? raw?.yarn_orig_ctx, 0, 1048576, 0, true),
     ropeFreqBase: clampNumber(raw?.ropeFreqBase ?? raw?.rope_freq_base, 0, 1e10, 0),
+    moeCpu: Boolean(raw?.moeCpu ?? raw?.cpu_moe),
+    moeNCpu: clampNumber(raw?.moeNCpu ?? raw?.n_cpu_moe, 0, 4096, 0, true),
+    moeCacheMib: clampNumber(raw?.moeCacheMib ?? raw?.moe_cache_mib, 0, 1048576, 0, true),
+    moeCacheCpuShare: clampNumber(raw?.moeCacheCpuShare ?? raw?.moe_cache_cpu_share, -1, 1, -1),
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
@@ -2942,6 +2952,10 @@ function connectTelemetrySocket() {
       setTelemetryStatus("live");
       return;
     }
+    if (payload.type === "restarting") {
+      noteRestarting(payload);
+      return;
+    }
     if (payload.type === "sample" && payload.current) {
       applyTelemetrySnapshot(payload.current);
       setTelemetryStatus("live");
@@ -2949,7 +2963,10 @@ function connectTelemetrySocket() {
   });
   socket.addEventListener("close", () => {
     if (telemetrySocket === socket) telemetrySocket = null;
-    if (!telemetryManualClose) scheduleTelemetryReconnect();
+    if (!telemetryManualClose) {
+      noteConnectionLost();
+      scheduleTelemetryReconnect();
+    }
   });
   socket.addEventListener("error", () => {
     try { socket.close(); } catch { /* ignore */ }
@@ -3490,7 +3507,7 @@ function renderInstances() {
     pill.className = `pill status-pill${status === "running" || status === "loading" ? ` is-${status}` : ""}`;
     pill.dataset.runtimeStatus = "1";
     if (locked) pill.textContent = "PRO · Locked";
-    else if (status === "running") pill.textContent = runtime.emulated ? "Running · EMU" : "Running";
+    else if (status === "running") pill.textContent = runtime.emulated ? "Running · EMU" : serverKind(server) === "diffusion" ? "Ready" : "Running";
     else if (status === "loading") pill.textContent = "Loading";
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
@@ -3509,7 +3526,12 @@ function renderInstances() {
           test.dataset.testServer = server.id;
           test.textContent = serverTestState[server.id]?.busy ? "Testing…" : "Test";
           test.disabled = Boolean(serverTestState[server.id]?.busy);
-          test.title = "Send a short prompt and measure latency, pp tok/s and tg tok/s";
+          test.title = serverKind(server) === "diffusion"
+            ? "Render a tiny 256×256, 4-step test image with stable-diffusion.cpp (can take minutes on CPU)"
+            : "Send a short prompt and measure latency, pp tok/s and tg tok/s";
+          if (serverKind(server) === "diffusion" && serverTestState[server.id]?.busy) {
+            test.textContent = `Rendering… ${Math.round((Date.now() - (serverTestState[server.id].startedAt || Date.now())) / 1000)} s`;
+          }
           test.addEventListener("click", (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -3521,7 +3543,8 @@ function renderInstances() {
           const restart = document.createElement("button");
           restart.type = "button";
           restart.className = "btn btn-ghost btn-compact";
-          restart.textContent = "Restart";
+          restart.textContent = serverKind(server) === "diffusion" ? "Re-check" : "Restart";
+          if (serverKind(server) === "diffusion") restart.title = "Re-check the model, VAE and text encoder files (stable-diffusion.cpp runs per request)";
           restart.addEventListener("click", (event) => {
             event.stopPropagation();
             restartServerInstance(server);
@@ -3831,6 +3854,33 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </label>
           <small class="hint field-full" id="instance-rope-hint">YaRN extends a model past its trained context (<code>--rope-scaling yarn --rope-scale --yarn-orig-ctx</code>); picking it fills these in from the GGUF metadata.</small>
         </fieldset>
+        <fieldset class="field-full moe-fieldset" id="instance-moe-fieldset" hidden>
+          <legend>MoE options <span class="pill moe-pill" title="Mixture of Experts model">[M] MoE</span></legend>
+          <label class="check-field field-full" data-moe-flag="cpu_moe">
+            <input type="checkbox" id="instance-cpu-moe" />
+            <span>Keep all experts in RAM <code>--cpu-moe</code></span>
+          </label>
+          <label class="field" data-moe-flag="n_cpu_moe">
+            <span>Experts in RAM, first N layers <code>--n-cpu-moe</code></span>
+            <input type="number" id="instance-n-cpu-moe" min="0" max="4096" step="1" inputmode="numeric" placeholder="0 = off" />
+          </label>
+          <label class="field" data-moe-flag="moe_cache_mib">
+            <span>GPU expert cache (MiB) <code>--moe-cache-mib</code></span>
+            <input type="number" id="instance-moe-cache-mib" min="0" max="1048576" step="256" inputmode="numeric" placeholder="0 = off" />
+          </label>
+          <label class="field" data-moe-flag="moe_cache_cpu_share">
+            <span>CPU share of cache misses <code>--moe-cache-cpu-share</code></span>
+            <input type="number" id="instance-moe-cache-share" min="0" max="1" step="0.05" inputmode="decimal" placeholder="default (0)" />
+          </label>
+          <small class="hint field-full" id="instance-moe-hint">Keeps the big expert weights in system RAM so the rest fits on the GPU; the cache keeps the most used experts in VRAM. Applies on next start.</small>
+          <div class="btn-row field-full moe-tune-row">
+            <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-btn">Tune MoE cache</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-cancel" hidden>Cancel</button>
+            <button type="button" class="btn btn-accent btn-compact" id="moe-tune-apply" hidden>Apply recommended</button>
+          </div>
+          <small class="hint field-full" id="moe-tune-status" aria-live="polite"></small>
+          <pre class="moe-tune-log field-full" id="moe-tune-log" hidden></pre>
+        </fieldset>
         <label class="check-field field-full">
           <input type="checkbox" id="instance-power-enabled" />
           <span>Enable Custom Power Limit</span>
@@ -4091,6 +4141,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   });
 
   bindContextControls(panel, server, { creating });
+  bindMoeControls(panel, server, { creating });
   bindSliders(panel, server);
   syncContextControls();
   return panel;
@@ -4161,7 +4212,7 @@ const LLAMA_ONLY_SELECTORS = [
   ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
   "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
   "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
-  "#instance-standby-wrap",
+  "#instance-standby-wrap", ".moe-fieldset",
 ];
 
 function applyServerKindLayout(panel, server, { creating = false } = {}) {
@@ -4299,9 +4350,170 @@ function renderDiffusionRequirements(box, model, server = null) {
       optional: "optional (built into most checkpoints)",
     }[item.state];
     li.textContent = `${mark} ${item.label} (${item.flag}) — ${text}`;
+    if (item.state === "missing" && server) li.append(componentDownloadControls(item, server, box, model));
     list.append(li);
   });
   box.append(list);
+  const missing = items.filter((item) => item.state === "missing" && componentCatalogue?.[item.id]);
+  if (server && missing.length > 1) {
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "btn btn-accent-outline btn-compact sd-download-all";
+    const total = missing.reduce((sum, item) => sum + (Number(defaultVariant(item.id)?.size) || 0), 0);
+    all.textContent = `Download all missing (${formatBytesShort(total)})`;
+    all.addEventListener("click", (event) => {
+      event.preventDefault();
+      missing.forEach((item) => startComponentDownload(item.id, componentVariantChoice[item.id] || "", server, box, model));
+    });
+    box.append(all);
+  }
+  if (server && !componentCatalogue) loadComponentCatalogue().then(() => { if (box.isConnected) renderDiffusionRequirements(box, model, server); });
+}
+
+/* ---- v1.5.6: one-click downloads for missing VAE / text encoders (verified HF files) ---- */
+let componentCatalogue = null;
+let componentCataloguePromise = null;
+const componentVariantChoice = {};
+const componentDownloads = {}; // component id -> { id, status, percent, error, dest_path, server }
+
+function loadComponentCatalogue() {
+  if (!componentCataloguePromise) {
+    componentCataloguePromise = api("/api/diffusion/components")
+      .then((data) => { componentCatalogue = data?.components || {}; return componentCatalogue; })
+      .catch(() => { componentCataloguePromise = null; return null; });
+  }
+  return componentCataloguePromise;
+}
+
+function defaultVariant(cid) {
+  const variants = componentCatalogue?.[cid]?.variants || [];
+  const chosen = componentVariantChoice[cid];
+  return variants.find((v) => v.id === chosen) || variants.find((v) => v.default) || variants[0] || null;
+}
+
+function formatBytesShort(bytes) {
+  const gb = Number(bytes || 0) / 1024 ** 3;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(Number(bytes || 0) / 1024 ** 2))} MB`;
+}
+
+function componentDownloadControls(item, server, box, model) {
+  const wrap = document.createElement("span");
+  wrap.className = "sd-download";
+  const entry = componentCatalogue?.[item.id];
+  if (!entry) return wrap;
+  const job = componentDownloads[item.id];
+  if (job && ["queued", "downloading", "finalising", "starting"].includes(job.status)) {
+    const progress = document.createElement("span");
+    progress.className = "pill sd-download-progress";
+    progress.textContent = job.status === "starting" ? "Starting…" : `Downloading ${Math.round(Number(job.percent) || 0)}%`;
+    wrap.append(progress);
+    return wrap;
+  }
+  if (entry.variants.length > 1) {
+    const select = document.createElement("select");
+    select.className = "sd-variant-select";
+    select.setAttribute("aria-label", `${item.label} variant`);
+    entry.variants.forEach((variant) => {
+      const option = document.createElement("option");
+      option.value = variant.id;
+      option.textContent = `${variant.label} · ${variant.size_human}`;
+      select.append(option);
+    });
+    select.value = defaultVariant(item.id)?.id || "";
+    select.addEventListener("click", (event) => event.stopPropagation());
+    select.addEventListener("change", () => {
+      componentVariantChoice[item.id] = select.value;
+      renderDiffusionRequirements(box, model, server);
+    });
+    wrap.append(select);
+  }
+  const variant = defaultVariant(item.id);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-accent btn-compact sd-download-btn";
+  button.dataset.component = item.id;
+  button.textContent = `Download (${variant?.size_human || "?"})`;
+  button.title = variant ? `${variant.repo}/${variant.file}${variant.note ? ` — ${variant.note}` : ""}` : "";
+  if (job?.status === "error") {
+    const err = document.createElement("small");
+    err.className = "hint sd-download-error";
+    err.textContent = ` ${job.error || "Download failed"} — try again.`;
+    wrap.append(err);
+  }
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startComponentDownload(item.id, variant?.id || "", server, box, model);
+  });
+  wrap.append(button);
+  return wrap;
+}
+
+async function startComponentDownload(cid, variant, server, box, model) {
+  const current = componentDownloads[cid];
+  if (current && ["starting", "queued", "downloading", "finalising"].includes(current.status)) return; // no duplicate jobs
+  componentDownloads[cid] = { status: "starting", percent: 0, server: server.id };
+  renderDiffusionRequirements(box, model, server); // instant feedback (mobile)
+  try {
+    const data = await api("/api/diffusion/components/download", { method: "POST", body: JSON.stringify({ component: cid, variant }) });
+    if (data?.already_present) {
+      componentDownloads[cid] = { status: "completed", percent: 100, dest_path: data.path, server: server.id };
+      wireComponent(cid, data.path, data.server_key, server, box, model);
+      return;
+    }
+    const job = data?.download || {};
+    componentDownloads[cid] = { ...job, server: server.id, server_key: data.server_key };
+    showToast(`Downloading ${data.label || cid}…`, "info", job.basename || "", { notify: false });
+    pollComponentDownload(cid, server, box, model);
+  } catch (error) {
+    componentDownloads[cid] = { status: "error", error: error.message || "Could not start the download.", server: server.id };
+    renderDiffusionRequirements(box, model, server);
+  }
+}
+
+async function pollComponentDownload(cid, server, box, model) {
+  const job = componentDownloads[cid];
+  if (!job?.id) return;
+  try {
+    const data = await api(`/api/marketplace/downloads/${encodeURIComponent(job.id)}`);
+    const next = { ...job, ...(data?.download || {}) };
+    componentDownloads[cid] = next;
+    if (next.status === "completed") {
+      wireComponent(cid, next.dest_path, job.server_key, server, box, model);
+      return;
+    }
+    if (["error", "canceled"].includes(next.status)) {
+      next.status = "error";
+      if (box.isConnected) renderDiffusionRequirements(box, model, server);
+      return;
+    }
+  } catch {
+    /* keep polling */
+  }
+  const live = document.querySelector(`#sd-requirements [data-component="${CSS.escape(cid)}"] .sd-download-progress`);
+  if (live) live.textContent = `Downloading ${Math.round(Number(componentDownloads[cid]?.percent) || 0)}%`;
+  else if (box.isConnected) renderDiffusionRequirements(box, model, server);
+  setTimeout(() => pollComponentDownload(cid, server, box, model), 1500);
+}
+
+async function wireComponent(cid, path, serverKey, server, box, model) {
+  const key = serverKey || componentCatalogue?.[cid]?.server_key;
+  if (key && path) {
+    server[key] = path;
+    persistServers();
+  }
+  try {
+    await refreshLibrary();
+  } catch {
+    /* the row still shows "selected" from the server card */
+  }
+  const fresh = modelRecordFor(server) || model;
+  if (box.isConnected) {
+    const panel = box.closest(".instance-panel") || document;
+    panel.querySelectorAll("[data-sd-companion]").forEach((select) => fillCompanionSelect(select, server));
+    renderDiffusionRequirements(box, fresh, server);
+  }
+  showToast(`${componentCatalogue?.[cid]?.label || cid} downloaded and selected.`, "success", path ? path.split("/").pop() : "", { notify: false });
 }
 
 function bindDiffusionControls(panel, server) {
@@ -5242,9 +5454,207 @@ function serverStartPayload(server) {
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
+    ...moeStartFields(server),
     kind: serverKind(server),
     ...(serverKind(server) === "diffusion" ? diffusionStartFields(server) : {}),
   };
+}
+
+/* ---- v1.5.6: MoE options (--cpu-moe / --n-cpu-moe / --moe-cache-mib / --moe-cache-cpu-share) ---- */
+let moeFlagsPromise = null;
+
+function moeFlagSupport({ refresh = false } = {}) {
+  if (!moeFlagsPromise || refresh) moeFlagsPromise = api("/api/moe/flags").catch(() => null);
+  return moeFlagsPromise;
+}
+
+function isMoeModel(model) {
+  if (!model) return false;
+  return capabilityList(model).includes("MoE") || Number(model.expert_count) > 1;
+}
+
+function moeStartFields(server) {
+  if (serverKind(server) !== "llama") return {};
+  const share = Number(server.moeCacheCpuShare);
+  return {
+    cpu_moe: Boolean(server.moeCpu),
+    n_cpu_moe: server.moeCpu ? 0 : clampNumber(server.moeNCpu, 0, 4096, 0, true),
+    moe_cache_mib: clampNumber(server.moeCacheMib, 0, 1048576, 0, true),
+    moe_cache_cpu_share: Number.isFinite(share) && share >= 0 ? Math.min(1, share) : -1,
+  };
+}
+
+function bindMoeControls(panel, server, { creating = false } = {}) {
+  const box = panel.querySelector("#instance-moe-fieldset");
+  if (!box) return;
+  const cpu = box.querySelector("#instance-cpu-moe");
+  const ncpu = box.querySelector("#instance-n-cpu-moe");
+  const mib = box.querySelector("#instance-moe-cache-mib");
+  const share = box.querySelector("#instance-moe-cache-share");
+  const hint = box.querySelector("#instance-moe-hint");
+  const tuneBtn = box.querySelector("#moe-tune-btn");
+  const cancelBtn = box.querySelector("#moe-tune-cancel");
+  const applyBtn = box.querySelector("#moe-tune-apply");
+  const status = box.querySelector("#moe-tune-status");
+  const log = box.querySelector("#moe-tune-log");
+  let support = null;
+  let pollTimer = null;
+  let recommended = null;
+
+  const fill = () => {
+    if (cpu) cpu.checked = Boolean(server.moeCpu);
+    if (ncpu) {
+      ncpu.value = server.moeNCpu ? String(server.moeNCpu) : "";
+      ncpu.disabled = Boolean(server.moeCpu) || support?.flags?.n_cpu_moe?.supported === false;
+    }
+    if (mib) mib.value = server.moeCacheMib ? String(server.moeCacheMib) : "";
+    if (share) share.value = Number(server.moeCacheCpuShare) >= 0 ? String(server.moeCacheCpuShare) : "";
+  };
+
+  const applySupport = () => {
+    const notes = [];
+    Object.entries(support?.flags || {}).forEach(([key, info]) => {
+      const field = box.querySelector(`[data-moe-flag="${key}"]`);
+      const input = field?.querySelector("input");
+      const unsupported = info.supported === false;
+      field?.classList.toggle("is-unsupported", unsupported || !info.usable);
+      if (input && unsupported) input.disabled = true;
+      if (field) field.title = info.hint || "";
+      if (info.hint && !notes.includes(info.hint)) notes.push(info.hint);
+    });
+    if (hint) {
+      const base = "Keeps the big expert weights in system RAM so the rest fits on the GPU; the cache keeps the most used experts in VRAM. Applies on next start.";
+      const core = support?.version ? ` Core: ${support.version}.` : support && !support.detected ? " Could not read llama-server --help; all options are shown." : "";
+      hint.textContent = `${base}${core}${notes.length ? ` ${notes.join(" ")}` : ""}`;
+    }
+    if (tuneBtn) {
+      const reason = creating
+        ? "Save this server first."
+        : !support?.gpu
+          ? "Needs a GPU (the cache lives in VRAM)."
+          : support?.flags?.moe_cache_mib?.supported === false
+            ? "Update llama.cpp first."
+            : "";
+      tuneBtn.disabled = Boolean(reason);
+      tuneBtn.title = reason || "Runs llama.cpp's scripts/moe-cache-tune.py (6 short llama-server runs, a few minutes) and recommends --moe-cache-mib / --moe-cache-cpu-share.";
+      if (status && reason && !pollTimer) status.textContent = `Tune MoE cache: ${reason}`;
+    }
+  };
+
+  const sync = () => {
+    const show = serverKind(server) === "llama" && isMoeModel(modelRecordFor(server));
+    box.hidden = !show;
+    fill();
+  };
+
+  const save = () => {
+    persistServers();
+    if (!creating) {
+      const state = runtimeFor(server.id).status;
+      if (state === "running" || state === "loading") showToast(`Restart ${server.name} to apply MoE options.`, "info", "", { notify: false });
+    }
+  };
+  cpu?.addEventListener("change", () => {
+    server.moeCpu = Boolean(cpu.checked);
+    fill();
+    save();
+  });
+  ncpu?.addEventListener("change", () => {
+    server.moeNCpu = clampNumber(ncpu.value, 0, 4096, 0, true);
+    fill();
+    save();
+  });
+  mib?.addEventListener("change", () => {
+    server.moeCacheMib = clampNumber(mib.value, 0, 1048576, 0, true);
+    fill();
+    save();
+  });
+  share?.addEventListener("change", () => {
+    server.moeCacheCpuShare = share.value === "" ? -1 : clampNumber(share.value, 0, 1, -1);
+    fill();
+    save();
+  });
+
+  const renderJob = (job) => {
+    const state = job?.state || "idle";
+    if (log) {
+      const lines = Array.isArray(job?.log) ? job.log.slice(-40) : [];
+      log.hidden = !lines.length;
+      log.textContent = lines.join("\n");
+      log.scrollTop = log.scrollHeight;
+    }
+    if (cancelBtn) cancelBtn.hidden = state !== "running";
+    if (tuneBtn && state === "running") tuneBtn.disabled = true;
+    recommended = state === "done" && job?.result?.kind === "recommended" ? job.result : null;
+    if (applyBtn) applyBtn.hidden = !recommended;
+    if (!status) return;
+    if (state === "running") status.textContent = "Tuning… llama-server starts 6 times; this takes a few minutes.";
+    else if (recommended) status.textContent = `Recommended: --moe-cache-mib ${recommended.moe_cache_mib} --moe-cache-cpu-share ${recommended.moe_cache_cpu_share} (≈${recommended.tokens_per_sec} t/s).`;
+    else if (state === "done" && job?.result?.kind === "all-fit") status.textContent = job.result.message;
+    else if (state === "error") status.textContent = `Tuning failed: ${job.error || "see the output below"}`;
+    else if (state === "cancelled") status.textContent = "Tuning cancelled.";
+  };
+
+  const poll = async () => {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    if (!panel.isConnected) return;
+    try {
+      const job = await api(`/api/moe/tune/${encodeURIComponent(server.id)}`);
+      renderJob(job);
+      if (job?.state === "running") pollTimer = setTimeout(poll, 3000);
+      else applySupport();
+    } catch {
+      /* offline: try again later */
+      pollTimer = setTimeout(poll, 6000);
+    }
+  };
+
+  tuneBtn?.addEventListener("click", async () => {
+    if (!window.confirm("Tune the MoE cache now? The tuner starts llama-server 6 times with this model (a few minutes) and recommends --moe-cache-mib / --moe-cache-cpu-share. Stop this server first.")) return;
+    try {
+      const job = await api(`/api/moe/tune/${encodeURIComponent(server.id)}`, {
+        method: "POST",
+        body: JSON.stringify({
+          model: modelPathFor(server.model),
+          context: Number(server.context) || 4096,
+          threads: Number(server.threads) || 0,
+          cpu_moe: Boolean(server.moeCpu) || !Number(server.moeNCpu),
+          n_cpu_moe: server.moeCpu ? 0 : clampNumber(server.moeNCpu, 0, 4096, 0, true),
+          extra_flags: server.extraFlags || "",
+        }),
+      });
+      renderJob(job);
+      pollTimer = setTimeout(poll, 2000);
+    } catch (error) {
+      if (status) status.textContent = error.message || "Could not start the tuner.";
+    }
+  });
+  cancelBtn?.addEventListener("click", async () => {
+    try {
+      renderJob(await api(`/api/moe/tune/${encodeURIComponent(server.id)}/cancel`, { method: "POST", body: "{}" }));
+    } catch {
+      /* ignore */
+    }
+  });
+  applyBtn?.addEventListener("click", () => {
+    if (!recommended) return;
+    server.moeCacheMib = recommended.moe_cache_mib;
+    server.moeCacheCpuShare = recommended.moe_cache_cpu_share;
+    if (!server.moeCpu && !server.moeNCpu) server.moeCpu = true;
+    fill();
+    save();
+    showToast("MoE cache settings applied.", "success", `--moe-cache-mib ${server.moeCacheMib} --moe-cache-cpu-share ${server.moeCacheCpuShare}`, { notify: false });
+  });
+
+  panel.addEventListener("anvil:context-sync", sync);
+  sync();
+  moeFlagSupport().then((data) => {
+    support = data;
+    fill();
+    applySupport();
+  });
+  if (!creating) poll();
 }
 
 function diffusionStartFields(server) {
@@ -5452,7 +5862,15 @@ function makeServerTestPill(result) {
   const pill = document.createElement("span");
   pill.className = `pill server-test-pill${result.ok ? " is-ok" : " is-fail"}`;
   pill.dataset.serverTestResult = "1";
-  if (result.ok) {
+  if (result.ok && result.kind === "diffusion") {
+    pill.textContent = `✓ image ${result.size || ""} · ${Number(result.elapsed_seconds || 0).toFixed(1)} s`;
+    pill.title = "stable-diffusion.cpp rendered the test image. Click to view it.";
+    pill.style.cursor = "pointer";
+    pill.addEventListener("click", (event) => {
+      event.stopPropagation();
+      showDiffusionTestImage(result);
+    });
+  } else if (result.ok) {
     pill.textContent = `✓ ${Math.round(Number(result.latency_ms) || 0)} ms · pp ${formatTps(result.pp_tps)} · tg ${formatTps(result.tg_tps)} tok/s`;
     pill.title = `Healthy · ${result.prompt_tokens || 0} prompt / ${result.completion_tokens || 0} completion tokens${result.reply ? ` · reply: ${result.reply}` : ""}`;
   } else {
@@ -5462,8 +5880,68 @@ function makeServerTestPill(result) {
   return pill;
 }
 
+function showDiffusionTestImage(result) {
+  document.getElementById("diffusion-test-preview")?.remove();
+  const wrap = document.createElement("div");
+  wrap.id = "diffusion-test-preview";
+  wrap.className = "diffusion-test-preview";
+  wrap.setAttribute("role", "dialog");
+  wrap.setAttribute("aria-label", "Diffusion test image");
+  const card = document.createElement("div");
+  card.className = "diffusion-test-card";
+  const img = document.createElement("img");
+  img.src = result.image;
+  img.alt = "Test image rendered by stable-diffusion.cpp";
+  const meta = document.createElement("p");
+  meta.className = "hint";
+  meta.textContent = `${result.model || "model"} · ${result.size} · ${result.steps} steps · ${Number(result.elapsed_seconds || 0).toFixed(1)} s`;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "btn btn-ghost btn-compact";
+  close.textContent = "Close";
+  close.addEventListener("click", () => wrap.remove());
+  wrap.addEventListener("click", (event) => { if (event.target === wrap) wrap.remove(); });
+  card.append(img, meta, close);
+  wrap.append(card);
+  document.body.append(wrap);
+}
+
+async function testDiffusionServer(server) {
+  const state = { busy: true, startedAt: Date.now() };
+  serverTestState[server.id] = state;
+  renderInstances();
+  const ticker = setInterval(() => {
+    const btn = document.querySelector(`[data-test-server="${CSS.escape(server.id)}"]`);
+    if (btn) btn.textContent = `Rendering… ${Math.round((Date.now() - state.startedAt) / 1000)} s`;
+  }, 1000);
+  showToast(`${server.name}: rendering a 256×256 test image…`, "info", "This can take a few minutes on CPU.", { notify: false });
+  try {
+    const result = await api(`/api/servers/${encodeURIComponent(server.id)}/test`, { method: "POST" });
+    serverTestState[server.id] = { busy: false, result: { ...result, ok: true } };
+    showToast(`${server.name}: test image rendered in ${Number(result.elapsed_seconds || 0).toFixed(1)} s`, "success", "", { notify: false });
+    showDiffusionTestImage(result);
+  } catch (error) {
+    const missing = error?.data?.detail?.missing;
+    serverTestState[server.id] = { busy: false, result: { ok: false, error: error.message || "Test failed" } };
+    showToast(error.message || "Diffusion test failed.", "error", "", { notify: false });
+    if (Array.isArray(missing) && missing.length) {
+      // Open this server's settings so the Download buttons are right there.
+      settingsOpenServerId = server.id;
+      selectedServerId = server.id;
+    }
+  } finally {
+    clearInterval(ticker);
+    renderInstances();
+    if (settingsOpenServerId === server.id) document.querySelector("#sd-requirements")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+}
+
 async function testServerInstance(server) {
   if (!server || serverTestState[server.id]?.busy) return;
+  if (serverKind(server) === "diffusion") {
+    await testDiffusionServer(server);
+    return;
+  }
   serverTestState[server.id] = { ...(serverTestState[server.id] || {}), busy: true };
   renderInstances();
   try {

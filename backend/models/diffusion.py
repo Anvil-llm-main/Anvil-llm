@@ -247,7 +247,7 @@ COMPONENTS: dict[str, tuple[str, str, str]] = {
     "vae_wan": ("Wan VAE", "--vae", r"wan.*vae|vae.*wan"),
     "clip_l": ("CLIP-L text encoder", "--clip_l", r"clip[-_]?l(?:[^a-z0-9]|$)"),
     "clip_g": ("CLIP-G text encoder", "--clip_g", r"clip[-_]?g(?:[^a-z0-9]|$)"),
-    "t5xxl": ("T5-XXL text encoder", "--t5xxl", r"t5[-_]?xxl|t5[-_]?v1[-_.]?1[-_]?xxl"),
+    "t5xxl": ("T5-XXL text encoder", "--t5xxl", r"(?<!um)t5[-_]?xxl|t5[-_]?v1[-_.]?1[-_]?xxl"),
     "umt5": ("UMT5-XXL text encoder", "--t5xxl", r"umt5"),
     "qwen25vl": ("Qwen2.5-VL 7B text encoder", "--llm", r"qwen[-_]?2[._]?5[-_]?vl"),
     "llama31": ("Llama 3.1 8B text encoder", "--llm", r"llama[-_]?3[._]?1[-_].*8b|llama-3\.1-8b"),

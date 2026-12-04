@@ -7258,3 +7258,99 @@ a.btn[hidden] {
   .diffusion-fieldset { grid-template-columns: 1fr 1fr; }
   .sd-component-chip { white-space: normal; }
 }
+
+/* v1.5.6: MoE options (LLM servers, MoE models only) */
+.moe-fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.moe-fieldset[hidden] { display: none !important; }
+.moe-fieldset legend { padding: 0 4px; font-weight: 600; }
+.moe-fieldset .field-full { grid-column: 1 / -1; }
+.moe-fieldset input:disabled { opacity: 0.55; }
+.moe-fieldset .is-unsupported { opacity: 0.6; }
+.moe-pill { margin-left: 6px; font-size: 0.75em; }
+.moe-tune-log {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  background: var(--surface-2, rgba(0, 0, 0, 0.25));
+  border-radius: var(--radius-sm);
+}
+@media (max-width: 640px) {
+  .moe-fieldset { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* v1.5.6: built-in Image Generation engine greyed out while a diffusion server serves images */
+.engine-panel.is-overridden .engine-config,
+.engine-panel.is-overridden .addon-row,
+.engine-panel.is-overridden [data-addon-install] {
+  opacity: 0.5;
+  pointer-events: none;
+  filter: grayscale(0.6);
+}
+.engine-override-note {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border-radius: var(--radius-sm);
+}
+
+/* v1.5.6: restart / reconnect banner (zero-downtime updates) */
+.restart-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--surface, #1b1f26);
+  border: var(--border-width, 1px) solid var(--accent, #d97736);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  font-size: 0.9rem;
+}
+.restart-banner[hidden] { display: none; }
+.restart-banner .spinner-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent, #d97736);
+  animation: restart-pulse 1s ease-in-out infinite;
+}
+@keyframes restart-pulse { 50% { opacity: 0.25; } }
+
+/* v1.5.6: diffusion component downloads + test image preview */
+.sd-download { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 8px; vertical-align: middle; }
+.sd-download .sd-variant-select { max-width: 100%; min-height: 32px; font-size: 0.8rem; }
+.sd-download-btn { min-height: 32px; touch-action: manipulation; }
+.sd-download-progress { font-variant-numeric: tabular-nums; }
+.sd-download-all { margin-top: 8px; }
+.sd-component.is-missing { line-height: 1.9; }
+@media (max-width: 640px) {
+  .sd-download { display: flex; margin: 6px 0 0; }
+  .sd-download .sd-variant-select, .sd-download-btn { width: 100%; }
+}
+.diffusion-test-preview {
+  position: fixed; inset: 0; z-index: 2100; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.6); padding: 16px;
+}
+.diffusion-test-card {
+  display: grid; gap: 8px; justify-items: center; max-width: min(92vw, 560px);
+  padding: 14px; border-radius: var(--radius-sm, 8px); background: var(--surface, #1b1f26);
+  border: var(--border-width, 1px) solid var(--border, #333);
+}
+.diffusion-test-card img { width: 100%; max-width: 512px; image-rendering: auto; border-radius: 6px; }

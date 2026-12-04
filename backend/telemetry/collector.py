@@ -177,6 +177,24 @@ def _publish(snapshot: dict) -> None:
         _subscribers.discard(queue)
 
 
+def publish_event(event: dict) -> int:
+    """v1.5.6: push a one-off event (e.g. {"type": "restarting"}) to every telemetry socket."""
+    message = {"__event__": dict(event)}
+    sent = 0
+    for queue in list(_subscribers):
+        try:
+            queue.put_nowait(message)
+            sent += 1
+        except asyncio.QueueFull:
+            try:
+                queue.get_nowait()
+                queue.put_nowait(message)
+                sent += 1
+            except (asyncio.QueueEmpty, asyncio.QueueFull):
+                pass
+    return sent
+
+
 async def _run() -> None:
     prime_cpu()
     await asyncio.sleep(1)

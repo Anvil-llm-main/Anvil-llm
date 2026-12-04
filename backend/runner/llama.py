@@ -215,8 +215,32 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         command.append("--embedding")
     command.extend(gpu_args(runtime))
     command.extend(context_args(runtime))
+    command.extend(moe_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
     return command
+
+
+def moe_command_args(runtime: ServerRuntime, binary: Path) -> list[str]:
+    """v1.5.6: --cpu-moe / --n-cpu-moe / --moe-cache-mib / --moe-cache-cpu-share.
+
+    Only flags the installed llama-server lists in --help are passed (never breaks a start
+    on an older core); the cache flags need a GPU. Empty settings add nothing, so commands
+    for existing servers are unchanged and zero-downtime re-attach still matches.
+    """
+    cfg = runtime.config or {}
+    if not (cfg.get("cpu_moe") or cfg.get("n_cpu_moe") or cfg.get("moe_cache_mib")):
+        return []
+    from backend.runner.moe import help_flags, moe_args
+
+    args, skipped = moe_args(cfg, _user_flags(runtime.extra_flags), flags=help_flags(binary), gpu=host_has_gpu())
+    if skipped:
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("WARN", "llama-server", runtime.name or runtime.id, "MoE option skipped: " + ", ".join(skipped))
+        except Exception:  # noqa: BLE001
+            pass
+    return args
 
 
 _PARALLEL_FLAGS = {"--parallel", "-np"}

@@ -73,6 +73,11 @@ class ServerStartBody(BaseModel):
     rope_scale: float = Field(default=0.0, ge=0.0, le=64.0)
     yarn_orig_ctx: int = Field(default=0, ge=0, le=1_048_576)
     rope_freq_base: float = Field(default=0.0, ge=0.0, le=1e10)
+    # v1.5.6: MoE options (llama.cpp --cpu-moe / --n-cpu-moe / --moe-cache-mib / --moe-cache-cpu-share).
+    cpu_moe: bool = False
+    n_cpu_moe: int = Field(default=0, ge=0, le=4096)
+    moe_cache_mib: int = Field(default=0, ge=0, le=1_048_576)
+    moe_cache_cpu_share: float = Field(default=-1.0, ge=-1.0, le=1.0)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -604,11 +609,19 @@ async def auto_restore_servers() -> list[str]:
     from backend import servers_store
     from backend.config import get_app_settings_light
 
+    handoff = take_restart_handoff()
+    items = servers_store.desired_running()
     if not get_app_settings_light()["auto_restore_enabled"]:
-        append_log("INFO", "auto-restore", "all", "auto-restore is off in Settings")
-        return []
+        # v1.5.6: a dashboard restart (self-update / rollback) is not a reboot: servers that were
+        # running a moment ago come straight back (llama-server re-attaches, diffusion servers
+        # are marked Ready again) even with auto-restore off.
+        items = [item for item in items if item["id"] in handoff]
+        if not items:
+            append_log("INFO", "auto-restore", "all", "auto-restore is off in Settings")
+            return []
+        append_log("INFO", "auto-restore", "all", f"restart hand-off: bringing back {len(items)} server(s) that were running before the restart")
     restored: list[str] = []
-    for item in servers_store.desired_running():
+    for item in items:
         payload = dict(item["start_payload"])
         payload["id"] = item["id"]
         try:
@@ -865,6 +878,61 @@ async def stop_server(server_id: str) -> dict:
     return await stop_runtime(server_id, user=True)
 
 
+HANDOFF_FILE = "restart_handoff.json"
+HANDOFF_MAX_AGE = 15 * 60
+
+
+def _handoff_path():
+    from pathlib import Path
+
+    from backend import config
+
+    return Path(config.DATA_DIR) / HANDOFF_FILE
+
+
+_RESTART_PENDING = False
+
+
+def mark_restart_pending() -> None:
+    """v1.5.6: an update/rollback restart is coming — hand running servers to the next process.
+
+    Only updater-initiated restarts write the hand-off, so a plain stop/start with auto-restore
+    turned off still comes back with nothing running (the documented toggle behaviour).
+    """
+    global _RESTART_PENDING
+    _RESTART_PENDING = True
+
+
+def write_restart_handoff(ids: list[str]) -> None:
+    """v1.5.6: remember which servers were running when the dashboard stopped."""
+    import json as _json
+
+    path = _handoff_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_json.dumps({"at": time.time(), "ids": sorted(set(ids))}))
+    except OSError:
+        pass
+
+
+def take_restart_handoff() -> set[str]:
+    """Ids from a recent (< 15 min) shutdown hand-off; the file is consumed."""
+    import json as _json
+
+    path = _handoff_path()
+    try:
+        data = _json.loads(path.read_text())
+    except (OSError, ValueError):
+        return set()
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    if not isinstance(data, dict) or time.time() - float(data.get("at") or 0) > HANDOFF_MAX_AGE:
+        return set()
+    return {str(item) for item in data.get("ids") or [] if isinstance(item, str)}
+
+
 async def shutdown_all() -> None:
     """Service shutdown: stop processes but keep desired_running so they auto-restore.
 
@@ -875,6 +943,11 @@ async def shutdown_all() -> None:
     from backend.runner import llama
 
     keep = llama.keep_servers_on_exit()
+    if _RESTART_PENDING:
+        write_restart_handoff([
+            item["id"] for item in list_runtimes()
+            if (rt := get_runtime(item["id"])) and not rt.emulated and rt.status in {"running", "loading"}
+        ])
     if keep and any(
         (rt := get_runtime(i["id"])) and not rt.emulated and rt.kind != "diffusion" and rt.status in {"running", "loading"}
         for i in list_runtimes()
@@ -1090,9 +1163,24 @@ async def test_server(server_id: str) -> dict:
     runtime = get_runtime(server_id)
     if not runtime:
         raise _http_error(404, "Server was not found.")
+    label = runtime.name or server_id
+    if runtime.kind == "diffusion":
+        # v1.5.6: a diffusion server has no HTTP port — never run the llama-server health
+        # check; validate the files and render one tiny image with stable-diffusion.cpp.
+        from backend.runner import diffusion
+
+        append_log("INFO", "test", label, "diffusion test: rendering a 256x256, 4-step image with stable-diffusion.cpp")
+        try:
+            result = await diffusion.run_test(runtime)
+        except HTTPException as exc:
+            message = exc.detail.get("message") if isinstance(exc.detail, dict) else exc.detail
+            append_log("WARN", "test", label, f"diffusion test failed: {str(message)[:300]}")
+            raise
+        append_log("INFO", "test", label, f"diffusion test OK · {result['size']} · {result['steps']} steps · {result['elapsed_seconds']} s")
+        result["server"] = runtime.public()
+        return result
     if runtime.status != "running":
         raise _http_error(409, "Start the server before testing it.")
-    label = runtime.name or server_id
     body = {
         "model": runtime.model_name or "model",
         "messages": [{"role": "user", "content": TEST_PROMPT}],
