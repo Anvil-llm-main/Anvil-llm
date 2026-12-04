@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.6a
+
+- Renamed the update rollback buttons: "Rollback llama.cpp" and "Rollback Anvil-LLM to vX".
+
 ## v1.5.6
 
 - **MoE options (LLM servers, `[M]` models only):** `--cpu-moe`, `--n-cpu-moe N`, `--moe-cache-mib N`, `--moe-cache-cpu-share F`, checked against llama.cpp `b12774` (`common/arg.cpp`). Support is detected from `llama-server --help` (cached per binary); unsupported flags are disabled with a hint and never passed. The cache flags are skipped on CPU-only hosts. A flag typed in Extra flags wins. Servers with no MoE settings get exactly the same command as before, so re-attach still matches.

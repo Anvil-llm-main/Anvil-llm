@@ -24,8 +24,8 @@ CSS = (ROOT / "frontend" / "css" / "styles.css").read_text()
 
 
 def test_version_156():
-    assert __version__ == "1.5.6"
-    assert 'version = "1.5.6"' in (ROOT / "pyproject.toml").read_text()
+    assert __version__ == "1.5.6a"
+    assert 'version = "1.5.6a"' in (ROOT / "pyproject.toml").read_text()
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.6\n") < changelog.index("## v1.5.5a\n")
 
@@ -137,7 +137,7 @@ def test_update_channels_branch_and_versions():
     from backend.updater import anvil, channels
 
     assert anvil.parse_version("1.5.7") > anvil.parse_version("1.5.7-beta.2") > anvil.parse_version("1.5.7-beta.1")
-    assert anvil.parse_version("1.5.7-beta.1") > anvil.parse_version("1.5.6") > anvil.parse_version("1.5.5a")
+    assert anvil.parse_version("1.5.7-beta.1") > anvil.parse_version("1.5.6a") > anvil.parse_version("1.5.5a")
     with _Isolated():
         from backend.main import app
 

@@ -148,7 +148,7 @@ export function applyOverview(payload) {
   if (anvilRollback) {
     const rb = anvil.rollback || {};
     anvilRollback.hidden = !(rb.available || anvil.backup_available);
-    anvilRollback.textContent = rb.version ? `Rollback to v${rb.version}` : "Rollback Anvil-LLM";
+    anvilRollback.textContent = rb.version ? `Rollback Anvil-LLM to v${rb.version}` : "Rollback Anvil-LLM";
   }
   const hint = $("anvil-status-hint");
   if (hint) {

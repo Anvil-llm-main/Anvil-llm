@@ -579,8 +579,8 @@ class FrontendStage2Tests(unittest.TestCase):
         cls.css = (ROOT / "frontend/css/styles.css").read_text()
 
     def test_version_bumped(self):
-        self.assertIn('__version__ = "1.5.6"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn('version = "1.5.6"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn('__version__ = "1.5.6a"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn('version = "1.5.6a"', (ROOT / "pyproject.toml").read_text())
         self.assertIn('id="footer-version">Anvil-LLM v1.5.6', self.index)
         self.assertIn('id="version-pill">v1.5.6', self.index)
         self.assertIn("Anvil-LLM v1.5.6", (ROOT / "frontend/licenses.html").read_text())

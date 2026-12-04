@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.6"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.6a"}`.
+
+## v1.5.6a highlights
+
+- **Clearer rollback buttons:** Settings → Updates now says **Rollback llama.cpp** (engine) and **Rollback Anvil-LLM to vX** (dashboard), instead of two buttons both called Rollback.
 
 ## v1.5.6 highlights
 

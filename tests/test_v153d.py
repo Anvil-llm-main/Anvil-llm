@@ -20,8 +20,8 @@ from test_v153a_stage4a import _FakeGitHub, _IsolatedData  # noqa: E402
 
 class VersionTests(unittest.TestCase):
     def test_version_is_153d(self):
-        self.assertEqual(__version__, "1.5.6")
-        self.assertIn('version = "1.5.6"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.6a")
+        self.assertIn('version = "1.5.6a"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
         self.assertIn('id="version-pill">v1.5.6', index)
         self.assertIn('id="dashboard-version">v1.5.6', index)

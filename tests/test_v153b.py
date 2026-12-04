@@ -249,8 +249,8 @@ class VersionTests(unittest.TestCase):
         from backend import __version__
         from backend.updater import anvil
 
-        self.assertEqual(__version__, "1.5.6")
-        self.assertIn('version = "1.5.6"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.6a")
+        self.assertIn('version = "1.5.6a"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
         self.assertIn("v1.5.6", index)
         self.assertIn("Anvil-LLM v1.5.6", index)

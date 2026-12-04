@@ -14,8 +14,8 @@ class NotificationUxTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
-        self.assertIn('__version__ = "1.5.6"', init)
-        self.assertIn('version = "1.5.6"', pyproject)
+        self.assertIn('__version__ = "1.5.6a"', init)
+        self.assertIn('version = "1.5.6a"', pyproject)
         self.assertIn("v1.5.6", index)
         self.assertIn('"v1.5.6"', app)
 
