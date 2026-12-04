@@ -392,8 +392,14 @@ class _LiveServer:
         self.proc = None
 
     def start(self):
+        cmd = [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"]
+        if self.env.get("ANVIL_TEST_PRO") == "1":  # licensed (Pro) install using a throwaway test key
+            import licence_testing
+
+            licence_testing.install_pro(self.root / "data", self.env)
+            cmd = licence_testing.server_cmd(self.port)
         self.proc = Popen(
-            [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
+            cmd,
             cwd=str(ROOT), env=self.env, stdout=DEVNULL, stderr=DEVNULL,
         )
         deadline = time.time() + 20

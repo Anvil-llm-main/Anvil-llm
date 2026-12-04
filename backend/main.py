@@ -15,11 +15,9 @@ from starlette.responses import Response
 from backend import __version__
 from backend import asset_versions
 from backend.config import (
-    VALID_TIERS,
     ensure_layout,
     get_app_settings,
     get_license,
-    set_tier,
     update_app_settings,
 )
 from backend.system import list_gpus
@@ -299,10 +297,6 @@ from backend.media.router import router as media_router
 app.include_router(media_router)
 
 
-class LicenseUpdate(BaseModel):
-    tier: str = Field(..., min_length=3, max_length=8)
-
-
 class SettingsUpdate(BaseModel):
     web_protocol: str | None = None
     web_port: int | None = None
@@ -322,11 +316,47 @@ def read_license() -> dict:
     return get_license()
 
 
-@app.post("/api/license")
-def update_license(body: LicenseUpdate) -> dict:
-    if body.tier not in VALID_TIERS:
-        raise HTTPException(status_code=400, detail="tier must be 'free' or 'pro'.")
-    return set_tier(body.tier)
+class LicenceKeyBody(BaseModel):
+    key: str = Field(..., min_length=1, max_length=2000)
+
+
+class DeregisterBody(BaseModel):
+    confirm: bool = False
+
+
+@app.post("/api/license/key")
+def activate_licence_key(body: LicenceKeyBody) -> dict:
+    """Check a licence key offline and, if it is valid for this machine, save it."""
+    from backend import licensing
+
+    try:
+        licensing.activate_key(body.key)
+    except licensing.LicenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return get_license()
+
+
+@app.delete("/api/license/key")
+def remove_licence_key() -> dict:
+    """Forget the key on this machine (no deregistration code; use /api/license/deregister to move it)."""
+    from backend import licensing
+
+    licensing.remove_key()
+    return get_license()
+
+
+@app.post("/api/license/deregister")
+def deregister_licence(body: DeregisterBody) -> dict:
+    """Release this machine's licence and return the deregistration code for the seller."""
+    from backend import licensing
+
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="Confirm that you want to deregister this machine.")
+    try:
+        result = licensing.deregister_machine()
+    except licensing.LicenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {**get_license(), "deregistration": result}
 
 
 @app.get("/api/settings")

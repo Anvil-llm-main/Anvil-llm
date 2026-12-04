@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.8
+
+- **Licensing:** offline Ed25519 licence keys bound to the machine code (matches the standalone generator). Settings > Licence panel: status, machine code + Copy, activate key, remove key, **Deregister this machine** (gives a code for the seller and drops to Free). Trial keys show "Trial, N days left" (also in the header badge) and fall back to Free when they end, with nothing deleted. One feature gate (`backend/licensing/gate.py`, `featureAllowed()` in the UI). The old Free/Pro dev toggle is removed: the tier now comes only from a valid key. New requirement: `cryptography`. See `docs/LICENSING-PLAN.md`.
+- The v1.5.7 media features all stay Free.
+
 ## v1.5.7
 
 Stage 4c-4 (Media).

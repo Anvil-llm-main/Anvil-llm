@@ -2855,8 +2855,43 @@ input:disabled {
   margin-top: 16px;
 }
 
-#tier-switch {
-  width: fit-content;
+/* Licence panel (Settings > General) */
+.licence-status {
+  margin: 0 0 var(--space-3, 12px);
+  color: var(--text-muted);
+}
+
+.licence-status[data-state="active"],
+.licence-status[data-state="trial"] {
+  color: var(--accent);
+}
+
+.licence-hwid-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.licence-hwid {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 1.05em;
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+
+#licence-key-input,
+#licence-dereg-code {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.licence-dereg {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 8px;
 }
 
 #new-standby-label.is-locked {

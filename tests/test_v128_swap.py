@@ -16,6 +16,7 @@ from subprocess import DEVNULL, Popen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))
+import licence_testing  # noqa: E402
 from ggufutil import write_gguf_with_metadata  # noqa: E402
 
 
@@ -56,19 +57,9 @@ class StandbySwapAndUxTests(unittest.TestCase):
         env["LLM_DASH_DATA_DIR"] = str(cls.data_dir)
         cls.port = 8775
         cls.base = f"http://127.0.0.1:{cls.port}"
+        licence_testing.install_pro(cls.data_dir, env)
         cls.proc = Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "backend.main:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(cls.port),
-                "--log-level",
-                "warning",
-            ],
+            licence_testing.server_cmd(cls.port),
             cwd=str(ROOT),
             env=env,
             stdout=DEVNULL,
@@ -90,7 +81,6 @@ class StandbySwapAndUxTests(unittest.TestCase):
             cls.proc.terminate()
             raise RuntimeError(f"server did not start: {last}")
         _request(cls.base, "/api/dev-emulator", method="POST", payload={"enabled": True})
-        _request(cls.base, "/api/license", method="POST", payload={"tier": "pro"})
 
     @classmethod
     def tearDownClass(cls):

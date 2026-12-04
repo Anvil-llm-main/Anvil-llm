@@ -99,8 +99,9 @@ def get_settings() -> dict[str, Any]:
 
 def is_pro() -> bool:
     try:
-        lic = config.get_license()
-        return lic.get("tier") == "pro"
+        from backend.licensing import feature_allowed
+
+        return feature_allowed("dynamic_switching")
     except Exception:  # noqa: BLE001
         return False
 
