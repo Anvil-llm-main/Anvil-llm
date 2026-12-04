@@ -1,0 +1,97 @@
+"""v1.5.7: media settings (image prompt modes + generated-content storage and auto-purge).
+
+Stored in the normal settings table under ``media_*`` keys. Every value is validated here so
+the API, the UI and the background purge loop all read the same, clamped numbers.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backend import config
+
+PROMPT_MODES = ("original", "enhanced", "advanced")
+API_PROMPT_MODES = ("original", "enhanced")
+MAX_LIMIT_MB = 1024 * 1024  # 1 TB, just a sanity cap
+MAX_AGE_DAYS = 3650
+
+DEFAULTS: dict[str, Any] = {
+    # Image prompt enhancement
+    "enhance_enabled": True,          # master switch: off = prompts are always sent unchanged
+    "prompt_mode": "original",        # Image Generation test box: original | enhanced | advanced
+    "api_prompt_mode": "original",    # /v1/images/generations + /v1/images/edits (Boris etc.)
+    "enhance_model": "",              # "" = first running chat server; else a server id / model name
+    # Generated content (images, audio, scripts, files)
+    "save_generated": True,
+    "save_api_generated": True,
+    "generated_max_mb": 2048,         # 0 = no size limit
+    "generated_max_age_days": 30,     # 0 = keep forever
+}
+
+
+def _key(name: str) -> str:
+    return f"media_{name}"
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _as_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+def get_settings() -> dict[str, Any]:
+    raw = {name: config.get_setting(_key(name), None) for name in DEFAULTS}
+    mode = str(raw["prompt_mode"] or DEFAULTS["prompt_mode"]).lower()
+    api_mode = str(raw["api_prompt_mode"] or DEFAULTS["api_prompt_mode"]).lower()
+    return {
+        "enhance_enabled": _as_bool(raw["enhance_enabled"], DEFAULTS["enhance_enabled"]),
+        "prompt_mode": mode if mode in PROMPT_MODES else DEFAULTS["prompt_mode"],
+        "api_prompt_mode": api_mode if api_mode in API_PROMPT_MODES else DEFAULTS["api_prompt_mode"],
+        "enhance_model": str(raw["enhance_model"] or "")[:200],
+        "save_generated": _as_bool(raw["save_generated"], DEFAULTS["save_generated"]),
+        "save_api_generated": _as_bool(raw["save_api_generated"], DEFAULTS["save_api_generated"]),
+        "generated_max_mb": _as_int(raw["generated_max_mb"], DEFAULTS["generated_max_mb"], 0, MAX_LIMIT_MB),
+        "generated_max_age_days": _as_int(raw["generated_max_age_days"], DEFAULTS["generated_max_age_days"], 0, MAX_AGE_DAYS),
+    }
+
+
+def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    for name in ("enhance_enabled", "save_generated", "save_api_generated"):
+        if patch.get(name) is not None:
+            config.set_setting(_key(name), "true" if _as_bool(patch[name], False) else "false")
+    if patch.get("prompt_mode") is not None:
+        mode = str(patch["prompt_mode"]).strip().lower()
+        if mode not in PROMPT_MODES:
+            raise ValueError("prompt_mode must be original, enhanced or advanced.")
+        config.set_setting(_key("prompt_mode"), mode)
+    if patch.get("api_prompt_mode") is not None:
+        mode = str(patch["api_prompt_mode"]).strip().lower()
+        if mode not in API_PROMPT_MODES:
+            raise ValueError("api_prompt_mode must be original or enhanced.")
+        config.set_setting(_key("api_prompt_mode"), mode)
+    if patch.get("enhance_model") is not None:
+        value = str(patch["enhance_model"]).strip()
+        if len(value) > 200 or "\x00" in value:
+            raise ValueError("enhance_model is too long.")
+        config.set_setting(_key("enhance_model"), value)
+    if patch.get("generated_max_mb") is not None:
+        mb = _as_int(patch["generated_max_mb"], -1, -1, MAX_LIMIT_MB + 1)
+        if not 0 <= mb <= MAX_LIMIT_MB:
+            raise ValueError("generated_max_mb must be 0 (no limit) or a positive number of MB.")
+        config.set_setting(_key("generated_max_mb"), str(mb))
+    if patch.get("generated_max_age_days") is not None:
+        days = _as_int(patch["generated_max_age_days"], -1, -1, MAX_AGE_DAYS + 1)
+        if not 0 <= days <= MAX_AGE_DAYS:
+            raise ValueError(f"generated_max_age_days must be between 0 (keep forever) and {MAX_AGE_DAYS}.")
+        config.set_setting(_key("generated_max_age_days"), str(days))
+    return get_settings()

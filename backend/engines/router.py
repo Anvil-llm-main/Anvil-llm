@@ -40,6 +40,18 @@ def list_engines() -> dict:
     running = [item for item in servers if item["status"] == "running"]
     if running and image["installed"]:
         image = {**image, "ready": True, "message": f"Ready · served by {running[0]['name'] or running[0]['id']}"}
+    elif image.get("ready") and image.get("model"):
+        # v1.5.7: a split-weights model (Qwen-Image, FLUX …) is not ready until its companions are set.
+        try:
+            from backend.runner import diffusion
+
+            missing = diffusion.missing_components_for(str(image["model"]), registry.image_sd_config())
+        except Exception:  # noqa: BLE001
+            missing = []
+        if missing:
+            names = ", ".join(item["label"] for item in missing)
+            image = {**image, "ready": False, "missing_components": missing,
+                     "message": f"Needs {names} — pick the model under Image model and use the Download buttons."}
     return {
         "embeddings": _embeddings_status(),
         "image": {
@@ -70,6 +82,13 @@ class EngineConfigBody(BaseModel):
     voices: str | None = Field(default=None, max_length=4096)
     extra_args: str | None = Field(default=None, max_length=400)
     backend: str | None = Field(default=None, max_length=10)
+    # v1.5.7: built-in Image Generation companions (VAE / text encoders) + weights type.
+    vae: str | None = Field(default=None, max_length=4096)
+    clip_l: str | None = Field(default=None, max_length=4096)
+    clip_g: str | None = Field(default=None, max_length=4096)
+    t5xxl: str | None = Field(default=None, max_length=4096)
+    llm: str | None = Field(default=None, max_length=4096)
+    model_mode: str | None = Field(default=None, max_length=10)
 
 
 @router.post("/{engine}/config")
@@ -154,17 +173,79 @@ class ImageTestBody(BaseModel):
     steps: int = Field(default=20, ge=1, le=150)
     cfg_scale: float = Field(default=7.0, ge=0, le=30)
     seed: int = -1
+    # v1.5.7: prompt modes + img2img
+    prompt_mode: str = Field(default="original", max_length=10)
+    original_prompt: str | None = Field(default=None, max_length=4000)
+    init_image: str | None = Field(default=None, max_length=28 * 1024 * 1024)
+    strength: float | None = Field(default=None, ge=0, le=1)
+    image_mode: str | None = Field(default=None, max_length=10)
 
 
 @router.post("/image/test")
 async def test_image(body: ImageTestBody) -> dict:
-    result = await runners.generate_images({**body.model_dump(), "n": 1})
+    from backend.media import service
+
+    payload = {k: v for k, v in body.model_dump().items() if v is not None and k != "prompt_mode"}
+    if not body.init_image:
+        payload.pop("strength", None)
+        payload.pop("image_mode", None)
+    if body.init_image and "size" not in body.model_fields_set:
+        payload.pop("size", None)  # img2img keeps the init image's shape unless a size was picked
+    result = await service.generate({**payload, "n": 1}, prompt_mode=body.prompt_mode, source="test")
     image = (result.get("data") or [{}])[0].get("b64_json") or ""
     return {**{k: v for k, v in result.items() if k != "data"}, "image": f"data:image/png;base64,{image}"}
 
 
 class TtsVoiceBody(BaseModel):
     voice_id: str = Field(..., min_length=1, max_length=120)
+
+
+class VoiceUploadStart(BaseModel):
+    filename: str = Field(..., min_length=5, max_length=200)
+    size: int = Field(..., ge=1)
+    config: str = Field(..., min_length=2, max_length=2 * 1024 * 1024)
+    overwrite: bool = False
+
+
+class VoiceUploadFinish(BaseModel):
+    activate: bool = False
+
+
+@router.post("/tts/voices/upload")
+def start_voice_upload(body: VoiceUploadStart) -> dict:
+    """v1.5.7: upload your own Piper voice — step 1 (name + .onnx.json are validated here)."""
+    from backend.engines import voice_upload
+
+    return voice_upload.start(body.filename, body.size, body.config, overwrite=body.overwrite)
+
+
+@router.put("/tts/voices/upload/{upload_id}")
+async def voice_upload_chunk(upload_id: str, request: Request, offset: int = 0) -> dict:
+    from backend.engines import voice_upload
+
+    data = await request.body()
+    return voice_upload.write_chunk(upload_id, int(offset), data)
+
+
+@router.post("/tts/voices/upload/{upload_id}/finish")
+def finish_voice_upload(upload_id: str, body: VoiceUploadFinish | None = None) -> dict:
+    from backend.engines import voice_upload
+
+    return voice_upload.finish(upload_id, activate=bool(body and body.activate))
+
+
+@router.delete("/tts/voices/upload/{upload_id}")
+def abort_voice_upload(upload_id: str) -> dict:
+    from backend.engines import voice_upload
+
+    return voice_upload.abort(upload_id)
+
+
+@router.delete("/tts/voices/{voice_id}")
+def delete_tts_voice(voice_id: str) -> dict:
+    from backend.engines import voice_upload
+
+    return voice_upload.delete_voice(voice_id)
 
 
 @router.get("/tts/voices")
@@ -192,8 +273,11 @@ class SpeechTestBody(BaseModel):
 
 @router.post("/tts/test")
 async def test_tts(body: SpeechTestBody) -> dict:
+    from backend.media import service
+
     audio, media = await runners.speak(body.input, voice=body.voice, speed=body.speed)
-    return {"media_type": media, "audio": f"data:{media};base64,{base64.b64encode(audio).decode('ascii')}", "bytes": len(audio)}
+    saved = service.save_audio(audio, media, text=body.input, voice=body.voice, source="test")
+    return {"saved": saved["url"] if saved else None, "media_type": media, "audio": f"data:{media};base64,{base64.b64encode(audio).decode('ascii')}", "bytes": len(audio)}
 
 
 @router.post("/stt/test")

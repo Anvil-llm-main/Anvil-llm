@@ -115,13 +115,41 @@ async def generate_images(
         # Legacy path: no diffusion server running, use the Image Generation engine settings.
         defaults = dict(_LEGACY_IMAGE_DEFAULTS)
         model = registry.find_model("image")
-        model_argv = ["-m", str(model)] if model else []
+        model_argv = []
+        if model:
+            # v1.5.7: the built-in engine can carry companions too (Qwen-Image / FLUX split weights).
+            from backend.runner import diffusion
+
+            sd_cfg = registry.image_sd_config()
+            model_argv = diffusion.model_args_for(str(model), sd_cfg)
+            missing = diffusion.missing_components_for(str(model), sd_cfg)
+            if missing and binary:
+                names = ", ".join(f"{item['label']} ({item['flag']})" for item in missing)
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "diffusion_missing_components",
+                        "message": f"{model.name} needs {names}. Pick the model again in Image Generation → Image model and use the Download buttons.",
+                        "missing": missing,
+                    },
+                )
         extra = _extra("image")
     if not binary or not model:
         raise _not_ready("image")
+    # v1.5.7: img2img / edit — an init (or reference) image from the request.
+    from backend.media import images as media_images
+
+    init_value = body.get("_init_image_bytes") or body.get("init_image") or body.get("image")
+    init_bytes = media_images.decode(init_value) if init_value else None
+    init_flag = media_images.image_flag(body.get("image_mode"), str(model)) if init_bytes else ""
+    strength = media_images.parse_strength(body.get("strength")) if init_bytes else None
     width, height = parse_size(body.get("size"), default=(int(defaults["sd_width"]), int(defaults["sd_height"])))
     if body.get("width") and body.get("height"):
         width, height = parse_size(f"{body['width']}x{body['height']}")
+    elif init_bytes and not body.get("size"):
+        dims = media_images.dimensions(init_bytes)
+        if dims:
+            width, height = media_images.fit_size(*dims)
     try:
         steps = max(1, min(150, int(body.get("steps") or defaults["sd_steps"])))
         count = max(1, min(4, int(body.get("n") or 1)))
@@ -136,6 +164,10 @@ async def generate_images(
     images = []
     async with _locks["image"]:
         with tempfile.TemporaryDirectory(prefix="anvil-sd-") as tmp:
+            init_path = None
+            if init_bytes:
+                init_path = Path(tmp) / f"init.{media_images.sniff(init_bytes)}"
+                init_path.write_bytes(init_bytes)
             for index in range(count):
                 out = Path(tmp) / f"image-{index}.png"
                 argv = [
@@ -147,6 +179,10 @@ async def generate_images(
                     argv.extend(["-n", negative])
                 if sampler and re.fullmatch(r"[a-z0-9_+]{1,20}", sampler):
                     argv.extend(["--sampling-method", sampler])
+                if init_path is not None:
+                    argv.extend([init_flag, str(init_path)])
+                    if init_flag == "--init-img":
+                        argv.extend(["--strength", f"{strength:g}"])
                 argv.extend(extra)
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp)
                 if code != 0 or not out.is_file():
@@ -164,7 +200,11 @@ async def generate_images(
         "size": f"{width}x{height}",
         "steps": steps,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
+        "seed": seed,
+        "mode": ("edit" if init_flag == "--ref-image" else "img2img") if init_bytes else "txt2img",
     }
+    if strength is not None and init_flag == "--init-img":
+        result["strength"] = strength
     if server is not None:
         result["server"] = server.id
     return result

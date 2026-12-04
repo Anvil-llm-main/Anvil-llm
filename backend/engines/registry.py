@@ -37,6 +37,9 @@ MODEL_SUFFIXES = {
     "tts": (".onnx", ".pth"),
 }
 SETTING_KEYS = ("binary", "model", "extra_args", "backend", "voices")
+# v1.5.7: companion files for the built-in Image Generation engine (same flags as diffusion servers).
+IMAGE_COMPANION_KEYS = ("vae", "clip_l", "clip_g", "t5xxl", "llm")
+IMAGE_MODEL_MODES = ("auto", "full", "diffusion")
 # v1.5.4m: Piper keeps the legacy ``engine_tts_*`` keys; Kokoro has its own ``engine_tts_kokoro_*`` keys
 # so switching the TTS backend never feeds one backend's binary/model to the other.
 TTS_SCOPED_KEYS = ("binary", "model", "voices", "extra_args")
@@ -123,7 +126,22 @@ def get_config(engine: str) -> dict[str, str]:
         data["kokoro_voices"] = _tts_value("voices", "kokoro")
         data["kokoro_voice"] = kokoro_voice()
         return data
-    return {name: (config.get_setting(_key(engine, name), "") or "") for name in SETTING_KEYS}
+    data = {name: (config.get_setting(_key(engine, name), "") or "") for name in SETTING_KEYS}
+    if engine == "image":
+        for name in IMAGE_COMPANION_KEYS:
+            data[name] = config.get_setting(_key("image", name), "") or ""
+        mode = config.get_setting(_key("image", "model_mode"), "") or "auto"
+        data["model_mode"] = mode if mode in IMAGE_MODEL_MODES else "auto"
+    return data
+
+
+def image_sd_config() -> dict[str, str]:
+    """v1.5.7: the built-in engine's companions in diffusion-server (``sd_*``) form."""
+    cfg = get_config("image")
+    return {
+        "sd_vae": cfg["vae"], "sd_clip_l": cfg["clip_l"], "sd_clip_g": cfg["clip_g"],
+        "sd_t5xxl": cfg["t5xxl"], "sd_llm": cfg["llm"], "sd_model_mode": cfg["model_mode"],
+    }
 
 
 def kokoro_dir() -> Path:
@@ -171,6 +189,15 @@ def set_config(engine: str, patch: dict[str, Any]) -> dict[str, str]:
         if not _EXTRA_RE.match(extra):
             raise ValueError("Extra arguments contain unsupported characters.")
         config.set_setting(key("extra_args"), extra)
+    if engine == "image":
+        for name in IMAGE_COMPANION_KEYS:
+            if patch.get(name) is not None:
+                config.set_setting(_key("image", name), _clean_path(patch[name]))
+        if patch.get("model_mode") is not None:
+            mode = str(patch["model_mode"]).strip().lower()
+            if mode not in IMAGE_MODEL_MODES:
+                raise ValueError("model_mode must be auto, full or diffusion.")
+            config.set_setting(_key("image", "model_mode"), mode)
     if engine == "tts":
         for name in ("kokoro_binary", "kokoro_model", "kokoro_voices"):
             if patch.get(name) is not None:

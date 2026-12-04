@@ -468,14 +468,74 @@ async def unified_embeddings(request: Request):
     return JSONResponse(data)
 
 
+def _api_prompt_mode(body: dict[str, Any]) -> str:
+    """v1.5.7: Settings → Image Generation → "API prompt mode" (default Original), or a per-request
+    ``prompt_mode`` ("original" / "enhanced"). Original sends the prompt unchanged, as before."""
+    from backend.media import settings as media_settings
+
+    requested = str(body.get("prompt_mode") or "").strip().lower()
+    if requested in {"original", "enhanced"}:
+        return requested
+    return media_settings.get_settings()["api_prompt_mode"]
+
+
 @router.post("/images/generations")
 async def unified_images(request: Request):
     _require_enabled()
-    from backend.engines.runners import generate_images
+    from backend.media import service
 
     body = await _json_body(request)
-    data = await generate_images(body)
-    append_log("INFO", "v1-router", "image", f"Generated {len(data.get('data') or [])} image(s) at {data.get('size')}")
+    mode = _api_prompt_mode(body)
+    body.pop("prompt_mode", None)
+    data = await service.generate(body, prompt_mode=mode, source="api")
+    append_log("INFO", "v1-router", "image", f"Generated {len(data.get('data') or [])} image(s) at {data.get('size')} ({data.get('mode')}, prompt {mode})")
+    return JSONResponse({k: v for k, v in data.items() if k in {"created", "data"}})
+
+
+@router.post("/images/edits")
+async def unified_image_edits(request: Request):
+    """v1.5.7: img2img. OpenAI-style multipart (``image`` file + ``prompt`` [+ ``strength``,
+    ``size``, ``n``, ``steps``, ``seed``, ``negative_prompt``, ``image_mode``]) or JSON with
+    ``image`` as a data URL / base64. Uses stable-diffusion.cpp ``--init-img`` + ``--strength``
+    (``--ref-image`` for edit models such as Qwen-Image-Edit / Kontext)."""
+    _require_enabled()
+    from backend.engines.runners import parse_multipart
+    from backend.media import images as media_images
+    from backend.media import service
+
+    ctype = request.headers.get("content-type") or ""
+    raw = await request.body()
+    if len(raw) > media_images.MAX_INIT_IMAGE_BYTES * 2:
+        raise HTTPException(status_code=413, detail="Request too large (20 MB image max).")
+    if ctype.lower().startswith("multipart/form-data"):
+        fields, files = parse_multipart(ctype, raw)
+        image = files.get("image") or files.get("image[]") or files.get("init_image")
+        if not image:
+            raise HTTPException(status_code=400, detail="Send the source picture as an 'image' file.")
+        body: dict[str, Any] = {key: value for key, value in fields.items()}
+        body["_init_image_bytes"] = image[1]
+        for key in ("n", "steps", "seed"):
+            if body.get(key) not in (None, ""):
+                try:
+                    body[key] = int(body[key])
+                except ValueError:
+                    raise HTTPException(status_code=400, detail=f"{key} must be a whole number.") from None
+    else:
+        try:
+            import json as _json
+
+            body = _json.loads(raw or b"{}")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Send multipart/form-data or JSON.") from None
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Send multipart/form-data or JSON.")
+        if not (body.get("image") or body.get("init_image")):
+            raise HTTPException(status_code=400, detail="image is required (data URL or base64).")
+    mode = _api_prompt_mode(body)
+    body.pop("prompt_mode", None)
+    body.pop("mask", None)
+    data = await service.generate(body, prompt_mode=mode, source="api")
+    append_log("INFO", "v1-router", "image", f"Edited {len(data.get('data') or [])} image(s) at {data.get('size')} ({data.get('mode')})")
     return JSONResponse({k: v for k, v in data.items() if k in {"created", "data"}})
 
 
@@ -508,6 +568,9 @@ async def unified_speech(request: Request):
         response_format=str(body.get("response_format") or "wav"),
         speed=body.get("speed"),
     )
+    from backend.media import service
+
+    service.save_audio(audio, media, text=str(body.get("input") or ""), voice=body.get("voice"), source="api")
     return speech_response(audio, media)
 
 

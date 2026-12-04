@@ -5,6 +5,7 @@ import { handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
+import { initMedia } from "./media.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 
@@ -646,7 +647,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.6";
+    const label = data?.version ? `v${data.version}` : "v1.5.7";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -6949,6 +6950,7 @@ function loadDashboardData() {
     isPro: () => isPro(),
     refreshEngines: () => refreshEngines(),
   });
+  initMedia({ api, showToast, refreshEngines: () => refreshEngines() }); // v1.5.7 Stage 4c-4
   window.addEventListener("anvil:reload-overview", () => reloadOverview().catch(() => {}));
   loadCustomPresets().catch(() => {});
 }

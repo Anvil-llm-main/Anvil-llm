@@ -2,6 +2,18 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.7
+
+Stage 4c-4 (Media).
+
+- **Image prompt modes:** `GET/POST /api/media/settings` (`enhance_enabled`, `prompt_mode` original|enhanced|advanced, `api_prompt_mode` original|enhanced, `enhance_model`). `POST /api/media/enhance` rewrites a prompt with the first running chat (non-embedding) llama-server (`chat_template_kwargs.enable_thinking=false`; `<think>` blocks, labels and quotes stripped). `/api/engines/image/test` takes `prompt_mode` + `original_prompt`. `/v1/images/generations` follows the API prompt mode (default Original → prompt sent unchanged, identical behaviour for existing clients); `revised_prompt` carries the prompt actually rendered.
+- **Image model picker:** `GET /api/media/image-models`, `POST /api/media/image-model`. The built-in engine now stores companions (`engine_image_vae/clip_l/clip_g/t5xxl/llm`, `model_mode`) and builds the same `-m` / `--diffusion-model` + companion argv as diffusion servers (`diffusion.model_args_for`). Picking a model fills present required companions and clears ones the architecture doesn't use. Missing required companions → HTTP 409 `diffusion_missing_components` instead of an sd.cpp crash. Downloads reuse `/api/diffusion/components/download`.
+- **img2img:** `init_image` (data URL / base64) + `strength` (0–1, default 0.75) + optional `image_mode` (auto|init|reference) on the image tester and `/v1/images/generations`; new `POST /v1/images/edits` (multipart or JSON). With no size given the output follows the source picture's shape (long side ≤ 1024, multiples of 64; PNG/JPEG/WebP/BMP headers read without Pillow). 20 MB limit.
+- **Piper voice upload:** `POST /api/engines/tts/voices/upload` (name + `.onnx.json` validated: JSON object, `audio.sample_rate`, non-empty `phoneme_id_map`, `num_speakers`), `PUT …/upload/{id}?offset=` chunks (ONNX `ir_version` header checked on the first chunk), `POST …/{id}/finish` (`activate`), `DELETE …/upload/{id}`; `DELETE /api/engines/tts/voices/{id}` for local voices. Built-in voice names are protected; existing names need *Replace*. Multi-codepoint phoneme keys are stripped (Piper 1.2).
+- **Generated content:** `backend/media/generated.py` — `GET /api/media/generated`, `/generated/recent`, `/generated/{category}/{name}`, `POST /generated/clear`, `/generated/purge`. Max age then size limit (oldest first), after every save and hourly (`LLM_DASH_GENERATED_PURGE=0` disables the loop). Image/TTS test boxes and `/v1` images/speech are saved when enabled.
+- **Docs:** `docs/MEDIA.md` (prompt modes, img2img API, voice upload, audiobooks, voice training).
+- **Downloads:** verified the v1.5.5 parallel resumable downloader (8 default, 1–16, `.part` + piece map resume, single-stream fallback, cancel) — no change needed.
+
 ## v1.5.6a
 
 - Renamed the update rollback buttons: "Rollback llama.cpp" and "Rollback Anvil-LLM to vX".

@@ -22,7 +22,16 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.6a"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.7"}`.
+
+## v1.5.7 highlights
+
+- **Image prompt modes** (Settings → Multi-Modal Engines → Image Generation): **Original** sends your prompt unchanged (default), **Enhanced** has the loaded chat model expand it into a detailed Stable Diffusion prompt, **Advanced** shows the rewritten prompt so you can edit it before generating. One switch turns enhancement off entirely. The API (`/v1/images/generations`, `/v1/images/edits`) has its own *API prompt mode*, default **Original**, so Boris and other callers are unaffected; a request can also send `"prompt_mode": "enhanced"`.
+- **Image model picker** for the built-in engine: lists every diffusion model in your library with its architecture and the companion files it needs (✓ found / ✗ missing). Missing VAEs and text encoders get the same **Download** buttons as image servers and are wired in automatically, so **Qwen-Image-2512 Q3_K_M** works with its Qwen-Image VAE + Qwen2.5-VL encoder. Generating with a missing companion now says exactly what is missing.
+- **img2img:** pick a source picture and a strength in the test box, or call `POST /v1/images/edits` (OpenAI-style multipart `image` + `prompt` + `strength`, or JSON with a base64 / data-URL `image`). Uses stable-diffusion.cpp `--init-img` / `--strength`; edit models (Qwen-Image-Edit, Kontext) use `--ref-image`.
+- **Upload your own Piper voices** (`.onnx` + `.onnx.json`) in Text-to-Speech, chunked so 100 MB+ "high" voices get past nginx. The ONNX header and the config (sample rate, phoneme map) are checked before anything is installed; uploaded voices can be deleted again. New in-app guide (and `docs/MEDIA.md`) on making audiobooks and training your own voice.
+- **Generated Content** (Settings → Advanced): images and speech you make are kept under `data/generated/` (images, audio, scripts, files) with per-type **Clear**, **Clear all**, a size limit (default 2 GB) and auto-delete after N days (default 30). Auto-purge runs after every save and hourly. Saving API output can be switched off.
+- **Parallel downloads checked:** the 8–16 connection resumable downloads from v1.5.5 are present and tested (configurable in Marketplace → Connections; resume from `.part` + piece map; progress, ETA and cancel unchanged).
 
 ## v1.5.6a highlights
 

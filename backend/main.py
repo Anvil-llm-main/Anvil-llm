@@ -165,8 +165,20 @@ async def lifespan(_app: FastAPI):
     except Exception:
         pass
     try:
+        from backend.media.generated import start_purge_loop
+
+        start_purge_loop()  # v1.5.7: hourly auto-purge of generated content
+    except Exception:
+        pass
+    try:
         yield
     finally:
+        try:
+            from backend.media.generated import stop_purge_loop
+
+            await stop_purge_loop()
+        except Exception:
+            pass
         # v1.5.5a: every shutdown hook is time-boxed so a hung request or a background
         # task cannot leave uvicorn on "Waiting for background tasks to complete".
         import asyncio
@@ -281,6 +293,10 @@ from backend.models.diffusion_components import router as diffusion_components_r
 
 app.include_router(diffusion_components_router)
 # --- end RUNNER WIRING ---
+# v1.5.7 (Stage 4c-4): image prompt modes, image model picker, generated content.
+from backend.media.router import router as media_router
+
+app.include_router(media_router)
 
 
 class LicenseUpdate(BaseModel):

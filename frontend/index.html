@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.5.6a" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.5.7" />
   </head>
   <body>
     <div class="app">
@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.5.6a</span>
+          <span class="pill version-pill" id="version-pill">v1.5.7</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
           <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
             <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
@@ -805,7 +805,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.5.6a</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.5.7</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1226,6 +1226,29 @@
                   <button type="button" class="btn btn-danger" id="factory-reset-open">Factory Reset…</button>
                 </div>
               </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="generated-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Generated Content</h2>
+                    <p class="card-kicker">Images, audio, scripts and files Anvil-LLM has made — clear them, cap the size, auto-delete old ones</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-compact" id="generated-refresh">Refresh</button>
+                </header>
+                <div class="generated-usage" id="generated-usage" aria-live="polite"><p class="hint">Loading…</p></div>
+                <div class="auto-update-grid">
+                  <label class="field"><span>Size limit (MB, 0 = no limit)</span><input type="number" id="generated-max-mb" min="0" step="256" inputmode="numeric" /></label>
+                  <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
+                </div>
+                <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
+                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
+                  <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>
+                  <button type="button" class="btn btn-danger" id="generated-clear-all">Clear all</button>
+                </div>
+                <p class="hint" id="generated-status" aria-live="polite">Auto-purge runs after every save and once an hour: oldest items go first.</p>
+                <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
+              </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="engines-card">
                 <header class="card-head">
                   <div>
@@ -1274,17 +1297,62 @@
                         <button type="button" class="btn btn-ghost btn-compact" data-engine-install="image" data-action="binary">Download stable-diffusion.cpp</button>
                       </div>
                     </div>
+                    <div class="media-model-picker" id="image-model-picker">
+                      <label class="field field-full"><span>Image model</span>
+                        <select id="image-model-select" aria-label="Image model for the built-in engine"><option value="">Scanning your models…</option></select>
+                      </label>
+                      <div class="sd-requirements" id="image-model-reqs" role="status" aria-live="polite"></div>
+                      <div class="btn-row">
+                        <button type="button" class="btn btn-accent-outline btn-compact" id="image-model-use">Use this model</button>
+                        <button type="button" class="btn btn-ghost btn-compact" id="image-model-refresh">Rescan</button>
+                      </div>
+                      <p class="hint" id="image-model-status" aria-live="polite"></p>
+                    </div>
                     <div class="engine-tester">
+                      <fieldset class="prompt-mode-box" id="image-prompt-mode-box">
+                        <legend>Prompt mode</legend>
+                        <div class="segmented" role="radiogroup" aria-label="Prompt mode">
+                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="original" checked /><span>Original</span></label>
+                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="enhanced" /><span>Enhanced</span></label>
+                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="advanced" /><span>Advanced</span></label>
+                        </div>
+                        <label class="check-field"><input type="checkbox" id="image-enhance-enabled" checked /><span>Prompt enhancement on (off = always send my prompt unchanged)</span></label>
+                        <p class="hint" id="image-prompt-mode-hint">Original sends your prompt exactly as typed.</p>
+                      </fieldset>
                       <label class="field field-full"><span>Prompt</span><textarea id="image-test-prompt" rows="2" maxlength="4000">a cosy workshop anvil, warm copper light, detailed</textarea></label>
+                      <div class="image-advanced-box" id="image-advanced-box" hidden>
+                        <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="image-enhance-btn">Rewrite prompt</button></div>
+                        <label class="field field-full"><span>Rewritten prompt — edit it, then Generate</span><textarea id="image-enhanced-prompt" rows="4" maxlength="4000" placeholder="Click Rewrite prompt and the loaded chat model writes a detailed version here."></textarea></label>
+                      </div>
+                      <details class="img2img-box" id="img2img-box">
+                        <summary>Start from a picture (img2img)</summary>
+                        <div class="img2img-body">
+                          <label class="field field-full"><span>Source picture</span><input type="file" id="img2img-file" accept="image/png,image/jpeg,image/webp,image/bmp" /></label>
+                          <img id="img2img-preview" class="img2img-preview" alt="Source picture" hidden />
+                          <label class="field field-slider field-full">
+                            <span class="slider-label"><span>Strength</span><output id="img2img-strength-readout" for="img2img-strength">0.75</output></span>
+                            <input type="range" id="img2img-strength" min="0.05" max="1" step="0.05" value="0.75" />
+                          </label>
+                          <p class="hint">Low strength stays close to your picture; high strength follows the prompt more. Edit models (Qwen-Image-Edit, Kontext) use the picture as a reference instead. API: <code>POST /v1/images/edits</code>.</p>
+                          <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="img2img-clear">Remove picture</button></div>
+                        </div>
+                      </details>
                       <div class="auto-update-grid">
                         <label class="field"><span>Size</span>
-                          <select id="image-test-size"><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option></select>
+                          <select id="image-test-size"><option value="">Same as source picture</option><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option></select>
                         </label>
                         <label class="field"><span>Steps</span><input type="number" id="image-test-steps" min="1" max="150" value="20" /></label>
                       </div>
                       <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="image-test-btn">Generate</button></div>
                       <p class="hint engine-result" id="image-test-result" aria-live="polite"></p>
+                      <p class="hint image-used-prompt" id="image-used-prompt" hidden></p>
                       <img id="image-test-preview" class="image-preview" alt="Generated image preview" hidden />
+                      <label class="field field-full"><span>API prompt mode (<code>/v1/images/generations</code>, <code>/v1/images/edits</code>)</span>
+                        <select id="image-api-prompt-mode" aria-label="API prompt mode">
+                          <option value="original">Original — send prompts unchanged (Boris, Open WebUI)</option>
+                          <option value="enhanced">Enhanced — rewrite API prompts with the chat model</option>
+                        </select>
+                      </label>
                     </div>
                   </section>
 
@@ -1370,6 +1438,39 @@
                       <p class="hint engine-result" id="tts-test-result" aria-live="polite"></p>
                       <audio id="tts-test-audio" controls hidden></audio>
                     </div>
+                    <details class="voice-upload" id="voice-upload-box">
+                      <summary>Upload your own Piper voice</summary>
+                      <div class="voice-upload-body">
+                        <label class="field field-full"><span>Voice model (<code>.onnx</code>)</span><input type="file" id="voice-upload-onnx" accept=".onnx" /></label>
+                        <label class="field field-full"><span>Voice config (<code>.onnx.json</code>)</span><input type="file" id="voice-upload-json" accept=".json,application/json" /></label>
+                        <label class="check-field"><input type="checkbox" id="voice-upload-activate" checked /><span>Use it straight away</span></label>
+                        <label class="check-field"><input type="checkbox" id="voice-upload-overwrite" /><span>Replace a voice with the same name</span></label>
+                        <div class="btn-row"><button type="button" class="btn btn-accent-outline btn-compact" id="voice-upload-btn">Upload voice</button></div>
+                        <progress id="voice-upload-progress" max="100" value="0" hidden aria-label="Voice upload progress"></progress>
+                        <p class="hint" id="voice-upload-status" aria-live="polite">Both files come from the same voice, e.g. <code>en_GB-myvoice-medium.onnx</code> and <code>en_GB-myvoice-medium.onnx.json</code>.</p>
+                        <ul class="custom-voice-list" id="custom-voice-list" aria-label="Your voices"></ul>
+                      </div>
+                    </details>
+                    <details class="media-guide" id="audiobook-guide">
+                      <summary>Guide: audiobooks and training your own voice</summary>
+                      <div class="media-guide-body">
+                        <h4>Make an audiobook</h4>
+                        <ol>
+                          <li>Save the book as plain text and split it into chapters (one file per chapter keeps retries short).</li>
+                          <li>Send each paragraph (up to 4,096 characters) to <code>POST /v1/audio/speech</code> with <code>{"input": "…", "voice": "en_GB-alan-medium", "response_format": "wav"}</code>.</li>
+                          <li>Join the WAV files per chapter, for example <code>ffmpeg -f concat -safe 0 -i list.txt -c copy chapter01.wav</code>, then convert to M4B or MP3.</li>
+                          <li>Every clip is also kept in Settings → Generated Content (if saving is on), so nothing is lost if a run stops halfway.</li>
+                        </ol>
+                        <h4>Train your own Piper voice</h4>
+                        <ol>
+                          <li>Record 1–3 hours of clean speech (one speaker, quiet room, 22,050 Hz mono WAV) with a matching text line per clip in <code>metadata.csv</code> (<code>clip_id|text</code>).</li>
+                          <li>Fine-tune from an existing checkpoint with Piper's trainer (<code>piper_train</code>, GPU recommended) — fine-tuning needs far less audio than training from scratch.</li>
+                          <li>Export to ONNX: <code>python -m piper_train.export_onnx model.ckpt en_GB-myvoice-medium.onnx</code> and copy the training <code>config.json</code> to <code>en_GB-myvoice-medium.onnx.json</code>.</li>
+                          <li>Upload both files above. Anvil-LLM checks the ONNX header and the config (sample rate, phoneme map) before installing.</li>
+                        </ol>
+                        <p class="hint">Only clone voices you have permission to use. The full guide is in <code>docs/MEDIA.md</code>.</p>
+                      </div>
+                    </details>
                   </section>
                 </div>
                 </div>
@@ -1378,7 +1479,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.5.6</span>
+            <span id="footer-version">Anvil-LLM v1.5.7</span>
             <a href="/licenses">Open-Source Licenses</a>
           </footer>
         </div>
@@ -1786,6 +1887,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.5.6a"></script>
+    <script type="module" src="/js/app.js?v=1.5.7"></script>
   </body>
 </html>

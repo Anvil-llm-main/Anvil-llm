@@ -226,11 +226,13 @@ def list_piper_voices() -> list[dict[str, Any]]:
                 "config_filename": config_name,
                 "config_url": "",
                 "default": False,
-                "description": "Locally installed Piper voice.",
+                "description": "Your uploaded Piper voice." if Path(str(path) + ".uploaded").is_file() else "Locally installed Piper voice.",
                 "installed": True,
                 "active": bool(active and active.resolve() == path.resolve()),
                 "model_path": str(path),
                 "local": True,
+                "uploaded": Path(str(path) + ".uploaded").is_file(),  # v1.5.7
+                "has_config": Path(str(path) + ".json").is_file(),
             })
             seen.add(path.name)
     return out

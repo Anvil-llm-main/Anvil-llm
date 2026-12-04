@@ -1255,25 +1255,7 @@ function bindEngines() {
       setResult("embed-test-result", error.message || "Embedding failed.", "error");
     }
   });
-  $("image-test-btn")?.addEventListener("click", async () => {
-    const btn = $("image-test-btn");
-    btn.disabled = true;
-    setResult("image-test-result", "Generating… (this can take a while on CPU)");
-    try {
-      const data = await ctx.api("/api/engines/image/test", {
-        method: "POST",
-        body: JSON.stringify({ prompt: $("image-test-prompt").value, size: $("image-test-size").value, steps: Number($("image-test-steps").value) || 20 }),
-      });
-      const img = $("image-test-preview");
-      img.src = data.image;
-      img.hidden = false;
-      setResult("image-test-result", `${data.size} · ${data.steps} steps · ${data.elapsed_seconds}s · ${data.model}`, "ok");
-    } catch (error) {
-      setResult("image-test-result", error.message || "Image generation failed.", "error");
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  // v1.5.7: the Image Generation test box (prompt modes, img2img) lives in media.js.
   $("tts-test-btn")?.addEventListener("click", async () => {
     setResult("tts-test-result", "Synthesising…");
     try {

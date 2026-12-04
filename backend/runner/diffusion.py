@@ -57,7 +57,11 @@ def settings(runtime: ServerRuntime) -> dict[str, Any]:
 
 def model_args(runtime: ServerRuntime) -> list[str]:
     """``-m`` for a full checkpoint, ``--diffusion-model`` for split FLUX / Qwen-Image weights."""
-    cfg = settings(runtime)
+    return model_args_for(str(runtime.model), settings(runtime))
+
+
+def model_args_for(model: str, cfg: dict[str, Any]) -> list[str]:
+    """v1.5.7: shared by diffusion servers and the built-in Image Generation engine."""
     companions: list[str] = []
     for key, flag in COMPANION_FLAGS:
         value = str(cfg.get(key) or "").strip()
@@ -66,7 +70,7 @@ def model_args(runtime: ServerRuntime) -> list[str]:
     mode = str(cfg.get("sd_model_mode") or "auto")
     has_encoders = any(str(cfg.get(key) or "").strip() for key in ("sd_clip_l", "sd_t5xxl", "sd_llm", "sd_clip_g"))
     split = mode == "diffusion" or (mode == "auto" and has_encoders)
-    return [("--diffusion-model" if split else "-m"), str(runtime.model), *companions]
+    return [("--diffusion-model" if split else "-m"), str(model), *companions]
 
 
 def extra_args(runtime: ServerRuntime) -> list[str]:
@@ -108,14 +112,18 @@ def model_architecture(path: str) -> str:
 
 def missing_components(runtime: ServerRuntime) -> list[dict[str, Any]]:
     """Required companions (by architecture) that this server has no file selected for."""
+    return missing_components_for(str(runtime.model), settings(runtime))
+
+
+def missing_components_for(model: str, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """v1.5.7: shared by diffusion servers and the built-in Image Generation engine."""
     from backend.models import diffusion as catalog
     from backend.models.diffusion_components import CATALOGUE
 
-    cfg = settings(runtime)
     if str(cfg.get("sd_model_mode") or "auto") == "full":
         return []
     out = []
-    for cid, required in catalog.required_components(Path(str(runtime.model)).name, model_architecture(str(runtime.model))):
+    for cid, required in catalog.required_components(Path(str(model)).name, model_architecture(str(model))):
         if not required:
             continue
         label, flag, _ = catalog.COMPONENTS[cid]

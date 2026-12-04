@@ -1,0 +1,687 @@
+/* Anvil-LLM v1.5.7 — Stage 4c-4 media UI: image prompt modes (Original / Enhanced / Advanced),
+   the built-in image model picker with missing-companion downloads, img2img, Piper voice
+   uploads and Settings → Generated Content. No inline scripts (CSP: script-src 'self'). */
+
+let ctx = {
+  api: async () => null,
+  showToast: () => {},
+  refreshEngines: () => {},
+};
+let bound = false;
+let mediaSettings = null;
+let imageModels = { models: [], current: {}, served_by: null };
+let componentCatalogue = null;
+const componentJobs = {}; // component id -> download job
+let initImage = null; // data URL of the img2img source picture
+
+const $ = (id) => document.getElementById(id);
+const CHUNK = 8 * 1024 * 1024;
+const MODE_HINTS = {
+  original: "Original sends your prompt exactly as typed.",
+  enhanced: "Enhanced: the loaded chat model expands your idea into a detailed Stable Diffusion prompt, then generates.",
+  advanced: "Advanced: Rewrite prompt shows the detailed version first so you can edit it before generating.",
+};
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function toast(message, kind = "info", detail = "") {
+  ctx.showToast(message, kind, detail, { notify: false });
+}
+
+function setText(id, text, kind = "") {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = text;
+  node.dataset.kind = kind;
+}
+
+export function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+  return `${value} B`;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Prompt modes                                                                                */
+/* ------------------------------------------------------------------------------------------ */
+export function currentPromptMode() {
+  const enabled = $("image-enhance-enabled")?.checked !== false;
+  const picked = document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
+  return enabled ? picked : "original";
+}
+
+function applyPromptModeUi() {
+  const enabled = $("image-enhance-enabled")?.checked !== false;
+  document.querySelectorAll('input[name="image-prompt-mode"]').forEach((radio) => {
+    radio.disabled = !enabled && radio.value !== "original";
+  });
+  const mode = currentPromptMode();
+  const advanced = $("image-advanced-box");
+  if (advanced) advanced.hidden = mode !== "advanced";
+  const hint = enabled ? MODE_HINTS[mode] : "Prompt enhancement is off — every prompt (test box and API) is sent unchanged.";
+  setText("image-prompt-mode-hint", hint);
+  const api = $("image-api-prompt-mode");
+  if (api) api.disabled = !enabled;
+}
+
+function applyMediaSettings(data) {
+  mediaSettings = data || mediaSettings;
+  if (!mediaSettings) return;
+  const enabled = $("image-enhance-enabled");
+  if (enabled) enabled.checked = Boolean(mediaSettings.enhance_enabled);
+  const radio = document.querySelector(`input[name="image-prompt-mode"][value="${mediaSettings.prompt_mode}"]`);
+  if (radio) radio.checked = true;
+  const api = $("image-api-prompt-mode");
+  if (api) api.value = mediaSettings.api_prompt_mode || "original";
+  const maxMb = $("generated-max-mb");
+  if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 2048);
+  const maxAge = $("generated-max-age");
+  if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
+  if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
+  if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
+  applyPromptModeUi();
+}
+
+async function loadMediaSettings() {
+  try {
+    applyMediaSettings(await ctx.api("/api/media/settings"));
+  } catch {
+    applyPromptModeUi();
+  }
+}
+
+async function saveMediaSettings(patch, message = "") {
+  try {
+    applyMediaSettings(await ctx.api("/api/media/settings", { method: "POST", body: JSON.stringify(patch) }));
+    if (message) toast(message, "success");
+  } catch (error) {
+    toast(error.message || "Could not save.", "error");
+  }
+}
+
+async function rewritePrompt() {
+  const prompt = ($("image-test-prompt")?.value || "").trim();
+  if (!prompt) {
+    setText("image-test-result", "Type a prompt first.", "error");
+    return null;
+  }
+  const btn = $("image-enhance-btn");
+  if (btn) btn.disabled = true;
+  setText("image-test-result", "Asking the chat model to rewrite your prompt…");
+  try {
+    const data = await ctx.api("/api/media/enhance", { method: "POST", body: JSON.stringify({ prompt }) });
+    const box = $("image-enhanced-prompt");
+    if (box) {
+      box.value = data.prompt || "";
+      box.dataset.original = prompt;
+    }
+    setText("image-test-result", `Rewritten by ${data.model} in ${data.elapsed_seconds}s — edit it if you like, then Generate.`, "ok");
+    return data;
+  } catch (error) {
+    setText("image-test-result", error.message || "Could not rewrite the prompt.", "error");
+    return null;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/** Body for /api/engines/image/test from the test box (exported for tests). */
+export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength }) {
+  const body = { prompt, size, steps: Number(steps) || 20, prompt_mode: mode };
+  if (mode === "advanced") {
+    body.prompt = (enhanced || "").trim() || prompt;
+    body.original_prompt = prompt;
+  }
+  if (init) {
+    body.init_image = init;
+    body.strength = Number(strength);
+  }
+  if (!body.size) delete body.size;
+  return body;
+}
+
+async function generateImage() {
+  const btn = $("image-test-btn");
+  const mode = currentPromptMode();
+  const prompt = ($("image-test-prompt")?.value || "").trim();
+  if (!prompt) {
+    setText("image-test-result", "Type a prompt first.", "error");
+    return;
+  }
+  if (mode === "advanced" && !($("image-enhanced-prompt")?.value || "").trim()) {
+    const rewritten = await rewritePrompt();
+    if (!rewritten) return;
+    setText("image-test-result", "Here's the rewritten prompt — edit it if you like, then press Generate again.", "ok");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  const size = $("image-test-size")?.value || (initImage ? "" : "512x512");
+  setText("image-test-result", mode === "enhanced" ? "Rewriting the prompt, then generating… (this can take a while on CPU)" : "Generating… (this can take a while on CPU)");
+  try {
+    const body = buildImageRequest({
+      mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
+      init: initImage, strength: $("img2img-strength")?.value,
+    });
+    const data = await ctx.api("/api/engines/image/test", { method: "POST", body: JSON.stringify(body) });
+    const img = $("image-test-preview");
+    if (img) {
+      img.src = data.image;
+      img.hidden = false;
+    }
+    const extra = data.mode && data.mode !== "txt2img" ? ` · ${data.mode}${data.strength !== undefined ? ` ${data.strength}` : ""}` : "";
+    setText("image-test-result", `${data.size} · ${data.steps} steps · ${data.elapsed_seconds}s · ${data.model}${extra}${data.saved?.length ? " · saved" : ""}`, "ok");
+    const used = $("image-used-prompt");
+    if (used) {
+      used.hidden = data.prompt_mode === "original";
+      used.textContent = data.prompt_mode === "original" ? "" : `Prompt used: ${data.prompt}`;
+    }
+    loadGenerated();
+  } catch (error) {
+    setText("image-test-result", error.message || "Image generation failed.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* img2img                                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Could not read the file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function pickInitImage() {
+  const file = $("img2img-file")?.files?.[0];
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) {
+    setText("image-test-result", "That picture is over 20 MB — pick a smaller one.", "error");
+    return;
+  }
+  initImage = await readAsDataUrl(file);
+  const preview = $("img2img-preview");
+  if (preview) {
+    preview.src = initImage;
+    preview.hidden = false;
+  }
+  const size = $("image-test-size");
+  if (size) size.value = "";
+  setText("image-test-result", `Source picture: ${file.name} — Generate makes a new image from it.`, "ok");
+}
+
+function clearInitImage() {
+  initImage = null;
+  const file = $("img2img-file");
+  if (file) file.value = "";
+  const preview = $("img2img-preview");
+  if (preview) {
+    preview.hidden = true;
+    preview.removeAttribute("src");
+  }
+  const size = $("image-test-size");
+  if (size && !size.value) size.value = "512x512";
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Image model picker (built-in engine)                                                        */
+/* ------------------------------------------------------------------------------------------ */
+function selectedModel() {
+  const path = $("image-model-select")?.value || "";
+  return imageModels.models.find((item) => item.path === path) || null;
+}
+
+export function modelOptionLabel(model) {
+  const missing = model.missing?.length ? ` — needs ${model.missing.join(", ")}` : "";
+  const arch = model.architecture && model.architecture !== "Unknown" ? ` · ${model.architecture}` : "";
+  return `${model.current ? "● " : ""}${model.name} (${model.size_human || "?"})${arch}${missing}`;
+}
+
+function renderModelSelect() {
+  const select = $("image-model-select");
+  if (!select) return;
+  const keep = select.value;
+  select.replaceChildren();
+  if (!imageModels.models.length) {
+    const none = el("option", "", "No image models found — download one from the Marketplace (search “Qwen-Image” or “SDXL”).");
+    none.value = "";
+    select.append(none);
+  }
+  imageModels.models.forEach((model) => {
+    const option = el("option", "", modelOptionLabel(model));
+    option.value = model.path;
+    select.append(option);
+  });
+  const current = imageModels.models.find((item) => item.current)?.path;
+  select.value = [...select.options].some((o) => o.value === keep) && keep ? keep : current || select.options[0]?.value || "";
+  renderRequirements();
+}
+
+function renderRequirements() {
+  const box = $("image-model-reqs");
+  if (!box) return;
+  box.replaceChildren();
+  const model = selectedModel();
+  const use = $("image-model-use");
+  if (use) use.disabled = !model;
+  if (!model) return;
+  const head = el("div", "sd-arch-line");
+  head.append(el("span", "pill diffusion-pill", "DIFFUSION"), " ", el("strong", "", model.architecture !== "Unknown" ? model.architecture : "Unknown architecture"));
+  if (model.current) head.append(" ", el("span", "pill is-running", "In use"));
+  box.append(head);
+  const comps = model.components || [];
+  if (!comps.length) {
+    box.append(el("small", "hint", "Single-file checkpoint — no extra VAE or text encoder needed."));
+    return;
+  }
+  const list = el("ul", "sd-components");
+  const missing = [];
+  comps.forEach((comp) => {
+    const state = comp.selected ? "selected" : comp.present ? "present" : comp.required ? "missing" : "optional";
+    const li = el("li", `sd-component is-${state}`);
+    li.dataset.component = comp.id;
+    const where = (comp.selected || comp.matches?.[0] || "").split("/").pop();
+    const text = {
+      selected: `in use: ${where}`,
+      present: `found: ${where}`,
+      missing: "missing — download it below",
+      optional: "optional (built into most checkpoints)",
+    }[state];
+    li.textContent = `${{ selected: "✓", present: "✓", missing: "✗", optional: "○" }[state]} ${comp.label} (${comp.flag}) — ${text}`;
+    if (state === "missing") {
+      missing.push(comp);
+      li.append(" ", downloadControl(comp));
+    }
+    list.append(li);
+  });
+  box.append(list);
+  const downloadable = missing.filter((comp) => comp.downloadable && componentCatalogue?.[comp.id]);
+  if (downloadable.length > 1) {
+    const all = el("button", "btn btn-accent-outline btn-compact sd-download-all", "Download all missing");
+    all.type = "button";
+    all.addEventListener("click", () => downloadable.forEach((comp) => startDownload(comp.id)));
+    box.append(all);
+  }
+  if (missing.length) {
+    box.append(el("small", "hint", `This model can't run until ${missing.map((c) => c.label).join(" and ")} ${missing.length > 1 ? "are" : "is"} downloaded. Downloads go to your models folder and are wired up automatically.`));
+  }
+}
+
+function downloadControl(comp) {
+  const wrap = el("span", "sd-download");
+  const entry = componentCatalogue?.[comp.id];
+  if (!entry) {
+    wrap.append(el("small", "hint", comp.downloadable ? "Loading downloads…" : "no verified download — add the file to your models folder"));
+    return wrap;
+  }
+  const job = componentJobs[comp.id];
+  if (job && ["starting", "queued", "downloading", "finalising"].includes(job.status)) {
+    wrap.append(el("span", "pill sd-download-progress", job.status === "starting" ? "Starting…" : `Downloading ${Math.round(Number(job.percent) || 0)}%`));
+    return wrap;
+  }
+  const variant = entry.variants.find((v) => v.default) || entry.variants[0];
+  const btn = el("button", "btn btn-accent btn-compact sd-download-btn", `Download (${variant?.size_human || "?"})`);
+  btn.type = "button";
+  btn.dataset.component = comp.id;
+  btn.title = variant ? `${variant.repo}/${variant.file}` : "";
+  btn.addEventListener("click", () => startDownload(comp.id));
+  if (job?.status === "error") wrap.append(el("small", "hint sd-download-error", `${job.error || "Download failed"} — try again. `));
+  wrap.append(btn);
+  return wrap;
+}
+
+async function startDownload(cid) {
+  const current = componentJobs[cid];
+  if (current && ["starting", "queued", "downloading", "finalising"].includes(current.status)) return;
+  componentJobs[cid] = { status: "starting", percent: 0 };
+  renderRequirements();
+  try {
+    const data = await ctx.api("/api/diffusion/components/download", { method: "POST", body: JSON.stringify({ component: cid }) });
+    if (data?.already_present) {
+      componentJobs[cid] = { status: "completed", percent: 100 };
+      await rewire();
+      return;
+    }
+    componentJobs[cid] = { ...(data?.download || {}) };
+    toast(`Downloading ${data.label || cid}…`, "info", data?.download?.basename || "");
+    pollDownload(cid);
+  } catch (error) {
+    componentJobs[cid] = { status: "error", error: error.message };
+    renderRequirements();
+  }
+}
+
+async function pollDownload(cid) {
+  const job = componentJobs[cid];
+  if (!job?.id) return;
+  try {
+    const data = await ctx.api(`/api/marketplace/downloads/${encodeURIComponent(job.id)}`);
+    componentJobs[cid] = { ...job, ...(data?.download || {}) };
+    const next = componentJobs[cid];
+    if (next.status === "completed") {
+      toast(`${componentCatalogue?.[cid]?.label || cid} downloaded.`, "success");
+      await rewire();
+      return;
+    }
+    if (["error", "canceled"].includes(next.status)) {
+      next.status = "error";
+      renderRequirements();
+      return;
+    }
+  } catch {
+    /* keep polling */
+  }
+  const live = document.querySelector(`#image-model-reqs [data-component="${CSS.escape(cid)}"] .sd-download-progress`);
+  if (live) live.textContent = `Downloading ${Math.round(Number(componentJobs[cid]?.percent) || 0)}%`;
+  else renderRequirements();
+  setTimeout(() => pollDownload(cid), 1500);
+}
+
+/** After a companion download: re-select the model so the new file is wired in. */
+async function rewire() {
+  const model = selectedModel();
+  if (model?.current) await useModel(model.path, { quiet: true });
+  else await loadImageModels();
+}
+
+async function loadImageModels() {
+  try {
+    if (!componentCatalogue) {
+      ctx.api("/api/diffusion/components").then((data) => {
+        componentCatalogue = data?.components || {};
+        renderRequirements();
+      }).catch(() => {});
+    }
+    imageModels = (await ctx.api("/api/media/image-models")) || imageModels;
+    renderModelSelect();
+    const served = imageModels.served_by;
+    setText("image-model-status", served
+      ? `Images are being served by ${served.name || served.id} right now; this picker sets the built-in engine used when no image server is running.`
+      : "", served ? "" : "");
+  } catch (error) {
+    setText("image-model-status", error.message || "Could not list image models.", "error");
+  }
+}
+
+async function useModel(path, { quiet = false } = {}) {
+  if (!path) return;
+  const btn = $("image-model-use");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await ctx.api("/api/media/image-model", { method: "POST", body: JSON.stringify({ model: path }) });
+    imageModels = data;
+    renderModelSelect();
+    const name = path.split("/").pop();
+    const msg = data.missing?.length
+      ? `${name} selected. Still missing: ${data.missing.join(", ")} — use the Download buttons.`
+      : `${name} is now the image model${data.filled?.length ? ` (with ${data.filled.join(", ")})` : ""}.`;
+    setText("image-model-status", msg, data.missing?.length ? "error" : "ok");
+    if (!quiet) toast(data.missing?.length ? "Model selected — files still missing." : "Image model updated.", data.missing?.length ? "info" : "success");
+    ctx.refreshEngines();
+  } catch (error) {
+    setText("image-model-status", error.message || "Could not use that model.", "error");
+  } finally {
+    if (btn) btn.disabled = !selectedModel();
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Piper voice upload                                                                          */
+/* ------------------------------------------------------------------------------------------ */
+export function validateVoiceFiles(onnx, json) {
+  if (!onnx) return "Choose the voice's .onnx file.";
+  if (!/\.onnx$/i.test(onnx.name)) return "The voice model must be a .onnx file.";
+  if (!json) return "Choose the matching .onnx.json config file.";
+  if (!/\.json$/i.test(json.name)) return "The voice config must be the .onnx.json file.";
+  const stem = onnx.name.replace(/\.onnx$/i, "");
+  const cfgStem = json.name.replace(/\.onnx\.json$/i, "").replace(/\.json$/i, "");
+  if (cfgStem !== stem && json.name.toLowerCase() !== "config.json") {
+    return `The config (${json.name}) doesn't match the voice (${onnx.name}). Use ${stem}.onnx.json.`;
+  }
+  if (onnx.size < 256 * 1024) return "That .onnx file is too small to be a Piper voice.";
+  if (onnx.size > 400 * 1024 * 1024) return "That .onnx file is over 400 MB.";
+  return "";
+}
+
+async function uploadVoice() {
+  const onnx = $("voice-upload-onnx")?.files?.[0];
+  const json = $("voice-upload-json")?.files?.[0];
+  const problem = validateVoiceFiles(onnx, json);
+  if (problem) {
+    setText("voice-upload-status", problem, "error");
+    return;
+  }
+  const btn = $("voice-upload-btn");
+  const bar = $("voice-upload-progress");
+  if (btn) btn.disabled = true;
+  let uploadId = "";
+  try {
+    const config = await json.text();
+    const start = await ctx.api("/api/engines/tts/voices/upload", {
+      method: "POST",
+      body: JSON.stringify({ filename: onnx.name, size: onnx.size, config, overwrite: Boolean($("voice-upload-overwrite")?.checked) }),
+    });
+    uploadId = start.upload_id;
+    if (bar) {
+      bar.hidden = false;
+      bar.value = 0;
+    }
+    const chunk = Number(start.chunk_size) || CHUNK;
+    for (let offset = 0; offset < onnx.size; offset += chunk) {
+      const blob = onnx.slice(offset, Math.min(onnx.size, offset + chunk));
+      await ctx.api(`/api/engines/tts/voices/upload/${encodeURIComponent(uploadId)}?offset=${offset}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: blob,
+      });
+      const pct = Math.round((Math.min(onnx.size, offset + chunk) / onnx.size) * 100);
+      if (bar) bar.value = pct;
+      setText("voice-upload-status", `Uploading ${start.name}… ${pct}%`);
+    }
+    const done = await ctx.api(`/api/engines/tts/voices/upload/${encodeURIComponent(uploadId)}/finish`, {
+      method: "POST",
+      body: JSON.stringify({ activate: Boolean($("voice-upload-activate")?.checked) }),
+    });
+    setText("voice-upload-status", done.message || "Voice uploaded.", "ok");
+    toast(done.message || "Voice uploaded.", "success");
+    $("voice-upload-onnx").value = "";
+    $("voice-upload-json").value = "";
+    renderCustomVoices(done);
+    ctx.refreshEngines();
+  } catch (error) {
+    setText("voice-upload-status", error.message || "Upload failed.", "error");
+    if (uploadId) ctx.api(`/api/engines/tts/voices/upload/${encodeURIComponent(uploadId)}`, { method: "DELETE" }).catch(() => {});
+  } finally {
+    if (btn) btn.disabled = false;
+    if (bar) bar.hidden = true;
+  }
+}
+
+function renderCustomVoices(payload) {
+  const list = $("custom-voice-list");
+  if (!list) return;
+  list.replaceChildren();
+  const voices = (payload?.voices || []).filter((voice) => voice.local);
+  if (!voices.length) {
+    list.append(el("li", "hint", "No uploaded voices yet."));
+    return;
+  }
+  voices.forEach((voice) => {
+    const li = el("li", "custom-voice");
+    li.append(el("span", "", `${voice.label}${voice.uploaded ? " · uploaded" : ""}${voice.active ? " · active" : ""}`));
+    if (voice.has_config === false) li.append(" ", el("span", "pill", "no .onnx.json"));
+    const del = el("button", "btn btn-ghost btn-compact", "Delete");
+    del.type = "button";
+    del.addEventListener("click", async () => {
+      if (!window.confirm(`Delete the voice “${voice.label}” (${voice.filename})? This removes the .onnx and .onnx.json files.`)) return;
+      try {
+        renderCustomVoices(await ctx.api(`/api/engines/tts/voices/${encodeURIComponent(voice.id)}`, { method: "DELETE" }));
+        toast("Voice deleted.", "success");
+        ctx.refreshEngines();
+      } catch (error) {
+        toast(error.message || "Could not delete the voice.", "error");
+      }
+    });
+    li.append(" ", del);
+    list.append(li);
+  });
+}
+
+async function loadCustomVoices() {
+  try {
+    renderCustomVoices(await ctx.api("/api/engines/tts/voices"));
+  } catch {
+    /* optional */
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Settings → Generated Content                                                                */
+/* ------------------------------------------------------------------------------------------ */
+function renderGenerated(usage) {
+  const box = $("generated-usage");
+  if (!box || !usage) return;
+  box.replaceChildren();
+  const table = el("table", "generated-table");
+  const head = el("tr");
+  ["Type", "Items", "Size", ""].forEach((label) => head.append(el("th", "", label)));
+  table.append(head);
+  Object.entries(usage.categories || {}).forEach(([cat, info]) => {
+    const row = el("tr");
+    row.append(el("td", "", info.label), el("td", "", String(info.count)), el("td", "", formatBytes(info.bytes)));
+    const cell = el("td");
+    const clear = el("button", "btn btn-ghost btn-compact", "Clear");
+    clear.type = "button";
+    clear.disabled = !info.count;
+    clear.dataset.generatedClear = cat;
+    clear.addEventListener("click", () => clearGenerated(cat, info.label));
+    cell.append(clear);
+    row.append(cell);
+    table.append(row);
+  });
+  box.append(table);
+  const limit = usage.limit_bytes ? ` of ${formatBytes(usage.limit_bytes)}` : " (no size limit)";
+  const age = usage.max_age_days ? `; items older than ${usage.max_age_days} days are deleted` : "; kept until you clear them";
+  const meter = el("p", "hint", `Using ${formatBytes(usage.total_bytes)}${limit} in ${usage.total_count} item${usage.total_count === 1 ? "" : "s"}${age}. Folder: ${usage.root}`);
+  box.append(meter);
+  if (usage.limit_bytes) {
+    const bar = el("progress", "generated-meter");
+    bar.max = usage.limit_bytes;
+    bar.value = Math.min(usage.total_bytes, usage.limit_bytes);
+    bar.setAttribute("aria-label", "Generated content size");
+    box.append(bar);
+  }
+}
+
+function renderRecent(items) {
+  const box = $("generated-recent");
+  if (!box) return;
+  box.replaceChildren();
+  (items || []).slice(0, 12).forEach((item) => {
+    const link = el("a", "generated-thumb");
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.title = item.meta?.prompt || item.name;
+    const img = el("img");
+    img.src = item.url;
+    img.alt = item.meta?.prompt ? `Generated: ${item.meta.prompt.slice(0, 80)}` : item.name;
+    img.loading = "lazy";
+    link.append(img);
+    box.append(link);
+  });
+}
+
+async function loadGenerated() {
+  try {
+    renderGenerated(await ctx.api("/api/media/generated"));
+    const recent = await ctx.api("/api/media/generated/recent?category=images&limit=12");
+    renderRecent(recent?.items);
+  } catch {
+    /* optional */
+  }
+}
+
+async function clearGenerated(category, label) {
+  const what = category ? label.toLowerCase() : "all generated content";
+  if (!window.confirm(`Delete ${what}? This can't be undone.`)) return;
+  try {
+    const data = await ctx.api("/api/media/generated/clear", { method: "POST", body: JSON.stringify(category ? { category } : {}) });
+    setText("generated-status", `Deleted ${data.removed} item${data.removed === 1 ? "" : "s"} (${formatBytes(data.freed_bytes)}).`, "ok");
+    renderGenerated(data.usage);
+    loadGenerated();
+  } catch (error) {
+    setText("generated-status", error.message || "Could not clear.", "error");
+  }
+}
+
+async function saveGeneratedSettings() {
+  const patch = {
+    generated_max_mb: Number($("generated-max-mb")?.value || 0),
+    generated_max_age_days: Number($("generated-max-age")?.value || 0),
+    save_generated: Boolean($("generated-save")?.checked),
+    save_api_generated: Boolean($("generated-save-api")?.checked),
+  };
+  await saveMediaSettings(patch, "Generated content settings saved.");
+  loadGenerated();
+}
+
+async function purgeNow() {
+  try {
+    const data = await ctx.api("/api/media/generated/purge", { method: "POST" });
+    setText("generated-status", data.removed ? `Purged ${data.removed} item${data.removed === 1 ? "" : "s"} (${formatBytes(data.freed_bytes)}).` : "Nothing to purge — everything is within your limits.", "ok");
+    renderGenerated(data.usage);
+    loadGenerated();
+  } catch (error) {
+    setText("generated-status", error.message || "Purge failed.", "error");
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+function bind() {
+  document.querySelectorAll('input[name="image-prompt-mode"]').forEach((radio) => radio.addEventListener("change", () => {
+    applyPromptModeUi();
+    saveMediaSettings({ prompt_mode: radio.value });
+  }));
+  $("image-enhance-enabled")?.addEventListener("change", (event) => {
+    applyPromptModeUi();
+    saveMediaSettings({ enhance_enabled: event.target.checked }, event.target.checked ? "Prompt enhancement on." : "Prompt enhancement off — prompts are sent unchanged.");
+  });
+  $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
+  $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
+  $("image-test-btn")?.addEventListener("click", () => generateImage());
+  $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));
+  $("img2img-clear")?.addEventListener("click", () => clearInitImage());
+  $("img2img-strength")?.addEventListener("input", (event) => setText("img2img-strength-readout", Number(event.target.value).toFixed(2)));
+  $("image-model-select")?.addEventListener("change", () => renderRequirements());
+  $("image-model-use")?.addEventListener("click", () => useModel($("image-model-select")?.value));
+  $("image-model-refresh")?.addEventListener("click", () => loadImageModels());
+  $("voice-upload-btn")?.addEventListener("click", () => uploadVoice());
+  $("voice-upload-box")?.addEventListener("toggle", (event) => { if (event.target.open) loadCustomVoices(); });
+  $("generated-refresh")?.addEventListener("click", () => loadGenerated());
+  $("generated-save-settings")?.addEventListener("click", () => saveGeneratedSettings());
+  $("generated-purge")?.addEventListener("click", () => purgeNow());
+  $("generated-clear-all")?.addEventListener("click", () => clearGenerated(null, "all"));
+}
+
+export function initMedia(nextCtx) {
+  ctx = { ...ctx, ...(nextCtx || {}) };
+  if (!bound) {
+    bound = true;
+    bind();
+  }
+  loadMediaSettings();
+  loadImageModels();
+  loadGenerated();
+  loadCustomVoices();
+}
