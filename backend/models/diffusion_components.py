@@ -53,10 +53,15 @@ CATALOGUE: dict[str, list[dict[str, Any]]] = {
          "file": "text_encoders/clip_g.safetensors", "size": 1_389_382_176, "default": True, "doc": "docs/models/sd3.md"},
     ],
     "t5xxl": [
-        {"id": "fp16", "label": "T5-XXL fp16 (sd.cpp docs)", "repo": "comfyanonymous/flux_text_encoders",
-         "file": "t5xxl_fp16.safetensors", "size": 9_787_841_024, "default": True, "doc": "docs/models/flux.md"},
-        {"id": "Q8_0", "label": "T5-XXL Q8_0 (GGUF, half the size)", "repo": "city96/t5-v1_1-xxl-encoder-gguf",
-         "file": "t5-v1_1-xxl-encoder-Q8_0.gguf", "size": 5_061_584_064},
+        # v1.5.9d: Q8_0 is the default (and 'Download all missing' default). sd.cpp accepts a GGUF
+        # on --t5xxl; city96's llama.cpp-named files work since sd.cpp PR #654 (merged 2025-07).
+        # Sizes checked 2026-12-05 against Hugging Face HEAD x-linked-size /api/models tree.
+        {"id": "Q8_0", "label": "T5-XXL Q8_0 (GGUF, recommended for CPU)", "repo": "city96/t5-v1_1-xxl-encoder-gguf",
+         "file": "t5-v1_1-xxl-encoder-Q8_0.gguf", "size": 5_061_584_064, "default": True,
+         "note": "Lighter than the full fp16 file (5.06 GB vs 9.79 GB). Recommended on CPU.",
+         "doc": "docs/models/flux.md"},
+        {"id": "fp16", "label": "T5-XXL fp16 (full safetensors, sd.cpp docs)", "repo": "comfyanonymous/flux_text_encoders",
+         "file": "t5xxl_fp16.safetensors", "size": 9_787_841_024, "doc": "docs/models/flux.md"},
         {"id": "Q4_K_M", "label": "T5-XXL Q4_K_M (GGUF, smallest)", "repo": "city96/t5-v1_1-xxl-encoder-gguf",
          "file": "t5-v1_1-xxl-encoder-Q4_K_M.gguf", "size": 2_896_123_072},
     ],

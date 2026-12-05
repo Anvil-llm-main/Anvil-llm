@@ -2,6 +2,16 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9d
+
+Feature: **T5-XXL Q8_0 (GGUF) is offered next to the full fp16 file, and is the default.** On a CPU host the official `t5xxl_fp16.safetensors` is 9.79 GB; the city96 Q8_0 GGUF is 5.06 GB and is enough for Flux, SD3 and Chroma.
+
+- The image-model picker already had a variant dropdown when more than one download is known. T5-XXL now lists **Q8_0 (GGUF, recommended for CPU)** first, then the full fp16 safetensors, then Q4_K_M (smallest). A short note under the Download button explains the size saving.
+- **Download all missing** uses the default, which is now Q8_0 (or whichever variant you picked in the dropdown).
+- Either file, once in the library, fills the `--t5xxl` slot and is wired in automatically. The city96 filename (`t5-v1_1-xxl-encoder-Q8_0.gguf`) is recognised as a T5-XXL encoder by name, even before the GGUF header is read.
+- Hugging Face check (2026-12-05): `city96/t5-v1_1-xxl-encoder-gguf` / `t5-v1_1-xxl-encoder-Q8_0.gguf` is 5,061,584,064 bytes (`x-linked-size` and the tree API). The fp16 file remains 9,787,841,024 bytes. sd.cpp accepts a GGUF on `--t5xxl`; city96's llama.cpp tensor names work since [sd.cpp PR #654](https://github.com/leejet/stable-diffusion.cpp/pull/654) (merged July 2025).
+- Tests: `tests/test_v159d_t5xxl_q8.py`.
+
 ## v1.5.9c
 
 Fix: **image component downloads work for `.safetensors`.** On Aibackend, with the Flux model selected, the VAE (`ae.safetensors`), CLIP-L and T5-XXL Download buttons each failed with "Only .gguf model files can be uploaded." and **Download all missing** did the same.

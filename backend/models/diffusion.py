@@ -36,7 +36,7 @@ _MODEL_NAME_RE = re.compile(
 )
 _VAE_NAME_RE = re.compile(r"(?:^|[^a-z0-9])vae(?:[^a-z0-9]|$)|^ae\.(?:safetensors|sft|gguf)$|taesd", re.I)
 _TEXT_ENCODER_NAME_RE = re.compile(
-    r"(?:^|[^a-z0-9])clip[-_]?[lg](?:[^a-z0-9]|$)|t5[-_]?xxl|umt5|text[-_]?encoder|llava[-_]?llama3", re.I
+    r"(?:^|[^a-z0-9])clip[-_]?[lg](?:[^a-z0-9]|$)|t5[-_]?xxl|t5[-_]?v1[-_.]?1[-_]?xxl|umt5|text[-_]?encoder|llava[-_]?llama3", re.I
 )
 _SHARD_RE = re.compile(r"-\d{5}-of-\d{5}\.", re.I)
 _FOLDER_ROLES = {

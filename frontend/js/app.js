@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9c";
+    const label = data?.version ? `v${data.version}` : "v1.5.9d";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -4576,6 +4576,13 @@ function componentDownloadControls(item, server, box, model) {
     startComponentDownload(item.id, variant?.id || "", server, box, model);
   });
   wrap.append(button);
+  // v1.5.9d: show why a variant is recommended (e.g. T5-XXL Q8_0 for CPU).
+  if (variant?.note) {
+    const hint = document.createElement("small");
+    hint.className = "hint sd-download-note";
+    hint.textContent = variant.note;
+    wrap.append(hint);
+  }
   return wrap;
 }
 

@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9c"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9d"}`.
+
+## v1.5.9d highlights
+
+- **T5-XXL Q8_0 for Flux (and SD3 / Chroma).** The image-model picker offers the 5.06 GB GGUF (`city96/t5-v1_1-xxl-encoder-Q8_0.gguf`) next to the full 9.79 GB `t5xxl_fp16.safetensors`. Q8 is marked as the lighter option recommended for CPU, and is the default for **Download all missing**. Either file fills the `--t5xxl` slot.
 
 ## v1.5.9c highlights
 
@@ -92,7 +96,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c` … |
+| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
 | Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:

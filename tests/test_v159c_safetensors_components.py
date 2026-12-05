@@ -99,15 +99,26 @@ def test_component_endpoint_and_download_all_use_safetensors(monkeypatch):
         servers = {cid: _FileServer(blob, ranges=False) for cid, blob in blobs.items()}
         try:
             # Make the catalogue sizes match the stand-in files so the already-present check stays honest.
-            patched = {cid: [{**v, "size": len(blobs[cid])} if cid in blobs else v for v in items] for cid, items in comps.CATALOGUE.items()}
+            patched = {}
+            for cid, items in comps.CATALOGUE.items():
+                if cid in blobs:
+                    target = "fp16" if cid == "t5xxl" else next(v["id"] for v in items if v.get("default"))
+                    patched[cid] = [{**v, "size": len(blobs[cid])} if v["id"] == target else v for v in items]
+                else:
+                    patched[cid] = items
             monkeypatch.setattr(comps, "CATALOGUE", patched)
-            by_file = {patched[cid][0]["file"]: servers[cid].url for cid in blobs}
+            by_file = {}
+            for cid in blobs:
+                target = "fp16" if cid == "t5xxl" else next(v["id"] for v in patched[cid] if v.get("default"))
+                by_file[next(v["file"] for v in patched[cid] if v["id"] == target)] = servers[cid].url
             monkeypatch.setattr(downloads, "download_url_for", lambda repo, name, rev="main": by_file[name])
 
             async def run():
                 results = {}
                 for cid in blobs:  # 'Download all missing' calls the endpoint once per missing component
-                    results[cid] = await comps.download_component(comps.ComponentDownloadBody(component=cid))
+                    # v1.5.9d: t5xxl's default is the Q8_0 GGUF; this test covers the .safetensors path.
+                    variant = "fp16" if cid == "t5xxl" else ""
+                    results[cid] = await comps.download_component(comps.ComponentDownloadBody(component=cid, variant=variant))
                 done = {}
                 deadline = time.time() + 30
                 while time.time() < deadline and len(done) < len(results):

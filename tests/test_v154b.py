@@ -37,15 +37,15 @@ def _settings_grid_rule() -> str:
 
 
 def test_version_154b():
-    assert __version__ == "1.5.9c"
-    assert 'version = "1.5.9c"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9c' in INDEX
-    assert 'id="dashboard-version">v1.5.9c' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9c' in INDEX
-    assert "Anvil-LLM v1.5.9c" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9c"' in APP
-    assert 'href="/css/styles.css?v=1.5.9c"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9c">' in INDEX
+    assert __version__ == "1.5.9d"
+    assert 'version = "1.5.9d"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9d' in INDEX
+    assert 'id="dashboard-version">v1.5.9d' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9d' in INDEX
+    assert "Anvil-LLM v1.5.9d" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9d"' in APP
+    assert 'href="/css/styles.css?v=1.5.9d"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9d">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
     assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4a\n")
@@ -56,7 +56,7 @@ def test_version_154b():
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4a")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4")
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9c"' in readme
+    assert '"version": "1.5.9d"' in readme
     assert "## v1.5.5 highlights" in readme
 
 
