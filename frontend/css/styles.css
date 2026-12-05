@@ -585,6 +585,14 @@ a {
   margin-bottom: 12px;
 }
 
+.card-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .card-head h2,
 .instance-id strong,
 .setting-row strong,

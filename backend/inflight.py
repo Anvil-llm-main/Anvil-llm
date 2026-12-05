@@ -36,6 +36,9 @@ class InflightRequest:
     started_at: float = field(default_factory=time.time)
     tokens: int = 0
     first_token_at: float | None = None
+    cancelled: bool = False
+    http_client: Any = None
+    http_response: Any = None
 
     def view(self, now: float | None = None) -> dict[str, Any]:
         stamp = time.monotonic() if now is None else now
@@ -173,3 +176,42 @@ def busy_instances() -> set[str]:
 def reset() -> None:
     with _LOCK:
         _ACTIVE.clear()
+
+
+def bind_http(req: InflightRequest | None, client: Any = None, response: Any = None) -> None:
+    """Attach the upstream httpx client/response so stop-all can abort the request."""
+    if req is None:
+        return
+    if client is not None:
+        req.http_client = client
+    if response is not None:
+        req.http_response = response
+
+
+async def cancel_all() -> int:
+    """Abort tracked /v1 chat and completion requests. Does not stop llama-server processes."""
+    import asyncio
+
+    with _LOCK:
+        items = [item for item in _ACTIVE.values() if not item.cancelled]
+        for item in items:
+            item.cancelled = True
+            item.state = "cancelled"
+    closed = 0
+    for item in items:
+        for obj in (item.http_response, item.http_client):
+            if obj is None:
+                continue
+            try:
+                close = getattr(obj, "aclose", None) or getattr(obj, "close", None)
+                if close is None:
+                    continue
+                result = close()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:  # noqa: BLE001
+                pass
+        finish(item)
+        closed += 1
+    return closed
+

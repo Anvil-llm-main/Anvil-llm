@@ -390,8 +390,8 @@ class FrontendContractTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.9h"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn("Anvil-LLM v1.5.9h", index)
+        self.assertIn('__version__ = "1.5.9i"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn("Anvil-LLM v1.5.9i", index)
         for needle in ('id="throughput-strip"', 'id="throughput-value"', 'id="throughput-state"', 'id="throughput-sub"',
                        'id="throughput-peak"', 'id="throughput-prompt"', 'data-series="tps"', "tok/s"):
             self.assertIn(needle, index)

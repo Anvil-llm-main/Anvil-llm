@@ -148,10 +148,17 @@ async def _open_stream(runtime, path: str, body: dict[str, Any]):
     return client, response
 
 
+def _bind_upstream(req, client, response=None):
+    if req is not None:
+        inflight.bind_http(req, client, response)
+
+
 async def _relay(runtime, client, response, req=None):
     tracker = throughput.StreamTracker(runtime.id, emulated=False)
     try:
         async for chunk in response.aiter_bytes():
+            if req is not None and getattr(req, "cancelled", False):
+                break
             tracker.feed(chunk)
             inflight.add_tokens(req, inflight.count_stream_tokens(chunk))
             yield chunk
@@ -170,6 +177,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
     if stream:
         try:
             client, response = await _open_stream(runtime, path, body)
+            _bind_upstream(req, client, response)
         except HTTPException:
             inflight.finish(req)
             raise
@@ -178,6 +186,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
     try:
         started = time.perf_counter()
         async with httpx.AsyncClient(timeout=600.0, follow_redirects=True) as client:
+            _bind_upstream(req, client)
             response = await client.post(url, json=body, headers=headers, timeout=_request_timeout(runtime, 600.0))
             if response.status_code >= 400:
                 raise HTTPException(
@@ -429,8 +438,11 @@ async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any],
             async for piece in _sse_events([chunk], req, kind=kind):
                 yield piece
             return
+        if req is not None and getattr(req, "cancelled", False):
+            return
         try:
             client, response = await _open_stream(runtime, path, body)
+            _bind_upstream(req, client, response)
         except HTTPException as exc:
             error = {"error": {"message": str(exc.detail), "type": "upstream_error", "code": exc.status_code}}
             yield f"data: {json.dumps(error)}\n\n"

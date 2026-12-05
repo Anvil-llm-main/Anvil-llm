@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9h";
+    const label = data?.version ? `v${data.version}` : "v1.5.9i";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2495,6 +2495,27 @@ function applyModelPreset(server, key, panel = null) {
     chip.setAttribute("aria-pressed", active ? "true" : "false");
   });
   return true;
+}
+
+async function stopAllJobs() {
+  if (!window.confirm("Stop all running image and chat jobs? Loaded models stay running.")) return;
+  const btn = document.getElementById("stop-all-jobs-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/jobs/stop-all", { method: "POST", body: "{}" });
+    const parts = [];
+    const images = Number(data?.image_jobs || 0);
+    const orphans = Number(data?.orphan_sd_cli || 0);
+    const chats = Number(data?.chat_requests || 0);
+    if (images) parts.push(`${images} image job${images === 1 ? "" : "s"}`);
+    if (orphans) parts.push(`${orphans} leftover sd-cli process${orphans === 1 ? "" : "es"}`);
+    if (chats) parts.push(`${chats} chat request${chats === 1 ? "" : "s"}`);
+    showToast(parts.length ? `Stopped ${parts.join(", ")}.` : "No running jobs.", "success");
+  } catch (error) {
+    showToast(error.message || "Could not stop jobs.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function loadServers() {
@@ -6857,6 +6878,7 @@ function init() {
 
   document.getElementById("log-retention")?.addEventListener("change", persistLogSettings);
 
+  document.getElementById("stop-all-jobs-btn")?.addEventListener("click", () => stopAllJobs());
   document.getElementById("add-server-btn")?.addEventListener("click", (event) => {
     event.preventDefault();
     if (!featureAllowed("multi_server")) {

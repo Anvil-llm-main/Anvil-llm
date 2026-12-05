@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import json
 import math
+import os
 import re
 import shlex
 import shutil
+import signal
 import tempfile
 import time
 from email.parser import BytesParser
@@ -28,6 +31,7 @@ _IMAGE_JOBS: dict[str, dict[str, Any]] = {}
 MAX_AUDIO_BYTES = 50 * 1024 * 1024
 MAX_TTS_CHARS = 4096
 _locks = {name: asyncio.Lock() for name in ("image", "stt", "tts")}
+_current_image_job: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("current_image_job", default=None)
 
 
 def _not_ready(engine: str) -> HTTPException:
@@ -114,6 +118,11 @@ async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = 
         stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
     )
+    job = _current_image_job.get()
+    if job is not None:
+        job["_proc"] = proc
+        if cwd:
+            job["_tmp"] = cwd
     try:
         if timeout is None or timeout <= 0:
             out, err = await proc.communicate(stdin)
@@ -123,7 +132,140 @@ async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = 
         proc.kill()
         await proc.wait()
         raise HTTPException(status_code=504, detail=f"The engine timed out after {int(timeout)} s.") from None
+    except asyncio.CancelledError:
+        await _terminate_proc(proc)
+        raise
+    finally:
+        if job is not None and job.get("_proc") is proc:
+            job["_proc"] = None
     return proc.returncode or 0, out or b"", err or b""
+
+
+async def _terminate_proc(proc) -> None:
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=3.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return
+        await proc.wait()
+    except ProcessLookupError:
+        return
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+async def _kill_pid(pid: int) -> bool:
+    """SIGTERM, wait up to 3s, then SIGKILL. Returns True if a signal was sent."""
+    if pid <= 0 or pid == os.getpid() or not _pid_alive(pid):
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return False
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        await asyncio.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return True
+    return True
+
+
+def _orphan_sd_cli_pids(exclude: set[int] | None = None) -> list[int]:
+    """sd-cli processes started from this app's image engine dir, owned by the service user."""
+    if os.name != "posix" or not Path("/proc").is_dir():
+        return []
+    uid = os.getuid()
+    me = os.getpid()
+    skip = set(exclude or ())
+    skip.add(me)
+    roots: list[Path] = []
+    try:
+        roots.append(registry.engine_dir("image").resolve())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        binary = registry.find_binary("image")
+        if binary:
+            roots.append(Path(binary).resolve())
+    except Exception:  # noqa: BLE001
+        pass
+    if not roots:
+        return []
+
+    def _matches(exe: Path) -> bool:
+        for root in roots:
+            try:
+                if exe == root:
+                    return True
+                if root.is_dir() and root in exe.parents:
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    pids: list[int] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid in skip:
+            continue
+        try:
+            uid_line = next((line for line in (entry / "status").read_text().splitlines() if line.startswith("Uid:")), "")
+            real_uid = int(uid_line.split()[1])
+            if real_uid != uid:
+                continue
+            exe = Path(os.readlink(entry / "exe")).resolve()
+        except (OSError, ValueError, IndexError, PermissionError):
+            continue
+        if _matches(exe):
+            pids.append(pid)
+    return pids
+
+
+async def stop_all_image_jobs() -> dict[str, int]:
+    """Cancel tracked image jobs, then kill leftover sd-cli processes from this app's engine dir."""
+    cancelled = 0
+    tracked_pids: set[int] = set()
+    for job in list(_IMAGE_JOBS.values()):
+        if job.get("status") != "running":
+            continue
+        job["cancel_requested"] = True
+        proc = job.get("_proc")
+        if proc is not None and getattr(proc, "pid", None):
+            tracked_pids.add(int(proc.pid))
+        await _terminate_proc(proc)
+        job["status"] = "cancelled"
+        job["error"] = "Cancelled."
+        tmp = job.get("_tmp")
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+        cancelled += 1
+    orphans = 0
+    for pid in _orphan_sd_cli_pids(tracked_pids):
+        if await _kill_pid(pid):
+            orphans += 1
+    return {"image_jobs": cancelled, "orphan_sd_cli": orphans}
 
 
 def _extra(engine: str) -> list[str]:
@@ -193,13 +335,18 @@ async def generate_images(
     _IMAGE_JOBS[job_id] = job
 
     async def work() -> None:
+        token = _current_image_job.set(job)
         try:
             # No subprocess kill cap: the HTTP wait (below) is what the user configured.
             result = await _generate_images_impl(
                 body, server_override=server_override, timeout=None, error_chars=error_chars
             )
             job["_result"] = result
-            job["status"] = "completed"
+            if job.get("cancel_requested"):
+                job["status"] = "cancelled"
+                job["error"] = "Cancelled."
+            else:
+                job["status"] = "completed"
             job["size"] = result.get("size") or ""
             job["steps"] = result.get("steps") or 0
             job["elapsed_seconds"] = result.get("elapsed_seconds") or 0
@@ -213,13 +360,27 @@ async def generate_images(
             job["image"] = image
             _save_job_image(job, result, source=str(body.get("_anvil_source") or "test"), force=bool(job.get("orphaned")))
         except HTTPException as exc:
-            job["status"] = "error"
-            detail = exc.detail
-            job["error"] = detail.get("message", str(detail)) if isinstance(detail, dict) else str(detail)
-            job["_exc"] = exc
+            if job.get("cancel_requested"):
+                job["status"] = "cancelled"
+                job["error"] = "Cancelled."
+            else:
+                job["status"] = "error"
+                detail = exc.detail
+                job["error"] = detail.get("message", str(detail)) if isinstance(detail, dict) else str(detail)
+                job["_exc"] = exc
+        except asyncio.CancelledError:
+            job["status"] = "cancelled"
+            job["error"] = "Cancelled."
+            raise
         except Exception as exc:  # noqa: BLE001
-            job["status"] = "error"
-            job["error"] = str(exc) or "Image generation failed."
+            if job.get("cancel_requested"):
+                job["status"] = "cancelled"
+                job["error"] = "Cancelled."
+            else:
+                job["status"] = "error"
+                job["error"] = str(exc) or "Image generation failed."
+        finally:
+            _current_image_job.reset(token)
 
     task = asyncio.create_task(work())
     job["_task"] = task
@@ -390,6 +551,9 @@ async def _generate_images_impl(
     images = []
     async with _locks["image"]:
         with tempfile.TemporaryDirectory(prefix="anvil-sd-") as tmp:
+            current = _current_image_job.get()
+            if current is not None:
+                current["_tmp"] = tmp
             init_path = None
             if init_bytes:
                 init_path = Path(tmp) / f"init.{media_images.sniff(init_bytes)}"

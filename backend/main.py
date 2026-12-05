@@ -412,6 +412,17 @@ def active_requests(limit: int = Query(default=25, ge=1, le=200)):
     return {"requests": inflight.active(limit), "count": inflight.active_count()}
 
 
+@app.post("/api/jobs/stop-all")
+async def stop_all_jobs() -> dict:
+    """Cancel in-flight image jobs and /v1 chat requests. Loaded llama servers stay up."""
+    from backend import inflight
+    from backend.engines.runners import stop_all_image_jobs
+
+    images = await stop_all_image_jobs()
+    chat = await inflight.cancel_all()
+    return {"ok": True, "image_jobs": images["image_jobs"], "orphan_sd_cli": images["orphan_sd_cli"], "chat_requests": chat}
+
+
 @app.get("/api/telemetry/history")
 def read_telemetry_history(
     window: int = Query(default=900, ge=10, le=86400),

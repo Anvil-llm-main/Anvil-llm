@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9i
+
+Feature: **Stop all jobs** on the Servers page. A red button on Inference Instances (with a confirm dialog) calls `POST /api/jobs/stop-all` and:
+
+- Cancels every in-flight image generation the media service is tracking, marks those jobs cancelled, and cleans up their temp dirs.
+- Finds leftover `sd-cli` processes from earlier runs (for example after an update restart, when the old process was reparented to PID 1). Matches the app's image engine binary under the configured data dir (`<data>/engines/image/`, not a hardcoded path) and only processes owned by the service user. SIGTERM, wait 3 seconds, then SIGKILL.
+- Aborts tracked in-flight `/v1` chat and completion requests by closing their upstream HTTP streams. **Loaded llama servers are left running.**
+- Returns counts (`image_jobs`, `orphan_sd_cli`, `chat_requests`) which the button shows in a toast. The request is short so it works on iPhone Chrome/Safari.
+
 ## v1.5.9h
 
 Fix: **Flux (and other split-weight models) no longer run with CFG 7.** On Aibackend the built-in image engine ran Flux dev as `sd-cli --cfg-scale 7` with no sampler. CFG 7 is the old SD 1.5 default: for Flux it doubles the compute and degrades the picture. sd.cpp recommends `--cfg-scale 1.0` and `--sampling-method euler` (schnell also uses 4 steps).
