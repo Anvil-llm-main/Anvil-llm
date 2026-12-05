@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9f";
+    const label = data?.version ? `v${data.version}` : "v1.5.9g";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");

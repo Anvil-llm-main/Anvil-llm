@@ -201,6 +201,17 @@ async def test_image(body: ImageTestBody) -> dict:
     return {**{k: v for k, v in result.items() if k != "data"}, "image": f"data:image/png;base64,{image}"}
 
 
+@router.get("/image/jobs/{job_id}")
+def get_image_job(job_id: str) -> dict:
+    """Status of an image that is still rendering after the HTTP wait ran out."""
+    from backend.engines.runners import get_image_job as _get
+
+    job = _get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="That image job was not found.")
+    return job
+
+
 class TtsVoiceBody(BaseModel):
     voice_id: str = Field(..., min_length=1, max_length=120)
 

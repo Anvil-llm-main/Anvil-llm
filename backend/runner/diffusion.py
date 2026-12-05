@@ -271,7 +271,6 @@ async def run_test(runtime: ServerRuntime) -> dict[str, Any]:
     result = await runners.generate_images(
         {"prompt": TEST_PROMPT, "size": f"{TEST_SIZE}x{TEST_SIZE}", "steps": TEST_STEPS, "n": 1, "seed": 42},
         server_override=runtime,
-        timeout=TEST_TIMEOUT,
         error_chars=2000,
     )
     image = (result.get("data") or [{}])[0].get("b64_json") or ""

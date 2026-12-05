@@ -24,6 +24,7 @@ class MediaSettingsBody(BaseModel):
     save_api_generated: bool | None = None
     generated_max_mb: int | None = None
     generated_max_age_days: int | None = None
+    image_timeout_seconds: int | None = Field(default=None, ge=0, le=7200)
 
 
 @router.get("/settings")

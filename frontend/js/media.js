@@ -86,6 +86,8 @@ function applyMediaSettings(data) {
   if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 2048);
   const maxAge = $("generated-max-age");
   if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
+  const timeout = $("image-timeout");
+  if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 1800);
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
   applyPromptModeUi();
@@ -149,6 +151,79 @@ export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, s
   return body;
 }
 
+function showImageResult(data) {
+  const img = $("image-test-preview");
+  const src = data?.image || data?.url || "";
+  if (img && src) {
+    img.src = src;
+    img.hidden = false;
+  }
+  const extra = data.mode && data.mode !== "txt2img" ? ` · ${data.mode}${data.strength !== undefined ? ` ${data.strength}` : ""}` : "";
+  const bits = [
+    data.size, data.steps ? `${data.steps} steps` : "",
+    data.elapsed_seconds ? `${data.elapsed_seconds}s` : "",
+    data.model, extra, data.saved?.length ? "saved" : "",
+  ].filter(Boolean);
+  setText("image-test-result", bits.join(" · ") || "Image ready.", "ok");
+  if (data.notice) toast(data.notice, "error"); // v1.5.9: saved image model was a video model
+  const used = $("image-used-prompt");
+  if (used) {
+    used.hidden = !data.prompt || data.prompt_mode === "original";
+    used.textContent = data.prompt_mode === "original" || !data.prompt ? "" : `Prompt used: ${data.prompt}`;
+  }
+  loadGenerated();
+}
+
+function imageJobId(error) {
+  const detail = error?.data?.detail;
+  if (detail && typeof detail === "object") return detail.job_id || "";
+  return "";
+}
+
+async function pollImageJob(jobId, prompt) {
+  const started = Date.now();
+  const cap = 3 * 60 * 60 * 1000; // 3 hours
+  setText("image-test-result", "The wait ran out, but the image is still being generated. Watching for it…");
+  while (Date.now() - started < cap) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const elapsed = Math.round((Date.now() - started) / 1000);
+    try {
+      const job = await ctx.api(`/api/engines/image/jobs/${encodeURIComponent(jobId)}`);
+      if (job.status === "completed" && (job.image || job.url)) {
+        showImageResult({ ...job, image: job.image || job.url, prompt_mode: job.prompt_mode, prompt: job.prompt || prompt });
+        toast("Image finished after the wait ran out.", "success");
+        return true;
+      }
+      if (job.status === "error") {
+        setText("image-test-result", job.error || "Image generation failed.", "error");
+        return false;
+      }
+      setText("image-test-result", `Still generating… ${elapsed}s (the tab will show the picture when it's ready)`);
+    } catch {
+      // Job endpoint missed; fall through to Generated content.
+      const hit = await findRecentGenerated(prompt, started / 1000 - 5);
+      if (hit) {
+        showImageResult({ image: hit.url, prompt, size: hit.meta?.size, steps: hit.meta?.steps, model: hit.meta?.model, saved: [hit.url] });
+        toast("Image finished after the wait ran out.", "success");
+        return true;
+      }
+      setText("image-test-result", `Still generating… ${elapsed}s (watching Generated content)`);
+    }
+  }
+  setText("image-test-result", "Still no image after 3 hours. Check Generated content, or look at the server logs.", "error");
+  return false;
+}
+
+async function findRecentGenerated(prompt, sinceEpoch) {
+  try {
+    const recent = await ctx.api("/api/media/generated/recent?category=images&limit=8");
+    const items = recent?.items || recent || [];
+    return items.find((item) => Number(item.mtime || 0) >= sinceEpoch && (!prompt || !item.meta?.prompt || item.meta.prompt === prompt)) || null;
+  } catch {
+    return null;
+  }
+}
+
 async function generateImage() {
   const btn = $("image-test-btn");
   const mode = currentPromptMode();
@@ -166,28 +241,37 @@ async function generateImage() {
   if (btn) btn.disabled = true;
   const size = $("image-test-size")?.value || (initImage ? "" : "512x512");
   setText("image-test-result", mode === "enhanced" ? "Rewriting the prompt, then generating… (this can take a while on CPU)" : "Generating… (this can take a while on CPU)");
+  const started = Date.now();
   try {
     const body = buildImageRequest({
       mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
       init: initImage, strength: $("img2img-strength")?.value,
     });
     const data = await ctx.api("/api/engines/image/test", { method: "POST", body: JSON.stringify(body) });
-    const img = $("image-test-preview");
-    if (img) {
-      img.src = data.image;
-      img.hidden = false;
-    }
-    const extra = data.mode && data.mode !== "txt2img" ? ` · ${data.mode}${data.strength !== undefined ? ` ${data.strength}` : ""}` : "";
-    setText("image-test-result", `${data.size} · ${data.steps} steps · ${data.elapsed_seconds}s · ${data.model}${extra}${data.saved?.length ? " · saved" : ""}`, "ok");
-    if (data.notice) toast(data.notice, "error"); // v1.5.9: saved image model was a video model
-    const used = $("image-used-prompt");
-    if (used) {
-      used.hidden = data.prompt_mode === "original";
-      used.textContent = data.prompt_mode === "original" ? "" : `Prompt used: ${data.prompt}`;
-    }
-    loadGenerated();
+    showImageResult(data);
   } catch (error) {
-    setText("image-test-result", error.message || "Image generation failed.", "error");
+    const jobId = imageJobId(error);
+    if (jobId || /timed out/i.test(error.message || "")) {
+      if (jobId) await pollImageJob(jobId, prompt);
+      else {
+        setText("image-test-result", `${error.message || "Timed out."} Watching Generated content in case the picture still finishes…`, "error");
+        const cap = Date.now() + 3 * 60 * 60 * 1000;
+        let found = false;
+        while (Date.now() < cap) {
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          const hit = await findRecentGenerated(prompt, started / 1000 - 5);
+          if (hit) {
+            showImageResult({ image: hit.url, prompt, size: hit.meta?.size, steps: hit.meta?.steps, model: hit.meta?.model, saved: [hit.url] });
+            toast("Image finished after the wait ran out.", "success");
+            found = true;
+            break;
+          }
+        }
+        if (!found) setText("image-test-result", error.message || "Image generation failed.", "error");
+      }
+    } else {
+      setText("image-test-result", error.message || "Image generation failed.", "error");
+    }
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -796,6 +880,12 @@ function bind() {
     saveMediaSettings({ enhance_enabled: event.target.checked }, event.target.checked ? "Prompt enhancement on." : "Prompt enhancement off — prompts are sent unchanged.");
   });
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
+  $("image-timeout")?.addEventListener("change", (event) => {
+    const value = Number(event.target.value);
+    const seconds = Number.isFinite(value) ? Math.max(0, Math.min(7200, Math.round(value))) : 1800;
+    event.target.value = String(seconds);
+    saveMediaSettings({ image_timeout_seconds: seconds }, seconds ? `Image timeout set to ${seconds}s.` : "Image timeout: wait as long as it takes.");
+  });
   $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
   $("image-test-btn")?.addEventListener("click", () => generateImage());
   $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));

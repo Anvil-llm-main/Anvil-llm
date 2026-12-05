@@ -21,8 +21,10 @@ from fastapi import HTTPException
 
 from backend.engines import registry
 
-IMAGE_TIMEOUT = 900.0
+IMAGE_TIMEOUT = 1800.0  # default wait; the media setting image_timeout_seconds overrides this
+IMAGE_TIMEOUT_MAX = 7200.0  # 2 hours
 AUDIO_TIMEOUT = 300.0
+_IMAGE_JOBS: dict[str, dict[str, Any]] = {}
 MAX_AUDIO_BYTES = 50 * 1024 * 1024
 MAX_TTS_CHARS = 4096
 _locks = {name: asyncio.Lock() for name in ("image", "stt", "tts")}
@@ -33,7 +35,64 @@ def _not_ready(engine: str) -> HTTPException:
     return HTTPException(status_code=503, detail=f"{status['label']} is not ready: {status['message']}")
 
 
-async def _run(argv: list[str], *, timeout: float, stdin: bytes | None = None, cwd: str | None = None) -> tuple[int, bytes, bytes]:
+def image_timeout() -> float | None:
+    """Seconds to wait for an image before the HTTP request gives up. 0 / None = no limit.
+
+    Generation itself keeps running after this wait so the picture can still be saved
+    and shown in the Image Generation tab.
+    """
+    try:
+        from backend.media.settings import get_settings
+
+        value = int(get_settings().get("image_timeout_seconds") or IMAGE_TIMEOUT)
+    except Exception:
+        value = int(IMAGE_TIMEOUT)
+    if value <= 0:
+        return None
+    return float(min(int(IMAGE_TIMEOUT_MAX), value))
+
+
+def get_image_job(job_id: str) -> dict[str, Any] | None:
+    job = _IMAGE_JOBS.get(str(job_id or ""))
+    if not job:
+        return None
+    return {k: v for k, v in job.items() if not str(k).startswith("_")}
+
+
+def _save_orphaned_image(job: dict[str, Any], result: dict[str, Any]) -> None:
+    """If the HTTP wait ran out, still file the finished PNG in Generated content."""
+    from backend.media import generated
+
+    saved = []
+    image = ""
+    for item in result.get("data") or []:
+        b64 = item.get("b64_json") or str(item.get("url") or "").split("base64,", 1)[-1]
+        if not b64:
+            continue
+        if not image:
+            image = f"data:image/png;base64,{b64}"
+        try:
+            import base64 as _b64
+
+            data = _b64.b64decode(b64)
+        except ValueError:
+            continue
+        record = generated.save_safely(
+            "images", data, ext="png",
+            label=str(job.get("prompt") or result.get("prompt") or "image")[:80],
+            meta={"prompt": job.get("prompt") or "", "model": result.get("model"),
+                  "size": result.get("size"), "steps": result.get("steps"), "seed": result.get("seed"),
+                  "mode": result.get("mode"), "strength": result.get("strength"), "source": "test",
+                  "job_id": job.get("id")},
+        )
+        if record:
+            saved.append(record["url"])
+    job["image"] = image
+    job["url"] = saved[0] if saved else ""
+    job["saved"] = saved
+
+
+async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = None, cwd: str | None = None) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
@@ -42,7 +101,10 @@ async def _run(argv: list[str], *, timeout: float, stdin: bytes | None = None, c
         cwd=cwd,
     )
     try:
-        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
+        if timeout is None or timeout <= 0:
+            out, err = await proc.communicate(stdin)
+        else:
+            out, err = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
@@ -95,7 +157,92 @@ def resolve_image_server(model: Any = None):
 
 
 async def generate_images(
-    body: dict[str, Any], *, server_override: Any = None, timeout: float = IMAGE_TIMEOUT, error_chars: int = 400
+    body: dict[str, Any], *, server_override: Any = None, timeout: float | None = None, error_chars: int = 400
+) -> dict[str, Any]:
+    """Run stable-diffusion.cpp and return the image.
+
+    ``timeout`` is how long the caller waits (default: Image Generation setting,
+    1800 s). 0 / None on the setting means wait as long as it takes. The subprocess
+    is not killed when that wait expires: the job keeps running and the tab can
+    pick the picture up from ``GET /api/engines/image/jobs/{id}`` or Generated content.
+    """
+    import uuid
+
+    # None = use the Image Generation setting; 0 = wait as long as it takes.
+    wait = image_timeout() if timeout is None else (None if timeout <= 0 else float(timeout))
+    job_id = uuid.uuid4().hex[:12]
+    job: dict[str, Any] = {
+        "id": job_id, "status": "running", "prompt": str(body.get("prompt") or "")[:4000],
+        "started": time.time(), "image": "", "url": "", "error": "", "saved": [],
+        "size": "", "steps": 0, "elapsed_seconds": 0, "model": "",
+    }
+    _IMAGE_JOBS[job_id] = job
+
+    async def work() -> None:
+        try:
+            # No subprocess kill cap: the HTTP wait (below) is what the user configured.
+            result = await _generate_images_impl(
+                body, server_override=server_override, timeout=None, error_chars=error_chars
+            )
+            job["_result"] = result
+            job["status"] = "completed"
+            job["size"] = result.get("size") or ""
+            job["steps"] = result.get("steps") or 0
+            job["elapsed_seconds"] = result.get("elapsed_seconds") or 0
+            job["model"] = result.get("model") or ""
+            image = ""
+            for item in result.get("data") or []:
+                b64 = item.get("b64_json") or str(item.get("url") or "").split("base64,", 1)[-1]
+                if b64:
+                    image = f"data:image/png;base64,{b64}"
+                    break
+            job["image"] = image
+            if job.get("orphaned"):
+                _save_orphaned_image(job, result)
+        except HTTPException as exc:
+            job["status"] = "error"
+            detail = exc.detail
+            job["error"] = detail.get("message", str(detail)) if isinstance(detail, dict) else str(detail)
+            job["_exc"] = exc
+        except Exception as exc:  # noqa: BLE001
+            job["status"] = "error"
+            job["error"] = str(exc) or "Image generation failed."
+
+    task = asyncio.create_task(work())
+    job["_task"] = task
+    try:
+        if wait is None:
+            await asyncio.shield(task)
+        else:
+            await asyncio.wait_for(asyncio.shield(task), timeout=wait)
+    except asyncio.TimeoutError:
+        if task.done() and job.get("status") == "completed":
+            return job["_result"]
+        job["orphaned"] = True
+        if task.done() and job.get("status") == "completed":
+            _save_orphaned_image(job, job["_result"])
+            return job["_result"]
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "code": "image_still_running",
+                "message": (
+                    f"Timed out after {int(wait)} s. The image is still being generated "
+                    "and will appear here (and in Generated content) when it finishes."
+                ),
+                "job_id": job_id,
+                "timeout_seconds": int(wait),
+            },
+        ) from None
+    if job.get("status") == "error":
+        if job.get("_exc") is not None:
+            raise job["_exc"]
+        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+    return job["_result"]
+
+
+async def _generate_images_impl(
+    body: dict[str, Any], *, server_override: Any = None, timeout: float | None = None, error_chars: int = 400
 ) -> dict[str, Any]:
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:

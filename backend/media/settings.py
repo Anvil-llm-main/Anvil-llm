@@ -26,6 +26,9 @@ DEFAULTS: dict[str, Any] = {
     "save_api_generated": True,
     "generated_max_mb": 2048,         # 0 = no size limit
     "generated_max_age_days": 30,     # 0 = keep forever
+    # How long the Image Generation tab waits for a picture (seconds). 0 = no limit; max 7200 (2 hours).
+    # The engine keeps running after this, so a late image can still be shown.
+    "image_timeout_seconds": 1800,
 }
 
 
@@ -62,6 +65,7 @@ def get_settings() -> dict[str, Any]:
         "save_api_generated": _as_bool(raw["save_api_generated"], DEFAULTS["save_api_generated"]),
         "generated_max_mb": _as_int(raw["generated_max_mb"], DEFAULTS["generated_max_mb"], 0, MAX_LIMIT_MB),
         "generated_max_age_days": _as_int(raw["generated_max_age_days"], DEFAULTS["generated_max_age_days"], 0, MAX_AGE_DAYS),
+        "image_timeout_seconds": _as_int(raw["image_timeout_seconds"], DEFAULTS["image_timeout_seconds"], 0, 7200),
     }
 
 
@@ -94,4 +98,9 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         if not 0 <= days <= MAX_AGE_DAYS:
             raise ValueError(f"generated_max_age_days must be between 0 (keep forever) and {MAX_AGE_DAYS}.")
         config.set_setting(_key("generated_max_age_days"), str(days))
+    if patch.get("image_timeout_seconds") is not None:
+        seconds = _as_int(patch["image_timeout_seconds"], -1, -1, 7201)
+        if not 0 <= seconds <= 7200:
+            raise ValueError("image_timeout_seconds must be 0 (no limit) or up to 7200 (2 hours).")
+        config.set_setting(_key("image_timeout_seconds"), str(seconds))
     return get_settings()

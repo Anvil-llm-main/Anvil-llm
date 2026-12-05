@@ -2,6 +2,17 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9g
+
+Fix: **Image Generation no longer dies at a hidden 10–15 minute cap, and a late picture is not lost.** With Flux on CPU the tab could show "timed out after 600s" (or 900s, the previous engine wait) while stable-diffusion.cpp was still working; the result never appeared in the tab because the wait killed the HTTP request (and previously the process).
+
+- New **Timeout (seconds)** field in Settings → Image Generation, next to Size and Steps. Default 1800 (30 minutes), maximum 7200 (2 hours), 0 means wait as long as it takes. Saved with the other media settings (`media_image_timeout_seconds`).
+- That value is used as the HTTP wait around every image render: the Image Generation test box, `/v1/images/generations` and `/v1/images/edits`, and the image-server Test button. The sd.cpp process is no longer killed when the wait expires.
+- If the wait still runs out, the API returns 504 `image_still_running` with a `job_id`. The tab keeps watching `GET /api/engines/image/jobs/{id}` (and Generated content as a fallback) and shows the picture when it is ready. The finished PNG is saved to Generated content.
+- The shipped nginx config (`deploy/nginx-llm-dash.conf`) `proxy_read_timeout` / `proxy_send_timeout` is raised from 3600s to 7500s so a 2-hour wait can pass through nginx. **Aibackend is not changed automatically** — if its nginx still has a shorter timeout (or 600s), the HTTP connection can drop early; the tab should still pick up the finished image via the job / Generated content watch. Reload nginx there after copying the new values if you want the request itself to stay open for the full wait.
+
+The LLM `/v1` proxy and embeddings client still use a separate 600s httpx timeout; that is not used for image generation. The frontend `fetch` has no AbortController cap of its own.
+
 ## v1.5.9f
 
 Fix: **the Image Model card can switch T5-XXL (and other) versions.** 1.5.9e added the version dropdown to the server picker in `app.js`, but Ben's Flux "In use" view is the built-in Image Model card, rendered by `frontend/js/media.js`. That card had no variant dropdown and only showed Download on missing rows, so a present `t5xxl_fp16.safetensors` had no way to change to Q8_0.
