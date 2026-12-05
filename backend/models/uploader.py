@@ -1,4 +1,4 @@
-"""Chunked .gguf model uploads with atomic finalize and disk-space checks."""
+"""Chunked .gguf / .safetensors model uploads with atomic finalize and disk-space checks."""
 
 from __future__ import annotations
 
@@ -39,6 +39,11 @@ GGUF_MAGIC = b"GGUF"
 GGUF_VERSIONS = {1, 2, 3}
 GGUF_MIN_SIZE = 24
 INVALID_GGUF_MESSAGE = "Invalid GGUF file: header does not match GGUF format."
+INVALID_SAFETENSORS_MESSAGE = "Invalid .safetensors file: header does not match the safetensors format."
+GGUF_ONLY = (".gguf",)
+# v1.5.9c: image models and diffusion components (VAE / text encoders) are often .safetensors.
+UPLOAD_SUFFIXES = (".gguf", ".safetensors")
+SAFETENSORS_MIN_SIZE = 10
 
 _SESSIONS: dict[str, dict[str, Any]] = {}
 _LOCK = Lock()
@@ -71,6 +76,27 @@ def inspect_gguf_header(data: bytes, *, require_full_header: bool = False) -> No
             raise _http_error(400, INVALID_GGUF_MESSAGE)
 
 
+def inspect_safetensors_header(data: bytes) -> None:
+    """A .safetensors file starts with a little-endian u64 JSON-header length, then '{'."""
+    if len(data) < 9:
+        raise _http_error(400, INVALID_SAFETENSORS_MESSAGE)
+    length = int.from_bytes(data[:8], "little")
+    if not (2 <= length <= 100 * 1024 * 1024) or data[8:9] != b"{":
+        raise _http_error(400, INVALID_SAFETENSORS_MESSAGE)
+
+
+def is_safetensors_name(name: str) -> bool:
+    return str(name).lower().endswith(".safetensors")
+
+
+def inspect_upload_prefix(filename: str, data: bytes, *, full: bool) -> None:
+    """Check the first bytes of an upload against the format its file name claims."""
+    if is_safetensors_name(filename):
+        inspect_safetensors_header(data)
+    else:
+        inspect_gguf_header(data, require_full_header=full)
+
+
 def _read_part_prefix(session: dict[str, Any], length: int = GGUF_MIN_SIZE) -> bytes:
     fd = session.get("fd")
     if fd is not None:
@@ -97,7 +123,16 @@ def abort_upload_session(upload_id: str) -> None:
         pass
 
 
-def sanitize_filename(raw: str) -> str:
+def only_suffixes_message(suffixes: tuple[str, ...], verb: str) -> str:
+    """'Only .gguf model files can be uploaded.' / 'Only .gguf and .safetensors files can be downloaded.'"""
+    names = list(suffixes)
+    if tuple(names) == GGUF_ONLY:
+        return f"Only .gguf model files can be {verb}."
+    listed = ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else names[0]
+    return f"Only {listed} files can be {verb}."
+
+
+def sanitize_filename(raw: str, suffixes: tuple[str, ...] = GGUF_ONLY, *, verb: str = "uploaded") -> str:
     if not raw or not str(raw).strip():
         raise _http_error(400, "Filename is required.")
     text = str(raw).strip()
@@ -113,15 +148,15 @@ def sanitize_filename(raw: str) -> str:
     if not name or name.startswith("."):
         raise _http_error(400, "Filename must not start with a dot.")
     stem, dot, suffix = name.rpartition(".")
-    if not dot or suffix.lower() != "gguf":
-        raise _http_error(400, "Only .gguf model files can be uploaded.")
+    if not dot or f".{suffix.lower()}" not in tuple(item.lower() for item in suffixes):
+        raise _http_error(400, only_suffixes_message(suffixes, verb))
     if not stem:
         raise _http_error(400, "Filename is not allowed.")
     safe_stem = SAFE_NAME_RE.sub("_", stem).strip("._")
     if not safe_stem:
         raise _http_error(400, "Filename is not allowed.")
     safe_stem = safe_stem[:180]
-    return f"{safe_stem}.gguf"
+    return f"{safe_stem}.{suffix.lower()}"
 
 
 def resolve_upload_folder(raw: str) -> Path:
@@ -296,10 +331,13 @@ def _drop_session(upload_id: str) -> dict[str, Any] | None:
 @router.post("/init")
 def init_upload(body: UploadInit) -> dict:
     cleanup_stale_uploads()
-    filename = sanitize_filename(body.filename)
+    filename = sanitize_filename(body.filename, UPLOAD_SUFFIXES)
     folder = resolve_upload_folder(body.target_folder)
     size_bytes = int(body.size_bytes)
-    if size_bytes < GGUF_MIN_SIZE:
+    if is_safetensors_name(filename):
+        if size_bytes < SAFETENSORS_MIN_SIZE:
+            raise _http_error(400, INVALID_SAFETENSORS_MESSAGE)
+    elif size_bytes < GGUF_MIN_SIZE:
         raise _http_error(400, INVALID_GGUF_MESSAGE)
 
     disk = folder_disk(folder)
@@ -408,7 +446,7 @@ async def upload_chunk(
     if offset == 0:
         try:
             prefix = _read_part_prefix(session, GGUF_MIN_SIZE if written >= GGUF_MIN_SIZE else max(written, 8))
-            inspect_gguf_header(prefix, require_full_header=written >= GGUF_MIN_SIZE)
+            inspect_upload_prefix(session["filename"], prefix, full=written >= GGUF_MIN_SIZE)
         except HTTPException:
             abort_upload_session(upload_id)
             raise
@@ -441,7 +479,7 @@ def complete_upload(upload_id: str) -> dict:
             f"Upload is incomplete: received {received} bytes, expected {expected}.",
         )
     try:
-        inspect_gguf_header(_read_part_prefix(session, GGUF_MIN_SIZE), require_full_header=True)
+        inspect_upload_prefix(session["filename"], _read_part_prefix(session, GGUF_MIN_SIZE), full=True)
     except HTTPException:
         abort_upload_session(upload_id)
         raise

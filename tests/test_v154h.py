@@ -27,15 +27,15 @@ def _run(coro):
 
 
 def test_version_154h():
-    assert __version__ == "1.5.9b"
-    assert 'version = "1.5.9b"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9b' in INDEX
-    assert 'id="dashboard-version">v1.5.9b' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9b' in INDEX
-    assert "Anvil-LLM v1.5.9b" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9b"' in APP
-    assert 'href="/css/styles.css?v=1.5.9b"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9b">' in INDEX
+    assert __version__ == "1.5.9c"
+    assert 'version = "1.5.9c"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9c' in INDEX
+    assert 'id="dashboard-version">v1.5.9c' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9c' in INDEX
+    assert "Anvil-LLM v1.5.9c" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9c"' in APP
+    assert 'href="/css/styles.css?v=1.5.9c"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9c">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
     assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4g\n")
@@ -44,7 +44,7 @@ def test_version_154h():
     assert "model_preset" in changelog
     assert "Image Generation Setup" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9b"' in readme
+    assert '"version": "1.5.9c"' in readme
     assert "## v1.5.5 highlights" in readme
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4g")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4f")

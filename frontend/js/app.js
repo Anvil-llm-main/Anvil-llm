@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9b";
+    const label = data?.version ? `v${data.version}` : "v1.5.9c";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -5093,14 +5093,30 @@ function isGgufFile(file) {
   if (!file || !file.name) return false;
   const name = file.name.split(/[/\\]/).pop() || "";
   if (!name || name.startsWith(".")) return false;
-  return name.toLowerCase().endsWith(".gguf");
+  const lower = name.toLowerCase();
+  // v1.5.9c: image models and components (VAE / text encoders) are usually .safetensors.
+  return lower.endsWith(".gguf") || lower.endsWith(".safetensors");
+}
+
+function isSafetensorsFile(file) {
+  return Boolean(file?.name) && file.name.toLowerCase().endsWith(".safetensors");
 }
 
 
 const GGUF_MAGIC = [0x47, 0x47, 0x55, 0x46];
 const GGUF_VERSIONS = new Set([1, 2, 3]);
 
+async function peekSafetensorsHeader(file) {
+  const reason = "Invalid .safetensors file: header does not match the safetensors format.";
+  if (!file || file.size < 10) return { ok: false, reason };
+  const view = new DataView(await file.slice(0, 9).arrayBuffer());
+  const length = Number(view.getBigUint64(0, true));
+  if (!(length >= 2 && length <= 100 * 1024 * 1024) || view.getUint8(8) !== 0x7b) return { ok: false, reason };
+  return { ok: true };
+}
+
 async function peekGgufHeader(file) {
+  if (isSafetensorsFile(file)) return peekSafetensorsHeader(file);
   if (!file || file.size < 24) {
     return { ok: false, reason: "Invalid GGUF file: header does not match GGUF format." };
   }
@@ -5342,7 +5358,7 @@ async function uploadGguf(file) {
     return;
   }
   if (!isGgufFile(file)) {
-    showToast("Only .gguf model files can be uploaded.", "error");
+    showToast("Only .gguf and .safetensors files can be uploaded.", "error");
     return;
   }
   const header = await peekGgufHeader(file);

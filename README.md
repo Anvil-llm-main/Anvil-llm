@@ -22,7 +22,12 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9b"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9c"}`.
+
+## v1.5.9c highlights
+
+- **Fix: image component downloads.** The Download buttons (and **Download all missing**) for a Flux or Qwen-Image VAE, CLIP-L and T5-XXL text encoder failed with "Only .gguf model files can be uploaded." They now download `.safetensors` files properly, and the error messages name the formats that are allowed.
+- **Upload Model accepts `.safetensors`** (image models and components) as well as `.gguf`, with a header check for each.
 
 ## v1.5.9b highlights
 
@@ -87,7 +92,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 
 | Channel | Branch | Versions |
 |---|---|---|
-| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b` … |
+| Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c` … |
 | Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:

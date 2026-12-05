@@ -41,6 +41,7 @@ from backend.models.uploader import (
     DISK_HEADROOM,
     INVALID_GGUF_MESSAGE,
     inspect_gguf_header,
+    only_suffixes_message,
     sanitize_filename,
 )
 
@@ -145,7 +146,7 @@ def sanitize_repo_path(raw: str, suffixes: tuple[str, ...] = GGUF_ONLY) -> str:
     if Path(text).name.startswith("."):
         raise _http_error(400, "Filename must not start with a dot.")
     if not text.lower().endswith(tuple(suffixes)):
-        raise _http_error(400, "Only .gguf model files can be downloaded.")
+        raise _http_error(400, only_suffixes_message(tuple(suffixes), "downloaded"))
     return text
 
 
@@ -829,7 +830,9 @@ async def start_download(body: DownloadStart, *, suffixes: tuple[str, ...] = GGU
 
 
 async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key: tuple[str, ...]) -> dict[str, Any]:
-    basename = sanitize_filename(Path(rel_path).name)
+    # v1.5.9c: keep the file's own extension. This used the upload check (.gguf only), so every
+    # .safetensors component (VAE / CLIP / T5) failed with "Only .gguf model files can be uploaded."
+    basename = sanitize_filename(Path(rel_path).name, COMPONENT_SUFFIXES, verb="downloaded")
     file_format = "safetensors" if rel_path.lower().endswith(".safetensors") else "gguf"
     url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source, suffixes=(Path(rel_path).suffix.lower(),))
     radar = await _radar_precheck(url, f"{repo_id}/{rel_path}") if file_format == "gguf" else None

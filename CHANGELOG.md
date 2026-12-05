@@ -2,6 +2,16 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9c
+
+Fix: **image component downloads work for `.safetensors`.** On Aibackend, with the Flux model selected, the VAE (`ae.safetensors`), CLIP-L and T5-XXL Download buttons each failed with "Only .gguf model files can be uploaded." and **Download all missing** did the same.
+
+- Root cause: the download engine (`backend/marketplace/downloads.py` `_start_download`) named the destination file with the *upload* sanitiser (`backend/models/uploader.py` `sanitize_filename`), which only accepts `.gguf` and renamed every file to `.gguf`. The file-type check on the Download request itself already allowed `.safetensors`, so only components in that format (VAE, CLIP, T5 fp16, Qwen-Image VAE, Wan VAE…) failed; `.gguf` components worked.
+- `sanitize_filename` now takes the allowed suffixes and keeps the file's own extension. Downloads allow `.gguf` and `.safetensors`; the default stays `.gguf` only.
+- Error messages are now accurate: "Only .gguf and .safetensors files can be downloaded / uploaded."
+- **Upload Model accepts `.safetensors`** (image models, VAEs, text encoders) as well as `.gguf`. The server checks the safetensors header (and still checks GGUF headers for `.gguf`); the browser checks it before uploading.
+- Tests: `tests/test_v159c_safetensors_components.py` (every component download path, the component endpoint, upload init/header checks).
+
 ## v1.5.9b
 
 Fix: **an image server switched to another model no longer passes the old model's files to sd.cpp.** On Aibackend the server "Image" was switched from a Wan setup to SD1.5 but kept `sd_vae` = `wan_2.1_vae.safetensors` and `sd_t5xxl` = `umt5_xxl_fp8_e4m3fn_scaled.safetensors`. In *auto* mode any text-encoder field switched the launch to `--diffusion-model` (split weights) with no `-m`, so stable-diffusion.cpp had no main model to read and failed with "get sd version from file failed: ''" (HTTP 502 on Test and `/v1/images/generations`).
