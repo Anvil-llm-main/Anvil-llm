@@ -59,9 +59,21 @@ def get_image_job(job_id: str) -> dict[str, Any] | None:
     return {k: v for k, v in job.items() if not str(k).startswith("_")}
 
 
-def _save_orphaned_image(job: dict[str, Any], result: dict[str, Any]) -> None:
-    """If the HTTP wait ran out, still file the finished PNG in Generated content."""
+def _save_job_image(job: dict[str, Any], result: dict[str, Any], *, source: str = "test", force: bool = False) -> None:
+    """File the finished PNG in Generated content (and when the client has already disconnected)."""
+    if job.get("saved"):
+        if result is not None and not result.get("saved"):
+            result["saved"] = list(job["saved"])
+        return
     from backend.media import generated
+    from backend.media import settings as media_settings
+
+    cfg = media_settings.get_settings()
+    if not force:
+        if not cfg["save_generated"]:
+            return
+        if source != "test" and not cfg["save_api_generated"]:
+            return
 
     saved = []
     image = ""
@@ -82,14 +94,16 @@ def _save_orphaned_image(job: dict[str, Any], result: dict[str, Any]) -> None:
             label=str(job.get("prompt") or result.get("prompt") or "image")[:80],
             meta={"prompt": job.get("prompt") or "", "model": result.get("model"),
                   "size": result.get("size"), "steps": result.get("steps"), "seed": result.get("seed"),
-                  "mode": result.get("mode"), "strength": result.get("strength"), "source": "test",
+                  "mode": result.get("mode"), "strength": result.get("strength"), "source": source,
                   "job_id": job.get("id")},
         )
         if record:
             saved.append(record["url"])
-    job["image"] = image
-    job["url"] = saved[0] if saved else ""
+    job["image"] = image or job.get("image") or ""
+    job["url"] = saved[0] if saved else job.get("url") or ""
     job["saved"] = saved
+    if result is not None:
+        result["saved"] = saved
 
 
 async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = None, cwd: str | None = None) -> tuple[int, bytes, bytes]:
@@ -197,8 +211,7 @@ async def generate_images(
                     image = f"data:image/png;base64,{b64}"
                     break
             job["image"] = image
-            if job.get("orphaned"):
-                _save_orphaned_image(job, result)
+            _save_job_image(job, result, source=str(body.get("_anvil_source") or "test"), force=bool(job.get("orphaned")))
         except HTTPException as exc:
             job["status"] = "error"
             detail = exc.detail
@@ -220,7 +233,7 @@ async def generate_images(
             return job["_result"]
         job["orphaned"] = True
         if task.done() and job.get("status") == "completed":
-            _save_orphaned_image(job, job["_result"])
+            _save_job_image(job, job["_result"], source=str(body.get("_anvil_source") or "test"), force=True)
             return job["_result"]
         raise HTTPException(
             status_code=504,
@@ -234,6 +247,13 @@ async def generate_images(
                 "timeout_seconds": int(wait),
             },
         ) from None
+    except asyncio.CancelledError:
+        # v1.5.9h: the browser (or a proxy) dropped the request; keep rendering and save
+        # the PNG to Generated content when it finishes.
+        job["orphaned"] = True
+        if task.done() and job.get("status") == "completed" and job.get("_result"):
+            _save_job_image(job, job["_result"], source=str(body.get("_anvil_source") or "test"), force=True)
+        raise
     if job.get("status") == "error":
         if job.get("_exc") is not None:
             raise job["_exc"]
@@ -331,6 +351,31 @@ async def _generate_images_impl(
         dims = media_images.dimensions(init_bytes)
         if dims:
             width, height = media_images.fit_size(*dims)
+    from backend.models.diffusion import STOCK_CFG, STOCK_STEPS, generation_defaults
+
+    # v1.5.9h: architecture-aware cfg / sampler / steps when the caller did not set them
+    # (or only sent the stock CFG 7 / 20 steps that the old test box always injected).
+    profile = generation_defaults(str(model))
+    body = dict(body)
+    raw_cfg = body.get("cfg_scale")
+    raw_steps = body.get("steps")
+    raw_sampler = str(body.get("sampler") or body.get("sampling_method") or "").strip()
+    try:
+        looks_stock_cfg = raw_cfg not in (None, "") and float(raw_cfg) == STOCK_CFG
+    except (TypeError, ValueError):
+        looks_stock_cfg = False
+    try:
+        looks_stock_steps = raw_steps not in (None, "") and int(raw_steps) == STOCK_STEPS
+    except (TypeError, ValueError):
+        looks_stock_steps = False
+    if raw_cfg in (None, "") or (looks_stock_cfg and profile["cfg_scale"] != STOCK_CFG):
+        body.pop("cfg_scale", None)
+        defaults = {**defaults, "sd_cfg_scale": profile["cfg_scale"]}
+    if raw_steps in (None, "") or (looks_stock_steps and profile["steps"] != STOCK_STEPS):
+        body.pop("steps", None)
+        defaults = {**defaults, "sd_steps": profile["steps"]}
+    if not raw_sampler and profile["sampler"]:
+        defaults = {**defaults, "sd_sampler": profile["sampler"]}
     try:
         steps = max(1, min(150, int(body.get("steps") or defaults["sd_steps"])))
         count = max(1, min(4, int(body.get("n") or 1)))
@@ -384,6 +429,10 @@ async def _generate_images_impl(
         "elapsed_seconds": round(time.perf_counter() - started, 2),
         "seed": seed,
         "mode": ("edit" if init_flag == "--ref-image" else "img2img") if init_bytes else "txt2img",
+        "cfg_scale": cfg,
+        "sampler": sampler,
+        "applied_defaults": {k: profile[k] for k in ("architecture", "cfg_scale", "sampler", "steps", "hint")},
+        "hint": profile.get("hint") or "",
     }
     if strength is not None and init_flag == "--init-img":
         result["strength"] = strength

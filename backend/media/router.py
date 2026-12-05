@@ -72,7 +72,7 @@ def image_models_payload() -> dict[str, Any]:
     from backend.models.scanner import scan_all_models
     from backend.runner.manager import diffusion_servers
 
-    from backend.models.diffusion import VIDEO_NOTE, image_fallback, is_video_model
+    from backend.models.diffusion import VIDEO_NOTE, generation_defaults, image_fallback, is_video_model
 
     cfg = registry.get_config("image")
     current = cfg.get("model") or ""
@@ -106,6 +106,7 @@ def image_models_payload() -> dict[str, Any]:
             "architecture": item.get("diffusion_arch") or "Unknown",
             "components": components,
             "missing": [c["label"] for c in components if c.get("required") and not c.get("present")],
+            "generation_defaults": generation_defaults(item.get("filename") or item["path"], item.get("diffusion_arch") or ""),
             "current": item["path"] == current,
             "video": False,
             "selectable": True,

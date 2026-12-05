@@ -281,6 +281,56 @@ def architecture_for(name: str, architecture: str = "") -> str:
     return "Unknown"
 
 
+# Stock Image Generation defaults (SD 1.5 / SDXL). Used to tell "the user never set this"
+# from a client that always sends cfg 7 / 20 steps (the Image Generation tab used to do that).
+STOCK_CFG = 7.0
+STOCK_STEPS = 20
+
+
+def generation_defaults(name: str, architecture: str = "") -> dict[str, Any]:
+    """Recommended cfg / sampler / steps from the sd.cpp model docs (docs/models/*.md).
+
+    Applied when the request does not set them (or only sends the stock cfg 7 / 20 steps).
+    Flux.dev: cfg 1, euler, 20 steps. Flux schnell: cfg 1, euler, 4 steps.
+    """
+    arch = architecture_for(name, architecture)
+    lower = Path(str(name or "")).name.lower()
+    cfg, sampler, steps, hint = STOCK_CFG, "", STOCK_STEPS, ""
+    if arch == "Flux":
+        if re.search(r"schnell", lower):
+            cfg, sampler, steps = 1.0, "euler", 4
+            hint = "Flux schnell: CFG 1, euler and 4 steps applied automatically"
+        else:
+            cfg, sampler, steps = 1.0, "euler", 20
+            hint = "Flux: CFG 1 and euler applied automatically"
+    elif arch == "SD3":
+        cfg, sampler = 4.5, "euler"
+        hint = "SD3: CFG 4.5 and euler applied automatically"
+    elif arch == "Chroma":
+        cfg, sampler = 4.0, "euler"
+        hint = "Chroma: CFG 4 and euler applied automatically"
+    elif arch == "Z-Image":
+        if re.search(r"turbo", lower):
+            cfg, steps = 1.0, 8
+            hint = "Z-Image-Turbo: CFG 1 and 8 steps applied automatically"
+        else:
+            cfg = 5.0
+            hint = "Z-Image: CFG 5 applied automatically"
+    elif arch == "Qwen-Image":
+        cfg, sampler = 2.5, "euler"
+        hint = "Qwen-Image: CFG 2.5 and euler applied automatically"
+    elif arch in {"SDXL", "SD1.5", "SD2"} and re.search(r"lightning|turbo|hyper", lower):
+        cfg, sampler, steps = 1.0, "euler", 8
+        hint = f"{arch} Lightning/Turbo: CFG 1 and 8 steps applied automatically"
+    return {
+        "architecture": arch,
+        "cfg_scale": cfg,
+        "sampler": sampler,
+        "steps": steps,
+        "hint": hint,
+    }
+
+
 def required_components(name: str, architecture: str = "") -> list[tuple[str, bool]]:
     label = architecture_for(name, architecture)
     for arch_label, _, _, components in ARCHITECTURES:

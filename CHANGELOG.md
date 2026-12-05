@@ -2,6 +2,21 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9h
+
+Fix: **Flux (and other split-weight models) no longer run with CFG 7.** On Aibackend the built-in image engine ran Flux dev as `sd-cli --cfg-scale 7` with no sampler. CFG 7 is the old SD 1.5 default: for Flux it doubles the compute and degrades the picture. sd.cpp recommends `--cfg-scale 1.0` and `--sampling-method euler` (schnell also uses 4 steps).
+
+- New `generation_defaults()` (`backend/models/diffusion.py`) applies the sd.cpp-docs values when the request leaves cfg / sampler / steps unset, or only sends the stock CFG 7 / 20 steps:
+  - **Flux dev / Kontext:** CFG 1, euler, 20 steps.
+  - **Flux schnell:** CFG 1, euler, 4 steps.
+  - **SD3:** CFG 4.5, euler.
+  - **Chroma:** CFG 4, euler.
+  - **Z-Image-Turbo:** CFG 1, 8 steps; **Z-Image (base):** CFG 5.
+  - **Qwen-Image:** CFG 2.5, euler.
+  - **SDXL / SD 1.5 / SD2 Lightning, Turbo or Hyper:** CFG 1, euler, 8 steps.
+- Used for the Image Generation test box and `/v1/images/generations` / `/edits`. The test box no longer injects CFG 7. A **CFG** field and a hint ("Flux: CFG 1 and euler applied automatically") show what will be used; suggested steps update when you pick a schnell or Turbo model if you haven't changed them.
+- **Generated content is saved even if the client disconnects** (Chrome dropping the request or a proxy closing the connection). The render keeps running and the PNG is filed when it finishes (1.5.9g already did this for the HTTP wait timing out).
+
 ## v1.5.9g
 
 Fix: **Image Generation no longer dies at a hidden 10–15 minute cap, and a late picture is not lost.** With Flux on CPU the tab could show "timed out after 600s" (or 900s, the previous engine wait) while stable-diffusion.cpp was still working; the result never appeared in the tab because the wait killed the HTTP request (and previously the process).

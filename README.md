@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9g"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9h"}`.
+
+## v1.5.9h highlights
+
+- **Architecture-aware image defaults.** Flux dev now uses CFG 1 and the euler sampler (schnell: CFG 1, euler, 4 steps) instead of the stock CFG 7, which doubled the work and hurt quality. SD3, Chroma, Z-Image, Qwen-Image and Lightning/Turbo checkpoints get the values from the sd.cpp docs when you haven't set your own. The Image Generation tab shows a hint such as "Flux: CFG 1 and euler applied automatically", and a CFG field.
 
 ## v1.5.9g highlights
 
@@ -109,7 +113,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

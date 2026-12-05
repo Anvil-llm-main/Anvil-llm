@@ -137,8 +137,12 @@ async function rewritePrompt() {
 }
 
 /** Body for /api/engines/image/test from the test box (exported for tests). */
-export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength }) {
-  const body = { prompt, size, steps: Number(steps) || 20, prompt_mode: mode };
+export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength, cfg }) {
+  const body = { prompt, size, prompt_mode: mode };
+  const stepNum = Number(steps);
+  if (Number.isFinite(stepNum) && stepNum > 0) body.steps = stepNum;
+  const cfgNum = Number(cfg);
+  if (cfg !== undefined && cfg !== null && String(cfg).trim() !== "" && Number.isFinite(cfgNum)) body.cfg_scale = cfgNum;
   if (mode === "advanced") {
     body.prompt = (enhanced || "").trim() || prompt;
     body.original_prompt = prompt;
@@ -161,10 +165,16 @@ function showImageResult(data) {
   const extra = data.mode && data.mode !== "txt2img" ? ` · ${data.mode}${data.strength !== undefined ? ` ${data.strength}` : ""}` : "";
   const bits = [
     data.size, data.steps ? `${data.steps} steps` : "",
+    data.cfg_scale !== undefined && data.cfg_scale !== "" ? `CFG ${data.cfg_scale}` : "",
+    data.sampler ? data.sampler : "",
     data.elapsed_seconds ? `${data.elapsed_seconds}s` : "",
     data.model, extra, data.saved?.length ? "saved" : "",
   ].filter(Boolean);
   setText("image-test-result", bits.join(" · ") || "Image ready.", "ok");
+  if (data.hint) {
+    const hint = $("image-arch-defaults");
+    if (hint) { hint.hidden = false; hint.textContent = data.hint; }
+  }
   if (data.notice) toast(data.notice, "error"); // v1.5.9: saved image model was a video model
   const used = $("image-used-prompt");
   if (used) {
@@ -245,7 +255,7 @@ async function generateImage() {
   try {
     const body = buildImageRequest({
       mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
-      init: initImage, strength: $("img2img-strength")?.value,
+      init: initImage, strength: $("img2img-strength")?.value, cfg: $("image-test-cfg")?.value,
     });
     const data = await ctx.api("/api/engines/image/test", { method: "POST", body: JSON.stringify(body) });
     showImageResult(data);
@@ -359,6 +369,31 @@ function renderModelSelect() {
   const current = imageModels.models.find((item) => item.current && !item.video)?.path || imageModels.fallback || "";
   select.value = keep && usable(keep) ? keep : current && usable(current) ? current : [...select.options].find((o) => !o.disabled)?.value || "";
   renderRequirements();
+  applyArchitectureHints();
+}
+
+function applyArchitectureHints() {
+  // v1.5.9h: show Flux/SD3/… recommended CFG and steps, and prefill if the user hasn't changed them.
+  const model = selectedModel() || imageModels.models.find((item) => item.current && !item.video) || null;
+  const defaults = model?.generation_defaults || null;
+  const hint = $("image-arch-defaults");
+  if (hint) {
+    hint.hidden = !defaults?.hint;
+    hint.textContent = defaults?.hint || "";
+  }
+  const steps = $("image-test-steps");
+  if (steps && defaults?.steps) {
+    const current = Number(steps.value);
+    const prev = Number(steps.dataset.suggested || 20);
+    if (!current || current === prev) steps.value = String(defaults.steps);
+    steps.dataset.suggested = String(defaults.steps);
+  }
+  const cfg = $("image-test-cfg");
+  if (cfg && defaults && defaults.cfg_scale != null) {
+    const prev = cfg.dataset.suggested;
+    if (!String(cfg.value).trim() || (prev !== undefined && cfg.value === prev)) cfg.value = String(defaults.cfg_scale);
+    cfg.dataset.suggested = String(defaults.cfg_scale);
+  }
 }
 
 function renderRequirements() {
@@ -891,7 +926,7 @@ function bind() {
   $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));
   $("img2img-clear")?.addEventListener("click", () => clearInitImage());
   $("img2img-strength")?.addEventListener("input", (event) => setText("img2img-strength-readout", Number(event.target.value).toFixed(2)));
-  $("image-model-select")?.addEventListener("change", () => renderRequirements());
+  $("image-model-select")?.addEventListener("change", () => { renderRequirements(); applyArchitectureHints(); });
   $("image-model-use")?.addEventListener("click", () => useModel($("image-model-select")?.value));
   $("image-model-refresh")?.addEventListener("click", () => loadImageModels());
   $("voice-upload-btn")?.addEventListener("click", () => uploadVoice());

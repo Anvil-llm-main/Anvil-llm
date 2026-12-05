@@ -175,8 +175,9 @@ class ImageTestBody(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=4000)
     negative_prompt: str | None = Field(default=None, max_length=2000)
     size: str = Field(default="512x512", max_length=11)
-    steps: int = Field(default=20, ge=1, le=150)
-    cfg_scale: float = Field(default=7.0, ge=0, le=30)
+    steps: int | None = Field(default=None, ge=1, le=150)
+    cfg_scale: float | None = Field(default=None, ge=0, le=30)
+    sampler: str | None = Field(default=None, max_length=20)
     seed: int = -1
     # v1.5.7: prompt modes + img2img
     prompt_mode: str = Field(default="original", max_length=10)
@@ -191,6 +192,10 @@ async def test_image(body: ImageTestBody) -> dict:
     from backend.media import service
 
     payload = {k: v for k, v in body.model_dump().items() if v is not None and k != "prompt_mode"}
+    # v1.5.9h: do not inject stock CFG 7 / 20 steps when the tab left them unset.
+    for key in ("cfg_scale", "steps", "sampler", "sampling_method"):
+        if key not in body.model_fields_set:
+            payload.pop(key, None)
     if not body.init_image:
         payload.pop("strength", None)
         payload.pop("image_mode", None)

@@ -38,6 +38,7 @@ async def generate(
         original = info["original"] if info else original
     payload = {key: value for key, value in body.items() if key not in {"prompt_mode", "original_prompt"}}
     payload["prompt"] = prompt
+    payload["_anvil_source"] = source
     result = await generate_images(payload)
     result["prompt_mode"] = mode
     result["prompt"] = prompt
@@ -49,7 +50,7 @@ async def generate(
     should_save = cfg["save_generated"] if save is None else save
     if source != "test":
         should_save = should_save and cfg["save_api_generated"]
-    if should_save:
+    if should_save and not result.get("saved"):
         saved = []
         for item in result.get("data") or []:
             b64 = item.get("b64_json") or str(item.get("url") or "").split("base64,", 1)[-1]
