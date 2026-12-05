@@ -111,7 +111,7 @@ class ParallelUploadTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9e")
+        self.assertEqual(self.health.get("version"), "1.5.9f")
 
     def test_init_advertises_large_chunks_and_concurrency(self):
         status, init = _request(

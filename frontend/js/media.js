@@ -11,7 +11,9 @@ let bound = false;
 let mediaSettings = null;
 let imageModels = { models: [], current: {}, served_by: null };
 let componentCatalogue = null;
+let componentCataloguePromise = null;
 const componentJobs = {}; // component id -> download job
+const componentVariantChoice = {}; // component id -> variant id (dropdown)
 let initImage = null; // data URL of the img2img source picture
 
 const $ = (id) => document.getElementById(id);
@@ -306,9 +308,11 @@ function renderRequirements() {
       optional: "optional (built into most checkpoints)",
     }[state];
     li.textContent = `${{ selected: "✓", present: "✓", missing: "✗", optional: "○" }[state]} ${comp.label} (${comp.flag}) — ${text}`;
-    if (state === "missing") {
-      missing.push(comp);
-      li.append(" ", downloadControl(comp));
+    if (state === "missing") missing.push(comp);
+    // v1.5.9f: missing rows get Download; present/in-use rows with more than one variant get a version switcher.
+    const variants = componentCatalogue?.[comp.id]?.variants || [];
+    if (state === "missing" || (state !== "optional" && variants.length > 1)) {
+      li.append(" ", downloadControl(comp, state));
     }
     list.append(li);
   });
@@ -317,12 +321,46 @@ function renderRequirements() {
   if (downloadable.length > 1) {
     const all = el("button", "btn btn-accent-outline btn-compact sd-download-all", "Download all missing");
     all.type = "button";
-    all.addEventListener("click", () => downloadable.forEach((comp) => startDownload(comp.id)));
+    all.addEventListener("click", () => downloadable.forEach((comp) => startDownload(comp.id, chosenVariantId(comp))));
     box.append(all);
   }
   if (missing.length) {
     box.append(el("small", "hint", `This model can't run until ${missing.map((c) => c.label).join(" and ")} ${missing.length > 1 ? "are" : "is"} downloaded. Downloads go to your models folder and are wired up automatically.`));
   }
+}
+
+function variantMatchesPath(variant, path) {
+  if (!variant || !path) return false;
+  if (variant.path && variant.path === path) return true;
+  const name = variant.filename || String(variant.file || "").split("/").pop() || "";
+  return Boolean(name) && path.split(/[/\\]/).pop() === name;
+}
+
+function defaultVariant(cid, comp) {
+  const variants = componentCatalogue?.[cid]?.variants || [];
+  const chosen = componentVariantChoice[cid];
+  if (chosen) {
+    const picked = variants.find((v) => v.id === chosen);
+    if (picked) return picked;
+  }
+  const wired = comp?.selected || comp?.matches?.[0] || "";
+  const fromDisk = variants.find((v) => variantMatchesPath(v, wired));
+  if (fromDisk) return fromDisk;
+  return variants.find((v) => v.default) || variants[0] || null;
+}
+
+function chosenVariantId(comp) {
+  return componentVariantChoice[comp.id] || defaultVariant(comp.id, comp)?.id || "";
+}
+
+function loadComponentCatalogue(force = false) {
+  if (force) componentCataloguePromise = null;
+  if (!componentCataloguePromise) {
+    componentCataloguePromise = ctx.api("/api/diffusion/components")
+      .then((data) => { componentCatalogue = data?.components || {}; return componentCatalogue; })
+      .catch(() => { componentCataloguePromise = null; return null; });
+  }
+  return componentCataloguePromise;
 }
 
 function downloadControl(comp) {
@@ -337,30 +375,88 @@ function downloadControl(comp) {
     wrap.append(el("span", "pill sd-download-progress", job.status === "starting" ? "Starting…" : job.status === "finalising" ? "Finishing… (verifying and moving into place)" : `Downloading ${Math.round(Number(job.percent) || 0)}%`));
     return wrap;
   }
-  const variant = entry.variants.find((v) => v.default) || entry.variants[0];
-  const btn = el("button", "btn btn-accent btn-compact sd-download-btn", `Download (${variant?.size_human || "?"})`);
-  btn.type = "button";
-  btn.dataset.component = comp.id;
-  btn.title = variant ? `${variant.repo}/${variant.file}` : "";
-  btn.addEventListener("click", () => startDownload(comp.id));
-  if (job?.status === "error") wrap.append(el("small", "hint sd-download-error", `${job.error || "Download failed"} — try again. `));
-  wrap.append(btn);
+  if (entry.variants.length > 1) {
+    const select = el("select", "sd-variant-select");
+    select.setAttribute("aria-label", `${comp.label} version`);
+    entry.variants.forEach((variant) => {
+      const option = el("option");
+      option.value = variant.id;
+      let mark = "";
+      if (variantMatchesPath(variant, comp.selected)) mark = " — in use";
+      else if (variant.present) mark = " — on disk";
+      option.textContent = `${variant.label} · ${variant.size_human}${mark}`;
+      select.append(option);
+    });
+    select.value = defaultVariant(comp.id, comp)?.id || "";
+    select.addEventListener("click", (event) => event.stopPropagation());
+    select.addEventListener("change", () => {
+      componentVariantChoice[comp.id] = select.value;
+      const picked = entry.variants.find((v) => v.id === select.value);
+      // An already-downloaded version is wired straight into the built-in engine.
+      if (picked?.present && picked.path) {
+        wireCompanion(comp.id, picked.path);
+        return;
+      }
+      renderRequirements();
+    });
+    wrap.append(select);
+  }
+  const variant = defaultVariant(comp.id, comp);
+  const alreadyWired = variant && variantMatchesPath(variant, comp.selected);
+  if (variant?.present && alreadyWired) {
+    wrap.append(el("span", "hint sd-version-in-use", "In use"));
+  } else if (!variant?.present) {
+    const btn = el("button", "btn btn-accent btn-compact sd-download-btn", `Download (${variant?.size_human || "?"})`);
+    btn.type = "button";
+    btn.dataset.component = comp.id;
+    btn.title = variant ? `${variant.repo}/${variant.file}${variant.note ? ` — ${variant.note}` : ""}` : "";
+    btn.addEventListener("click", () => startDownload(comp.id, variant?.id || ""));
+    if (job?.status === "error") wrap.append(el("small", "hint sd-download-error", `${job.error || "Download failed"} — try again. `));
+    wrap.append(btn);
+    if (variant?.note) wrap.append(el("small", "hint sd-download-note", variant.note));
+  }
+  (entry.variants || []).forEach((unused) => {
+    if (!unused.present || !unused.path) return;
+    if (variantMatchesPath(unused, comp.selected)) return;
+    const link = el("button", "btn btn-ghost btn-compact sd-delete-unused", `Delete unused ${unused.filename} (${unused.size_human})`);
+    link.type = "button";
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteUnusedVariant(comp.id, unused);
+    });
+    wrap.append(link);
+  });
   return wrap;
 }
 
-async function startDownload(cid) {
+async function deleteUnusedVariant(cid, variant) {
+  const name = variant.filename || "this file";
+  if (!window.confirm(`Delete ${name} (${variant.size_human})?\n\nThe version in use will be kept.`)) return;
+  try {
+    await ctx.api("/api/diffusion/components/delete", { method: "POST", body: JSON.stringify({ component: cid, variant: variant.id }) });
+    toast(`Deleted ${name}.`, "success");
+    await loadComponentCatalogue(true);
+    await loadImageModels();
+  } catch (error) {
+    toast(error.message || "Could not delete that file.", "error");
+  }
+}
+
+async function startDownload(cid, variant) {
   const current = componentJobs[cid];
   if (current && ["starting", "queued", "downloading", "finalising"].includes(current.status)) return;
+  const variantId = variant || componentVariantChoice[cid] || "";
   componentJobs[cid] = { status: "starting", percent: 0 };
   renderRequirements();
   try {
-    const data = await ctx.api("/api/diffusion/components/download", { method: "POST", body: JSON.stringify({ component: cid }) });
+    const data = await ctx.api("/api/diffusion/components/download", { method: "POST", body: JSON.stringify({ component: cid, variant: variantId }) });
     if (data?.already_present) {
       componentJobs[cid] = { status: "completed", percent: 100 };
-      await rewire();
+      await wireCompanion(cid, data.path);
       return;
     }
-    componentJobs[cid] = { ...(data?.download || {}) };
+    componentJobs[cid] = { ...(data?.download || {}), variant: data?.variant || variantId };
     toast(`Downloading ${data.label || cid}…`, "info", data?.download?.basename || "");
     pollDownload(cid);
   } catch (error) {
@@ -378,7 +474,7 @@ async function pollDownload(cid) {
     const next = componentJobs[cid];
     if (next.status === "completed") {
       toast(`${componentCatalogue?.[cid]?.label || cid} downloaded.`, "success");
-      await rewire();
+      await wireCompanion(cid, next.dest_path);
       return;
     }
     if (["error", "canceled"].includes(next.status)) {
@@ -395,20 +491,38 @@ async function pollDownload(cid) {
   setTimeout(() => pollDownload(cid), 1500);
 }
 
-/** After a companion download: re-select the model so the new file is wired in. */
-async function rewire() {
+/** Wire a specific companion file into the built-in image engine (keeps the other slots). */
+async function wireCompanion(cid, path) {
   const model = selectedModel();
-  if (model?.current) await useModel(model.path, { quiet: true });
-  else await loadImageModels();
+  try {
+    if (path && model?.current) {
+      await ctx.api("/api/media/image-model/companion", { method: "POST", body: JSON.stringify({ component: cid, path }) });
+    } else if (path && model && !model.current) {
+      // Not the in-use model yet: remember the pick and apply it when they click Use this model.
+      componentVariantChoice[cid] = componentVariantChoice[cid] || defaultVariant(cid, model.components?.find((c) => c.id === cid))?.id;
+    }
+    await loadComponentCatalogue(true);
+    if (model?.current) await loadImageModels();
+    else if (model && path && !model.current) {
+      // Refresh catalogue present flags; keep the selected (not in-use) model.
+      const keep = model.path;
+      await loadImageModels();
+      const select = $("image-model-select");
+      if (select && keep) select.value = keep;
+      renderRequirements();
+    } else {
+      await loadImageModels();
+    }
+  } catch (error) {
+    toast(error.message || "Could not use that version.", "error");
+    await loadImageModels();
+  }
 }
 
 async function loadImageModels() {
   try {
-    if (!componentCatalogue) {
-      ctx.api("/api/diffusion/components").then((data) => {
-        componentCatalogue = data?.components || {};
-        renderRequirements();
-      }).catch(() => {});
+    if (!componentCatalogue || !componentCataloguePromise) {
+      loadComponentCatalogue().then(() => { if ($("image-model-reqs")) renderRequirements(); }).catch(() => {});
     }
     imageModels = (await ctx.api("/api/media/image-models")) || imageModels;
     renderModelSelect();
@@ -426,12 +540,23 @@ async function loadImageModels() {
   }
 }
 
+function chosenCompanionOverrides() {
+  const model = selectedModel();
+  const out = {};
+  (model?.components || []).forEach((comp) => {
+    const key = comp.config_key;
+    const variant = defaultVariant(comp.id, comp);
+    if (key && variant?.present && variant.path) out[key] = variant.path;
+  });
+  return out;
+}
+
 async function useModel(path, { quiet = false } = {}) {
   if (!path) return;
   const btn = $("image-model-use");
   if (btn) btn.disabled = true;
   try {
-    const data = await ctx.api("/api/media/image-model", { method: "POST", body: JSON.stringify({ model: path }) });
+    const data = await ctx.api("/api/media/image-model", { method: "POST", body: JSON.stringify({ model: path, ...chosenCompanionOverrides() }) });
     imageModels = data;
     renderModelSelect();
     const name = path.split("/").pop();

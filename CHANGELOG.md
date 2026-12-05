@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9f
+
+Fix: **the Image Model card can switch T5-XXL (and other) versions.** 1.5.9e added the version dropdown to the server picker in `app.js`, but Ben's Flux "In use" view is the built-in Image Model card, rendered by `frontend/js/media.js`. That card had no variant dropdown and only showed Download on missing rows, so a present `t5xxl_fp16.safetensors` had no way to change to Q8_0.
+
+- `renderRequirements` / `downloadControl` in `media.js` now match the 1.5.9e behaviour: a version dropdown on missing rows and on present / in-use rows with more than one variant, marked **in use** or **on disk**. Picking an on-disk file wires it into the built-in image engine immediately (`POST /api/media/image-model/companion`, so other slots are left alone). Picking a missing one shows Download; when it finishes that file is wired, not whichever match happens to be first. **Download all missing** uses each row's chosen variant. **Delete unused** asks first.
+- **Use this model** passes any on-disk version already chosen in the dropdown, so it does not snap back to the first matching file.
+
 ## v1.5.9e
 
 Feature: **switch component versions after one is already installed.** On 1.5.9c Ben downloaded the full T5-XXL fp16 (9.8 GB). The variant dropdown only appeared while a component was missing, so there was no way to change to the Q8_0 GGUF once fp16 was present.

@@ -24,8 +24,8 @@ CSS = (ROOT / "frontend" / "css" / "styles.css").read_text()
 
 
 def test_version_156():
-    assert __version__ == "1.5.9e"
-    assert 'version = "1.5.9e"' in (ROOT / "pyproject.toml").read_text()
+    assert __version__ == "1.5.9f"
+    assert 'version = "1.5.9f"' in (ROOT / "pyproject.toml").read_text()
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.6\n") < changelog.index("## v1.5.5a\n")
 
@@ -224,9 +224,9 @@ def test_restart_event_reaches_telemetry_subscribers():
 
     queue = collector.subscribe()
     try:
-        assert anvil.announce_restart("update", "1.5.9e") >= 1
+        assert anvil.announce_restart("update", "1.5.9f") >= 1
         message = queue.get_nowait()
-        assert message["__event__"]["type"] == "restarting" and message["__event__"]["to_version"] == "1.5.9e"
+        assert message["__event__"]["type"] == "restarting" and message["__event__"]["to_version"] == "1.5.9f"
     finally:
         collector.unsubscribe(queue)
     main = (ROOT / "backend" / "main.py").read_text()

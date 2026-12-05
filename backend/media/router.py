@@ -135,6 +135,63 @@ def list_image_models() -> dict:
 
 class ImageModelBody(BaseModel):
     model: str = Field(..., min_length=1, max_length=4096)
+    # v1.5.9f: optional companion overrides so "Use this model" keeps a version the user picked
+    # (e.g. T5-XXL Q8_0 instead of whichever file describe_requirements lists first).
+    vae: str = Field(default="", max_length=4096)
+    clip_l: str = Field(default="", max_length=4096)
+    clip_g: str = Field(default="", max_length=4096)
+    t5xxl: str = Field(default="", max_length=4096)
+    llm: str = Field(default="", max_length=4096)
+
+
+def _valid_companion_path(raw: str) -> str:
+    path = Path(str(raw or "").strip())
+    if not path.is_absolute() or not path.is_file():
+        raise HTTPException(status_code=404, detail="That companion file was not found.")
+    return str(path.resolve())
+
+
+class ImageCompanionBody(BaseModel):
+    component: str = Field(..., min_length=1, max_length=40)
+    path: str = Field(default="", max_length=4096)
+    variant: str = Field(default="", max_length=40)
+
+
+@router.post("/image-model/companion")
+def set_image_companion(body: ImageCompanionBody) -> dict:
+    """Wire one already-on-disk companion (VAE / CLIP / T5 / LLM) into the built-in image engine."""
+    from backend.engines import registry
+    from backend.models import diffusion
+    from backend.models.diffusion_components import CATALOGUE, locate_variant, pick_variant
+
+    component = body.component.strip()
+    variant_id = body.variant.strip()
+    raw_path = body.path.strip()
+    if component not in CATALOGUE:
+        raise HTTPException(status_code=400, detail="Unknown component.")
+    label, flag, _ = diffusion.COMPONENTS[component]
+    key = _component_key(flag)
+    if not key:
+        raise HTTPException(status_code=400, detail="That component has no image-engine slot.")
+    path = raw_path
+    if not path and variant_id:
+        item = pick_variant(component, variant_id)
+        found = locate_variant(component, item)
+        if not found:
+            raise HTTPException(status_code=404, detail="That version is not on disk.")
+        path = found["path"]
+    path = _valid_companion_path(path)
+    if diffusion.component_for_file(path) not in {"", component}:
+        raise HTTPException(status_code=400, detail=f"That file is not a {label}.")
+    cfg = registry.get_config("image")
+    if not cfg.get("model"):
+        raise HTTPException(status_code=400, detail="Pick an image model first.")
+    try:
+        registry.set_config("image", {key: path})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    payload = image_models_payload()
+    return {**payload, "wired": path, "component": component, "key": key}
 
 
 @router.post("/image-model")
@@ -166,7 +223,8 @@ def select_image_model(body: ImageModelBody) -> dict:
     for comp in info["components"]:
         key = _component_key(comp["flag"])
         if key and comp["required"] and comp["present"] and comp["matches"]:
-            patch[key] = comp["matches"][0]
+            override = str(getattr(body, key, "") or "").strip()
+            patch[key] = _valid_companion_path(override) if override else comp["matches"][0]
             filled.append(comp["label"])
     patch["model_mode"] = "auto"
     try:

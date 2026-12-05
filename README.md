@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9e"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9f"}`.
+
+## v1.5.9f highlights
+
+- **Version switcher on the Image Model card.** The Flux / T5-XXL dropdown now appears on the built-in Image Model picker (not only on a server card). Pick an already-downloaded version and it is wired into the engine straight away; pick a missing one and Download appears. **Download all missing** uses the version chosen on each row. The previous file stays, with **Delete unused** (asks first).
 
 ## v1.5.9e highlights
 
@@ -101,7 +105,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

@@ -91,10 +91,10 @@ class _IsolatedData(unittest.TestCase):
 # =============================================================================================
 class VersionTests(unittest.TestCase):
     def test_version_is_153c(self):
-        self.assertEqual(__version__, "1.5.9e")
-        self.assertIn('version = "1.5.9e"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.9f")
+        self.assertIn('version = "1.5.9f"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.9e", index)
+        self.assertIn("v1.5.9f", index)
         self.assertNotIn("v1.5.2<", index)
 
     def test_new_parser_orders_letter_suffix(self):
@@ -104,7 +104,7 @@ class VersionTests(unittest.TestCase):
         self.assertGreater(pv("1.5.3b"), pv("1.5.3a"))
         self.assertGreater(pv("1.5.4"), pv("1.5.3a"))
         self.assertGreater(pv("1.6.0"), pv("1.5.3a"))
-        self.assertGreater(pv("1.5.10"), pv("1.5.9e"))
+        self.assertGreater(pv("1.5.10"), pv("1.5.9f"))
         self.assertEqual(pv("1.5.3a"), pv("v1.5.3a"))
 
     def test_v152_deployed_parser_detects_153a(self):
@@ -591,7 +591,7 @@ class MqttTests(_IsolatedData):
         self.assertEqual(select["options"], ["Qwen3 8B", "Llama 3.1"])
         self.assertEqual(select["device"]["name"], "Anvil-LLM")
         state = ha.state_payload()
-        self.assertEqual(state["version"], "1.5.9e")
+        self.assertEqual(state["version"], "1.5.9f")
 
     def test_command_handler(self):
         saved = {"id": "srv-1", "name": "Primary", "start_payload": {"model": "/m/a.gguf", "port": 4000, "name": "Primary"}}
@@ -887,7 +887,7 @@ class RollbackTests(_IsolatedData):
         self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
         meta = anvil.rollback_meta()
         self.assertEqual(meta["status"], "auto-rolled-back")
-        self.assertEqual(meta["previous_version"], "1.5.9e")
+        self.assertEqual(meta["previous_version"], "1.5.9f")
         self.assertIn("auto-rollback", json.dumps(meta["history"]))
         self.assertEqual(stat.S_IMODE(anvil._meta_path().stat().st_mode), 0o600)
 
@@ -901,7 +901,7 @@ class RollbackTests(_IsolatedData):
             self.assertIn('"1.5.4"', (install / "backend" / "__init__.py").read_text())
             info = anvil.rollback_info()
             self.assertTrue(info["available"])
-            self.assertEqual(info["version"], "1.5.9e")
+            self.assertEqual(info["version"], "1.5.9f")
             done = _run(anvil.rollback_anvil(restart=False))
             self.assertEqual(done["to_version"], "1.5.4")
         finally:
