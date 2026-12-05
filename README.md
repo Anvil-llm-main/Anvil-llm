@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9d"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9e"}`.
+
+## v1.5.9e highlights
+
+- **Switch T5-XXL (and other) versions after one is already installed.** If a component has more than one variant (for example T5-XXL fp16 and Q8_0), the picker keeps a version dropdown on the green present row. Pick an already-downloaded file and it is wired to the server straight away; pick a missing one and Download appears. The previous file stays on disk, with an optional **Delete unused** link (asks first).
 
 ## v1.5.9d highlights
 
@@ -97,7 +101,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

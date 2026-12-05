@@ -20,14 +20,14 @@ from test_v153a_stage4a import _FakeGitHub, _IsolatedData  # noqa: E402
 
 class VersionTests(unittest.TestCase):
     def test_version_is_153d(self):
-        self.assertEqual(__version__, "1.5.9d")
-        self.assertIn('version = "1.5.9d"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.9e")
+        self.assertIn('version = "1.5.9e"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn('id="version-pill">v1.5.9d', index)
-        self.assertIn('id="dashboard-version">v1.5.9d', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9d', index)
-        self.assertIn("Anvil-LLM v1.5.9d", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.9d"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertIn('id="version-pill">v1.5.9e', index)
+        self.assertIn('id="dashboard-version">v1.5.9e', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.9e', index)
+        self.assertIn("Anvil-LLM v1.5.9e", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.9e"', (ROOT / "frontend/js/app.js").read_text())
         self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3c"))
         changelog = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn("## v1.5.4", changelog)

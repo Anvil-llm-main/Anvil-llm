@@ -23,22 +23,22 @@ def _engines_card():
 
 
 def test_version_154a():
-    assert __version__ == "1.5.9d"
-    assert 'version = "1.5.9d"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9d' in INDEX
-    assert 'id="dashboard-version">v1.5.9d' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9d' in INDEX
-    assert "Anvil-LLM v1.5.9d" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9d"' in APP
-    assert 'href="/css/styles.css?v=1.5.9d"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9d">' in INDEX
+    assert __version__ == "1.5.9e"
+    assert 'version = "1.5.9e"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9e' in INDEX
+    assert 'id="dashboard-version">v1.5.9e' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9e' in INDEX
+    assert "Anvil-LLM v1.5.9e" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9e"' in APP
+    assert 'href="/css/styles.css?v=1.5.9e"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9e">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
     assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4\n")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.3d")
     health = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9d"' in health
+    assert '"version": "1.5.9e"' in health
 
 
 def test_install_buttons_in_engines_collapse_body():

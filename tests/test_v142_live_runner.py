@@ -153,12 +153,12 @@ class FrontendContractTests(unittest.TestCase):
         app = (ROOT / "frontend/js/app.js").read_text()
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.9d"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn('__version__ = "1.5.9e"', (ROOT / "backend/__init__.py").read_text())
         for html in (index, login):
             self.assertNotIn("AnvilLLM", html)
             self.assertIn('brand-name">Anvil-LLM</span>', html)
         self.assertIn("<title>Anvil-LLM</title>", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9d', index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.9e', index)
         self.assertIn("Anvil-LLM ${label}", app)
         # CLI reset hint removed from UI
         for text in (index, login, login_js, (ROOT / "frontend/js/auth.js").read_text()):
@@ -253,7 +253,7 @@ class LiveRunnerApiTests(unittest.TestCase):
         self.assertEqual((live["runner"], live["mode"]), ("llama-server", "live"))
         self.assertEqual(_request(self.base, "/api/servers")[1]["mode"], "live")
         status, health = _request(self.base, "/api/health")
-        self.assertEqual(health["version"], "1.5.9d")
+        self.assertEqual(health["version"], "1.5.9e")
 
     def test_live_start_chat_logs_and_stop(self):
         _request(self.base, "/api/dev-emulator", "POST", {"enabled": False})

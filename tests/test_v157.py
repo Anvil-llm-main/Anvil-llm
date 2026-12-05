@@ -85,10 +85,10 @@ def _chat_stub(monkeypatch, reply='<think>let me think</think>\nPrompt: "a majes
 # version
 # --------------------------------------------------------------------------------------------
 def test_version_157():
-    assert __version__ == "1.5.9d"
-    assert 'version = "1.5.9d"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9d' in INDEX
-    assert "?v=1.5.9d" in INDEX
+    assert __version__ == "1.5.9e"
+    assert 'version = "1.5.9e"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9e' in INDEX
+    assert "?v=1.5.9e" in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.7\n") < changelog.index("## v1.5.6a\n")
     assert "## v1.5.7 highlights" in (ROOT / "README.md").read_text()

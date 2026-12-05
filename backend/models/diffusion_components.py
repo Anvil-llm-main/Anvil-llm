@@ -99,22 +99,131 @@ def subfolder_for(component: str) -> str:
     return "vae" if component.startswith("vae") else "text_encoders"
 
 
+def expected_dest(component: str, item: dict[str, Any]) -> Path:
+    """Where a download of this variant is placed, without creating folders."""
+    folder = diffusion.migration_target() / subfolder_for(component)
+    name = Path(item["file"]).name
+    author = str(item.get("repo") or "").split("/", 1)[0]
+    if author and re.fullmatch(r"[A-Za-z0-9._+-]+", author):
+        return folder / author / name
+    return folder / name
+
+
+def locate_variant(component: str, item: dict[str, Any], *, library: list[dict[str, Any]] | None = None) -> dict[str, str] | None:
+    """Find a completed copy of this catalogue variant on disk (exact size).
+
+    Checks the usual download path (``text_encoders/<author>/<file>``), then the
+    models library, then a filename search under the component folder — so a file
+    already fetched (for example T5-XXL fp16 on 1.5.9c) is seen even if the
+    layout differs slightly.
+    """
+    name = Path(item["file"]).name
+    expected = int(item["size"])
+    found: list[tuple[int, Path, str]] = []
+
+    def consider(path: Path, model_id: str = "", priority: int = 2) -> None:
+        try:
+            resolved = path.resolve()
+            if not resolved.is_file() or resolved.name != name or resolved.stat().st_size != expected:
+                return
+        except OSError:
+            return
+        found.append((priority, resolved, model_id))
+
+    consider(expected_dest(component, item), priority=0)
+    for model in library or []:
+        path = Path(str(model.get("path") or ""))
+        if path.name == name:
+            consider(path, str(model.get("id") or ""), priority=1)
+    folder = diffusion.migration_target() / subfolder_for(component)
+    if folder.is_dir():
+        try:
+            for path in folder.rglob(name):
+                consider(path, priority=2)
+        except OSError:
+            pass
+    if not found:
+        return None
+    found.sort(key=lambda row: (row[0], len(str(row[1]))))
+    path, model_id = found[0][1], found[0][2]
+    if not model_id:
+        for model in library or []:
+            try:
+                if Path(str(model.get("path") or "")).resolve() == path:
+                    model_id = str(model.get("id") or "")
+                    break
+            except OSError:
+                pass
+    return {"path": str(path), "model_id": model_id}
+
+
+def _library_models() -> list[dict[str, Any]]:
+    try:
+        from backend.models.scanner import scan_all_models
+
+        return scan_all_models()
+    except Exception:
+        return []
+
+
+def path_in_use(path: Path) -> bool:
+    """True when a saved image/LLM server still points at this file."""
+    try:
+        from backend import servers_store
+
+        resolved = path.resolve()
+    except Exception:
+        return False
+    keys = (
+        "model", "standbyModel", "standby_model",
+        "sdVae", "sdClipL", "sdClipG", "sdT5xxl", "sdLlm",
+        "sd_vae", "sd_clip_l", "sd_clip_g", "sd_t5xxl", "sd_llm",
+    )
+    try:
+        configs = servers_store.list_configs()
+    except Exception:
+        return False
+    for item in configs:
+        values = [item.get("model"), item.get("standby_model")]
+        for blob in (item.get("card") or {}, item.get("start_payload") or {}):
+            values.extend(blob.get(key) for key in keys)
+        for raw in values:
+            if not raw:
+                continue
+            try:
+                if Path(str(raw)).resolve() == resolved:
+                    return True
+            except OSError:
+                if str(raw) == str(path):
+                    return True
+    return False
+
+
 def catalogue() -> dict[str, Any]:
+    library = _library_models()
     out: dict[str, Any] = {}
     for cid, variants in CATALOGUE.items():
         label, flag, _ = diffusion.COMPONENTS[cid]
+        enriched = []
+        for item in variants:
+            located = locate_variant(cid, item, library=library)
+            enriched.append({
+                **{k: v for k, v in item.items() if k != "default"},
+                "default": bool(item.get("default")),
+                "size_human": human_size(int(item["size"])),
+                "filename": Path(item["file"]).name,
+                "url": f"https://huggingface.co/{item['repo']}/resolve/main/{item['file']}",
+                "present": bool(located),
+                "path": (located or {}).get("path") or "",
+                "model_id": (located or {}).get("model_id") or "",
+            })
         out[cid] = {
             "id": cid,
             "label": label,
             "flag": flag,
             "server_key": SERVER_KEYS.get(flag, ""),
             "subfolder": subfolder_for(cid),
-            "variants": [
-                {**{k: v for k, v in item.items() if k != "default"}, "default": bool(item.get("default")),
-                 "size_human": human_size(int(item["size"])), "filename": Path(item["file"]).name,
-                 "url": f"https://huggingface.co/{item['repo']}/resolve/main/{item['file']}"}
-                for item in variants
-            ],
+            "variants": enriched,
         }
     return out
 
@@ -155,17 +264,47 @@ async def download_component(body: ComponentDownloadBody) -> dict:
         raise HTTPException(status_code=400, detail="Invalid component id.")
     item = pick_variant(body.component, body.variant)
     label, flag, _ = diffusion.COMPONENTS[body.component]
-    folder = target_folder(body.component)
-    dest = downloads._dest_path(folder, item["repo"], Path(item["file"]).name)
     info = {"component": body.component, "variant": item["id"], "flag": flag, "server_key": SERVER_KEYS.get(flag, ""),
             "label": label, "size": item["size"]}
-    try:
-        if dest.is_file() and dest.stat().st_size == int(item["size"]):
-            return {"ok": True, "already_present": True, "path": str(dest), **info}
-    except OSError:
-        pass
+    located = locate_variant(body.component, item, library=_library_models())
+    if located:
+        return {"ok": True, "already_present": True, "path": located["path"], **info}
+    folder = target_folder(body.component)
     result = await downloads.start_download(
         downloads.DownloadStart(repo_id=item["repo"], filename=item["file"], target_folder=str(folder)),
         suffixes=downloads.COMPONENT_SUFFIXES,
     )
     return {**result, "already_present": False, **info}
+
+
+class ComponentDeleteBody(BaseModel):
+    component: str = Field(min_length=1, max_length=40)
+    variant: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/components/delete")
+def delete_component_variant(body: ComponentDeleteBody) -> dict:
+    """Remove an unused catalogue variant. The file currently wired to a server is refused."""
+    from backend.models.scanner import _configured_root_for, _unlink_model_file, is_folder_writable
+
+    if not re.fullmatch(r"[a-z0-9_]{1,40}", body.component):
+        raise HTTPException(status_code=400, detail="Invalid component id.")
+    item = pick_variant(body.component, body.variant)
+    located = locate_variant(body.component, item, library=_library_models())
+    if not located:
+        raise HTTPException(status_code=404, detail="That version is not on disk.")
+    path = Path(located["path"])
+    try:
+        path = path.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Could not resolve that file: {exc}") from exc
+    if path_in_use(path):
+        raise HTTPException(status_code=409, detail="That file is in use by a server. Switch to another version first.")
+    root = _configured_root_for(path)
+    if root is None:
+        raise HTTPException(status_code=403, detail="Refusing to delete a file outside the configured model folders.")
+    if not is_folder_writable(root):
+        raise HTTPException(status_code=403, detail="This file is on a read-only mount and cannot be deleted.")
+    _unlink_model_file(path)
+    return {"ok": True, "deleted": str(path), "component": body.component, "variant": item["id"],
+            "filename": Path(item["file"]).name}

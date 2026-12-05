@@ -730,8 +730,9 @@ def resolve_deletable_model(model_id: str, models: list[dict] | None = None) -> 
     root = _configured_root_for(path)
     if root is None:
         raise _http_error(403, "Refusing to delete a file outside the configured model folders.")
-    if not path.is_file() or not path.name.lower().endswith(".gguf"):
-        raise _http_error(400, "Only .gguf files inside a configured folder can be deleted.")
+    # v1.5.9e: image models and companions (.safetensors) can be deleted too, e.g. an unused T5-XXL fp16.
+    if not path.is_file() or not path.name.lower().endswith((".gguf", ".safetensors", ".ckpt", ".sft")):
+        raise _http_error(400, "Only .gguf and .safetensors files inside a configured folder can be deleted.")
     if not is_folder_writable(root) or match.get("writable") is False:
         raise _http_error(403, READONLY_DELETE_MESSAGE)
     return {**match, "path": str(path)}

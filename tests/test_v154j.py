@@ -13,15 +13,15 @@ APP = (ROOT / "frontend/js/app.js").read_text()
 
 
 def test_version_strings():
-    assert __version__ == "1.5.9d"
-    assert 'version = "1.5.9d"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9d' in INDEX
-    assert 'id="dashboard-version">v1.5.9d' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9d' in INDEX
-    assert "Anvil-LLM v1.5.9d" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9d"' in APP
-    assert 'href="/css/styles.css?v=1.5.9d"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9d">' in INDEX
+    assert __version__ == "1.5.9e"
+    assert 'version = "1.5.9e"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9e' in INDEX
+    assert 'id="dashboard-version">v1.5.9e' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9e' in INDEX
+    assert "Anvil-LLM v1.5.9e" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9e"' in APP
+    assert 'href="/css/styles.css?v=1.5.9e"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9e">' in INDEX
 
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
@@ -32,7 +32,7 @@ def test_version_strings():
     assert "sd-cli --help" in changelog
 
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9d"' in readme
+    assert '"version": "1.5.9e"' in readme
     assert "## v1.5.5 highlights" in readme
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4i")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4h")

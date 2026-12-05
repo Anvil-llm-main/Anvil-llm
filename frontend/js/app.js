@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9d";
+    const label = data?.version ? `v${data.version}` : "v1.5.9e";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -4480,7 +4480,10 @@ function renderDiffusionRequirements(box, model, server = null) {
       optional: "optional (built into most checkpoints)",
     }[item.state];
     li.textContent = `${mark} ${item.label} (${item.flag}) — ${text}`;
-    if (item.state === "missing" && server) li.append(componentDownloadControls(item, server, box, model));
+    // v1.5.9e: missing rows get Download; present rows with more than one variant get a version switcher.
+    if (server && componentCatalogue?.[item.id] && (item.state === "missing" || (item.state !== "optional" && (componentCatalogue[item.id].variants || []).length > 1))) {
+      li.append(componentDownloadControls(item, server, box, model));
+    }
     list.append(li);
   });
   box.append(list);
@@ -4506,7 +4509,8 @@ let componentCataloguePromise = null;
 const componentVariantChoice = {};
 const componentDownloads = {}; // component id -> { id, status, percent, error, dest_path, server }
 
-function loadComponentCatalogue() {
+function loadComponentCatalogue(force = false) {
+  if (force) componentCataloguePromise = null;
   if (!componentCataloguePromise) {
     componentCataloguePromise = api("/api/diffusion/components")
       .then((data) => { componentCatalogue = data?.components || {}; return componentCatalogue; })
@@ -4515,10 +4519,24 @@ function loadComponentCatalogue() {
   return componentCataloguePromise;
 }
 
-function defaultVariant(cid) {
+function variantMatchesPath(variant, path) {
+  if (!variant || !path) return false;
+  if (variant.path && variant.path === path) return true;
+  const name = (variant.filename || String(variant.file || "").split("/").pop() || "");
+  return Boolean(name) && path.split(/[/\\]/).pop() === name;
+}
+
+function defaultVariant(cid, item) {
   const variants = componentCatalogue?.[cid]?.variants || [];
   const chosen = componentVariantChoice[cid];
-  return variants.find((v) => v.id === chosen) || variants.find((v) => v.default) || variants[0] || null;
+  if (chosen) {
+    const picked = variants.find((v) => v.id === chosen);
+    if (picked) return picked;
+  }
+  const wired = item?.chosen || item?.matches?.[0] || "";
+  const fromDisk = variants.find((v) => variantMatchesPath(v, wired));
+  if (fromDisk) return fromDisk;
+  return variants.find((v) => v.default) || variants[0] || null;
 }
 
 function formatBytesShort(bytes) {
@@ -4542,48 +4560,94 @@ function componentDownloadControls(item, server, box, model) {
   if (entry.variants.length > 1) {
     const select = document.createElement("select");
     select.className = "sd-variant-select";
-    select.setAttribute("aria-label", `${item.label} variant`);
+    select.setAttribute("aria-label", `${item.label} version`);
     entry.variants.forEach((variant) => {
       const option = document.createElement("option");
       option.value = variant.id;
-      option.textContent = `${variant.label} · ${variant.size_human}`;
+      let mark = "";
+      if (variantMatchesPath(variant, item.chosen)) mark = " — in use";
+      else if (variant.present) mark = " — on disk";
+      option.textContent = `${variant.label} · ${variant.size_human}${mark}`;
       select.append(option);
     });
-    select.value = defaultVariant(item.id)?.id || "";
+    select.value = defaultVariant(item.id, item)?.id || "";
     select.addEventListener("click", (event) => event.stopPropagation());
     select.addEventListener("change", () => {
       componentVariantChoice[item.id] = select.value;
+      const picked = entry.variants.find((v) => v.id === select.value);
+      // v1.5.9e: an already-downloaded version is wired straight away; no second click.
+      if (picked?.present && picked.path) {
+        wireComponent(item.id, picked.path, entry.server_key, server, box, model);
+        return;
+      }
       renderDiffusionRequirements(box, model, server);
     });
     wrap.append(select);
   }
-  const variant = defaultVariant(item.id);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn btn-accent btn-compact sd-download-btn";
-  button.dataset.component = item.id;
-  button.textContent = `Download (${variant?.size_human || "?"})`;
-  button.title = variant ? `${variant.repo}/${variant.file}${variant.note ? ` — ${variant.note}` : ""}` : "";
-  if (job?.status === "error") {
-    const err = document.createElement("small");
-    err.className = "hint sd-download-error";
-    err.textContent = ` ${job.error || "Download failed"} — try again.`;
-    wrap.append(err);
+  const variant = defaultVariant(item.id, item);
+  const alreadyWired = variant && variantMatchesPath(variant, item.chosen);
+  if (variant?.present && alreadyWired) {
+    const inUse = document.createElement("span");
+    inUse.className = "hint sd-version-in-use";
+    inUse.textContent = "In use";
+    wrap.append(inUse);
+  } else if (!variant?.present) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-accent btn-compact sd-download-btn";
+    button.dataset.component = item.id;
+    button.textContent = `Download (${variant?.size_human || "?"})`;
+    button.title = variant ? `${variant.repo}/${variant.file}${variant.note ? ` — ${variant.note}` : ""}` : "";
+    if (job?.status === "error") {
+      const err = document.createElement("small");
+      err.className = "hint sd-download-error";
+      err.textContent = ` ${job.error || "Download failed"} — try again.`;
+      wrap.append(err);
+    }
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      startComponentDownload(item.id, variant?.id || "", server, box, model);
+    });
+    wrap.append(button);
+    // v1.5.9d: show why a variant is recommended (e.g. T5-XXL Q8_0 for CPU).
+    if (variant?.note) {
+      const hint = document.createElement("small");
+      hint.className = "hint sd-download-note";
+      hint.textContent = variant.note;
+      wrap.append(hint);
+    }
   }
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    startComponentDownload(item.id, variant?.id || "", server, box, model);
+  // Unused copies stay on disk unless the user confirms Delete unused.
+  (entry.variants || []).forEach((unused) => {
+    if (!unused.present || !unused.path) return;
+    if (variantMatchesPath(unused, item.chosen)) return;
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "btn btn-ghost btn-compact sd-delete-unused";
+    link.textContent = `Delete unused ${unused.filename} (${unused.size_human})`;
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteUnusedVariant(item.id, unused, server, box, model);
+    });
+    wrap.append(link);
   });
-  wrap.append(button);
-  // v1.5.9d: show why a variant is recommended (e.g. T5-XXL Q8_0 for CPU).
-  if (variant?.note) {
-    const hint = document.createElement("small");
-    hint.className = "hint sd-download-note";
-    hint.textContent = variant.note;
-    wrap.append(hint);
-  }
   return wrap;
+}
+
+async function deleteUnusedVariant(cid, variant, server, box, model) {
+  const name = variant.filename || "this file";
+  if (!window.confirm(`Delete ${name} (${variant.size_human})?\n\nThe version in use will be kept.`)) return;
+  try {
+    await api("/api/diffusion/components/delete", { method: "POST", body: JSON.stringify({ component: cid, variant: variant.id }) });
+    showToast(`Deleted ${name}.`, "success", "", { notify: false });
+    await loadComponentCatalogue(true);
+    try { await refreshLibrary(); } catch { /* row still updates from the catalogue */ }
+    if (box.isConnected) renderDiffusionRequirements(box, modelRecordFor(server) || model, server);
+  } catch (error) {
+    showToast(error.message || "Could not delete that file.", "error");
+  }
 }
 
 async function startComponentDownload(cid, variant, server, box, model) {
@@ -4640,6 +4704,7 @@ async function wireComponent(cid, path, serverKey, server, box, model) {
     persistServers();
   }
   try {
+    await loadComponentCatalogue(true);
     await refreshLibrary();
   } catch {
     /* the row still shows "selected" from the server card */

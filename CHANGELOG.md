@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9e
+
+Feature: **switch component versions after one is already installed.** On 1.5.9c Ben downloaded the full T5-XXL fp16 (9.8 GB). The variant dropdown only appeared while a component was missing, so there was no way to change to the Q8_0 GGUF once fp16 was present.
+
+- The image-model picker now keeps a version selector on a present / in-use row when more than one variant is known (T5-XXL and any other multi-variant slot). Options are marked **in use** or **on disk**.
+- Picking a version already on disk wires it to the server's slot (`--t5xxl` and the other companion keys) immediately, with no download. Picking a missing one shows Download; when it finishes it is wired automatically.
+- The previous file is kept. An optional **Delete unused** link asks for confirmation, then removes only that unused file (refused if a server still points at it).
+- `GET /api/diffusion/components` reports `present`, `path` and `model_id` for each variant, looking at the usual `text_encoders/<author>/…` download path and the models library, so a file fetched on 1.5.9c is found. `already_present` on download uses the same search. Library delete also accepts `.safetensors`.
+
 ## v1.5.9d
 
 Feature: **T5-XXL Q8_0 (GGUF) is offered next to the full fp16 file, and is the default.** On a CPU host the official `t5xxl_fp16.safetensors` is 9.79 GB; the city96 Q8_0 GGUF is 5.06 GB and is enough for Flux, SD3 and Chroma.

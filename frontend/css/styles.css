@@ -7374,7 +7374,9 @@ a.btn[hidden] {
 .sd-download-btn { min-height: 32px; touch-action: manipulation; }
 .sd-download-progress { font-variant-numeric: tabular-nums; }
 .sd-download-all { margin-top: 8px; }
-.sd-component.is-missing { line-height: 1.9; }
+.sd-component.is-missing, .sd-component.is-present, .sd-component.is-selected { line-height: 1.9; }
+.sd-delete-unused { font-size: 0.8rem; }
+.sd-version-in-use { margin-left: 2px; }
 @media (max-width: 640px) {
   .sd-download { display: flex; margin: 6px 0 0; }
   .sd-download .sd-variant-select, .sd-download-btn { width: 100%; }
