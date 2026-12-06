@@ -745,7 +745,7 @@ function renderMounts(data) {
       el("strong", "", `${item.name} → ${item.mount_point}`),
       el("span", "hint", `${item.protocol.toUpperCase()} ${source}${item.read_only ? " · read-only" : " · read-write"}${item.guest ? " · guest" : item.username ? ` · ${item.username}` : ""}`),
     );
-    const state = el("span", `pill ${item.mounted ? "is-running" : ""}`, item.mounted ? "Mounted" : "Not mounted");
+    const state = el("span", `pill ${item.mounted ? "is-live" : ""}`, item.mounted ? "Mounted" : "Not mounted");
     const actions = el("div", "mount-actions");
     if (!item.mounted) {
       const remount = el("button", "btn btn-ghost btn-compact", "Mount");
@@ -1133,7 +1133,8 @@ function applyEngines(data) {
     if (pill) {
       if (name === "embeddings") pill.textContent = info.ready ? "Ready" : "No server";
       else pill.textContent = info.ready ? "Ready" : info.installed ? "Needs model" : "Not installed";
-      pill.classList.toggle("is-running", Boolean(info.ready));
+      pill.classList.toggle("is-live", Boolean(info.ready));
+      pill.classList.remove("is-running");
     }
     const msg = document.querySelector(`[data-engine-message="${name}"]`);
     if (msg) {

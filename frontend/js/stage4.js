@@ -140,7 +140,8 @@ function applySwitching(data) {
   const pill = $("switch-state-pill");
   if (pill) {
     pill.textContent = !data.pro ? "Pro feature" : data.enabled ? "On" : "Off";
-    pill.classList.toggle("is-running", Boolean(data.pro && data.enabled));
+    pill.classList.toggle("is-live", Boolean(data.pro && data.enabled));
+    pill.classList.remove("is-running");
   }
   const set = (id, fn) => {
     const node = $(id);
@@ -292,7 +293,8 @@ function applyMqtt(data) {
   const pill = $("mqtt-state-pill");
   if (pill) {
     pill.textContent = !data.enabled ? "Off" : st.connected ? "Connected" : st.last_error ? "Error" : "Connecting…";
-    pill.classList.toggle("is-running", Boolean(data.enabled && st.connected));
+    pill.classList.toggle("is-live", Boolean(data.enabled && st.connected));
+    pill.classList.remove("is-running");
   }
   const set = (id, value, prop = "value") => {
     const node = $(id);
@@ -376,7 +378,8 @@ function applyTls(data) {
   if (pill) {
     const days = cert.days_left;
     pill.textContent = !data.openssl ? "openssl missing" : !data.present ? "No certificate" : days !== undefined && days < 0 ? "Expired" : days !== undefined && days < 30 ? `Expires in ${days}d` : (data.meta?.source === "uploaded" ? "Custom" : "Self-signed");
-    pill.classList.toggle("is-running", Boolean(data.present && (days === undefined || days >= 30)));
+    pill.classList.toggle("is-live", Boolean(data.present && (days === undefined || days >= 30)));
+    pill.classList.remove("is-running");
   }
   setText("tls-subject", cert.subject || "—");
   setText("tls-issuer", cert.issuer || "—");

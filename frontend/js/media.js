@@ -408,7 +408,7 @@ function renderRequirements() {
   if (!model) return;
   const head = el("div", "sd-arch-line");
   head.append(el("span", "pill diffusion-pill", "DIFFUSION"), " ", el("strong", "", model.architecture !== "Unknown" ? model.architecture : "Unknown architecture"));
-  if (model.current) head.append(" ", el("span", "pill is-running", "In use"));
+  if (model.current) head.append(" ", el("span", "pill is-live", "In use"));
   box.append(head);
   const comps = model.components || [];
   if (!comps.length) {

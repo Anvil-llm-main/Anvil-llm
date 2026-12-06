@@ -13,9 +13,9 @@ class MobileDisplayFixTests(unittest.TestCase):
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.5.9t"', init)
-        self.assertIn('version = "1.5.9t"', pyproject)
-        self.assertIn("v1.5.9t", index)
+        self.assertIn('__version__ = "1.5.9u"', init)
+        self.assertIn('version = "1.5.9u"', pyproject)
+        self.assertIn("v1.5.9u", index)
 
     def test_notify_badge_hidden_is_not_overridden(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

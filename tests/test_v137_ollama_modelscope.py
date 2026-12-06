@@ -439,7 +439,7 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
     def test_health_version(self):
         status, payload = _request(self.base, "/api/health")
         self.assertEqual(status, 200, payload)
-        self.assertEqual(payload.get("version"), "1.5.9t")
+        self.assertEqual(payload.get("version"), "1.5.9u")
 
     def test_builtin_sources_listed_and_protected(self):
         status, listed = _request(self.base, "/api/marketplace/sources")
@@ -570,7 +570,7 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         js = (ROOT / "frontend/js/marketplace.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.5.9t"', init)
+        self.assertIn('__version__ = "1.5.9u"', init)
         self.assertIn('option value="ollama">Ollama Library', index)
         self.assertIn('option value="modelscope">ModelScope', index)
         self.assertIn("Hugging Face, Ollama Library, and ModelScope are built in", index)

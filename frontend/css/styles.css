@@ -4988,7 +4988,9 @@ input[type="password"] {
 }
 
 /* ---- v1.4.3: delete server button, inference API key card ---- */
-#inference-key-badge.is-live {
+/* v1.5.9u: any Settings (and other) status pill uses the same On style as Inference API Key. */
+.pill.is-live,
+.pill.is-running {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
   background: var(--accent-softer);

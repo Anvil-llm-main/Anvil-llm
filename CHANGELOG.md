@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9u
+
+- Settings: On/active status pills now use the same orange style as the Inference API Key card (Status key, Dynamic Model Switching, MQTT, TLS, Multi-Modal Engines including Image Generation, Text to Speech, Speech to Text and Embeddings, plus network-drive Mounted pills). They were grey because the orange style was tied only to the inference-key badge, while the other cards used a class with no matching style.
+
 ## v1.5.9t
 
 - Settings: a read-only Status key so tools like Boris can read server, cluster and update status when login is required, without a browser session. Clients send `Authorization: Bearer anvil-st-...`. The key only allows GET (and HEAD) on `/api/servers`, `/api/cluster`, `/api/updates/status`, `/api/updates/anvil/status` and `/api/updates/overview`. It cannot change settings, start or stop servers, or reveal keys. A full API is planned later.
