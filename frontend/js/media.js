@@ -89,7 +89,7 @@ function applyMediaSettings(data) {
   const maxAge = $("generated-max-age");
   if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
   const timeout = $("image-timeout");
-  if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 1800);
+  if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 5400);
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
   applyPromptModeUi();
@@ -393,9 +393,25 @@ function applyArchitectureHints() {
   const cfg = $("image-test-cfg");
   if (cfg && defaults && defaults.cfg_scale != null) {
     const prev = cfg.dataset.suggested;
-    if (!String(cfg.value).trim() || (prev !== undefined && cfg.value === prev)) cfg.value = String(defaults.cfg_scale);
+    // The slider always has a value (stock 7). Treat the starting value as untouched
+    // until the user moves it, same as the old empty "auto" field.
+    const untouched = prev === undefined
+      ? (!String(cfg.value).trim() || cfg.value === "7")
+      : cfg.value === prev;
+    if (untouched) cfg.value = String(defaults.cfg_scale);
     cfg.dataset.suggested = String(defaults.cfg_scale);
+    syncCfgReadout(cfg);
   }
+}
+
+function formatCfg(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "";
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function syncCfgReadout(cfg) {
+  setText("image-test-cfg-readout", formatCfg((cfg || $("image-test-cfg"))?.value));
 }
 
 function renderRequirements() {
@@ -922,7 +938,7 @@ function bind() {
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
   $("image-timeout")?.addEventListener("change", (event) => {
     const value = Number(event.target.value);
-    const seconds = Number.isFinite(value) ? Math.max(0, Math.min(7200, Math.round(value))) : 1800;
+    const seconds = Number.isFinite(value) ? Math.max(0, Math.min(7200, Math.round(value))) : 5400;
     event.target.value = String(seconds);
     saveMediaSettings({ image_timeout_seconds: seconds }, seconds ? `Image timeout set to ${seconds}s.` : "Image timeout: wait as long as it takes.");
   });
@@ -931,6 +947,7 @@ function bind() {
   $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));
   $("img2img-clear")?.addEventListener("click", () => clearInitImage());
   $("img2img-strength")?.addEventListener("input", (event) => setText("img2img-strength-readout", Number(event.target.value).toFixed(2)));
+  $("image-test-cfg")?.addEventListener("input", (event) => syncCfgReadout(event.target));
   $("image-model-select")?.addEventListener("change", () => { renderRequirements(); applyArchitectureHints(); });
   $("image-model-use")?.addEventListener("click", () => useModel($("image-model-select")?.value));
   $("image-model-refresh")?.addEventListener("click", () => loadImageModels());

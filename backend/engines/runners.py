@@ -24,7 +24,7 @@ from fastapi import HTTPException
 
 from backend.engines import registry
 
-IMAGE_TIMEOUT = 1800.0  # default wait; the media setting image_timeout_seconds overrides this
+IMAGE_TIMEOUT = 5400.0  # default wait; the media setting image_timeout_seconds overrides this
 IMAGE_TIMEOUT_MAX = 7200.0  # 2 hours
 AUDIO_TIMEOUT = 300.0
 _IMAGE_JOBS: dict[str, dict[str, Any]] = {}
@@ -48,7 +48,8 @@ def image_timeout() -> float | None:
     try:
         from backend.media.settings import get_settings
 
-        value = int(get_settings().get("image_timeout_seconds") or IMAGE_TIMEOUT)
+        raw = get_settings().get("image_timeout_seconds")
+        value = int(IMAGE_TIMEOUT if raw is None else raw)
     except Exception:
         value = int(IMAGE_TIMEOUT)
     if value <= 0:
@@ -357,7 +358,7 @@ async def generate_images(
     """Run stable-diffusion.cpp and return the image.
 
     ``timeout`` is how long the caller waits (default: Image Generation setting,
-    1800 s). 0 / None on the setting means wait as long as it takes. The subprocess
+    5400 s). 0 / None on the setting means wait as long as it takes. The subprocess
     is not killed when that wait expires: the job keeps running and the tab can
     pick the picture up from ``GET /api/engines/image/jobs/{id}`` or Generated content.
     """

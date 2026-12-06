@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "generated_max_age_days": 30,     # 0 = keep forever
     # How long the Image Generation tab waits for a picture (seconds). 0 = no limit; max 7200 (2 hours).
     # The engine keeps running after this, so a late image can still be shown.
-    "image_timeout_seconds": 1800,
+    "image_timeout_seconds": 5400,
     # When the image model name looks like a Pony model, add quality / negative score tags.
     "pony_quality_tags": True,
 }

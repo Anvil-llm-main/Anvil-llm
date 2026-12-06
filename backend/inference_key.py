@@ -85,6 +85,51 @@ def verify_request(request: Request) -> None:
         raise InvalidInferenceKey()
 
 
+def _normalize_path(path: str) -> str:
+    text = (path or "").strip() or "/"
+    if text != "/" and text.endswith("/"):
+        return text.rstrip("/")
+    return text
+
+
+def _keys_match(presented: str, key: str) -> bool:
+    if not presented or not key:
+        return False
+    left = presented.encode("utf-8")
+    right = key.encode("utf-8")
+    if len(left) != len(right):
+        return False
+    return hmac.compare_digest(left, right)
+
+
+def _is_generated_file_path(path: str) -> bool:
+    """True for /api/media/generated/{category}/{name} only (not listing, recent, clear or purge)."""
+    prefix = "/api/media/generated/"
+    if not path.startswith(prefix):
+        return False
+    rest = path[len(prefix):]
+    category, sep, name = rest.partition("/")
+    if not sep or not name or "/" in name:
+        return False
+    from backend.media.generated import is_generated_file_name
+
+    return is_generated_file_name(category, name)
+
+
+def inference_key_allows(request: Request, path: str) -> bool:
+    """True when a valid, enabled inference key may read this path (GET/HEAD only)."""
+    method = (request.scope.get("method") or request.method or "").upper()
+    if method not in {"GET", "HEAD"}:
+        return False
+    normalised = _normalize_path(path)
+    if normalised != "/api/media/generated/recent" and not _is_generated_file_path(normalised):
+        return False
+    key = active_key()
+    if not key:
+        return False
+    return _keys_match(_bearer(request), key)
+
+
 async def require_inference_key(request: Request) -> None:
     """Dependency for every /v1/* route."""
     verify_request(request)

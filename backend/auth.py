@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response as Star
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.config import _init_schema, connect, get_setting, set_setting
+from backend.inference_key import inference_key_allows
 from backend.status_key import status_key_allows
 
 COOKIE_NAME = "anvilllm_session"
@@ -537,7 +538,7 @@ class AuthGuardMiddleware:
             return
 
         if login_is_required() and not user and not is_public_path(path):
-            if status_key_allows(request, path):
+            if status_key_allows(request, path) or inference_key_allows(request, path):
                 await self.app(scope, receive, send)
                 return
             if is_html_redirect_path(path):

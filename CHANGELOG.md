@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9w
+
+- Image generation: the default wait is now 90 minutes (5400 seconds), up from 30 minutes, so long CPU renders are less likely to hit a 504. The maximum is still 2 hours (7200 seconds); 0 still means wait as long as it takes. A saved setting of 0 was previously treated as the 30-minute default by mistake, and now correctly waits without a limit.
+- Inference API key: a valid `anvil-sk-...` key may now read generated images without a dashboard login. Clients can GET (or HEAD) `/api/media/generated/recent` and `/api/media/generated/{category}/{filename}` only. The key cannot list all files, clear or purge them, or change settings. The status key is unchanged.
+- Image Generation test box: CFG is now a slider from 1 to 15 in steps of 0.5, with the current value shown next to it. Picking a model still moves the slider to that model's default (for example 1 for Flux, 7 for Pony/SDXL). If you have not moved it, generation uses the same automatic default as before.
+
 ## v1.5.9v
 
 - Telemetry: live stats, active requests and running-server status now refresh about every second, and cluster worker telemetry about every two seconds (workers also send a heartbeat every two seconds instead of ten). Refresh pauses while the tab is hidden. The interval lives in one place so a Settings control can be added later.

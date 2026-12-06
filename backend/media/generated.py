@@ -177,8 +177,13 @@ def recent(category: str, limit: int = 24) -> list[dict[str, Any]]:
     return out
 
 
+def is_generated_file_name(category: str, name: str) -> bool:
+    """True when category/name is a legal generated-file URL (no listing, write, or traversal)."""
+    return category in CATEGORIES and bool(_NAME_RE.match(str(name or ""))) and not str(name).endswith(".tmp")
+
+
 def file_path(category: str, name: str) -> Path | None:
-    if category not in CATEGORIES or not _NAME_RE.match(str(name or "")) or name.endswith(".tmp"):
+    if not is_generated_file_name(category, name):
         return None
     path = category_dir(category, create=False) / name
     return path if path.is_file() else None

@@ -22,7 +22,7 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9v"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9w"}`.
 
 ## v1.5.9p highlights
 
@@ -154,7 +154,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9v`, `1.5.9u`, `1.5.9t`, `1.5.9s`, `1.5.9r`, `1.5.9q`, `1.5.9p`, `1.5.9o`, `1.5.9n`, `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9w`, `1.5.9v`, `1.5.9u`, `1.5.9t`, `1.5.9s`, `1.5.9r`, `1.5.9q`, `1.5.9p`, `1.5.9o`, `1.5.9n`, `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 
