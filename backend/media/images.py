@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import HTTPException
 
 MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_SIDE = 1024
+MAX_SIDE = 2048
 DEFAULT_STRENGTH = 0.75
 _DATA_URL_RE = re.compile(r"^data:image/[a-z0-9.+-]+;base64,", re.I)
 EDIT_MODEL_RE = re.compile(r"edit|kontext", re.I)

@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9o";
+    const label = data?.version ? `v${data.version}` : "v1.5.9p";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2170,6 +2170,7 @@ function defaultServer() {
     flashAttn: "auto",
     rpcWorkers: [],
     rpcPolicy: "skip",
+    rpcAutoRejoin: false,
     ...DIFFUSION_DEFAULTS,
     kind: "llama",
   };
@@ -2304,6 +2305,7 @@ function normalizeServer(raw, index = 0) {
     flashAttn: normalizeFlashAttn(raw?.flashAttn ?? raw?.flash_attn),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
+    rpcAutoRejoin: Boolean(raw?.rpcAutoRejoin ?? raw?.rpc_auto_rejoin),
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
@@ -3078,6 +3080,10 @@ function connectTelemetrySocket() {
       noteRestarting(payload);
       return;
     }
+    if (payload.type === "notification" || payload.type === "notice") {
+      showToast(payload.title || payload.message || "Cluster update", payload.kind || "warning", payload.detail || "", { notify: true });
+      return;
+    }
     if (payload.type === "sample" && payload.current) {
       applyTelemetrySnapshot(payload.current);
       setTelemetryStatus("live");
@@ -3629,7 +3635,11 @@ function renderInstances() {
     pill.className = `pill status-pill${status === "running" || status === "loading" ? ` is-${status}` : ""}`;
     pill.dataset.runtimeStatus = "1";
     if (locked) pill.textContent = "PRO · Locked";
-    else if (status === "running") pill.textContent = runtime.emulated ? "Running · EMU" : serverKind(server) === "diffusion" ? "Ready" : "Running";
+    else if (status === "running") {
+      const degraded = Array.isArray(runtime.rpc_skipped_names) && runtime.rpc_skipped_names.length;
+      pill.textContent = runtime.emulated ? "Running · EMU" : serverKind(server) === "diffusion" ? "Ready" : (degraded ? "Degraded" : "Running");
+      if (degraded) pill.classList.add("is-degraded");
+    }
     else if (status === "loading") pill.textContent = "Loading";
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
@@ -3723,6 +3733,30 @@ function renderInstances() {
     loadLabel.textContent = runtime.status_text || (status === "loading" ? `Loading ${modelRecordFor(server)?.name || "model"}… ${pct}%` : "");
     load.append(track, loadLabel);
     block.append(row, load);
+    const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
+    if (!locked && status === "running" && rejoin.length) {
+      const banner = document.createElement("div");
+      banner.className = "cluster-rejoin-banner";
+      const names = rejoin.map((item) => item.name || item.id).join(", ");
+      const text = document.createElement("span");
+      text.textContent = `Worker back: restart to use ${names}`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-accent-outline btn-compact";
+      btn.textContent = "Restart to use worker";
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        restartServerInstance(server);
+      });
+      banner.append(text, btn);
+      block.append(banner);
+    } else if (!locked && status === "running" && runtime.status_text && String(runtime.status_text).startsWith("degraded:")) {
+      const note = document.createElement("div");
+      note.className = "cluster-degraded-note";
+      note.textContent = runtime.status_text;
+      block.append(note);
+    }
     if (!locked && settingsOpenServerId === server.id) {
       const drawer = document.createElement("div");
       drawer.className = "instance-settings-drawer";

@@ -2,6 +2,18 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9p
+
+Feature: **RPC tensor cache** on cluster workers. `ggml-rpc-server` / `rpc-server` is started with `-c` (`--cache`) and `LLAMA_CACHE` set to the worker install's `rpc-cache` folder (`%LOCALAPPDATA%\Anvil-Worker\rpc-cache` on Windows, under the worker home on Linux). The directory is created up front (helps older Windows builds). The worker status page and CLI status show the cache path and size. Cache is on by default; set `"rpc_cache": false` in the worker config to turn it off.
+
+Fix: **rpc-server "down / starting" while the master is using it.** The RPC server accepts one client. When the process is alive but the port refuses, resets, or already has an established connection, the worker reports **in use** (with the peer IP when known) and does not restart the process. The master's Cluster card and Test probe treat in use as healthy, including on an older worker that only reports `process: true` while a server holds the slot.
+
+Feature: **Larger image size presets** in the Image Generation test box: 1024×1536, 1536×1024, 1280×1280, 1536×1536, and 2048×2048 (labelled "slow on CPU"). Existing defaults stay at 512×512. Init-image fitting now allows a 2048 px long edge (still rounded to multiples of 64). The API already accepted up to 2048 per side.
+
+Feature: **Auto Pony quality tags.** When the selected or used image model name contains `pony` (case-insensitive), Anvil prepends `score_9, score_8_up, score_7_up, ` to the positive prompt and appends `score_6, score_5, score_4` to the negative prompt if those tags are not already present. Applied in `backend/media/prompts.py` from the shared image renderer, so `/v1/images`, the test generator, Open WebUI and OpenBot all get it. Settings toggle **Auto-add Pony quality tags** (default on).
+
+Feature: **Worker failover** on the master. If a ticked RPC worker goes offline or disabled, or a running llama-server with `--rpc` exits, logs an RPC failure (`RPC handshake failed`, `Remote RPC server crashed`, and similar), or loses `/health` while a ticked worker is unreachable, Anvil restarts that server with the same model and settings, skipping the unreachable workers. Ticks in saved config are left as they are. The server is marked `degraded: running without <worker>`. Startup already skips unreachable workers and now also skips a version-mismatched build. When the worker's heartbeat is healthy again (RPC up or in use, matching build), a live server is not restarted mid-request; the server row shows **Worker back: restart to use it**. A per-server **Auto-rejoin workers when idle** option (default off) restarts only when there are no active requests. Failover and rejoin send an Anvil notification. Automatic restarts are limited to 3 in 5 minutes.
+
 ## v1.5.9o
 
 Fix: **Cluster workers use the llama.cpp build actually running on the master.**

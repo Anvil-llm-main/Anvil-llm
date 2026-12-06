@@ -129,8 +129,11 @@ function workerRow(worker) {
   const probe = worker.probe || {};
   const status = worker.status || "offline";
   const dot = el("span", { class: `status-dot cluster-dot is-${status}`, "aria-hidden": "true" });
-  const rpcText = rpc.running
-    ? `rpc ${worker.rpc_endpoint}${probe.latency_ms !== undefined && probe.ok ? ` · ${probe.latency_ms} ms` : ""}`
+  const inUse = Boolean(rpc.in_use || probe.in_use);
+  const rpcUp = Boolean(rpc.running || inUse);
+  const rpcPeer = rpc.peer || probe.peer || "";
+  const rpcText = rpcUp
+    ? `rpc ${worker.rpc_endpoint}${inUse ? (rpcPeer ? ` · in use (${rpcPeer})` : " · in use") : (probe.latency_ms !== undefined && probe.ok ? ` · ${probe.latency_ms} ms` : "")}`
     : `rpc down${rpc.error ? ` — ${rpc.error}` : ""}`;
   const usedBy = (worker.servers || []).map((s) => s.name).join(", ");
   const actions = el(
@@ -154,7 +157,7 @@ function workerRow(worker) {
       {},
       rpcText,
       worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: mismatchLabel(worker) }) : null,
-      !rpc.running ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
+      !rpcUp ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
     el("td", {}, ...hostedModelCells(worker)),
     el("td", {}, usedBy || el("span", { class: "hint", text: "—" })),
@@ -210,7 +213,11 @@ async function onAction(event) {
       button.disabled = true;
       const result = await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}/probe`, { method: "POST" });
       ctx.showToast(
-        result.ok ? `${worker?.name}: rpc-server answered in ${result.probe.latency_ms} ms` : `${worker?.name}: rpc-server did not answer (${result.probe.error})`,
+        result.ok
+          ? (result.probe?.in_use
+            ? `${worker?.name}: rpc-server is in use${result.probe?.peer ? ` (${result.probe.peer})` : " by the master"}`
+            : `${worker?.name}: rpc-server answered in ${result.probe.latency_ms} ms`)
+          : `${worker?.name}: rpc-server did not answer (${result.probe.error})`,
         result.ok ? "success" : "error",
       );
     } else if (action === "enable" || action === "disable") {
@@ -359,7 +366,11 @@ export function clusterFieldset() {
               <option value="fail">Don't start (show an error)</option>
             </select>
           </label>
-          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC (<code>--rpc</code>). If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). Applies on next start.</small>
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-rpc-auto-rejoin" />
+            <span>Auto-rejoin workers when idle</span>
+          </label>
+          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC (<code>--rpc</code>). If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
         </fieldset>`;
 }
 
@@ -368,11 +379,19 @@ export function bindClusterControls(panel, server, { save } = {}) {
   if (!box) return;
   const list = box.querySelector("#instance-cluster-workers");
   const policy = box.querySelector("#instance-rpc-policy");
+  const autoRejoin = box.querySelector("#instance-rpc-auto-rejoin");
   if (!Array.isArray(server.rpcWorkers)) server.rpcWorkers = [];
   if (policy) {
     policy.value = server.rpcPolicy === "fail" ? "fail" : "skip";
     policy.addEventListener("change", () => {
       server.rpcPolicy = policy.value === "fail" ? "fail" : "skip";
+      save?.();
+    });
+  }
+  if (autoRejoin) {
+    autoRejoin.checked = Boolean(server.rpcAutoRejoin);
+    autoRejoin.addEventListener("change", () => {
+      server.rpcAutoRejoin = Boolean(autoRejoin.checked);
       save?.();
     });
   }
@@ -417,5 +436,5 @@ export function bindClusterControls(panel, server, { save } = {}) {
 export function clusterStartFields(server) {
   if ((server.kind || "llama") !== "llama" || !clusterAllowed()) return {};
   const ids = Array.isArray(server.rpcWorkers) ? server.rpcWorkers.filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(String(id))) : [];
-  return { rpc_workers: ids, rpc_policy: server.rpcPolicy === "fail" ? "fail" : "skip" };
+  return { rpc_workers: ids, rpc_policy: server.rpcPolicy === "fail" ? "fail" : "skip", rpc_auto_rejoin: Boolean(server.rpcAutoRejoin) };
 }

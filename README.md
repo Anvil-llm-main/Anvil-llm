@@ -22,7 +22,15 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9o"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9p"}`.
+
+## v1.5.9p highlights
+
+- **RPC model cache on the worker.** `rpc-server` is started with `-c` and `LLAMA_CACHE` under the worker install (`%LOCALAPPDATA%\Anvil-Worker\rpc-cache` on Windows). After the first load, later loads reuse the local tensor copy. The worker status page shows the cache path and size.
+- **In use, not down.** llama.cpp's RPC server takes one client. While the master is connected, the worker's own probe no longer reports the rpc-server as down / starting. It shows **in use** (with the master's IP when known), stays running, and the Cluster card treats that as healthy. The Test button says "in use" instead of "did not answer".
+- **Larger image sizes** in the test generator: 1024×1536, 1536×1024, 1280×1280, 1536×1536, and 2048×2048 (marked slow on CPU). Init images can also scale up to 2048 on the long edge.
+- **Auto Pony quality tags.** If the image model name contains "pony" (for example CyberRealistic Pony) and the setting is on (default), Anvil prepends `score_9, score_8_up, score_7_up` and appends the usual negative score tags when they are not already in the prompt. This applies to the API, the Settings test box, Open WebUI and OpenBot. Toggle: **Auto-add Pony quality tags**.
+- **Worker failover.** If a ticked worker goes offline, or llama-server dies / logs an RPC failure / loses `/health` while that worker is gone, the master restarts the same model without the unreachable workers (they stay ticked). The server row shows **degraded: running without the worker**. Unreachable or version-mismatched workers are skipped at start. When the worker comes back, a **Worker back: restart to use it** button appears — it does not restart mid-request. Optional per-server **Auto-rejoin workers when idle**. Failover and rejoin send an Anvil notification. At most 3 automatic restarts in 5 minutes.
 
 ## v1.5.9o highlights
 
@@ -146,7 +154,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9o`, `1.5.9n`, `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9p`, `1.5.9o`, `1.5.9n`, `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

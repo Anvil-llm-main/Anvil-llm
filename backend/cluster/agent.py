@@ -31,6 +31,7 @@ import re
 import secrets
 import shutil
 import signal
+import struct
 import socket
 import ssl
 import subprocess
@@ -46,7 +47,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-AGENT_VERSION = "1.1.0"
+AGENT_VERSION = "1.1.1"
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
@@ -885,11 +886,166 @@ def _colocate_windows_dlls(dest: Path, binary: Path) -> None:
 
 
 def port_open(host: str, port: int, timeout: float = 1.0) -> bool:
+    return port_connect_state(host, port, timeout) == "open"
+
+
+def port_connect_state(host: str, port: int, timeout: float = 1.0) -> str:
+    """Return 'open', 'refused', 'reset', or 'timeout' for a TCP connect."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
+            return "open"
+    except socket.timeout:
+        return "timeout"
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError as exc:
+        errno = getattr(exc, "errno", None)
+        winerr = getattr(exc, "winerror", None)
+        text = str(exc).lower()
+        if errno in {104, 54} or winerr in {10054} or "reset" in text:
+            return "reset"
+        if errno in {111, 61} or winerr in {10061} or "refused" in text:
+            return "refused"
+        if "timed out" in text or "time" in text:
+            return "timeout"
+        return "refused"
+
+
+def rpc_cache_dir(cfg: dict | None = None) -> Path:
+    """Local tensor cache for rpc-server (``-c`` / ``LLAMA_CACHE``)."""
+    override = (cfg or {}).get("rpc_cache_dir") or os.environ.get("ANVIL_RPC_CACHE")
+    if override:
+        return Path(str(override)).expanduser()
+    return home_dir() / "rpc-cache"
+
+
+def cache_enabled(cfg: dict | None) -> bool:
+    value = (cfg or {}).get("rpc_cache")
+    if value is False or str(value).strip().lower() in {"0", "false", "no", "off"}:
         return False
+    return True
+
+
+def dir_size(path: Path) -> int:
+    total = 0
+    try:
+        for item in path.rglob("*"):
+            if item.is_file():
+                try:
+                    total += item.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def format_bytes(value: int) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "–"
+    if number < 1024:
+        return f"{int(number)} B"
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if number >= size:
+            return f"{number / size:.1f} {unit}"
+    return f"{int(number)} B"
+
+
+def _pid_socket_inodes(pid: int) -> set[str]:
+    inodes: set[str] = set()
+    try:
+        for entry in Path(f"/proc/{pid}/fd").iterdir():
+            try:
+                target = os.readlink(entry)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                inodes.add(target[8:-1])
+    except OSError:
+        pass
+    return inodes
+
+
+def _parse_proc_net(path: Path, inodes: set[str], port: int, ipv6: bool = False) -> list[str]:
+    peers: list[str] = []
+    try:
+        lines = path.read_text().splitlines()[1:]
+    except OSError:
+        return peers
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 10:
+            continue
+        local, remote, state, inode = parts[1], parts[2], parts[3], parts[9]
+        if state != "01" or inode not in inodes:
+            continue
+        try:
+            local_port = int(local.rsplit(":", 1)[1], 16)
+        except ValueError:
+            continue
+        if local_port != port:
+            continue
+        try:
+            host_hex = remote.rsplit(":", 1)[0]
+            if ipv6:
+                chunks = [host_hex[i:i + 8] for i in range(0, 32, 8)]
+                packed = b"".join(bytes.fromhex(chunk)[::-1] for chunk in chunks)
+                host = socket.inet_ntop(socket.AF_INET6, packed)
+            else:
+                host = socket.inet_ntoa(struct.pack("<I", int(host_hex, 16)))
+        except (ValueError, OSError):
+            continue
+        if host and host not in peers:
+            peers.append(host)
+    return peers
+
+
+def _rpc_peers_linux(pid: int, port: int) -> list[str]:
+    inodes = _pid_socket_inodes(pid)
+    if not inodes:
+        return []
+    peers = _parse_proc_net(Path("/proc/net/tcp"), inodes, port, False)
+    for host in _parse_proc_net(Path("/proc/net/tcp6"), inodes, port, True):
+        if host not in peers:
+            peers.append(host)
+    return peers
+
+
+def _rpc_peers_windows(pid: int, port: int) -> list[str]:
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        raw = subprocess.check_output(
+            ["netstat", "-ano"], timeout=2, text=True, errors="replace", creationflags=flags
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    peers: list[str] = []
+    suffix = f":{port}"
+    spid = str(int(pid))
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        if parts[-1] != spid or parts[-2].upper() != "ESTABLISHED":
+            continue
+        local, remote = parts[1], parts[2]
+        if not (local.endswith(suffix) or local.endswith(f"]:{port}")):
+            continue
+        host = remote.rsplit(":", 1)[0].strip("[]")
+        if host and host not in peers:
+            peers.append(host)
+    return peers
+
+
+def rpc_established_peers(pid: int | None, port: int) -> list[str]:
+    """Remote addresses with an ESTABLISHED TCP connection to this rpc-server."""
+    if not pid or not port:
+        return []
+    if is_windows():
+        return _rpc_peers_windows(int(pid), int(port))
+    return _rpc_peers_linux(int(pid), int(port))
 
 
 def _stop_process(proc: subprocess.Popen) -> None:
@@ -932,7 +1088,7 @@ class RpcSupervisor:
 
     def command(self, binary: Path) -> list[str]:
         cmd = [str(binary), "-H", str(self.cfg.get("rpc_bind") or "0.0.0.0"), "-p", str(self.port)]
-        if self.cfg.get("rpc_cache"):
+        if cache_enabled(self.cfg):
             cmd.append("-c")
         if int(self.cfg.get("rpc_threads") or 0) > 0:
             cmd += ["-t", str(int(self.cfg["rpc_threads"]))]
@@ -968,6 +1124,14 @@ class RpcSupervisor:
             env["PATH"] = libdir + os.pathsep + env.get("PATH", "")
         else:
             env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        if cache_enabled(self.cfg):
+            cache = rpc_cache_dir(self.cfg)
+            try:
+                cache.mkdir(parents=True, exist_ok=True)
+                (cache / "rpc").mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            env["LLAMA_CACHE"] = str(cache)
         try:
             self.proc = subprocess.Popen(self.command(binary), stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
             self.started_at = time.time()
@@ -1016,17 +1180,48 @@ class RpcSupervisor:
 
     def state(self) -> dict:
         running = bool(self.proc and self.proc.poll() is None)
-        listening = running and port_open("127.0.0.1", self.port, 0.5)
+        pid = self.proc.pid if running and self.proc else None
+        connect = port_connect_state("127.0.0.1", self.port, 0.5) if running else "refused"
+        listening = connect == "open"
+        peers = rpc_established_peers(pid, self.port) if running else []
+        in_use = False
+        if running and not listening:
+            aged = (time.time() - self.started_at) >= 8 if self.started_at else False
+            if peers or (aged and connect in {"refused", "reset", "timeout"}):
+                in_use = True
+        healthy = bool(running and (listening or in_use))
+        if in_use:
+            label = "in use"
+            if peers:
+                label = f"in use (connected to {peers[0]})"
+            error = ""
+            state = "in_use"
+        elif listening:
+            label, error, state = "running", "", "running"
+        elif running:
+            label, error, state = "starting", (self.error or "starting"), "starting"
+        else:
+            label, error, state = "down", (self.error or "not running"), "down"
+        cache = rpc_cache_dir(self.cfg) if cache_enabled(self.cfg) else None
+        cache_bytes = dir_size(cache) if cache is not None else 0
         return {
-            "running": bool(running and listening),
+            "running": healthy,
             "process": running,
             "listening": listening,
-            "pid": self.proc.pid if running and self.proc else None,
+            "in_use": in_use,
+            "state": state,
+            "label": label,
+            "peer": peers[0] if peers else "",
+            "peers": peers,
+            "pid": pid,
             "port": self.port,
             "restarts": self.restarts,
-            "error": "" if listening else (self.error or ("starting" if running else "not running")),
+            "error": error,
             "binary": str(self.binary or ""),
             "build": str(self.cfg.get("llama_build") or ""),
+            "cache_enabled": cache is not None,
+            "cache_dir": str(cache) if cache is not None else "",
+            "cache_bytes": cache_bytes,
         }
 
 
@@ -1512,7 +1707,11 @@ def render_status_page(status: dict) -> str:
         for g in tele.get("gpus") or []
     ) or "<tr><td colspan=4>No NVIDIA GPU detected</td></tr>"
     good = status.get("master_state") == "connected"
-    rpc_ok = rpc.get("running")
+    rpc_ok = bool(rpc.get("running") or rpc.get("in_use"))
+    rpc_label = rpc.get("label") or ("in use" if rpc.get("in_use") else ("running" if rpc.get("running") else "down"))
+    cache_line = ""
+    if rpc.get("cache_enabled") and rpc.get("cache_dir"):
+        cache_line = f"<br><b>cache:</b> {esc(rpc.get('cache_dir'))} · {esc(format_bytes(int(rpc.get('cache_bytes') or 0)))}"
     ago = f"{time.time() - status['last_heartbeat']:.0f}s ago" if status.get("last_heartbeat") else "never"
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="5">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>anvil-worker · {esc(status.get('name'))}</title>
@@ -1524,9 +1723,9 @@ def render_status_page(status: dict) -> str:
 <span class="{'ok' if good else 'bad'}">{esc(status.get('master_state'))}</span> (last heartbeat {esc(ago)})
 {('<br><span class="bad">' + esc(status.get('master_error')) + '</span>') if status.get('master_error') else ''}
 {('<br><span class="bad">Disabled on the master.</span>') if status.get('disabled_on_master') else ''}</div>
-<div class="card"><b>rpc-server:</b> <span class="{'ok' if rpc_ok else 'bad'}">{'running' if rpc_ok else 'down'}</span>
+<div class="card"><b>rpc-server:</b> <span class="{'ok' if rpc_ok else 'bad'}">{esc(rpc_label)}</span>
 on port {esc(rpc.get('port'))} · build {esc(status.get('llama_build') or '?')} (master {esc(status.get('master_llama_build') or '?')})
-· restarts {esc(rpc.get('restarts'))}{(' · ' + esc(rpc.get('error'))) if rpc.get('error') else ''}</div>
+· restarts {esc(rpc.get('restarts'))}{(' · ' + esc(rpc.get('error'))) if rpc.get('error') else ''}{cache_line}</div>
 <div class="card"><b>local llama-server:</b> <span class="{'ok' if local.get('healthy') else 'bad'}">{'healthy' if local.get('healthy') else ('running' if local.get('running') else ('disabled' if not local.get('enabled') else 'down'))}</span>
 {(' · ' + esc(local.get('name'))) if local.get('name') else ''}{(' · ' + esc(local.get('url'))) if local.get('url') else ''}
 on port {esc(local.get('port') or DEFAULT_SERVER_PORT)} · restarts {esc(local.get('restarts') or 0)}
@@ -1727,6 +1926,8 @@ def cmd_join(args, say=print) -> int:
         say(f"  Installing llama.cpp rpc-server (master build {build or 'unknown'}, backend {backend}) …")
         existing = find_rpc_server(cfg)
         have_build = _valid_build_tag(str(cfg.get("llama_build") or ""))
+        if existing:
+            have_build = _valid_build_tag(llama_build_from_path(existing) or "") or have_build
         want_build = _valid_build_tag(build)
         if existing and (not want_build or want_build == have_build):
             say(f"  Using rpc-server at {existing}")
@@ -1844,7 +2045,10 @@ def cmd_status(_args, say=print) -> int:
     if status:
         rpc = status.get("rpc") or {}
         local = status.get("local_server") or {}
-        say(f"Service: running · master {status.get('master_state')} · rpc-server {'up' if rpc.get('running') else 'down'} {rpc.get('error') or ''}")
+        rpc_label = rpc.get("label") or ("in use" if rpc.get("in_use") else ("up" if rpc.get("running") else "down"))
+        say(f"Service: running · master {status.get('master_state')} · rpc-server {rpc_label} {rpc.get('error') or ''}")
+        if rpc.get("cache_dir"):
+            say(f"RPC cache: {rpc.get('cache_dir')} ({format_bytes(int(rpc.get('cache_bytes') or 0))})")
         if local.get("enabled") or local.get("configured"):
             label = "healthy" if local.get("healthy") else ("running" if local.get("running") else "down")
             say(f"Local llama-server: {label} · {local.get('name') or '-'} {local.get('url') or ''} {local.get('error') or ''}")

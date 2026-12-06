@@ -285,9 +285,13 @@ def status_of(item: dict[str, Any], now: float | None = None) -> str:
         return "stale"
     rpc = item.get("rpc") or {}
     probe = item.get("probe") or {}
-    if rpc and not rpc.get("running"):
+    in_use = bool(rpc.get("in_use") or probe.get("in_use"))
+    running = bool(rpc.get("running") or in_use)
+    if rpc and not running:
         return "degraded"
-    if probe and probe.get("ok") is False:
+    # A failed TCP probe is normal while the master already holds the single RPC
+    # connection; treat that as healthy when the worker reports running / in use.
+    if probe and probe.get("ok") is False and not running:
         return "degraded"
     return "online"
 

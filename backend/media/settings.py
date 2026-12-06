@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
     # How long the Image Generation tab waits for a picture (seconds). 0 = no limit; max 7200 (2 hours).
     # The engine keeps running after this, so a late image can still be shown.
     "image_timeout_seconds": 1800,
+    # When the image model name looks like a Pony model, add quality / negative score tags.
+    "pony_quality_tags": True,
 }
 
 
@@ -66,11 +68,12 @@ def get_settings() -> dict[str, Any]:
         "generated_max_mb": _as_int(raw["generated_max_mb"], DEFAULTS["generated_max_mb"], 0, MAX_LIMIT_MB),
         "generated_max_age_days": _as_int(raw["generated_max_age_days"], DEFAULTS["generated_max_age_days"], 0, MAX_AGE_DAYS),
         "image_timeout_seconds": _as_int(raw["image_timeout_seconds"], DEFAULTS["image_timeout_seconds"], 0, 7200),
+        "pony_quality_tags": _as_bool(raw["pony_quality_tags"], DEFAULTS["pony_quality_tags"]),
     }
 
 
 def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
-    for name in ("enhance_enabled", "save_generated", "save_api_generated"):
+    for name in ("enhance_enabled", "save_generated", "save_api_generated", "pony_quality_tags"):
         if patch.get(name) is not None:
             config.set_setting(_key(name), "true" if _as_bool(patch[name], False) else "false")
     if patch.get("prompt_mode") is not None:

@@ -572,7 +572,16 @@ def _signal_pid(pid: int, sig: int) -> bool:
 
 
 def _running_text(runtime: ServerRuntime) -> str:
+    skipped = list(getattr(runtime, "rpc_skipped_names", None) or [])
+    if skipped:
+        return "degraded: running without " + ", ".join(skipped)
+    waiting = list(getattr(runtime, "rpc_rejoin_available", None) or [])
     count = len(runtime.rpc_endpoints or [])
+    if waiting:
+        names = ", ".join(item.get("name") or item.get("id") or "worker" for item in waiting if isinstance(item, dict))
+        suffix = f" · Worker back: restart to use {names}" if names else " · Worker back: restart to use it"
+        base = f"Running · split over {count} worker{'s' if count != 1 else ''}" if count else "Running"
+        return base + suffix
     if not count:
         return "Running"
     return f"Running · split over {count} worker{'s' if count != 1 else ''}"

@@ -89,6 +89,11 @@ def _cluster_fixture(monkeypatch, *, pro: bool):
         store.reset_cache()
         master._LAST_STATUS.clear()
         master._EVENTS.clear()
+        master._FAILOVER_TRIES.clear()
+        master._HEALTH_FAILS.clear()
+        master._SEEN_LOG_TS.clear()
+        master._REJOIN_NOTIFIED.clear()
+        master._RECOVERING.clear()
         monkeypatch.setattr(master, "master_llama_build", lambda: "b6123")
         if pro:
             from tests.licence_testing import grant_pro
@@ -399,10 +404,18 @@ class _FakeRunner:
 
     def __init__(self):
         self.stopped = []
+        self.started = []
 
     async def stop(self, runtime):
         self.stopped.append(runtime.id)
         runtime.status = "stopped"
+        return runtime
+
+    async def start(self, runtime):
+        self.started.append(runtime.id)
+        runtime.status = "running"
+        skipped = list(getattr(runtime, "rpc_skipped_names", None) or [])
+        runtime.status_text = ("degraded: running without " + ", ".join(skipped)) if skipped else "Running"
         return runtime
 
 
@@ -424,9 +437,8 @@ def test_worker_offline_recovers_servers(cluster, monkeypatch, policy):
     joined = _join(cluster.client, store)
     wid = joined["worker_id"]
     fake = _FakeRunner()
-    restarted, failed_over = [], []
+    failed_over = []
     monkeypatch.setattr(manager, "runner_for", lambda rt: fake)
-    monkeypatch.setattr(manager, "handle_unexpected_exit", lambda rt, code: restarted.append(rt.id))
     monkeypatch.setattr(manager, "schedule_failover", lambda rt, reason: failed_over.append((rt.id, reason)) or True)
     rt = _running_server(manager, wid, policy)
 
@@ -435,11 +447,12 @@ def test_worker_offline_recovers_servers(cluster, monkeypatch, policy):
     store.update(wid, {"last_seen": time.time() - 3600})
     changes = asyncio.run(master.check_workers_once())
     assert changes == [{"id": wid, "from": "online", "to": "offline"}]
-    assert fake.stopped == [rt.id] and rt.status == "error" and "went offline" in rt.error
+    assert fake.stopped == [rt.id]
     if policy == "skip":
-        assert restarted == [rt.id] and failed_over == []
+        assert fake.started == [rt.id] and failed_over == [] and rt.status == "running"
     else:
-        assert restarted == [] and failed_over and failed_over[0][0] == rt.id
+        assert fake.started == [] and failed_over and failed_over[0][0] == rt.id
+        assert rt.status == "error" and "went offline" in rt.error
     # No repeat on the next pass.
     asyncio.run(master.check_workers_once())
     assert len(fake.stopped) == 1
@@ -454,21 +467,19 @@ def test_rpc_down_and_remove_in_use(cluster, monkeypatch):
     joined = _join(cluster.client, store)
     wid = joined["worker_id"]
     fake = _FakeRunner()
-    restarted = []
     monkeypatch.setattr(manager, "runner_for", lambda rt: fake)
-    monkeypatch.setattr(manager, "handle_unexpected_exit", lambda rt, code: restarted.append(rt.id))
     rt = _running_server(manager, wid, "skip")
     asyncio.run(master.check_workers_once())
     # Worker reports its rpc-server crashed → degraded → server restarted without it.
     _hb(cluster.client, joined, rpc={"running": False, "error": "exited (code 134)"})
     asyncio.run(master.check_workers_once())
-    assert restarted == [rt.id]
+    assert fake.started == [rt.id]
     # Removing a worker in use needs confirmation (409), then force works.
     rt.status = "running"
     res = cluster.client.delete(f"/api/cluster/workers/{wid}")
     assert res.status_code == 409 and "Big model" in res.json()["detail"]
     assert cluster.client.delete(f"/api/cluster/workers/{wid}?force=1").status_code == 200
-    assert restarted == [rt.id, rt.id]
+    assert fake.started == [rt.id, rt.id]
     assert cluster.client.get("/api/cluster").json()["workers"] == []
 
 
@@ -891,7 +902,7 @@ def test_frontend_gate_wiring():
 
 
 # ---------------------------------------------------------------------------------------
-# 1.5.9o: worker-hosted local llama-server
+# 1.5.9p: worker-hosted local llama-server
 # ---------------------------------------------------------------------------------------
 def test_local_server_path_validation_and_endpoints(tmp_path):
     from backend.cluster import agent as ag

@@ -54,6 +54,18 @@ _MONITOR_TASK: asyncio.Task | None = None
 _LAST_STATUS: dict[str, str] = {}
 _RECOVERING: set[str] = set()
 _EVENTS: list[dict[str, Any]] = []
+_FAILOVER_TRIES: dict[str, list[float]] = {}
+_HEALTH_FAILS: dict[str, int] = {}
+_SEEN_LOG_TS: dict[str, float] = {}
+_REJOIN_NOTIFIED: set[str] = set()
+_FAILOVER_WINDOW = 300.0
+_FAILOVER_MAX_TRIES = 3
+_HEALTH_FAIL_LIMIT = 2
+_RPC_FAIL_RE = re.compile(
+    r"RPC handshake failed|Remote RPC server crashed|failed to connect(?: to RPC)?|"
+    r"ggml_rpc|RPC server version mismatch|rpc error",
+    re.I,
+)
 
 
 def _log(level: str, instance: str, message: str) -> None:
@@ -74,6 +86,116 @@ def _event(kind: str, worker: dict[str, Any] | None, message: str) -> None:
         "message": message,
     })
     del _EVENTS[100:]
+
+
+def notify_cluster(title: str, detail: str = "", kind: str = "warning") -> None:
+    """Log plus an Anvil notification (telemetry socket → notification bell)."""
+    _log("WARN" if kind in {"warning", "error"} else "INFO", "cluster", title + (f" — {detail}" if detail else ""))
+    try:
+        from backend.telemetry.collector import publish_event
+
+        publish_event({"type": "notification", "title": title, "detail": detail, "kind": kind})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def worker_build_mismatch(item: dict[str, Any], master_build: str | None = None) -> bool:
+    build = master_build if master_build is not None else master_llama_build()
+    worker_build = str((item.get("rpc") or {}).get("build") or "")
+    return bool(build and worker_build and worker_build != build)
+
+
+def rpc_reports_ready(rpc: dict[str, Any] | None) -> bool:
+    rpc = rpc or {}
+    return bool(rpc.get("running") or rpc.get("in_use"))
+
+
+def annotate_rpc_in_use(worker_id: str, rpc: dict[str, Any] | None) -> dict[str, Any]:
+    """Mark rpc as in use when the process is up but a running server holds the only slot."""
+    data = dict(rpc or {})
+    if data.get("in_use") or data.get("running"):
+        return data
+    if not data.get("process"):
+        return data
+    if any(getattr(rt, "status", "") in {"running", "loading"} for rt in _servers_using(worker_id)):
+        data["in_use"] = True
+        data["running"] = True
+        if not data.get("label"):
+            data["label"] = "in use"
+        if data.get("error") in {"starting", "not running"}:
+            data["error"] = ""
+    return data
+
+
+def worker_is_usable(item: dict[str, Any] | None, *, now: float | None = None) -> bool:
+    """True when a ticked worker can be used (or already is being used) for RPC."""
+    if not item:
+        return False
+    state = store.status_of(item, now)
+    if state in {"offline", "stale", "disabled"}:
+        return False
+    if worker_build_mismatch(item):
+        return False
+    return rpc_reports_ready(item.get("rpc")) or state == "online"
+
+
+def worker_is_unreachable(item: dict[str, Any] | None, *, now: float | None = None) -> bool:
+    if not item:
+        return True
+    return not worker_is_usable(item, now=now)
+
+
+def _worker_label(item: dict[str, Any] | None, worker_id: str = "") -> str:
+    return str((item or {}).get("name") or (item or {}).get("id") or worker_id or "worker")
+
+
+def missing_ticked_workers(runtime: Any, *, now: float | None = None) -> list[dict[str, Any]]:
+    missing: list[dict[str, Any]] = []
+    for wid in selected_workers(runtime):
+        item = store.get_worker(wid)
+        if worker_is_unreachable(item, now=now):
+            missing.append(item or {"id": wid, "name": wid})
+    return missing
+
+
+def pending_rejoin_workers(runtime: Any, *, now: float | None = None) -> list[dict[str, Any]]:
+    active = set(getattr(runtime, "rpc_workers", None) or [])
+    found: list[dict[str, Any]] = []
+    for wid in selected_workers(runtime):
+        if wid in active:
+            continue
+        item = store.get_worker(wid)
+        if item and worker_is_usable(item, now=now):
+            found.append(item)
+    return found
+
+
+def _prune_failover_tries(sid: str, now: float | None = None) -> list[float]:
+    stamp = time.time() if now is None else now
+    recent = [ts for ts in _FAILOVER_TRIES.get(sid, []) if stamp - ts < _FAILOVER_WINDOW]
+    if recent:
+        _FAILOVER_TRIES[sid] = recent
+    else:
+        _FAILOVER_TRIES.pop(sid, None)
+    return recent
+
+
+def failover_allowed(sid: str) -> bool:
+    return len(_prune_failover_tries(sid)) < _FAILOVER_MAX_TRIES
+
+
+def record_failover_try(sid: str) -> None:
+    _FAILOVER_TRIES.setdefault(sid, []).append(time.time())
+    _prune_failover_tries(sid)
+
+
+def server_has_active_requests(server_id: str) -> bool:
+    try:
+        from backend import inflight
+
+        return any(str(item.get("instance_id") or "") == str(server_id) for item in inflight.active(limit=256))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def probe_timeout() -> float:
@@ -236,10 +358,18 @@ async def probe_rpc(item: dict[str, Any], timeout: float | None = None) -> dict[
         except Exception:  # noqa: BLE001
             pass
         result.update(ok=True, latency_ms=round((time.perf_counter() - started) * 1000, 1))
-    except asyncio.TimeoutError:
-        result["error"] = f"timed out after {timeout or probe_timeout():g}s"
-    except OSError as exc:
-        result["error"] = exc.strerror or str(exc)
+    except (asyncio.TimeoutError, OSError) as exc:
+        rpc = item.get("rpc") or {}
+        used = bool(_servers_using(item.get("id") or ""))
+        if rpc.get("in_use") or used:
+            peer = str(rpc.get("peer") or "")
+            result.update(ok=True, in_use=True, peer=peer, error="")
+            result["note"] = "in use (rpc-server takes one client)"
+            return result
+        if isinstance(exc, asyncio.TimeoutError):
+            result["error"] = f"timed out after {timeout or probe_timeout():g}s"
+        else:
+            result["error"] = getattr(exc, "strerror", None) or str(exc)
     return result
 
 
@@ -287,14 +417,18 @@ async def resolve_rpc_endpoints(runtime: Any) -> list[str]:
         state = store.status_of(item)
         if state in {"disabled", "offline", "stale"}:
             return wid, f"is {state}"
-        rpc = item.get("rpc") or {}
-        if rpc and not rpc.get("running"):
+        if worker_build_mismatch(item):
+            return wid, "has a different llama.cpp build than the master"
+        rpc = annotate_rpc_in_use(wid, item.get("rpc") or {})
+        if rpc and not rpc_reports_ready(rpc):
             return wid, "reports rpc-server is not running" + (f" ({rpc.get('error')})" if rpc.get("error") else "")
-        probe = await probe_rpc(item)
+        if rpc.get("in_use"):
+            return wid, None
+        probe = await probe_rpc({**item, "rpc": rpc})
         store.update(wid, {"probe": probe})
-        if not probe.get("ok"):
-            return wid, f"rpc-server at {store.rpc_endpoint(item)} did not answer ({probe.get('error')})"
-        return wid, None
+        if probe.get("in_use") or probe.get("ok"):
+            return wid, None
+        return wid, f"rpc-server at {store.rpc_endpoint(item)} did not answer ({probe.get('error')})"
 
     results = await asyncio.gather(*(_check(wid, item) for wid, item in items))
     for (wid, item), (_, problem) in zip(items, results):
@@ -311,8 +445,15 @@ async def resolve_rpc_endpoints(runtime: Any) -> list[str]:
         _log("WARN", label, "Skipping " + "; ".join(problems) + f" — starting on {where}.")
     runtime.rpc_workers = [wid for wid, _ in usable]
     runtime.rpc_endpoints = [endpoint for _, endpoint in usable]
+    skipped_names = []
+    for wid in runtime.rpc_skipped:
+        skipped_item = store.get_worker(wid) or {}
+        skipped_names.append(_worker_label(skipped_item, wid))
+    runtime.rpc_skipped_names = skipped_names
     if usable:
         _log("INFO", label, "Distributed inference over RPC: " + ", ".join(runtime.rpc_endpoints))
+    elif skipped_names:
+        _log("WARN", label, "Starting without cluster workers: " + ", ".join(skipped_names))
     return list(runtime.rpc_endpoints)
 
 
@@ -335,11 +476,55 @@ def rpc_command_args(runtime: Any, binary: Path | None = None) -> list[str]:
 # ---------------------------------------------------------------------------------------
 # failure handling
 # ---------------------------------------------------------------------------------------
+async def restart_without_missing_workers(runtime: Any, message: str) -> None:
+    """Restart a server with the same settings, skipping unreachable workers.
+
+    Saved ``rpc_workers`` ticks are left alone so the worker can be used again
+    when it comes back.
+    """
+    from backend.runner.manager import runner_for
+
+    sid = runtime.id
+    label = runtime.name or sid
+    if not failover_allowed(sid):
+        runtime.status = "error"
+        runtime.error = message + f" Restart skipped (already {_FAILOVER_MAX_TRIES} failovers in 5 minutes)."
+        runtime.status_text = runtime.error
+        _log("ERROR", label, runtime.error)
+        notify_cluster(f"{label} stopped after cluster failover", runtime.error, "error")
+        return
+    record_failover_try(sid)
+    runtime.status = "loading"
+    runtime.error = ""
+    runtime.progress = 0
+    runtime.status_text = "Restarting without unreachable workers…"
+    _log("WARN", label, message + " Restarting without the unreachable worker(s).")
+    try:
+        await runner_for(runtime).start(runtime)
+        names = list(getattr(runtime, "rpc_skipped_names", None) or [])
+        if names:
+            runtime.status_text = "degraded: running without " + ", ".join(names)
+            notify_cluster(
+                f"{label} is running without " + ", ".join(names),
+                "The model stayed loaded on this machine. Ticked workers are kept and can rejoin when they are back.",
+                "warning",
+            )
+        else:
+            notify_cluster(f"{label} restarted after a cluster worker dropped out", message, "warning")
+    except Exception as exc:  # noqa: BLE001
+        detail = str(getattr(exc, "detail", None) or exc)
+        runtime.status = "error"
+        runtime.error = detail
+        runtime.status_text = detail
+        _log("ERROR", label, f"cluster failover restart failed: {detail}")
+        notify_cluster(f"{label} failed to restart without the worker", detail, "error")
+
+
 async def recover_server(runtime: Any, worker: dict[str, Any], reason: str) -> None:
     """A worker a running server depends on went away: stop llama-server (it would hang or
     abort on the dead RPC socket) and either auto-restart without that worker (policy skip)
     or leave it stopped and hand over to failover (policy fail)."""
-    from backend.runner.manager import handle_unexpected_exit, runner_for, schedule_failover
+    from backend.runner.manager import runner_for, schedule_failover
 
     sid = runtime.id
     if sid in _RECOVERING:
@@ -359,11 +544,178 @@ async def recover_server(runtime: Any, worker: dict[str, Any], reason: str) -> N
         runtime.status_text = message
         runtime.endpoint = ""
         if policy == "skip":
-            handle_unexpected_exit(runtime, None)
+            await restart_without_missing_workers(runtime, message)
         else:
+            notify_cluster(f"{label} stopped (worker policy: fail)", message, "error")
             schedule_failover(runtime, message)
     finally:
         _RECOVERING.discard(sid)
+
+
+def cluster_handle_crash(runtime: Any, reason: str) -> bool:
+    """If this server was split across workers, fail over without them. Returns True if handled."""
+    if not selected_workers(runtime) or not cluster_allowed():
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+
+    async def _run() -> None:
+        # Prefer naming an unreachable ticked worker; fall back to a generic reason.
+        missing = missing_ticked_workers(runtime)
+        worker = missing[0] if missing else {"id": "", "name": "cluster worker"}
+        if runtime.status in {"running", "loading", "error"}:
+            await recover_server(runtime, worker, reason if missing else f"dropped out ({reason})")
+
+    loop.create_task(_run())
+    return True
+
+
+async def rejoin_workers(runtime: Any) -> None:
+    """Restart a running server so returned workers are included again. Ticks are unchanged."""
+    from backend.runner.manager import runner_for
+
+    sid = runtime.id
+    if sid in _RECOVERING:
+        return
+    _RECOVERING.add(sid)
+    label = runtime.name or sid
+    try:
+        if not failover_allowed(sid):
+            _log("WARN", label, "Auto-rejoin skipped (too many restarts in 5 minutes).")
+            return
+        record_failover_try(sid)
+        try:
+            await runner_for(runtime).stop(runtime)
+        except Exception as exc:  # noqa: BLE001
+            _log("ERROR", label, f"could not stop llama-server for rejoin: {exc}")
+        runtime.status = "loading"
+        runtime.error = ""
+        runtime.progress = 0
+        runtime.status_text = "Rejoining cluster workers…"
+        await runner_for(runtime).start(runtime)
+        runtime.rpc_rejoin_available = []
+        for key in list(_REJOIN_NOTIFIED):
+            if key.startswith(f"{sid}:"):
+                _REJOIN_NOTIFIED.discard(key)
+        _log("INFO", label, "Rejoined cluster workers")
+    except Exception as exc:  # noqa: BLE001
+        detail = str(getattr(exc, "detail", None) or exc)
+        runtime.status = "error"
+        runtime.error = detail
+        runtime.status_text = detail
+        _log("ERROR", label, f"rejoin restart failed: {detail}")
+        notify_cluster(f"{label} failed to rejoin workers", detail, "error")
+    finally:
+        _RECOVERING.discard(sid)
+
+
+async def _maybe_rejoin(runtime: Any) -> None:
+    waiting = pending_rejoin_workers(runtime)
+    labels = [_worker_label(item) for item in waiting]
+    runtime.rpc_rejoin_available = [{"id": item.get("id"), "name": _worker_label(item)} for item in waiting]
+    if not waiting:
+        for key in list(_REJOIN_NOTIFIED):
+            if key.startswith(f"{runtime.id}:"):
+                _REJOIN_NOTIFIED.discard(key)
+        return
+    for item in waiting:
+        key = f"{runtime.id}:{item.get('id')}"
+        if key not in _REJOIN_NOTIFIED:
+            _REJOIN_NOTIFIED.add(key)
+            name = _worker_label(item)
+            notify_cluster(
+                f"Worker back: {name}",
+                f"Restart {runtime.name or runtime.id} to use it again.",
+                "info",
+            )
+            _log("INFO", runtime.name or runtime.id, f"{name} is back; restart the server to use it.")
+    auto = bool((runtime.config or {}).get("rpc_auto_rejoin"))
+    if not auto or server_has_active_requests(runtime.id):
+        return
+    if runtime.id in _RECOVERING or runtime.status != "running":
+        return
+    if not failover_allowed(runtime.id):
+        return
+    label = runtime.name or runtime.id
+    _log("INFO", label, "Auto-rejoining idle server with " + ", ".join(labels))
+    notify_cluster(
+        f"{label} is rejoining " + ", ".join(labels),
+        "No active requests, so the server is restarting to use the worker again.",
+        "info",
+    )
+    await rejoin_workers(runtime)
+
+
+async def _watch_running_servers() -> None:
+    """Catch RPC failures that are not (yet) a worker heartbeat change."""
+    from backend.runner.manager import list_logs, running_servers
+
+    now = time.time()
+    try:
+        servers = [rt for rt in running_servers() if selected_workers(rt)]
+    except Exception:  # noqa: BLE001
+        return
+    logs = []
+    try:
+        logs = list_logs()
+    except Exception:  # noqa: BLE001
+        logs = []
+    for runtime in servers:
+        sid = runtime.id
+        missing = missing_ticked_workers(runtime, now=now)
+        # Log lines from llama-server about a dead RPC peer.
+        last_seen = _SEEN_LOG_TS.get(sid, now - 30)
+        hit = None
+        for entry in logs:
+            ts = float(entry.get("ts") or 0)
+            if ts <= last_seen:
+                continue
+            if str(entry.get("instance") or "") not in {sid, runtime.name, runtime.name or sid}:
+                # also accept llama-server source for this instance
+                inst = str(entry.get("instance") or "")
+                if inst not in {sid, runtime.name or ""}:
+                    continue
+            msg = str(entry.get("msg") or "")
+            if _RPC_FAIL_RE.search(msg):
+                hit = msg
+        _SEEN_LOG_TS[sid] = now
+        # /health: connection failures only, while a ticked worker is already unreachable.
+        failing_health = False
+        if missing and runtime.status == "running" and runtime.endpoint:
+            ok = await _server_health_ok(runtime)
+            if ok:
+                _HEALTH_FAILS[sid] = 0
+            else:
+                _HEALTH_FAILS[sid] = _HEALTH_FAILS.get(sid, 0) + 1
+                failing_health = _HEALTH_FAILS[sid] >= _HEALTH_FAIL_LIMIT
+        else:
+            _HEALTH_FAILS[sid] = 0
+        if runtime.status == "running" and (hit or failing_health) and missing:
+            reason = "showed an RPC failure in the log" if hit else "lost /health while a ticked worker is unreachable"
+            await recover_server(runtime, missing[0], reason)
+            continue
+        if runtime.status == "running":
+            await _maybe_rejoin(runtime)
+
+
+async def _server_health_ok(runtime: Any) -> bool:
+    endpoint = str(runtime.endpoint or "")
+    if endpoint.endswith("/v1"):
+        base = endpoint[:-3]
+    elif runtime.port:
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+    else:
+        return True
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(f"{base}/health")
+            return response.status_code in {200, 401, 503}
+    except Exception:  # noqa: BLE001
+        return False
 
 
 async def check_workers_once() -> list[dict[str, Any]]:
@@ -384,11 +736,15 @@ async def check_workers_once() -> list[dict[str, Any]]:
             level = "INFO" if state == "online" else "WARN"
             _log(level, item.get("name") or wid, f"worker is now {state} (was {previous})")
             _event("status", item, f"{previous} → {state}")
-        if state in {"offline", "disabled", "degraded"}:
+        if state in {"offline", "disabled", "degraded"} and not rpc_reports_ready(item.get("rpc")):
             reason = {"offline": "went offline (no heartbeat)", "disabled": "was disabled", "degraded": "reports rpc-server is down"}[state]
             for runtime in _servers_using(wid):
                 if runtime.status == "running":
                     await recover_server(runtime, item, reason)
+    try:
+        await _watch_running_servers()
+    except Exception as exc:  # noqa: BLE001
+        _log("ERROR", "all", f"cluster server watchdog error: {exc}")
     for wid in list(_LAST_STATUS):
         if not store.get_worker(wid):
             _LAST_STATUS.pop(wid, None)
@@ -685,6 +1041,9 @@ async def worker_heartbeat(
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    rpc = payload.get("rpc")
+    if isinstance(rpc, dict):
+        payload = {**payload, "rpc": annotate_rpc_in_use(item["id"], rpc)}
     store.heartbeat(item["id"], payload, host=_client_host(request))
     return {
         "ok": True,

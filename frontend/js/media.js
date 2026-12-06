@@ -78,6 +78,8 @@ function applyMediaSettings(data) {
   if (!mediaSettings) return;
   const enabled = $("image-enhance-enabled");
   if (enabled) enabled.checked = Boolean(mediaSettings.enhance_enabled);
+  const pony = $("image-pony-tags");
+  if (pony) pony.checked = mediaSettings.pony_quality_tags !== false;
   const radio = document.querySelector(`input[name="image-prompt-mode"][value="${mediaSettings.prompt_mode}"]`);
   if (radio) radio.checked = true;
   const api = $("image-api-prompt-mode");
@@ -913,6 +915,9 @@ function bind() {
   $("image-enhance-enabled")?.addEventListener("change", (event) => {
     applyPromptModeUi();
     saveMediaSettings({ enhance_enabled: event.target.checked }, event.target.checked ? "Prompt enhancement on." : "Prompt enhancement off — prompts are sent unchanged.");
+  });
+  $("image-pony-tags")?.addEventListener("change", (event) => {
+    saveMediaSettings({ pony_quality_tags: event.target.checked }, event.target.checked ? "Pony quality tags will be added automatically." : "Pony quality tags will not be added automatically.");
   });
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
   $("image-timeout")?.addEventListener("change", (event) => {

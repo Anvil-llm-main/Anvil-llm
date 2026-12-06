@@ -84,6 +84,8 @@ class ServerRuntime:
     rpc_workers: list[str] = field(default_factory=list)
     rpc_endpoints: list[str] = field(default_factory=list)
     rpc_skipped: list[str] = field(default_factory=list)
+    rpc_skipped_names: list[str] = field(default_factory=list)
+    rpc_rejoin_available: list[dict] = field(default_factory=list)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -111,6 +113,8 @@ class ServerRuntime:
             "rpc_workers": list(self.rpc_workers or []),
             "rpc_endpoints": list(self.rpc_endpoints or []),
             "rpc_skipped": list(self.rpc_skipped or []),
+            "rpc_skipped_names": list(self.rpc_skipped_names or []),
+            "rpc_rejoin_available": list(self.rpc_rejoin_available or []),
         }
 
 

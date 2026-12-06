@@ -82,6 +82,7 @@ class ServerStartBody(BaseModel):
     # llama.cpp RPC. "skip" leaves unreachable workers out; "fail" refuses to start.
     rpc_workers: list[str] = Field(default_factory=list, max_length=32)
     rpc_policy: str = Field(default="skip", max_length=8)
+    rpc_auto_rejoin: bool = False
     # v1.5.9m: Flash Attention. "auto" omits the flag so existing servers keep current behaviour.
     flash_attn: str = Field(default="auto", max_length=8)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
@@ -493,6 +494,13 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     """Called by a runner when its process exits without the user stopping it."""
     sid = runtime.id
     label = runtime.name or sid
+    try:
+        from backend.cluster.master import cluster_handle_crash
+
+        if cluster_handle_crash(runtime, runtime.error or f"llama-server exited unexpectedly (code {code})"):
+            return
+    except Exception:  # noqa: BLE001
+        pass
     enabled, max_restarts = restart_policy()
     state = _RESTART_STATE.setdefault(sid, {"count": 0})
     started = state.get("started_at")
