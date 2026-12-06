@@ -13,6 +13,7 @@ let marketState = {
   category: "all",
   vram: "any",
   source: "all",
+  format: "gguf",
   sources: [],
   budget: null,
   warnings: [],
@@ -195,8 +196,47 @@ function formatVramHint(gb) {
   return `~${text.replace(/\.0$/, "")} GB+`;
 }
 
+function currentFormat() {
+  const checked = document.querySelector("#market-format input[name='market-format']:checked");
+  const value = checked?.value || marketState.format || "gguf";
+  return value === "safetensors" ? "safetensors" : "gguf";
+}
+
+function isSafetensorsMode() {
+  return currentFormat() === "safetensors";
+}
+
+function isSafetensorsFile(file) {
+  const name = String(file?.filename || file?.basename || "").toLowerCase();
+  return name.endsWith(".safetensors") || name.endsWith(".sft") || file?.format === "safetensors";
+}
+
 function filesCacheKey(sourceId, repoId) {
-  return `${sourceId || "huggingface"}::${repoId}`;
+  return `${sourceId || "huggingface"}::${repoId}::${currentFormat()}`;
+}
+
+function syncFormatUi() {
+  const fmt = currentFormat();
+  marketState.format = fmt;
+  const search = document.getElementById("market-search");
+  if (search) {
+    search.placeholder = fmt === "safetensors"
+      ? "Search image models (LUSTIFY, Pony, Z-Image…)"
+      : "Search GGUF models…";
+  }
+  const chips = document.getElementById("market-chips");
+  if (chips) chips.hidden = fmt === "safetensors";
+  const select = document.getElementById("market-source");
+  if (select) {
+    [...select.options].forEach((option) => {
+      const hfOnly = option.value !== "huggingface" && option.value !== "hf";
+      option.disabled = fmt === "safetensors" && hfOnly;
+    });
+    if (fmt === "safetensors" && marketState.source !== "huggingface" && marketState.source !== "hf") {
+      marketState.source = "huggingface";
+      select.value = "huggingface";
+    }
+  }
 }
 
 function fileFitsCap(file, capGb) {
@@ -338,7 +378,23 @@ const diffusionInfoCache = new Map();
 let diffusionQueue = Promise.resolve();
 
 export function looksLikeDiffusionRepo(model) {
+  if (isSafetensorsMode()) return true;
   return DIFFUSION_REPO_RE.test(`${model?.repo_id || ""} ${model?.name || ""}`);
+}
+
+function primaryImageFilename(files) {
+  const list = Array.isArray(files) ? files : [];
+  const models = list.filter((file) => file.diffusion_role !== "vae" && file.diffusion_role !== "text_encoder");
+  const pool = models.length ? models : list;
+  return [...pool].sort((a, b) => (Number(b.size_bytes) || 0) - (Number(a.size_bytes) || 0))[0]?.filename || "";
+}
+
+function paintDiffusionForCard(card, name) {
+  const host = card?.querySelector(".market-diffusion");
+  if (!host || !name) return;
+  fetchDiffusionInfo(name)
+    .then((info) => renderDiffusionInfo(host, info))
+    .catch(() => {});
 }
 
 function fetchDiffusionInfo(name) {
@@ -395,7 +451,9 @@ function renderCards() {
   if (!models.length) {
     const empty = document.createElement("p");
     empty.className = "hint";
-    empty.textContent = "No GGUF models matched that search.";
+    empty.textContent = isSafetensorsMode()
+      ? "No image models (safetensors) matched that search."
+      : "No GGUF models matched that search.";
     grid.append(empty);
     return;
   }
@@ -454,7 +512,7 @@ function renderCards() {
     drawer.dataset.repoId = model.repo_id;
     drawer.dataset.sourceId = model.source_id || "huggingface";
     const summary = document.createElement("summary");
-    summary.textContent = "Choose Quant & Download";
+    summary.textContent = isSafetensorsMode() ? "Choose file & Download" : "Choose Quant & Download";
     const body = document.createElement("div");
     body.className = "drawer-body market-files-body";
     const dest = document.createElement("div");
@@ -464,7 +522,9 @@ function renderCards() {
     list.className = "market-quant-list";
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Open to load available .gguf quants.";
+    hint.textContent = isSafetensorsMode()
+      ? "Open to load available .safetensors files."
+      : "Open to load available .gguf quants.";
     list.append(hint);
     body.append(dest, list);
     drawer.append(summary, body);
@@ -504,13 +564,16 @@ async function loadRepoFiles(drawer, repoId, sourceId) {
   list.replaceChildren();
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Loading quants…";
+  hint.textContent = isSafetensorsMode() ? "Loading image files…" : "Loading quants…";
   list.append(hint);
   try {
-    const params = new URLSearchParams({ repo_id: repoId, source });
+    const params = new URLSearchParams({ repo_id: repoId, source, format: currentFormat() });
     const data = await api(`/api/marketplace/files?${params.toString()}`);
     marketState.filesCache.set(cacheKey, data);
     renderFileList(drawer, repoId, data, source);
+    const card = drawer.closest(".market-card");
+    const imageName = primaryImageFilename(data.files || []);
+    if (card && imageName) paintDiffusionForCard(card, imageName);
   } catch (error) {
     renderQuantDestination(dest);
     if (dest) dest.hidden = false;
@@ -546,7 +609,9 @@ function renderFileList(drawer, repoId, data, sourceId) {
   if (!files.length) {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "No .gguf files were listed for this repo.";
+    hint.textContent = isSafetensorsMode()
+      ? "No single-file .safetensors image weights were listed for this repo."
+      : "No .gguf files were listed for this repo.";
     list.append(hint);
     return;
   }
@@ -558,9 +623,9 @@ function renderFileList(drawer, repoId, data, sourceId) {
     const note = document.createElement("p");
     note.className = "hint market-quant-note";
     if (visible.length) {
-      note.textContent = `Showing ${visible.length} of ${files.length} quants fitting ${vramFilterLabel()} `;
+      note.textContent = `Showing ${visible.length} of ${files.length} files fitting ${vramFilterLabel()} `;
     } else {
-      note.textContent = `No quants in this repo fit ${vramFilterLabel()} `;
+      note.textContent = `No files in this repo fit ${vramFilterLabel()} `;
     }
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -612,7 +677,8 @@ function renderFileList(drawer, repoId, data, sourceId) {
     });
     const rowActions = document.createElement("div");
     rowActions.className = "market-quant-actions";
-    rowActions.append(check, button);
+    if (isSafetensorsFile(file)) rowActions.append(button);
+    else rowActions.append(check, button);
     row.append(info, rowActions);
     list.append(row);
   });
@@ -700,12 +766,15 @@ async function searchMarketplace({ silent = false, append = false, typing = fals
     marketState.hasMore = false;
   }
   const offset = append ? marketState.models.length : 0;
+  const format = currentFormat();
+  marketState.format = format;
   const params = new URLSearchParams({
     q,
     sort,
     limit: String(marketState.pageSize),
     offset: String(offset),
     source,
+    format,
   });
   if (category && category !== "all") params.set("category", category);
   if (marketState.vram === "hardware") params.set("fit_hardware", "true");
@@ -736,10 +805,13 @@ async function searchMarketplace({ silent = false, append = false, typing = fals
       ? ` ${marketState.warnings[0].message || "A catalog source could not be reached."}`
       : "";
     const total = data.total != null ? data.total : marketState.models.length;
+    const kind = format === "safetensors" ? "image model" : "GGUF";
     setStatus(
       marketState.models.length
-        ? `Showing ${marketState.models.length}${total > marketState.models.length ? ` of ${total}` : ""} GGUF repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.${warn}`
-        : `No GGUF models matched that search.${warn}`,
+        ? `Showing ${marketState.models.length}${total > marketState.models.length ? ` of ${total}` : ""} ${kind} repo${marketState.models.length === 1 ? "" : "s"} · ${label}${cached}.${warn}`
+        : format === "safetensors"
+          ? `No image models (safetensors) matched that search.${warn}`
+          : `No GGUF models matched that search.${warn}`,
     );
     renderCards();
     updateLoadMore();
@@ -810,7 +882,8 @@ async function startDownload(repoId, filename, sourceId, destPath, { override = 
     hooks.showToast?.("Choose a writable destination folder first.", "error");
     return;
   }
-  setStatus(`Starting ${filename.split("/").pop()}… (GGUF-Radar check)`);
+  const radarPending = !String(filename || "").toLowerCase().endsWith(".safetensors") && !String(filename || "").toLowerCase().endsWith(".sft");
+  setStatus(`Starting ${filename.split("/").pop()}…${radarPending ? " (GGUF-Radar check)" : ""}`);
   try {
     const result = await api("/api/marketplace/downloads", {
       method: "POST",
@@ -1122,6 +1195,19 @@ function bindMarketplace() {
     marketState.source = event.target.value || "all";
     searchMarketplace();
   });
+  document.getElementById("market-format")?.addEventListener("change", () => {
+    window.clearTimeout(marketState.searchTimer);
+    if (isSafetensorsMode()) {
+      marketState.category = "all";
+      document.querySelectorAll("[data-market-category]").forEach((item) => {
+        const active = (item.dataset.marketCategory || "all") === "all";
+        item.classList.toggle("is-active", active);
+        item.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+    syncFormatUi();
+    searchMarketplace();
+  });
   document.getElementById("market-load-more")?.addEventListener("click", (event) => {
     event.preventDefault();
     searchMarketplace({ append: true });
@@ -1161,6 +1247,7 @@ function bindMarketplace() {
 export function initMarketplace(nextHooks) {
   hooks = nextHooks || {};
   bindMarketplace();
+  syncFormatUi();
   if (typeof hooks.api === "function") resolveHooksReady();
 }
 
@@ -1187,6 +1274,7 @@ async function loadSources() {
       select.value = valid ? previous : "all";
       marketState.source = select.value;
     }
+    syncFormatUi();
     renderSourceManager();
   } catch (error) {
     setSourceStatus(error.message || "Could not load sources.");

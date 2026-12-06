@@ -1,4 +1,4 @@
-"""HTTP routes for the Hugging Face GGUF marketplace."""
+"""HTTP routes for the Hugging Face marketplace (GGUF and image safetensors)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.marketplace.downloads import (
+    COMPONENT_SUFFIXES,
     DownloadStart,
     acknowledge_download,
     cancel_download,
@@ -13,7 +14,7 @@ from backend.marketplace.downloads import (
     list_downloads,
     start_download,
 )
-from backend.marketplace.huggingface import list_repo_files
+from backend.marketplace.huggingface import list_repo_files, normalize_format
 from backend.marketplace.modelscope import ModelScopeListError, list_modelscope_files
 from backend.marketplace.ollama import list_ollama_files
 from backend.marketplace.sources import (
@@ -52,6 +53,7 @@ async def marketplace_search(
     source: str = "all",
     max_vram_gb: float | None = None,
     fit_hardware: bool = False,
+    format: str = "gguf",
 ) -> dict:
     try:
         return await combined_search(
@@ -63,6 +65,7 @@ async def marketplace_search(
             source=source,
             max_vram_gb=max_vram_gb,
             fit_hardware=fit_hardware,
+            file_format=format,
         )
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc
@@ -74,11 +77,13 @@ async def marketplace_search(
 async def marketplace_files(
     repo_id: str = Query(..., min_length=1),
     source: str = "huggingface",
+    format: str = "gguf",
 ) -> dict:
     try:
         source_key = (source or "huggingface").strip() or "huggingface"
+        fmt = normalize_format(format)
         if source_key in {"huggingface", "hf", "all", ""}:
-            return await list_repo_files(repo_id)
+            return await list_repo_files(repo_id, file_format=fmt)
         if source_key == "ollama":
             return await list_ollama_files(repo_id)
         if source_key == "modelscope":
@@ -146,7 +151,8 @@ def marketplace_download(download_id: str) -> dict:
 @router.post("/downloads")
 async def marketplace_start_download(body: DownloadStart) -> dict:
     try:
-        return await start_download(body)
+        # v1.5.9y: allow .safetensors / .sft image checkpoints as well as GGUF.
+        return await start_download(body, suffixes=COMPONENT_SUFFIXES)
     except ValueError as exc:
         raise _http_error(400, str(exc)) from exc
 

@@ -534,7 +534,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Model Marketplace</h2>
-                    <p class="card-kicker">Browse GGUF models from Hugging Face, Ollama Library, ModelScope, and your own catalogs, then download them into a writable folder.</p>
+                    <p class="card-kicker">Browse GGUF models from Hugging Face, Ollama Library, ModelScope, and your own catalogs, or switch to Image models (safetensors) for SDXL, Pony and similar checkpoints. Downloads go into a writable folder and show up in the Image Model list.</p>
                   </div>
                 </header>
                 <form class="market-toolbar" id="market-search-form" action="#" method="get" autocomplete="off">
@@ -597,6 +597,19 @@
                     <div class="field market-sources-field">
                       <span>Sources</span>
                       <button type="button" class="btn btn-ghost" id="market-sources-btn" aria-expanded="false" aria-controls="market-sources-drawer">Sources</button>
+                    </div>
+                  </div>
+                  <div class="field market-format-field">
+                    <span>File type</span>
+                    <div class="segmented market-format-switch" id="market-format" role="radiogroup" aria-label="Marketplace file type">
+                      <label class="segmented-option">
+                        <input type="radio" name="market-format" value="gguf" checked />
+                        <span>GGUF</span>
+                      </label>
+                      <label class="segmented-option">
+                        <input type="radio" name="market-format" value="safetensors" />
+                        <span>Image models (safetensors)</span>
+                      </label>
                     </div>
                   </div>
                   <div class="chip-row" id="market-chips" role="group" aria-label="Marketplace filters">

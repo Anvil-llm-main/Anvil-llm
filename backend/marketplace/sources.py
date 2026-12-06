@@ -24,6 +24,7 @@ from backend.marketplace.huggingface import (
     infer_quant,
     marketplace_capabilities,
     search_models,
+    normalize_format,
     vram_fit_badge,
     _public_budget,
 )
@@ -467,6 +468,7 @@ async def combined_search(
     source: str = "all",
     max_vram_gb: float | None = None,
     fit_hardware: bool = False,
+    file_format: str = "gguf",
 ) -> dict[str, Any]:
     from backend.marketplace.huggingface import apply_vram_filter, _matches_category
 
@@ -482,6 +484,7 @@ async def combined_search(
         skip = 0
     category_key = str(category or "all").strip().lower()
     source_key = str(source or "all").strip() or "all"
+    fmt = normalize_format(file_format)
     budget = host_memory_budget()
     cap_gb = None
     if fit_hardware:
@@ -500,6 +503,20 @@ async def combined_search(
     include_ollama = source_key in {"all", "ollama"}
     include_modelscope = source_key in {"all", "modelscope"}
     include_custom = source_key == "all" or (source_key not in RESERVED_IDS and source_key != "")
+    if fmt == "safetensors":
+        # ModelScope, Ollama and custom JSON catalogs stay GGUF-only for this release.
+        if source_key not in {"all", "huggingface", "hf", ""}:
+            warnings.append(
+                {
+                    "source_id": source_key,
+                    "source_name": source_key,
+                    "message": "Image models (safetensors) are only listed from Hugging Face. ModelScope and Ollama stay GGUF-only.",
+                }
+            )
+        include_hf = source_key in {"all", "huggingface", "hf", ""}
+        include_ollama = False
+        include_modelscope = False
+        include_custom = False
     isolated = source_key == "all"
     timeout = provider_timeout()
     wide_limit = cap + skip
@@ -520,7 +537,7 @@ async def combined_search(
 
     jobs: list[tuple[str, str, Any]] = []
     if include_hf:
-        jobs.append(("huggingface", "Hugging Face", search_models(q=query, sort=sort_key, limit=wide_limit, category=category_key)))
+        jobs.append(("huggingface", "Hugging Face", search_models(q=query, sort=sort_key, limit=wide_limit, category=category_key, file_format=fmt)))
     if include_ollama:
         jobs.append(("ollama", "Ollama Library", search_ollama(q=query, sort=sort_key, limit=wide_limit, category=category_key)))
     if include_modelscope:
@@ -562,6 +579,7 @@ async def combined_search(
         "offset": skip,
         "category": category_key or "all",
         "source": source_key,
+        "format": fmt,
         "max_vram_gb": cap_gb,
         "budget": _public_budget(budget),
         "warnings": warnings,

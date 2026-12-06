@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9y
+
+- Marketplace: a **File type** toggle lets you switch between GGUF (unchanged) and **Image models (safetensors)**. In image mode, Hugging Face is searched for image-generation repos so single-file checkpoints such as LUSTIFY, bigASP and Comfy-Org Z-Image-Turbo show up when you search by name. File lists show `.safetensors` (and `.sft`) sizes, skip sharded LLM weights (`model-00001-of-00005`) and unused diffusers folders (`unet/`, `text_encoder/`, and so on), and still show known companions such as `ae.safetensors` or a Qwen text encoder. Downloads go into the main models folder and keep the existing header check. GGUF-Radar still applies only to GGUF files. ModelScope, Ollama and custom catalogs stay GGUF-only.
+
 ## v1.5.9x
 
 - Image sizes: clients such as Boris can GET `/v1/images/sizes` for the supported size presets (the same list as the Image Generation test box). The response includes the server's default size, the 2048 px limit, and that sizes are multiples of 64. The test-box dropdown now uses that shared list, so later sizes only need adding in one place. Auth is the same as the other `/v1/images` routes (the inference key, when it is enabled). The status key is unchanged.

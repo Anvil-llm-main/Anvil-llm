@@ -127,7 +127,7 @@ def _http_error(status: int, message: str) -> HTTPException:
 
 GGUF_ONLY = (".gguf",)
 # v1.5.6: diffusion companion files (VAE / text encoders) from the verified catalogue only.
-COMPONENT_SUFFIXES = (".gguf", ".safetensors")
+COMPONENT_SUFFIXES = (".gguf", ".safetensors", ".sft")
 
 
 def inspect_safetensors_header(header: bytes) -> None:
@@ -833,7 +833,7 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
     # v1.5.9c: keep the file's own extension. This used the upload check (.gguf only), so every
     # .safetensors component (VAE / CLIP / T5) failed with "Only .gguf model files can be uploaded."
     basename = sanitize_filename(Path(rel_path).name, COMPONENT_SUFFIXES, verb="downloaded")
-    file_format = "safetensors" if rel_path.lower().endswith(".safetensors") else "gguf"
+    file_format = "safetensors" if rel_path.lower().endswith((".safetensors", ".sft")) else "gguf"
     url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source, suffixes=(Path(rel_path).suffix.lower(),))
     radar = await _radar_precheck(url, f"{repo_id}/{rel_path}") if file_format == "gguf" else None
     if radar is not None:

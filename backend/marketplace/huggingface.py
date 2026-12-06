@@ -1,4 +1,4 @@
-"""Public Hugging Face Hub client, GGUF file listing, and VRAM fit badges."""
+"""Public Hugging Face Hub client, GGUF/safetensors file listing, and VRAM fit badges."""
 
 from __future__ import annotations
 
@@ -28,6 +28,62 @@ def hf_api_base() -> str:
 CACHE_TTL = 60.0
 USER_AGENT = f"llm-dash/{__version__}"
 VALID_SORTS = {"downloads", "likes", "lastModified"}
+IMAGE_PIPELINES = {
+    "text-to-image",
+    "image-to-image",
+    "image-to-video",
+    "text-to-video",
+    "unconditional-image-generation",
+    "inpainting",
+}
+IMAGE_LIBRARIES = {"diffusers", "diffusion-single-file", "stable-diffusion", "comfy", "comfyui"}
+IMAGE_TAGS = {
+    "text-to-image",
+    "image-to-image",
+    "image-to-video",
+    "text-to-video",
+    "diffusers",
+    "stable-diffusion",
+    "stable-diffusion-xl",
+    "stable-diffusion-diffusers",
+    "flux",
+    "comfyui",
+    "diffusion-single-file",
+    "image-generation",
+    "image-editing",
+    "inpainting",
+}
+SAFETENSORS_SUFFIXES = (".safetensors", ".sft")
+# Hugging Face / transformers shard names, e.g. model-00001-of-00005.safetensors
+_SHARD_RE = re.compile(r"-\d{5}-of-\d{5}\.", re.I)
+# Diffusers component folders that are not usable as a single sd.cpp / Comfy checkpoint.
+_SKIP_DIRS = {
+    "unet",
+    "transformer",
+    "text_encoder",
+    "text_encoder_2",
+    "text_encoder_3",
+    "tokenizer",
+    "tokenizer_2",
+    "tokenizer_3",
+    "scheduler",
+    "feature_extractor",
+    "safety_checker",
+    "image_encoder",
+    "lora",
+    "loras",
+}
+_COMPANION_DIRS = {"vae", "vaes", "text_encoders", "clip"}
+_DIFFUSERS_WEIGHT_NAMES = {
+    "model.safetensors",
+    "model.fp16.safetensors",
+    "model.bf16.safetensors",
+    "model.sft",
+    "diffusion_pytorch_model.safetensors",
+    "diffusion_pytorch_model.fp16.safetensors",
+    "diffusion_pytorch_model.bf16.safetensors",
+    "diffusion_pytorch_model.sft",
+}
 REPO_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
 )
@@ -63,6 +119,14 @@ def validate_repo_id(raw: str) -> str:
     if not repo_id or not REPO_RE.fullmatch(repo_id):
         raise ValueError("repo_id must look like 'author/model'.")
     return repo_id
+
+
+def normalize_format(raw: str) -> str:
+    """'gguf' (default) or 'safetensors' (image-model marketplace mode)."""
+    text = str(raw or "gguf").strip().lower().replace("_", "-")
+    if text in {"safetensors", "sft", "image", "image-models", "image-model", "diffusion"}:
+        return "safetensors"
+    return "gguf"
 
 
 def infer_quant(filename: str) -> str:
@@ -278,33 +342,106 @@ def _matches_category(card: dict[str, Any], category: str) -> bool:
     return True
 
 
-async def search_models(q: str = "", sort: str = "downloads", limit: int = 12, category: str = "") -> dict[str, Any]:
+def _looks_like_image_repo(raw: dict[str, Any]) -> bool:
+    """Whether a Hub model card is an image-generation repo, including untagged Comfy checkpoints."""
+    pipeline = str(raw.get("pipeline_tag") or "").strip().lower()
+    if pipeline in IMAGE_PIPELINES:
+        return True
+    library = str(raw.get("library_name") or "").strip().lower()
+    if library in IMAGE_LIBRARIES:
+        return True
+    tags = [str(tag).strip().lower() for tag in (raw.get("tags") or [])]
+    if any(tag in IMAGE_TAGS or tag.startswith("diffusers:") for tag in tags):
+        return True
+    from backend.models.diffusion import _MODEL_NAME_RE
+
+    hay = " ".join(str(raw.get(key) or "") for key in ("id", "modelId", "name"))
+    return bool(_MODEL_NAME_RE.search(hay))
+
+
+def _is_gguf_only_repo(raw: dict[str, Any]) -> bool:
+    tags = {str(tag).strip().lower() for tag in (raw.get("tags") or [])}
+    library = str(raw.get("library_name") or "").strip().lower()
+    if "safetensors" in tags:
+        return False
+    # Keep Comfy single-file packs that are not tagged safetensors (e.g. Comfy-Org/Z-Image-Turbo).
+    if library == "diffusion-single-file" or "diffusion-single-file" in tags:
+        return False
+    return "gguf" in tags or library in {"ggml", "gguf"}
+
+
+def is_listable_safetensors(path: str) -> bool:
+    """Single-file image weights or known companions; not sharded LLM / diffusers parts."""
+    text = str(path or "").replace("\\", "/").strip().lstrip("/")
+    lower = text.lower()
+    if not lower.endswith(SAFETENSORS_SUFFIXES):
+        return False
+    name = Path(text).name
+    if not name or name.startswith("."):
+        return False
+    if _SHARD_RE.search(name) or name.lower().startswith(("adapter_model", "consolidated")):
+        return False
+    parts = [part.lower() for part in Path(text).parts[:-1]]
+    if any(part in _SKIP_DIRS for part in parts):
+        return False
+    basename = name.lower()
+    if basename in _DIFFUSERS_WEIGHT_NAMES or basename.startswith("diffusion_pytorch_model"):
+        # A root-level model.safetensors can still be a single checkpoint; skip only in
+        # component folders (vae/, text_encoders/, …).
+        if parts:
+            return False
+    if any(part in _COMPANION_DIRS for part in parts):
+        from backend.models.diffusion import component_for_file
+
+        return bool(component_for_file(name))
+    return True
+
+
+async def search_models(
+    q: str = "",
+    sort: str = "downloads",
+    limit: int = 12,
+    category: str = "",
+    file_format: str = "gguf",
+) -> dict[str, Any]:
     query = str(q or "").strip()
     sort_key = sort if sort in VALID_SORTS else "downloads"
+    fmt = normalize_format(file_format)
     try:
         cap = max(1, min(int(limit or 12), 100))
     except (TypeError, ValueError):
         cap = 12
     category_key = str(category or "all").strip().lower()
-    cache_key = ("search", query, sort_key, cap, category_key)
+    cache_key = ("search", query, sort_key, cap, category_key, fmt)
     cached = _cache_get(cache_key)
     if cached is not None:
         return {**cached, "cached": True}
 
     fetch_limit = cap
-    if category_key not in {"", "all"}:
+    if category_key not in {"", "all"} or fmt == "safetensors":
         fetch_limit = min(48, max(cap * 3, 24))
     params = {
-        "filter": "gguf",
         "sort": sort_key,
         "direction": "-1",
         "limit": str(fetch_limit),
     }
     if query:
         params["search"] = query
+    if fmt == "gguf":
+        params["filter"] = "gguf"
+    elif not query:
+        # Browse: text-to-image only, so a blank search does not list LLM weights.
+        params["pipeline_tag"] = "text-to-image"
     raw = await request_hf(f"{hf_api_base()}/models", params=params)
     rows = raw if isinstance(raw, list) else []
-    models = [_model_card(item) for item in rows if item.get("id") or item.get("modelId")]
+    models: list[dict[str, Any]] = []
+    for item in rows:
+        if not (item.get("id") or item.get("modelId")):
+            continue
+        if fmt == "safetensors":
+            if _is_gguf_only_repo(item) or not _looks_like_image_repo(item):
+                continue
+        models.append(_model_card(item))
     models = [item for item in models if _matches_category(item, category_key)][:cap]
     payload = {
         "models": models,
@@ -313,6 +450,7 @@ async def search_models(q: str = "", sort: str = "downloads", limit: int = 12, c
         "sort": sort_key,
         "limit": cap,
         "category": category_key or "all",
+        "format": fmt,
         "cached": False,
     }
     return _cache_set(cache_key, payload)
@@ -361,9 +499,40 @@ def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, budget: dict[str,
     return files
 
 
-async def list_repo_files(repo_id: str) -> dict[str, Any]:
+def _collect_safetensors(entries: list[dict[str, Any]], repo_id: str, budget: dict[str, Any]) -> list[dict[str, Any]]:
+    from backend.models.diffusion import classify
+
+    files: list[dict[str, Any]] = []
+    for entry in entries:
+        path = entry.get("path") or entry.get("rfilename") or entry.get("filename") or ""
+        kind = entry.get("type") or "file"
+        if kind not in {"file", "blob", ""} or not path or not is_listable_safetensors(str(path)):
+            continue
+        size = _file_size(entry)
+        fit = vram_fit_badge(size, budget)
+        role = classify(Path(str(path)))
+        files.append(
+            {
+                "filename": path,
+                "basename": Path(path).name,
+                "size_bytes": size,
+                "size_human": size_human(size),
+                "quant": infer_quant(path),
+                "download_url": hf_resolve_url(repo_id, path),
+                "fit": fit["label"],
+                "fit_kind": fit["kind"],
+                "format": "safetensors",
+                "diffusion_role": role,
+            }
+        )
+    files.sort(key=lambda item: (item["size_bytes"] or 10**18, item["filename"]))
+    return files
+
+
+async def list_repo_files(repo_id: str, file_format: str = "gguf") -> dict[str, Any]:
     repo = validate_repo_id(repo_id)
-    cache_key = ("files", repo)
+    fmt = normalize_format(file_format)
+    cache_key = ("files", repo, fmt)
     cached = _cache_get(cache_key)
     if cached is not None:
         # Recompute fit against current budget, but reuse file list.
@@ -389,12 +558,13 @@ async def list_repo_files(repo_id: str) -> dict[str, Any]:
                 entries = list(info["siblings"])
         except Exception:
             entries = []
-    files = _collect_gguf(entries, repo, budget)
+    files = _collect_safetensors(entries, repo, budget) if fmt == "safetensors" else _collect_gguf(entries, repo, budget)
     payload = {
         "repo_id": repo,
         "hf_url": f"{HF_SITE}/{repo}",
         "files": files,
         "count": len(files),
+        "format": fmt,
         "budget": _public_budget(budget),
         "cached": False,
     }

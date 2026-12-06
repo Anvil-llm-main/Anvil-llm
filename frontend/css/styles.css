@@ -7572,3 +7572,51 @@ a.btn[hidden] {
   color: var(--muted, #8b93a7);
   font-variant-numeric: tabular-nums;
 }
+
+
+/* ---- v1.5.9y: marketplace GGUF / Image models (safetensors) toggle ---- */
+.market-format-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
+.market-format-switch {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  max-width: 36rem;
+  border-radius: 999px;
+}
+
+.market-format-switch .segmented-option {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.market-format-switch .segmented-option span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .market-format-switch {
+    max-width: none;
+  }
+
+  .market-format-switch .segmented-option span {
+    min-height: 44px;
+    padding: 8px 10px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+}
