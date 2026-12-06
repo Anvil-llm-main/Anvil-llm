@@ -854,6 +854,11 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             raise _http_error(400, video_rejection(body.model))
     _enforce_license(sid)
     if body.kind != "diffusion":  # diffusion servers run per request and never bind a port
+        from backend.models.shards import missing_parts_message
+
+        missing = missing_parts_message(body.model)
+        if missing:
+            raise _http_error(400, missing)
         _enforce_unique_port(sid, body.port)
     runtime = upsert_runtime(body, sid)
     _persist_start(sid, body)

@@ -282,13 +282,14 @@ def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, revision: str, bu
                 "fit_kind": fit["kind"],
             }
         )
-    files.sort(key=lambda item: (item["size_bytes"] or 10**18, item["filename"]))
-    return files
+    from backend.models.shards import group_marketplace_files
+
+    return group_marketplace_files(files, budget=budget, fit_fn=vram_fit_badge)
 
 
 async def list_modelscope_files(repo_id: str) -> dict[str, Any]:
     repo = validate_modelscope_repo(repo_id)
-    cache_key = ("modelscope-files", repo)
+    cache_key = ("modelscope-files", repo, "split")
     cached = _cache_get(cache_key)
     budget = host_memory_budget()
     if cached is not None:
@@ -359,4 +360,9 @@ async def resolve_modelscope_download_url(repo_id: str, filename: str) -> str:
             url = str(item.get("download_url") or "")
             if url.startswith("https://") or url.startswith("http://"):
                 return url
+        for part in item.get("parts") or []:
+            if part.get("filename") == wanted or part.get("basename") == wanted:
+                url = str(part.get("download_url") or "")
+                if url.startswith("https://") or url.startswith("http://"):
+                    return url
     raise ValueError("That GGUF file was not found in the ModelScope repository.")

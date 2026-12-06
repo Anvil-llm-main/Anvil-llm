@@ -223,6 +223,10 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "resumed_bytes": int(job.get("resumed_bytes") or 0),
         "resumable": bool(job.get("resumable")),
         "acknowledged": bool(job.get("acknowledged")),
+        "is_split": bool(job.get("is_split")),
+        "part_count": int(job.get("part_count") or 0),
+        "current_part": int(job.get("current_part") or 0),
+        "parts_label": job.get("parts_label") or "",
     }
 
 
@@ -414,6 +418,9 @@ async def _download_parallel(
     part: Path,
     connections: int,
     cancel: asyncio.Event,
+    *,
+    base_bytes: int = 0,
+    keep_total: bool = False,
 ) -> None:
     total = int(probe["total"])
     size = piece_bytes()
@@ -431,16 +438,17 @@ async def _download_parallel(
         done = {int(i) for i in meta.get("done") or [] if 0 <= int(i) < len(pieces)}
     resumed = sum(end - start + 1 for index, start, end in pieces if index in done)
     workers = max(1, min(connections, len(pieces) - len(done)))
-    _set_job(
-        download_id,
-        total_bytes=total,
-        downloaded_bytes=resumed,
-        resumed_bytes=resumed,
-        connections=workers,
-        parallel=True,
-        resumable=True,
-    )
-    progress = _Progress(download_id, resumed)
+    fields = {
+        "downloaded_bytes": int(base_bytes) + resumed,
+        "resumed_bytes": resumed,
+        "connections": workers,
+        "parallel": True,
+        "resumable": True,
+    }
+    if not keep_total:
+        fields["total_bytes"] = total
+    _set_job(download_id, **fields)
+    progress = _Progress(download_id, int(base_bytes) + resumed)
     direct = {"url": probe.get("final_url") or url}
     refresh_lock = asyncio.Lock()
     queue: asyncio.Queue = asyncio.Queue()
@@ -543,12 +551,21 @@ async def _download_single(
     probe: dict[str, Any],
     part: Path,
     cancel: asyncio.Event,
+    *,
+    base_bytes: int = 0,
+    keep_total: bool = False,
+    finish: bool = True,
 ) -> None:
     """One connection. Resumes with a Range request after a dropped connection when it can."""
     total = int(probe.get("total") or 0)
     ranges = bool(probe.get("ranges"))
-    _set_job(download_id, connections=1, parallel=False, resumable=False, **({"total_bytes": total} if total else {}))
-    progress = _Progress(download_id, 0)
+    fields: dict[str, Any] = {"connections": 1, "parallel": False, "resumable": False}
+    if total and not keep_total:
+        fields["total_bytes"] = total
+    if base_bytes:
+        fields["downloaded_bytes"] = int(base_bytes)
+    _set_job(download_id, **fields)
+    progress = _Progress(download_id, int(base_bytes))
     pos = 0
     attempts = 0
     with open(part, "wb") as handle:
@@ -578,7 +595,8 @@ async def _download_single(
                         await asyncio.sleep(0)
                 if total and pos < total:
                     raise httpx.RemoteProtocolError("Connection closed before the download finished.")
-                _begin_finishing(download_id)
+                if finish:
+                    _begin_finishing(download_id)
                 handle.flush()
                 await asyncio.to_thread(os.fsync, handle.fileno())
                 return
@@ -593,10 +611,217 @@ async def _download_single(
 def _job_key_text(download_id: str) -> str:
     with _LOCK:
         job = _JOBS.get(download_id) or {}
-        return "|".join(job.get("key") or ())
+        base = "|".join(job.get("key") or ())
+        part = int(job.get("current_part") or 0)
+        if job.get("is_split") and part:
+            return f"{base}|part:{part}"
+        return base
+
+
+
+def _inspect_probe_header(header: bytes, *, safetensors: bool, first: bool) -> None:
+    if safetensors:
+        inspect_safetensors_header(header)
+        return
+    if first:
+        if len(header) < 8:
+            raise _http_error(400, INVALID_GGUF_MESSAGE)
+        inspect_gguf_header(header, require_full_header=len(header) >= HEADER_PROBE_BYTES)
+        return
+    if not header or len(header) < 8 or header[:4] != b"GGUF":
+        raise _http_error(400, "A later part of this split model does not start with a GGUF header.")
+    version = int.from_bytes(header[4:8], "little", signed=False)
+    if version not in {1, 2, 3}:
+        raise _http_error(400, "A later part of this split model does not start with a GGUF header.")
+
+
+def _inspect_placed_header(data: bytes, *, safetensors: bool, first: bool) -> None:
+    if safetensors:
+        inspect_safetensors_header(data)
+        return
+    if first:
+        inspect_gguf_header(data, require_full_header=True)
+        return
+    _inspect_probe_header(data, safetensors=False, first=False)
+
+
+async def _transfer_file(
+    download_id: str,
+    client: httpx.AsyncClient,
+    url: str,
+    probe: dict[str, Any],
+    part: Path,
+    connections: int,
+    cancel: asyncio.Event,
+    *,
+    base_bytes: int = 0,
+    keep_total: bool = False,
+    finish: bool = True,
+) -> bool:
+    """Download one file into ``part``. Returns True if a .part should be kept for resume."""
+    keep_part = False
+    if probe.get("ranges") and connections > 1 and int(probe.get("total") or 0) > piece_bytes():
+        try:
+            await _download_parallel(
+                download_id, client, url, probe, part, connections, cancel,
+                base_bytes=base_bytes, keep_total=keep_total,
+            )
+            keep_part = False
+        except _RangeLost:
+            _set_job(download_id, downloaded_bytes=base_bytes, resumed_bytes=0)
+            _sidecar(part).unlink(missing_ok=True)
+            await _download_single(
+                download_id, client, url, {**probe, "ranges": False}, part, cancel,
+                base_bytes=base_bytes, keep_total=keep_total, finish=finish,
+            )
+        except (httpx.TransportError, httpx.RemoteProtocolError):
+            keep_part = True
+            raise
+    else:
+        await _download_single(
+            download_id, client, url, probe, part, cancel,
+            base_bytes=base_bytes, keep_total=keep_total, finish=finish,
+        )
+    return keep_part
+
+
+async def _run_split_download(download_id: str) -> None:
+    with _LOCK:
+        job = dict(_JOBS.get(download_id) or {})
+    if not job:
+        return
+    cancel: asyncio.Event = job["cancel"]
+    specs = list(job.get("split_parts") or [])
+    part = Path(job.get("part_path") or "")
+    keep_part = False
+    try:
+        folder = Path(job["target_folder"])
+        headers = {"User-Agent": USER_AGENT}
+        timeout = httpx.Timeout(connect=30.0, read=120.0, write=60.0, pool=None)
+        connections = _clamp_connections(job.get("requested_connections") or download_connections())
+        limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
+        completed = 0
+        last_dest = Path(job.get("dest_path") or "")
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits) as client:
+            for offset, spec in enumerate(specs):
+                index = int(spec.get("index") or offset + 1)
+                last = offset == len(specs) - 1
+                dest = Path(spec["dest_path"])
+                last_dest = dest
+                expected = int(spec.get("size_bytes") or 0)
+                if dest.is_file() and (not expected or dest.stat().st_size == expected):
+                    completed += dest.stat().st_size
+                    _set_job(
+                        download_id,
+                        current_part=index,
+                        dest_path=str(dest),
+                        downloaded_bytes=completed,
+                        message=f"Already have part {index} of {len(specs)}",
+                    )
+                    continue
+                part = Path(spec["part_path"])
+                part.parent.mkdir(parents=True, exist_ok=True)
+                _set_job(
+                    download_id,
+                    current_part=index,
+                    url=spec["url"],
+                    part_path=str(part),
+                    dest_path=str(dest),
+                    message=f"Downloading part {index} of {len(specs)}",
+                    downloaded_bytes=completed,
+                )
+                adopted = _adopt_resumable_part(
+                    folder, tuple(job.get("key") or ()), part, key_text=_job_key_text(download_id)
+                )
+                if adopted:
+                    _set_job(download_id, resumed_pieces=adopted)
+                if cancel.is_set():
+                    raise asyncio.CancelledError()
+                probe = await probe_download(client, spec["url"])
+                header = probe.get("header") or b""
+                _inspect_probe_header(header, safetensors=False, first=index == 1)
+                actual = int(probe.get("total") or 0)
+                if actual and expected and actual != expected:
+                    # Keep the set total accurate when a HEAD/listing size was off.
+                    delta = actual - expected
+                    with _LOCK:
+                        current = _JOBS.get(download_id)
+                        if current:
+                            current["total_bytes"] = int(current.get("total_bytes") or 0) + delta
+                            spec["size_bytes"] = actual
+                keep_part = await _transfer_file(
+                    download_id, client, spec["url"], probe, part, connections, cancel,
+                    base_bytes=completed, keep_total=True, finish=last,
+                )
+                if last:
+                    _begin_finishing(download_id)
+                else:
+                    _set_job(download_id, message=f"Finishing part {index} of {len(specs)}…")
+                with open(part, "rb") as handle:
+                    _inspect_placed_header(handle.read(HEADER_PROBE_BYTES), safetensors=False, first=index == 1)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.exists() and expected and dest.is_file() and dest.stat().st_size != (actual or expected):
+                    dest.unlink()
+                await asyncio.to_thread(_move_into_place, part, dest)
+                _cleanup_part(part)
+                completed += dest.stat().st_size
+                keep_part = False
+                _set_job(download_id, downloaded_bytes=completed, part_path="", message="")
+        ensure_folder_registered(folder)
+        _set_job(
+            download_id,
+            status="completed",
+            dest_path=str(last_dest),
+            speed_bps=0,
+            avg_bps=0,
+            message="",
+            downloaded_bytes=completed,
+            completed_at=time.time(),
+        )
+        try:
+            await asyncio.to_thread(scan_all_models)
+        except Exception:
+            pass
+    except asyncio.CancelledError:
+        if part:
+            _cleanup_part(part)
+        _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
+    except HTTPException as exc:
+        if part and not keep_part:
+            _cleanup_part(part)
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        _set_job(download_id, status="error", error=detail or INVALID_GGUF_MESSAGE, speed_bps=0, completed_at=time.time())
+    except Exception as exc:  # noqa: BLE001
+        if keep_part:
+            message = f"{exc.__class__.__name__}: {exc}".strip(": ") or "Connection lost."
+            _set_job(
+                download_id,
+                status="error",
+                error=f"{message} — start the download again to resume.",
+                speed_bps=0,
+                resumable=True,
+                completed_at=time.time(),
+            )
+        else:
+            if part:
+                _cleanup_part(part)
+            _set_job(download_id, status="error", error=str(exc) or "Download failed.", speed_bps=0, completed_at=time.time())
+    finally:
+        _TASKS.pop(download_id, None)
 
 
 async def _run_download(download_id: str) -> None:
+    with _LOCK:
+        job = dict(_JOBS.get(download_id) or {})
+    if not job:
+        return
+    if job.get("is_split") and job.get("split_parts"):
+        await _run_split_download(download_id)
+        return
+    await _run_single_download(download_id)
+
+
+async def _run_single_download(download_id: str) -> None:
     with _LOCK:
         job = dict(_JOBS.get(download_id) or {})
     if not job:
@@ -765,12 +990,12 @@ def _active_job_for(key: tuple[str, ...]) -> dict[str, Any] | None:
     return None
 
 
-def _adopt_resumable_part(folder: Path, key: tuple[str, ...], part: Path) -> int:
+def _adopt_resumable_part(folder: Path, key: tuple[str, ...], part: Path, key_text: str | None = None) -> int:
     """Move an interrupted download's .part (+ piece map) for the same file onto ``part``."""
     temp_dir = folder / DOWNLOAD_DIR_NAME
     if not temp_dir.is_dir():
         return 0
-    key_text = "|".join(key)
+    key_text = key_text if key_text is not None else "|".join(key)
     with _LOCK:
         owned = {str(job.get("part_path")) for job in _JOBS.values() if job.get("status") in ACTIVE_STATUSES}
     now = time.time()
@@ -800,8 +1025,74 @@ def _swallow(future: asyncio.Future) -> None:
         future.exception()
 
 
+
+async def _listing_part_index(source: str, repo_id: str) -> dict[str, dict[str, Any]]:
+    files: list[dict[str, Any]] = []
+    try:
+        src = str(source or "huggingface").strip().lower()
+        if src in {"huggingface", "hf", ""}:
+            from backend.marketplace.huggingface import list_repo_files
+
+            payload = await list_repo_files(repo_id)
+            files = list(payload.get("files") or [])
+        elif src == "modelscope":
+            from backend.marketplace.modelscope import list_modelscope_files
+
+            payload = await list_modelscope_files(repo_id)
+            files = list(payload.get("files") or [])
+    except Exception:  # noqa: BLE001
+        files = []
+    by_name: dict[str, dict[str, Any]] = {}
+    for item in files:
+        for key in (item.get("filename"), item.get("basename")):
+            if key:
+                by_name[str(key)] = item
+        for part in item.get("parts") or []:
+            for key in (part.get("filename"), part.get("basename")):
+                if key:
+                    by_name[str(key)] = part
+    return by_name
+
+
+async def _split_download_specs(body: DownloadStart, rel_path: str, folder: Path, repo_id: str) -> list[dict[str, Any]]:
+    from backend.models.shards import expected_rel_paths, parse_split
+
+    parsed = parse_split(rel_path)
+    if not parsed:
+        return []
+    listing = await _listing_part_index(body.source, repo_id)
+    specs: list[dict[str, Any]] = []
+    for index, rel in enumerate(expected_rel_paths(parsed), start=1):
+        item = listing.get(rel) or listing.get(Path(rel).name) or {}
+        url = str(item.get("download_url") or "")
+        if not url:
+            url, _ = await resolve_source_url(body.repo_id, rel, body.source, suffixes=(".gguf",))
+        size = int(item.get("size_bytes") or 0)
+        if not size:
+            size = await _head_size(url)
+        basename = Path(rel).name
+        dest = _dest_path(folder, repo_id, basename)
+        specs.append(
+            {
+                "index": index,
+                "filename": rel,
+                "basename": basename,
+                "url": url,
+                "size_bytes": size,
+                "dest_path": str(dest),
+            }
+        )
+    return specs
+
+
 async def start_download(body: DownloadStart, *, suffixes: tuple[str, ...] = GGUF_ONLY) -> dict[str, Any]:
     rel_path = sanitize_repo_path(body.filename, suffixes)
+    from backend.models.shards import parse_split, part_rel_path
+
+    parsed = parse_split(rel_path) if str(rel_path).lower().endswith(".gguf") else None
+    if parsed:
+        # Always key the job on part 1 so a click on any member starts/resumes the same set.
+        rel_path = part_rel_path(parsed["dirname"], parsed["prefix"], 1, parsed["total"])
     folder = resolve_download_folder(body.target_folder)
     key = download_key(body.source, body.repo_id, rel_path, folder)
     existing = _active_job_for(key)
@@ -834,7 +1125,10 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
     # .safetensors component (VAE / CLIP / T5) failed with "Only .gguf model files can be uploaded."
     basename = sanitize_filename(Path(rel_path).name, COMPONENT_SUFFIXES, verb="downloaded")
     file_format = "safetensors" if rel_path.lower().endswith((".safetensors", ".sft")) else "gguf"
-    url, repo_id = await resolve_source_url(body.repo_id, body.filename, body.source, suffixes=(Path(rel_path).suffix.lower(),))
+    url, repo_id = await resolve_source_url(body.repo_id, rel_path, body.source, suffixes=(Path(rel_path).suffix.lower(),))
+    from backend.models.shards import parse_split
+
+    parsed = parse_split(rel_path) if file_format == "gguf" else None
     radar = await _radar_precheck(url, f"{repo_id}/{rel_path}") if file_format == "gguf" else None
     if radar is not None:
         from backend.runner.manager import append_log
@@ -854,24 +1148,62 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
                     "radar": radar,
                 },
             )
-    dest = _unique_dest(_dest_path(folder, repo_id, basename))
-    expected = await _head_size(url)
+    specs: list[dict[str, Any]] = []
+    if parsed:
+        specs = await _split_download_specs(body, rel_path, folder, repo_id)
+        if len(specs) < 2:
+            parsed = None
+            specs = []
+    if specs:
+        dest = Path(specs[0]["dest_path"])
+        expected = sum(int(item.get("size_bytes") or 0) for item in specs)
+        complete = True
+        for item in specs:
+            target = Path(item["dest_path"])
+            size = int(item.get("size_bytes") or 0)
+            if not target.is_file() or (size and target.stat().st_size != size):
+                complete = False
+                break
+        if complete:
+            raise _http_error(409, "That split model is already in the destination folder.")
+        display_name = parsed["display_basename"] if parsed else basename
+        already = 0
+        for item in specs:
+            target = Path(item["dest_path"])
+            if target.is_file():
+                try:
+                    already += target.stat().st_size
+                except OSError:
+                    pass
+        needed = max(0, (expected or 0) - already) + DISK_HEADROOM
+    else:
+        dest = _unique_dest(_dest_path(folder, repo_id, basename))
+        expected = await _head_size(url)
+        display_name = basename
+        needed = (expected or 0) + DISK_HEADROOM
     disk = folder_disk(folder)
-    needed = (expected or 0) + DISK_HEADROOM
     if expected and disk["free_bytes"] < needed:
         raise _http_error(507, "Not enough free disk space to download that model.")
 
     download_id = uuid.uuid4().hex[:12]
-    part = folder / DOWNLOAD_DIR_NAME / f"{download_id}.part"
+    if specs:
+        for item in specs:
+            item["part_path"] = str(folder / DOWNLOAD_DIR_NAME / f"{download_id}-p{int(item['index']):02d}.part")
+        part = Path(specs[0]["part_path"])
+        url = specs[0]["url"]
+        dest = Path(specs[0]["dest_path"])
+        resumed_pieces = 0
+    else:
+        part = folder / DOWNLOAD_DIR_NAME / f"{download_id}.part"
+        resumed_pieces = _adopt_resumable_part(folder, key, part)
     part.parent.mkdir(parents=True, exist_ok=True)
-    resumed_pieces = _adopt_resumable_part(folder, key, part)
     job = {
         "id": download_id,
         "key": key,
         "source": key[0],
         "repo_id": repo_id,
         "filename": rel_path,
-        "basename": basename,
+        "basename": display_name,
         "target_folder": str(folder),
         "dest_path": str(dest),
         "part_path": str(part),
@@ -890,6 +1222,11 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
         "resumed_pieces": resumed_pieces,
         "acknowledged": False,
         "format": file_format,
+        "is_split": bool(specs),
+        "part_count": len(specs),
+        "current_part": 1 if specs else 0,
+        "parts_label": f"{len(specs)} parts" if specs else "",
+        "split_parts": specs,
     }
     with _LOCK:
         _JOBS[download_id] = job
@@ -925,7 +1262,8 @@ async def cancel_download(download_id: str) -> dict[str, Any]:
         except (asyncio.CancelledError, Exception):
             pass
     if current.get("status") in {"downloading", "finalising"}:
-        _cleanup_part(Path(current["part_path"]))
+        if current.get("part_path"):
+            _cleanup_part(Path(current["part_path"]))
         updated = _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
         current = updated or current
     public = get_download(download_id)

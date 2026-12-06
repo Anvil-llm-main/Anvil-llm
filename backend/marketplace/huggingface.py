@@ -495,8 +495,9 @@ def _collect_gguf(entries: list[dict[str, Any]], repo_id: str, budget: dict[str,
                 "fit_kind": fit["kind"],
             }
         )
-    files.sort(key=lambda item: (item["size_bytes"] or 10**18, item["filename"]))
-    return files
+    from backend.models.shards import group_marketplace_files
+
+    return group_marketplace_files(files, budget=budget, fit_fn=vram_fit_badge)
 
 
 def _collect_safetensors(entries: list[dict[str, Any]], repo_id: str, budget: dict[str, Any]) -> list[dict[str, Any]]:
@@ -532,7 +533,7 @@ def _collect_safetensors(entries: list[dict[str, Any]], repo_id: str, budget: di
 async def list_repo_files(repo_id: str, file_format: str = "gguf") -> dict[str, Any]:
     repo = validate_repo_id(repo_id)
     fmt = normalize_format(file_format)
-    cache_key = ("files", repo, fmt)
+    cache_key = ("files", repo, fmt, "split")
     cached = _cache_get(cache_key)
     if cached is not None:
         # Recompute fit against current budget, but reuse file list.

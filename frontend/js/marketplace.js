@@ -647,14 +647,24 @@ function renderFileList(drawer, repoId, data, sourceId) {
     const name = document.createElement("strong");
     name.textContent = file.quant ? `${file.quant} · ${file.basename}` : file.basename;
     const size = document.createElement("span");
+    const partsLabel = file.parts_label || (file.part_count ? `${file.part_count} parts` : "");
     size.textContent = file.size_human || formatBytes(file.size_bytes);
+    if (partsLabel) size.textContent = `${size.textContent} · ${partsLabel}`;
+    if (file.is_split) {
+      const parts = document.createElement("span");
+      parts.className = "pill parts-badge";
+      parts.textContent = partsLabel || "Split";
+      parts.title = "This quant is split into several GGUF files. One download fetches every part.";
+      info.append(name, size, parts);
+    }
     const badge = badgeForFile(file, marketState.vram === "hardware" ? null : capGb);
     const fit = document.createElement("span");
     fit.className = `fit-badge is-${badge.kind}`;
     fit.textContent = badge.label;
     const radarHost = document.createElement("span");
     radarHost.className = "market-radar-slot";
-    info.append(name, size, fit, radarHost);
+    if (file.is_split) info.append(fit, radarHost);
+    else info.append(name, size, fit, radarHost);
     const check = document.createElement("button");
     check.type = "button";
     check.className = "btn btn-ghost btn-compact";
@@ -706,7 +716,10 @@ function syncDownloadButtons() {
     const job = active.get(key);
     if (job) {
       const pct = Math.floor(Number(job.percent) || 0);
-      setDownloadButton(button, "downloading", job.status === "finalising" ? "Finishing…" : `Downloading ${pct}%`);
+      const partBit = job.is_split && job.current_part && job.part_count
+        ? ` · ${job.current_part}/${job.part_count}`
+        : "";
+      setDownloadButton(button, "downloading", job.status === "finalising" ? "Finishing…" : `Downloading ${pct}%${partBit}`);
       return;
     }
     setDownloadButton(button, "idle", "Download");
@@ -942,7 +955,8 @@ function downloadStatsText(job) {
   if (job.status === "finalising") return `${job.message || "Finishing… (verifying and moving into place)"} · ${total}`; // v1.5.9a
   const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
   const conns = job.status === "downloading" && Number(job.connections) > 1 ? ` · ${job.connections} connections` : "";
-  return `${formatBytes(job.downloaded_bytes)} / ${total}${speed}${conns}`;
+  const part = job.is_split && job.current_part && job.part_count ? ` · part ${job.current_part} of ${job.part_count}` : "";
+  return `${formatBytes(job.downloaded_bytes)} / ${total}${part}${speed}${conns}`;
 }
 
 function buildDownloadRow(job) {

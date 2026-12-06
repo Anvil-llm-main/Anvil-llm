@@ -5420,6 +5420,23 @@ input[type="password"] {
   overflow-wrap: anywhere;
 }
 
+.library-split-note {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.library-split-note.is-missing {
+  color: var(--danger);
+}
+
+.parts-badge {
+  width: fit-content;
+  flex: 0 0 auto;
+}
+
 /* Capability badges: one muted tint per badge, readable in every theme. */
 .cap-pill {
   --cap-tint: var(--text-muted);

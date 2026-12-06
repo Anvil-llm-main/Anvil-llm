@@ -493,11 +493,16 @@ def scan_all_models() -> list[dict]:
         if not root.is_dir():
             continue
         writable = is_folder_writable(root)
-        for file_path in iter_model_files(root, recursive=bool(folder.get("recursive", True))):
+        from backend.models.shards import apply_split_annotation, select_library_paths
+
+        scanned = list(iter_model_files(root, recursive=bool(folder.get("recursive", True))))
+        for file_path in select_library_paths(scanned):
             try:
                 item = describe_model(file_path, str(root), writable=writable)
             except Exception:  # noqa: BLE001
                 continue
+            if item:
+                item = apply_split_annotation(item)
             if not item or item["id"] in seen:
                 continue
             seen.add(item["id"])
@@ -506,11 +511,15 @@ def scan_all_models() -> list[dict]:
     from backend.models.diffusion import legacy_dir, legacy_files
 
     legacy_root = legacy_dir()
-    for file_path in legacy_files():
+    from backend.models.shards import apply_split_annotation, select_library_paths
+
+    for file_path in select_library_paths(list(legacy_files())):
         try:
             item = describe_model(file_path, str(legacy_root), legacy=True)
         except Exception:  # noqa: BLE001
             continue
+        if item:
+            item = apply_split_annotation(item)
         if not item or item["id"] in seen:
             continue
         seen.add(item["id"])
@@ -713,12 +722,23 @@ def _configured_root_for(path: Path) -> Path | None:
 
 
 def _unlink_model_file(path: Path) -> None:
-    try:
-        path.unlink()
-    except OSError as exc:
-        if exc.errno in {errno.EROFS, errno.EACCES, errno.EPERM}:
-            raise _http_error(403, READONLY_DELETE_MESSAGE) from exc
-        raise _http_error(400, f"Could not delete model: {exc}") from exc
+    from backend.models.shards import local_parts_to_delete
+
+    targets = local_parts_to_delete(path)
+    last_exc: OSError | None = None
+    deleted = 0
+    for target in targets:
+        try:
+            target.unlink()
+            deleted += 1
+        except OSError as exc:
+            if exc.errno in {errno.EROFS, errno.EACCES, errno.EPERM}:
+                raise _http_error(403, READONLY_DELETE_MESSAGE) from exc
+            last_exc = exc
+    if deleted == 0 and last_exc is not None:
+        raise _http_error(400, f"Could not delete model: {last_exc}") from last_exc
+    if last_exc is not None:
+        raise _http_error(400, f"Could not delete every part of the model: {last_exc}") from last_exc
 
 
 def resolve_deletable_model(model_id: str, models: list[dict] | None = None) -> dict:

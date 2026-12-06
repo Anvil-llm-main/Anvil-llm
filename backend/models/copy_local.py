@@ -145,23 +145,35 @@ def plan_copy(model_id: str, *, include_mmproj: bool = True, entries: list[dict[
     """Preview a Copy to Local job: paths, sizes, matching mmproj, and free space."""
     model = _resolve_model(model_id)
     source = Path(model["path"])
-    if not source.is_file():
+    from backend.models.shards import inspect_set, local_parts_to_copy, missing_parts_message
+
+    parts = local_parts_to_copy(source)
+    if not parts or not any(item.is_file() for item in parts):
         raise HTTPException(status_code=404, detail="The model file is no longer on disk.")
+    source = parts[0]
     if not is_remote_path(source, entries):
         raise HTTPException(status_code=400, detail="This model is already on local disk.")
     dest_dir = local_destination_dir(entries)
-    files = [_file_info(source)]
+    files = [_file_info(item) for item in parts if item.is_file()]
+    if files:
+        files[0]["role"] = "model"
+        for extra in files[1:]:
+            extra["role"] = "split-part"
     projector = matching_mmproj(source) if include_mmproj else None
     if include_mmproj and projector and projector.is_file():
         files.append({**_file_info(projector), "role": "mmproj"})
     else:
         projector = None
-    files[0]["role"] = "model"
+    if files and not files[0].get("role"):
+        files[0]["role"] = "model"
     total = sum(int(item["size_bytes"]) for item in files)
     free = _disk_free(dest_dir)
     existing = [item["name"] for item in files if (dest_dir / item["name"]).is_file()]
     enough = free >= total + SPACE_MARGIN
     warning = ""
+    split_msg = missing_parts_message(source) if inspect_set(source) else ""
+    if split_msg:
+        warning = split_msg
     if not enough:
         warning = (
             f"Not enough free space on the local disk: {size_human(free)} available, "
@@ -171,6 +183,8 @@ def plan_copy(model_id: str, *, include_mmproj: bool = True, entries: list[dict[
         warning = "A local file with the same name already exists: " + ", ".join(existing)
     elif free < total + 1024 * 1024 * 1024:
         warning = f"Local disk space is tight ({size_human(free)} free after this copy: {size_human(max(0, free - total))})."
+    if split_msg and warning and warning != split_msg:
+        warning = f"{warning} {split_msg}"
     return {
         "model_id": model["id"],
         "name": model["name"],

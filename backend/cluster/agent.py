@@ -1246,6 +1246,14 @@ def validate_gguf(path: Path) -> Path:
     if path.suffix.lower() != ".gguf":
         raise ValueError("The model must be a .gguf file")
     try:
+        from backend.models.shards import missing_parts_message
+
+        missing = missing_parts_message(path)
+        if missing:
+            raise ValueError(missing)
+    except ImportError:
+        pass
+    try:
         return path.resolve()
     except OSError:
         return path

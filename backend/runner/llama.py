@@ -616,6 +616,11 @@ class LlamaServerRunner(Runner):
         model = Path(runtime.model or "")
         if not runtime.model or not model.is_file():
             raise HTTPException(status_code=400, detail="Choose a .gguf model that exists on this host before starting.")
+        from backend.models.shards import missing_parts_message
+
+        missing = missing_parts_message(model)
+        if missing:
+            raise HTTPException(status_code=400, detail=missing)
         runtime.emulated = False
         # Stage 4c-5: pick reachable cluster workers (probes rpc-server; may raise on policy "fail").
         from backend.cluster.master import resolve_rpc_endpoints

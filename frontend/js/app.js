@@ -956,7 +956,8 @@ function openDeleteModal(ids) {
       const item = document.createElement("li");
       const name = document.createElement("span");
       name.className = "delete-model-name";
-      name.textContent = model.filename || model.name;
+      const partsLabel = model.is_split && model.part_count ? ` (${model.part_count} parts)` : "";
+      name.textContent = `${model.filename || model.name}${partsLabel}`;
       const size = document.createElement("span");
       size.className = "delete-model-size";
       size.textContent = model.size_human || formatDataSize(model.size_bytes);
@@ -1080,7 +1081,9 @@ function modelOptionLabel(model) {
     const missing = Array.isArray(model.diffusion_missing) && model.diffusion_missing.length ? ` · needs ${model.diffusion_missing.join(", ")}` : "";
     return `${star}${model.name} (${arch} · ${model.size_human}) [${storage}]${markers ? ` ${markers}` : ""}${missing}`;
   }
-  return `${star}${model.name} (${model.quantisation} · ${model.size_human}) [${storage}]${markers ? ` ${markers}` : ""}`;
+  const split = model.is_split && model.part_count ? ` · ${model.part_count} parts` : "";
+  const splitMissing = model.split_warning ? ` · ${model.split_warning}` : "";
+  return `${star}${model.name} (${model.quantisation} · ${model.size_human}${split}) [${storage}]${markers ? ` ${markers}` : ""}${splitMissing}`;
 }
 
 function favouritesFirst(models) {
@@ -1618,6 +1621,12 @@ function renderLibraryTable() {
     }
     name.append(pills);
     if (isDiffusionModel(model)) name.append(libraryDiffusionDetails(model));
+    if (model.is_split) {
+      const splitNote = document.createElement("span");
+      splitNote.className = model.split_complete === false ? "library-split-note is-missing" : "library-split-note";
+      splitNote.textContent = model.split_warning || `${model.parts_label || `${model.part_count} parts`} — llama.cpp loads part 1 and finds the rest in the same folder.`;
+      name.append(splitNote);
+    }
     if (!model.is_projector && model.mmproj) {
       const paired = document.createElement("span");
       paired.className = "mmproj-note";
@@ -1633,7 +1642,9 @@ function renderLibraryTable() {
     pillEl.textContent = model.quantisation;
     quant.append(pillEl);
     const size = document.createElement("td");
-    size.textContent = model.size_human;
+    size.textContent = model.is_split && model.parts_label
+      ? `${model.size_human} · ${model.parts_label}`
+      : model.size_human;
     // v1.5.1: the <td> stays a normal table cell (one continuous row divider); the flex
     // layout lives on an inner wrapper so the buttons centre vertically.
     const actionsCell = document.createElement("td");
@@ -1655,6 +1666,11 @@ function renderLibraryTable() {
     if (model.is_projector) {
       load.disabled = true;
       load.title = "Vision projector — paired automatically with its model (Server Settings → Vision Projector)";
+    } else if (model.is_split && model.split_complete === false) {
+      load.disabled = true;
+      load.title = model.split_warning
+        ? `${model.split_warning}. Put the missing file(s) in the same folder before starting a server.`
+        : "This split model is missing one or more parts.";
     }
     const remove = document.createElement("button");
     remove.type = "button";
@@ -1802,6 +1818,12 @@ function assignModelToServer(modelId, serverId) {
   const server = servers.find((item) => item.id === serverId);
   if (!model || !server) {
     showToast("That model or server is no longer available.");
+    return;
+  }
+  if (model.is_split && model.split_complete === false) {
+    showToast(model.split_warning
+      ? `${model.name}: ${model.split_warning}. Put the missing file(s) in the same folder first.`
+      : `${model.name} is missing one or more split parts.`, "error");
     return;
   }
   if (!modelFitsServer(model, server)) {
