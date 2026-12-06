@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10
+
+- Updates: the Check for Updates action now recognises llama.cpp version lines such as `version: 1.1.0-dev (build 12774, …)`, so the Update llama.cpp button appears when a newer nightly (or stable) build is available. It previously only understood `b12774` or `version: 12774`, treated the current install as having no build number, and hid the button even when an update existed.
+
 ## v1.5.9z
 
 - Split GGUF models (files named like `…-00001-of-00003.gguf`, including inside a quant folder such as `Q4_K_M/`) now show as one model. In the marketplace, one row lists the base name, the quant, the number of parts and the total size, and the VRAM fit badge uses that total. One Download button fetches every part into the same folder, with combined progress; cancel and resume apply to the whole set. GGUF-Radar checks part 1 (the file with the metadata). The library also shows one entry, using the total size; later parts are hidden. If a part is missing, a warning is shown and the server cannot be started until the set is complete. Deleting the model removes every part (after the usual confirmation). Copy to Local copies every part too. Ordinary single-file models are unchanged. Cluster copy-to-worker is not in this build and still needs to copy every part when that feature lands.

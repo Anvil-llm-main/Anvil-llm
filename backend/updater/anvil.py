@@ -133,9 +133,16 @@ def _version_from_init(text: str) -> str | None:
 
 
 def llama_build_number(text: str | None) -> int | None:
-    raw = str(text or "")
-    match = re.search(r"\bb(\d{3,6})\b", raw) or re.search(r"version:\s*(\d{3,6})", raw)
-    return int(match.group(1)) if match else None
+    """Numeric llama.cpp build from a tag or ``llama-server --version`` line.
+
+    Accepts ``b12774``, ``version: 6123``, and ``version: 1.1.0-dev (build 12774, …)``.
+    Semver such as ``version: 1.1.1`` is not a build number. Uses the same rules as
+    ``backend.cluster.master.parse_llama_build``.
+    """
+    from backend.cluster.master import parse_llama_build
+
+    tag = parse_llama_build(text or "")
+    return int(tag[1:]) if tag else None
 
 
 def _cache_path() -> Path:
