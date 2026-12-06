@@ -42,7 +42,7 @@ def _env_float(name: str, default: float, low: float, high: float) -> float:
 
 def heartbeat_interval() -> float:
     """Seconds between worker heartbeats (told to the agent at join/heartbeat)."""
-    return _env_float("ANVIL_CLUSTER_HEARTBEAT", 10.0, 1.0, 300.0)
+    return _env_float("ANVIL_CLUSTER_HEARTBEAT", 2.0, 1.0, 300.0)
 
 
 def stale_after() -> float:

@@ -1,4 +1,4 @@
-"""Background 1s telemetry poller with a 60-sample ring buffer."""
+"""Background telemetry poller with a 60-sample ring buffer."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from backend.telemetry.gpu import read_gpus
 from backend.telemetry.host import prime_cpu, read_host, read_network
 
 HISTORY_SECONDS = 60
+# Keep in step with frontend TELEMETRY_POLL_MS (1000). A Settings control will plug in later.
+INTERVAL_SECONDS = 1.0
 
 _lock = asyncio.Lock()
 _history: deque[dict] = deque(maxlen=HISTORY_SECONDS)
@@ -200,8 +202,9 @@ def publish_event(event: dict) -> int:
 
 async def _run() -> None:
     prime_cpu()
-    await asyncio.sleep(1)
+    await asyncio.sleep(INTERVAL_SECONDS)
     while _running:
+        started = time.monotonic()
         await throughput.poll_metrics()
         snapshot = take_snapshot()
         async with _lock:
@@ -210,7 +213,8 @@ async def _run() -> None:
             _history.append(snapshot)
         long_history.record(snapshot)
         _publish(snapshot)
-        await asyncio.sleep(1)
+        remaining = INTERVAL_SECONDS - (time.monotonic() - started)
+        await asyncio.sleep(remaining if remaining > 0 else 0)
 
 
 async def start_collector() -> None:

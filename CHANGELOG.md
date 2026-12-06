@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9v
+
+- Telemetry: live stats, active requests and running-server status now refresh about every second, and cluster worker telemetry about every two seconds (workers also send a heartbeat every two seconds instead of ten). Refresh pauses while the tab is hidden. The interval lives in one place so a Settings control can be added later.
+
 ## v1.5.9u
 
 - Settings: On/active status pills now use the same orange style as the Inference API Key card (Status key, Dynamic Model Switching, MQTT, TLS, Multi-Modal Engines including Image Generation, Text to Speech, Speech to Text and Embeddings, plus network-drive Mounted pills). They were grey because the orange style was tied only to the inference-key badge, while the other cards used a class with no matching style.

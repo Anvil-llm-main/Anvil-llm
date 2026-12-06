@@ -2,6 +2,8 @@
    MQTT, SSL/TLS, GGUF-Radar updates + Anvil-LLM rollback readout, and per-engine
    "Install & Configure" add-on buttons. No inline scripts (CSP: script-src 'self'). */
 
+import { TELEMETRY_POLL_MS } from "./telemetry_config.js";
+
 let ctx = {
   api: async () => null,
   showToast: () => {},
@@ -92,7 +94,9 @@ function setInflightOpen(open) {
   clearInterval(inflightTimer);
   if (open) {
     pollInflight();
-    inflightTimer = setInterval(pollInflight, 1000);
+    inflightTimer = setInterval(() => {
+      if (document.visibilityState === "visible") pollInflight();
+    }, TELEMETRY_POLL_MS);
   }
 }
 
@@ -109,6 +113,9 @@ function bindInflight() {
   $("inflight-toggle")?.addEventListener("click", (event) => {
     event.stopPropagation();
     setInflightOpen($("inflight-panel")?.hidden !== false);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && $("inflight-panel") && !$("inflight-panel").hidden) pollInflight();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && $("inflight-panel") && !$("inflight-panel").hidden) setInflightOpen(false);

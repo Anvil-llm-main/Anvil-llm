@@ -1571,7 +1571,7 @@ class Agent:
         self.master_state = "starting"
         self.master_error = ""
         self.last_ok = 0.0
-        self.interval = float(cfg.get("heartbeat_interval") or 10)
+        self.interval = float(cfg.get("heartbeat_interval") or 2)
         self.removed = False
         self.disabled = False
         self.last_telemetry: dict = {}
@@ -1913,7 +1913,7 @@ def cmd_join(args, say=print) -> int:
         return 1
     cfg.update({
         "worker_id": reply["worker_id"], "secret": reply["secret"], "name": reply.get("name") or name,
-        "host": reply.get("host") or host, "heartbeat_interval": reply.get("heartbeat_interval") or 10,
+        "host": reply.get("host") or host, "heartbeat_interval": reply.get("heartbeat_interval") or 2,
         "master_llama_build": reply.get("llama_build") or "",
     })
     save_config(cfg)

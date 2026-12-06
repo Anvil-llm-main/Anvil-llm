@@ -1,6 +1,7 @@
 /* Anvil-LLM v1.5.2 — Stage 3 UI: telemetry history, updates + auto-updates, network drives,
    backup & restore, first-run wizard, factory reset, and multi-modal engine testers. */
 import { pushNotification, setNotificationHooks, setUpdateNotices } from "./notifications.js";
+import { TELEMETRY_HISTORY_POLL_MS } from "./telemetry_config.js";
 
 let ctx = {
   api: async () => null,
@@ -674,8 +675,9 @@ export function openTelemetryHistory(series) {
       clearInterval(historyState.timer);
       return;
     }
+    if (document.visibilityState !== "visible") return;
     refreshHistory();
-  }, 5000);
+  }, TELEMETRY_HISTORY_POLL_MS);
 }
 
 function bindTelemetryHistory() {

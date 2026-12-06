@@ -9,6 +9,7 @@ import { initMedia } from "./media.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
+import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
 
 const VIEWS = {
   dashboard: {
@@ -124,6 +125,7 @@ let telemetrySocket = null;
 let telemetryReconnectTimer = 0;
 let telemetryBackoff = 1000;
 let telemetryManualClose = false;
+let telemetryPollTimer = 0;
 let appSettings = {
   web_protocol: "https",
   web_port: 443,
@@ -730,7 +732,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9u";
+    const label = data?.version ? `v${data.version}` : "v1.5.9v";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3183,6 +3185,25 @@ function connectTelemetrySocket() {
   });
 }
 
+async function pollTelemetryHttp() {
+  if (document.visibilityState !== "visible") return;
+  if (telemetrySocket && telemetrySocket.readyState === WebSocket.OPEN) return;
+  try {
+    const data = await api("/api/telemetry");
+    ingestTelemetryPayload(data);
+  } catch {
+    /* socket reconnect handles recovery */
+  }
+}
+
+function startTelemetryHttpPoll() {
+  if (telemetryPollTimer) return;
+  telemetryPollTimer = window.setInterval(pollTelemetryHttp, TELEMETRY_POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pollTelemetryHttp();
+  });
+}
+
 async function startTelemetry() {
   setTelemetryStatus("reconnect");
   try {
@@ -3192,6 +3213,7 @@ async function startTelemetry() {
     /* socket can still connect */
   }
   connectTelemetrySocket();
+  startTelemetryHttpPoll();
 }
 
 function niceCeiling(value) {
@@ -6216,7 +6238,7 @@ async function runtimeSyncTick() {
 function scheduleRuntimeSync() {
   window.clearTimeout(runtimeSyncTimer);
   const active = Object.values(serverRuntimes).some((item) => item.status === "loading" || item.status === "running");
-  runtimeSyncTimer = window.setTimeout(runtimeSyncTick, active ? 2000 : 5000);
+  runtimeSyncTimer = window.setTimeout(runtimeSyncTick, active ? RUNTIME_SYNC_ACTIVE_MS : RUNTIME_SYNC_IDLE_MS);
 }
 
 function startRuntimeSync() {

@@ -2,6 +2,8 @@
  * Pro feature (v1.5.9): shown only when featureAllowed("cluster_control") (from GET /api/license);
  * on Free the tab shows a "Pro feature" notice and the API is never called. */
 
+import { TELEMETRY_CLUSTER_POLL_MS } from "./telemetry_config.js";
+
 let ctx = { api: null, showToast: () => {}, featureAllowed: () => false };
 let visible = false;
 
@@ -387,7 +389,7 @@ export function initCluster(nextCtx) {
   applyClusterGate();
 }
 
-/** Called when the Cluster tab opens / closes: poll every 5 s only while it is visible. */
+/** Called when the Cluster tab opens / closes: poll only while it is visible. */
 export function setClusterVisible(isVisible) {
   visible = Boolean(isVisible);
   if (pollTimer) {
@@ -398,7 +400,7 @@ export function setClusterVisible(isVisible) {
     loadCluster();
     pollTimer = setInterval(() => {
       if (!document.hidden) loadCluster();
-    }, 5000);
+    }, TELEMETRY_CLUSTER_POLL_MS);
   }
 }
 
