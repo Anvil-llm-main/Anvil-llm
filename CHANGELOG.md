@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9k
+
+Feature: **Windows cluster worker** so a Windows 11 PC (for example one with an RTX 3060) can join an Anvil-LLM master as an `anvil-worker`.
+
+- New `deploy/anvil-worker.ps1` guided installer and `deploy/anvil-worker.bat` double-click launcher. Installs into `%LOCALAPPDATA%\Anvil-Worker`, uses an existing Python 3.8+ or a portable embeddable Python, fetches the agent from the master, downloads the official llama.cpp **Windows CUDA 12** `rpc-server` plus its **cudart** zip, adds Windows Firewall inbound rules for TCP 50052 and 50070 (elevation prompt), and starts the worker as a **logon scheduled task** (not a Windows service). Menu: 1 add to master, 2 remove, 3 uninstall, 4 status. Local status page stays on port 50070.
+- `backend/cluster/agent.py` is cross-platform: Windows paths, MachineGuid, CPU/RAM via Win32 APIs, `nvidia-smi` telemetry (GPU name and VRAM), `rpc-server.exe`, process stop without `killpg`, and CUDA 12 asset picking. Linux behaviour is unchanged (CPU/Vulkan builds, systemd).
+- Cluster tab shows a **Windows command** next to the Linux one-liner. The master serves `/cluster/anvil-worker.ps1` and `/cluster/anvil-worker.bat` (public, like the Linux installer).
+- Note: splitting a model with llama.cpp RPC over a 1 Gbit LAN is often slow because tensors move across the network.
+
 ## v1.5.9j
 
 Fix: **Settings sections start collapsed, and Clear closes the notifications box.**

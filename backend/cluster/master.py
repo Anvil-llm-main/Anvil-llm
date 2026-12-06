@@ -46,6 +46,8 @@ def require_cluster() -> None:
 router = APIRouter(tags=["cluster"])
 AGENT_FILE = Path(__file__).resolve().parent / "agent.py"
 INSTALLER_FILE = Path(__file__).resolve().parents[2] / "deploy" / "anvil-worker.sh"
+WINDOWS_INSTALLER_FILE = Path(__file__).resolve().parents[2] / "deploy" / "anvil-worker.ps1"
+WINDOWS_LAUNCHER_FILE = Path(__file__).resolve().parents[2] / "deploy" / "anvil-worker.bat"
 RPC_POLICIES = ("skip", "fail")
 
 _MONITOR_TASK: asyncio.Task | None = None
@@ -436,7 +438,27 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
         f"curl -fsSL{insecure} {base}/cluster/anvil-worker.sh | sudo bash -s -- "
         f"--master {base} --token {token}{flag}"
     )
-    return {"command": command, "master": base}
+    return {"command": command, "windows_command": _windows_join_command(base, token), "master": base}
+
+
+def _windows_join_command(base: str, token: str) -> str:
+    """One-liner for Windows PowerShell (skips the master's self-signed certificate when using HTTPS)."""
+    insecure = " -Insecure" if base.startswith("https://") else ""
+    prefix = ""
+    if base.startswith("https://"):
+        prefix = (
+            "Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;"
+            "public class AnvilTrustAll:ICertificatePolicy{"
+            "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}';"
+            "[Net.ServicePointManager]::CertificatePolicy=New-Object AnvilTrustAll;"
+            "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
+        )
+    inner = (
+        f"{prefix}$m='{base}'; $p=Join-Path $env:TEMP 'anvil-worker.ps1'; "
+        "Invoke-WebRequest ($m+'/cluster/anvil-worker.ps1') -OutFile $p -UseBasicParsing; "
+        f"& $p -Master $m -Token '{token}'{insecure}"
+    )
+    return 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + inner + '"'
 
 
 @router.patch("/api/cluster/workers/{worker_id}")
@@ -589,3 +611,17 @@ def agent_source() -> PlainTextResponse:
 @router.get("/cluster/anvil-worker.sh", include_in_schema=False)
 def agent_installer() -> PlainTextResponse:
     return PlainTextResponse(INSTALLER_FILE.read_text(), media_type="text/x-shellscript")
+
+
+@router.get("/cluster/anvil-worker.ps1", include_in_schema=False)
+def agent_installer_windows() -> PlainTextResponse:
+    return PlainTextResponse(WINDOWS_INSTALLER_FILE.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+
+
+@router.get("/cluster/anvil-worker.bat", include_in_schema=False)
+def agent_launcher_windows() -> PlainTextResponse:
+    return PlainTextResponse(
+        WINDOWS_LAUNCHER_FILE.read_text(encoding="utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=anvil-worker.bat"},
+    )

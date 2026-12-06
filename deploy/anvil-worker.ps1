@@ -1,0 +1,334 @@
+# Anvil-LLM cluster worker installer for Windows 11.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File anvil-worker.ps1
+#   -Master https://192.168.1.143 -Token anvj_... -Insecure
+#
+# Double-click deploy/anvil-worker.bat to start this script. It installs
+# Python if needed (portable embeddable build under %LOCALAPPDATA%\Anvil-Worker),
+# fetches the worker agent from the master, downloads the official llama.cpp
+# Windows CUDA 12 build plus its cudart zip, opens the firewall for the RPC
+# and status ports (with an elevation prompt), and starts the worker as a
+# logon scheduled task (not a Windows service).
+#
+# Menu afterwards:
+#   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status
+#
+# Windows Firewall must allow inbound TCP 50052 (rpc-server) and 50070 (status
+# page) from the master. This script will ask for permission to add those rules.
+
+param(
+    [string]$Master = "",
+    [string]$Token = "",
+    [switch]$Insecure,
+    [string]$Name = "",
+    [int]$RpcPort = 50052,
+    [int]$AgentPort = 50070,
+    [switch]$SkipLlama,
+    [switch]$NoTask,
+    [string]$Command = ""
+)
+
+$ErrorActionPreference = "Stop"
+$InstallDir = Join-Path $env:LOCALAPPDATA "Anvil-Worker"
+$PythonDir = Join-Path $InstallDir "python"
+$AgentPath = Join-Path $InstallDir "anvil_worker.py"
+$TaskName = "Anvil-Worker"
+$EmbedVersion = "3.12.10"
+$DefaultRpcPort = 50052
+$DefaultAgentPort = 50070
+
+function Write-Info([string]$Message) {
+    Write-Host $Message
+}
+
+function Ask([string]$Prompt, [string]$Default = "") {
+    $suffix = if ($Default) { " [$Default]" } else { "" }
+    $value = Read-Host "$Prompt$suffix"
+    if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+    return $value.Trim()
+}
+
+function ConvertTo-MasterUrl([string]$Value) {
+    $text = ($Value | Out-String).Trim().TrimEnd("/")
+    if (-not $text) { return "" }
+    if ($text -notmatch "^https?://") { $text = "https://$text" }
+    return $text
+}
+
+function Use-InsecureHttps {
+    if ($PSVersionTable.PSVersion.Major -ge 6) { return }
+    if (-not ("AnvilTrustAll" -as [type])) {
+        Add-Type @"
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+public class AnvilTrustAll : ICertificatePolicy {
+    public bool CheckValidationResult(ServicePoint s, X509Certificate c, WebRequest r, int p) { return true; }
+}
+"@
+    }
+    [System.Net.ServicePointManager]::CertificatePolicy = New-Object AnvilTrustAll
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+}
+
+function Invoke-AnvilDownload([string]$Url, [string]$OutFile) {
+    $dir = Split-Path -Parent $OutFile
+    if ($dir -and -not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -SkipCertificateCheck
+    } else {
+        Use-InsecureHttps
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+    }
+}
+
+function Test-RealPython([string]$Exe) {
+    if (-not $Exe -or -not (Test-Path $Exe)) { return $false }
+    if ($Exe -match "\\WindowsApps\\") { return $false }
+    try {
+        $ok = & $Exe -c "import sys; print(sys.version_info[:2] >= (3, 8))" 2>$null
+        return ($ok -eq "True")
+    } catch {
+        return $false
+    }
+}
+
+function Get-EmbeddedPythonUrl {
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { "arm64" } else { "amd64" }
+    return "https://www.python.org/ftp/python/$EmbedVersion/python-$EmbedVersion-embed-$arch.zip"
+}
+
+function Install-EmbeddedPython {
+    $python = Join-Path $PythonDir "python.exe"
+    if (Test-RealPython $python) { return $python }
+    Write-Info "Python 3 was not found. Downloading a portable copy ($EmbedVersion) into $PythonDir ..."
+    New-Item -ItemType Directory -Force -Path $PythonDir | Out-Null
+    $zip = Join-Path $env:TEMP "anvil-python-embed.zip"
+    Invoke-WebRequest -Uri (Get-EmbeddedPythonUrl) -OutFile $zip -UseBasicParsing
+    Expand-Archive -Path $zip -DestinationPath $PythonDir -Force
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -Path $PythonDir -Filter "python*._pth" | ForEach-Object {
+        $text = Get-Content $_.FullName -Raw
+        $text = $text -replace "(?m)^#import site", "import site"
+        if ($text -notmatch "(?m)^import site") { $text = $text.TrimEnd() + "`r`nimport site`r`n" }
+        Set-Content -Path $_.FullName -Value $text -NoNewline
+    }
+    if (-not (Test-RealPython $python)) {
+        throw "Could not install a portable Python. Install Python 3.8+ from python.org and run this again."
+    }
+    Write-Info "  Portable Python is ready: $python"
+    return $python
+}
+
+function Get-AnvilPython {
+    $embedded = Join-Path $PythonDir "python.exe"
+    if (Test-RealPython $embedded) { return $embedded }
+    foreach ($name in @("python", "python3", "py")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and (Test-RealPython $cmd.Source)) { return $cmd.Source }
+    }
+    $py = Get-Command "py" -ErrorAction SilentlyContinue
+    if ($py) {
+        try {
+            $exe = & $py.Source -3 -c "import sys; print(sys.executable)" 2>$null
+            if (Test-RealPython $exe) { return $exe }
+        } catch {}
+    }
+    return Install-EmbeddedPython
+}
+
+function Get-AgentFromMaster([string]$MasterUrl) {
+    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    $url = "$MasterUrl/cluster/anvil_worker.py"
+    Write-Info "  Downloading the worker agent from $url ..."
+    Invoke-AnvilDownload $url $AgentPath
+    if (-not (Test-Path $AgentPath) -or ((Get-Item $AgentPath).Length -lt 100)) {
+        throw "The master did not return anvil_worker.py. Check the address and that Cluster Control is available."
+    }
+    $self = $PSCommandPath
+    if ($self) {
+        Copy-Item $self (Join-Path $InstallDir "anvil-worker.ps1") -Force
+        $bat = Join-Path (Split-Path -Parent $self) "anvil-worker.bat"
+        if (Test-Path $bat) {
+            Copy-Item $bat (Join-Path $InstallDir "anvil-worker.bat") -Force
+        }
+    }
+}
+
+function Add-AnvilFirewallRules {
+    Write-Info ""
+    Write-Info "Windows Firewall needs inbound rules so the master can reach this PC:"
+    Write-Info "  TCP $RpcPort  rpc-server (model split)"
+    Write-Info "  TCP $AgentPort  local status page"
+    Write-Info "A Windows elevation prompt will appear. Please accept it so the rules can be added."
+    $script = @"
+`$ErrorActionPreference = 'SilentlyContinue'
+netsh advfirewall firewall delete rule name='Anvil-Worker RPC' | Out-Null
+netsh advfirewall firewall delete rule name='Anvil-Worker status' | Out-Null
+netsh advfirewall firewall add rule name='Anvil-Worker RPC' dir=in action=allow protocol=TCP localport=$RpcPort profile=any | Out-Null
+netsh advfirewall firewall add rule name='Anvil-Worker status' dir=in action=allow protocol=TCP localport=$AgentPort profile=any | Out-Null
+if (`$LASTEXITCODE -ne 0) { exit 1 }
+"@
+    $tmp = Join-Path $env:TEMP "anvil-worker-firewall.ps1"
+    Set-Content -Path $tmp -Value $script -Encoding UTF8
+    try {
+        $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmp) -Wait -PassThru
+        if ($proc.ExitCode -eq 0) {
+            Write-Info "  Firewall rules added for ports $RpcPort and $AgentPort."
+        } else {
+            Write-Info "  The firewall rules were not added. Add inbound TCP $RpcPort and $AgentPort yourself, or the master will not see this PC."
+        }
+    } catch {
+        Write-Info "  The elevation prompt was declined. Add inbound TCP $RpcPort and $AgentPort yourself, or the master will not see this PC."
+    }
+}
+
+function Remove-AnvilFirewallRules {
+    $script = @"
+`$ErrorActionPreference = 'SilentlyContinue'
+netsh advfirewall firewall delete rule name='Anvil-Worker RPC' | Out-Null
+netsh advfirewall firewall delete rule name='Anvil-Worker status' | Out-Null
+"@
+    $tmp = Join-Path $env:TEMP "anvil-worker-firewall-remove.ps1"
+    Set-Content -Path $tmp -Value $script -Encoding UTF8
+    try {
+        Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmp) -Wait -PassThru | Out-Null
+    } catch {}
+}
+
+function Get-AgentArgs([string]$Subcommand) {
+    $argsList = @($AgentPath, $Subcommand)
+    if ($script:Master) { $argsList += @("--master", $script:Master) }
+    if ($script:Token) { $argsList += @("--token", $script:Token) }
+    if ($script:Insecure) { $argsList += "--insecure" }
+    if ($script:Name) { $argsList += @("--name", $script:Name) }
+    if ($RpcPort -and $RpcPort -ne $DefaultRpcPort) { $argsList += @("--rpc-port", "$RpcPort") }
+    if ($AgentPort -and $AgentPort -ne $DefaultAgentPort) { $argsList += @("--agent-port", "$AgentPort") }
+    if ($SkipLlama) { $argsList += "--skip-llama" }
+    if ($NoTask) { $argsList += "--no-service" }
+    return $argsList
+}
+
+function Invoke-Agent {
+    param(
+        [string]$Subcommand,
+        [string]$Python
+    )
+    if (-not (Test-Path $AgentPath)) {
+        if (-not $script:Master) { throw "The worker agent is not installed yet. Choose option 1 and enter the master address." }
+        Get-AgentFromMaster $script:Master
+    }
+    $argList = Get-AgentArgs $Subcommand
+    & $Python @argList
+    return $LASTEXITCODE
+}
+
+function Show-Notes {
+    Write-Info ""
+    Write-Info "Notes:"
+    Write-Info "  * The worker lives in $InstallDir and starts at logon (scheduled task '$TaskName'), not as a Windows service."
+    Write-Info "  * Status page: http://<this-pc>:$AgentPort/"
+    Write-Info "  * Splitting a model over a 1 Gbit LAN is often slow, because llama.cpp RPC moves tensors between machines. A faster link (or keeping more of the model on the 3060) works better."
+    Write-Info "  * rpc-server has no password. Keep this PC on your LAN or Tailscale only."
+}
+
+function Install-Worker([string]$Python) {
+    if (-not $script:Master) {
+        $script:Master = ConvertTo-MasterUrl (Ask "Master address (e.g. 192.168.1.143 or https://192.168.1.143)" $script:Master)
+    } else {
+        $script:Master = ConvertTo-MasterUrl $script:Master
+    }
+    if (-not $script:Master) { throw "A master address is needed." }
+    if ($script:Master.StartsWith("https://") -and -not $script:Insecure) {
+        $trust = Ask "The master often uses a self-signed certificate. Trust it? (y/n)" "y"
+        if ($trust -match "^y") { $script:Insecure = [switch]$true }
+    }
+    if (-not $script:Token) {
+        $script:Token = Ask "Join token (from the Cluster tab on the master)"
+    }
+    if (-not $script:Token) { throw "A join token is needed. Copy it from the master's Cluster tab." }
+
+    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    Get-AgentFromMaster $script:Master
+    Add-AnvilFirewallRules
+    Write-Info "Joining $script:Master ..."
+    $code = Invoke-Agent -Subcommand "setup" -Python $Python
+    if ($code -ne 0) { return $code }
+    Show-Notes
+    return 0
+}
+
+function Uninstall-Worker([string]$Python) {
+    if (Test-Path $AgentPath) {
+        $null = Invoke-Agent -Subcommand "uninstall" -Python $Python
+    } else {
+        try { schtasks /End /TN $TaskName 2>$null | Out-Null } catch {}
+        try { schtasks /Delete /TN $TaskName /F 2>$null | Out-Null } catch {}
+    }
+    Remove-AnvilFirewallRules
+    if (Test-Path $InstallDir) {
+        # The agent already removes its home dir; this covers leftovers (portable Python, this script).
+        Start-Sleep -Milliseconds 400
+        Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Info "Anvil-LLM worker removed from this PC."
+    return 0
+}
+
+# ----- start -----
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+} catch {}
+
+Write-Info "Anvil-LLM Windows worker"
+Write-Info "Install folder: $InstallDir"
+if ($Master) { $script:Master = ConvertTo-MasterUrl $Master }
+
+$python = Get-AnvilPython
+Write-Info "Using Python: $python"
+
+$action = $Command.Trim().ToLower()
+if (-not $action) {
+    if ($script:Master -and $script:Token) { $action = "setup" }
+}
+
+if ($action -in @("setup", "join", "1", "add")) {
+    exit (Install-Worker $python)
+}
+if ($action -in @("leave", "remove", "2")) {
+    exit (Invoke-Agent -Subcommand "leave" -Python $python)
+}
+if ($action -in @("uninstall", "3")) {
+    exit (Uninstall-Worker $python)
+}
+if ($action -in @("status", "4")) {
+    exit (Invoke-Agent -Subcommand "status" -Python $python)
+}
+if ($action -in @("run")) {
+    exit (Invoke-Agent -Subcommand "run" -Python $python)
+}
+
+# Guided menu (same as the Linux worker).
+while ($true) {
+    $joined = Test-Path (Join-Path $InstallDir "config.json")
+    Write-Info ""
+    Write-Info "Anvil-LLM worker"
+    Write-Info "  1) Add worker to master"
+    Write-Info "  2) Remove this worker from master"
+    Write-Info "  3) Uninstall"
+    Write-Info "  4) Status"
+    Write-Info "  0) Exit"
+    $choice = Ask "Choose" $(if ($joined) { "4" } else { "1" })
+    switch ($choice) {
+        "1" { Install-Worker $python | Out-Null }
+        "2" { Invoke-Agent -Subcommand "leave" -Python $python | Out-Null }
+        "3" {
+            $yes = Ask "Really uninstall from this PC? (y/n)" "n"
+            if ($yes -match "^y") { exit (Uninstall-Worker $python) }
+        }
+        "4" { Invoke-Agent -Subcommand "status" -Python $python | Out-Null }
+        { $_ -in @("0", "q", "exit") } { exit 0 }
+        default { Write-Info "Please choose 1, 2, 3, 4 or 0." }
+    }
+}

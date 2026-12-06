@@ -236,12 +236,19 @@ async function rotateToken() {
 }
 
 async function showJoinCommand() {
-  const box = document.getElementById("cluster-command");
-  if (!box) return;
+  const linux = document.getElementById("cluster-command");
+  const windows = document.getElementById("cluster-command-windows");
+  if (!linux && !windows) return;
   try {
     const data = await ctx.api(`/api/cluster/join-command?master=${encodeURIComponent(masterAddress())}`);
-    box.value = data.command;
-    box.hidden = false;
+    if (linux) {
+      linux.value = data.command || "";
+      linux.hidden = false;
+    }
+    if (windows) {
+      windows.value = data.windows_command || "";
+      windows.hidden = false;
+    }
   } catch (error) {
     ctx.showToast(error.message, "error");
   }
@@ -270,6 +277,11 @@ function bind() {
   document.getElementById("cluster-command-copy")?.addEventListener("click", async () => {
     await showJoinCommand();
     copyField("cluster-command");
+  });
+  document.getElementById("cluster-command-windows-show")?.addEventListener("click", showJoinCommand);
+  document.getElementById("cluster-command-windows-copy")?.addEventListener("click", async () => {
+    await showJoinCommand();
+    copyField("cluster-command-windows");
   });
   document.getElementById("cluster-refresh")?.addEventListener("click", () => loadCluster({ quiet: false }));
 }

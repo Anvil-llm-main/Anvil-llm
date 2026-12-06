@@ -180,15 +180,18 @@ def test_token_rotation_and_join_command(cluster):
     assert new != old
     assert client.post("/api/cluster/join", json={"token": old, "name": "x"}).status_code == 403
     _join(client, store, token=new)
-    cmd = client.get("/api/cluster/join-command", params={"master": "https://192.168.1.143"}).json()["command"]
+    data = client.get("/api/cluster/join-command", params={"master": "https://192.168.1.143"}).json()
+    cmd = data["command"]
     assert "https://192.168.1.143/cluster/anvil-worker.sh" in cmd and f"--token {new}" in cmd and "--insecure" in cmd
+    win = data["windows_command"]
+    assert "anvil-worker.ps1" in win and f"-Token '{new}'" in win and "-Insecure" in win and "192.168.1.143" in win
     assert client.get("/api/cluster/join-command", params={"master": "javascript:alert(1)"}).status_code == 400
 
 
 def test_worker_endpoints_are_public_but_admin_api_is_not():
     from backend.auth import is_public_path
 
-    for path in ("/api/cluster/join", "/api/cluster/heartbeat", "/api/cluster/leave", "/cluster/anvil-worker.sh", "/cluster/anvil_worker.py"):
+    for path in ("/api/cluster/join", "/api/cluster/heartbeat", "/api/cluster/leave", "/cluster/anvil-worker.sh", "/cluster/anvil_worker.py", "/cluster/anvil-worker.ps1", "/cluster/anvil-worker.bat"):
         assert is_public_path(path), path
     for path in ("/api/cluster", "/api/cluster/token", "/api/cluster/token/rotate", "/api/cluster/workers/w-1"):
         assert not is_public_path(path), path
@@ -197,6 +200,10 @@ def test_worker_endpoints_are_public_but_admin_api_is_not():
 def test_agent_files_served(cluster):
     res = cluster.client.get("/cluster/anvil-worker.sh")
     assert res.status_code == 200 and "anvil_worker.py" in res.text and "set -euo pipefail" in res.text
+    res = cluster.client.get("/cluster/anvil-worker.ps1")
+    assert res.status_code == 200 and "Anvil-Worker" in res.text and "LOCALAPPDATA" in res.text
+    res = cluster.client.get("/cluster/anvil-worker.bat")
+    assert res.status_code == 200 and "anvil-worker.ps1" in res.text
     res = cluster.client.get("/cluster/anvil_worker.py")
     assert res.status_code == 200 and "AGENT_VERSION" in res.text
     # The agent is stdlib only (a worker needs nothing but Python 3).
@@ -519,13 +526,19 @@ def test_agent_pick_asset():
 
     assets = [{"name": n} for n in (
         "llama-b6123-bin-ubuntu-x64.zip", "llama-b6123-bin-ubuntu-vulkan-x64.zip", "llama-b6123-bin-ubuntu-arm64.zip",
-        "llama-b6123-bin-win-cuda-12.4-x64.zip", "llama-b6123-bin-macos-arm64.zip", "llama-b6123-bin-ubuntu-x64-kleidiai.zip",
-        "cudart-llama-bin-win-cuda-12.4-x64.zip",
+        "llama-b6123-bin-win-cuda-12.4-x64.zip", "llama-b6123-bin-win-cuda-13.0-x64.zip", "llama-b6123-bin-win-cpu-x64.zip",
+        "llama-b6123-bin-macos-arm64.zip", "llama-b6123-bin-ubuntu-x64-kleidiai.zip",
+        "cudart-llama-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-13.0-x64.zip",
     )]
     assert agent.pick_asset(assets, "cpu", "x64", "Linux")["name"] == "llama-b6123-bin-ubuntu-x64.zip"
     assert agent.pick_asset(assets, "vulkan", "x64", "Linux")["name"] == "llama-b6123-bin-ubuntu-vulkan-x64.zip"
     assert agent.pick_asset(assets, "cpu", "arm64", "Linux")["name"] == "llama-b6123-bin-ubuntu-arm64.zip"
     assert agent.pick_asset(assets, "cpu", "riscv64", "Linux") is None
+    # Linux must not be given a Windows CUDA build.
+    assert agent.pick_asset(assets, "cuda", "x64", "Linux") is None
+    assert agent.pick_asset(assets, "cuda", "x64", "Windows")["name"] == "llama-b6123-bin-win-cuda-12.4-x64.zip"
+    assert agent.pick_asset(assets, "cpu", "x64", "Windows")["name"] == "llama-b6123-bin-win-cpu-x64.zip"
+    assert agent.pick_cudart_asset(assets, "x64")["name"] == "cudart-llama-bin-win-cuda-12.4-x64.zip"
 
 
 def test_agent_join_run_heartbeat_leave(tmp_path, monkeypatch):
@@ -650,7 +663,7 @@ def test_agent_removed_by_master(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------------------
 def test_cluster_ui_wiring():
     assert 'data-tab="cluster"' in INDEX and 'id="view-cluster"' in INDEX
-    for element in ("cluster-command", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
+    for element in ("cluster-command", "cluster-command-windows", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
         assert f'id="{element}"' in INDEX
     assert 'from "./cluster.js"' in APP and "...clusterStartFields(server)" in APP
     assert "bindClusterControls(panel, server" in APP and "${clusterFieldset()}" in APP
@@ -690,6 +703,8 @@ def test_free_dashboard_cluster_api_is_refused(free_cluster):
     assert client.get("/api/servers").status_code == 200
     # Agent files stay downloadable (no secrets in them).
     assert client.get("/cluster/anvil-worker.sh").status_code == 200
+    assert client.get("/cluster/anvil-worker.ps1").status_code == 200
+    assert client.get("/cluster/anvil-worker.bat").status_code == 200
 
 
 def test_free_master_refuses_join_and_heartbeat_but_allows_leave(free_cluster, monkeypatch):

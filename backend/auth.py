@@ -59,6 +59,8 @@ PUBLIC_API_PATHS = {
     "/api/cluster/leave",
     "/cluster/anvil-worker.sh",
     "/cluster/anvil_worker.py",
+    "/cluster/anvil-worker.ps1",
+    "/cluster/anvil-worker.bat",
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}

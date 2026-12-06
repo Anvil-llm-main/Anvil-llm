@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9j"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9k"}`.
+
+## v1.5.9k highlights
+
+- **Windows cluster worker.** A Windows 11 PC can join the master as a worker: copy the Windows command from the Cluster tab into PowerShell, or download `anvil-worker.bat` and double-click it. It installs into `%LOCALAPPDATA%\Anvil-Worker`, adds firewall rules, downloads the official llama.cpp CUDA 12 `rpc-server` (plus cudart) and reports the GPU in telemetry. It starts at logon as a scheduled task, not a Windows service.
 
 ## v1.5.9j highlights
 
@@ -91,14 +95,16 @@ Run one Anvil-LLM as the **master** and add other machines as **workers** that l
 
 **Add a worker**
 
-1. On the master open the **Cluster** tab and press **Copy command**. It looks like:
+1. On the master open the **Cluster** tab. There is a **Linux command** and a **Windows command**.
+2. **Linux (Debian/Ubuntu):** press **Copy command** and paste it on the worker as a user with sudo. It looks like:
    `curl -fsSL -k https://<master>/cluster/anvil-worker.sh | sudo bash -s -- --master https://<master> --token anvj_… --insecure`
-2. Paste it on the worker (Debian/Ubuntu, any user with sudo). It installs Python if needed, joins the master, downloads the same llama.cpp build as the master, starts `rpc-server` (port 50052) and installs the `anvil-worker` service. The worker appears in the Cluster tab within ~10 seconds.
-3. To use it, open a server's settings → **Cluster**, tick the worker(s) and start (or restart) the server.
+   It installs Python if needed, joins the master, downloads the same llama.cpp build as the master, starts `rpc-server` (port 50052) and installs the `anvil-worker` systemd service.
+3. **Windows 11:** press **Copy command** next to the Windows box and paste it in PowerShell, or download `anvil-worker.bat` from the Cluster tab and double-click it. It asks for the master address and join token if they were not already in the command, installs a portable Python if needed, downloads the official llama.cpp Windows **CUDA 12** `rpc-server` plus its cudart zip, prompts to add Windows Firewall rules for ports 50052 and 50070, and starts a logon scheduled task named `Anvil-Worker` (not a Windows service). Files live in `%LOCALAPPDATA%\Anvil-Worker`.
+4. The worker appears in the Cluster tab within ~10 seconds, with its CPU, RAM and GPU (nvidia-smi). To use it, open a server's settings → **Cluster**, tick the worker(s) and start (or restart) the server.
 
-Later, run `sudo anvil-worker` on the worker for the menu: **1** add to a master, **2** remove from the master, **3** uninstall, **4** status. The worker's own status page is `http://<worker>:50070/`.
+Later, run `sudo anvil-worker` (Linux) or double-click `anvil-worker.bat` (Windows) for the menu: **1** add to a master, **2** remove from the master, **3** uninstall, **4** status. The worker's own status page is `http://<worker>:50070/`.
 
-`rpc-server` has no password: keep workers on your LAN or Tailscale. Open TCP 50052 (RPC) and 50070 (status page) from the master if the worker has a firewall.
+`rpc-server` has no password: keep workers on your LAN or Tailscale. Open TCP 50052 (RPC) and 50070 (status page) from the master if the worker has a firewall. Splitting a model over a 1 Gbit LAN is often slow because llama.cpp RPC moves tensors between machines.
 
 ## v1.5.6a highlights
 
@@ -121,7 +127,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

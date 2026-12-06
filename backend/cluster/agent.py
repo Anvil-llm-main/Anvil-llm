@@ -43,20 +43,32 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
 GITHUB_API = os.environ.get("ANVIL_GITHUB_API", "https://api.github.com").rstrip("/")
 SERVICE_NAME = "anvil-worker"
 SERVICE_USER = "anvil-worker"
+TASK_NAME = "Anvil-Worker"
+RPC_SERVER_NAMES = ("rpc-server.exe", "rpc-server")
 EXCLUDE_TOKENS = ("cuda", "rocm", "hip", "sycl", "openvino", "kleidiai", "musa", "cann", "s390x", "xcframework")
 
 
 # ---------------------------------------------------------------------------------------
 # paths + config
 # ---------------------------------------------------------------------------------------
+def is_windows() -> bool:
+    return os.name == "nt"
+
+
 def is_root() -> bool:
+    if is_windows():
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:  # noqa: BLE001
+            return False
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
@@ -64,6 +76,9 @@ def home_dir() -> Path:
     override = os.environ.get("ANVIL_WORKER_HOME")
     if override:
         return Path(override).expanduser()
+    if is_windows():
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "Anvil-Worker"
     if is_root() or Path("/opt/anvil-worker/anvil_worker.py").exists():
         return Path("/opt/anvil-worker")
     return Path.home() / ".local" / "share" / "anvil-worker"
@@ -73,7 +88,7 @@ def config_path() -> Path:
     override = os.environ.get("ANVIL_WORKER_CONFIG")
     if override:
         return Path(override).expanduser()
-    if os.environ.get("ANVIL_WORKER_HOME"):
+    if os.environ.get("ANVIL_WORKER_HOME") or is_windows():
         return home_dir() / "config.json"
     if is_root() or Path("/etc/anvil-worker/config.json").exists():
         return Path("/etc/anvil-worker/config.json")
@@ -93,7 +108,10 @@ def save_config(cfg: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True))
-    os.chmod(tmp, 0o600)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, path)
     if is_root():
         _chown_service_user(path)
@@ -187,6 +205,16 @@ def local_ip_towards(master: str) -> str:
 
 
 def machine_id() -> str:
+    if is_windows():
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+                text, _ = winreg.QueryValueEx(key, "MachineGuid")
+                if text:
+                    return hashlib.sha256(str(text).encode()).hexdigest()[:32]
+        except OSError:
+            pass
     for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
         try:
             text = Path(path).read_text().strip()
@@ -203,7 +231,31 @@ def machine_id() -> str:
 _CPU_PREV: tuple[int, int] | None = None
 
 
+def _cpu_times_windows() -> tuple[int, int] | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+    if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+
+    def quad(ft: FILETIME) -> int:
+        return (ft.dwHighDateTime << 32) + ft.dwLowDateTime
+
+    idle_t, kernel_t, user_t = quad(idle), quad(kernel), quad(user)
+    # Kernel time includes idle time on Windows.
+    return kernel_t + user_t, idle_t
+
+
 def _cpu_times() -> tuple[int, int] | None:
+    if is_windows():
+        try:
+            return _cpu_times_windows()
+        except (OSError, AttributeError, ValueError):
+            return None
     try:
         parts = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
         values = [int(x) for x in parts]
@@ -226,7 +278,37 @@ def cpu_percent() -> float | None:
     return round(100.0 * (total - idle) / total, 1) if total > 0 else 0.0
 
 
+def _meminfo_windows() -> dict:
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    stat = MEMORYSTATUSEX()
+    stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+        return {}
+    total = int(stat.ullTotalPhys)
+    available = int(stat.ullAvailPhys)
+    return {"ram_total": total, "ram_used": max(0, total - available), "ram_available": available}
+
+
 def meminfo() -> dict:
+    if is_windows():
+        try:
+            return _meminfo_windows()
+        except (OSError, AttributeError, ValueError):
+            return {}
     out: dict = {}
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -239,8 +321,23 @@ def meminfo() -> dict:
     return {"ram_total": total, "ram_used": max(0, total - available), "ram_available": available}
 
 
+def nvidia_smi() -> str | None:
+    exe = shutil.which("nvidia-smi") or shutil.which("nvidia-smi.exe")
+    if exe:
+        return exe
+    if is_windows():
+        roots = [
+            Path(os.environ.get("ProgramW6432") or r"C:\Program Files") / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+            Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "nvidia-smi.exe",
+        ]
+        for path in roots:
+            if path.is_file():
+                return str(path)
+    return None
+
+
 def gpu_stats() -> list[dict]:
-    exe = shutil.which("nvidia-smi")
+    exe = nvidia_smi()
     if not exe:
         return []
     try:
@@ -271,15 +368,27 @@ def gpu_stats() -> list[dict]:
     return gpus
 
 
-def host_info() -> dict:
-    cpu_model = ""
+def _cpu_model() -> str:
+    if is_windows():
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                return str(value or "").strip()
+        except OSError:
+            return (platform.processor() or "").strip()
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
             if line.lower().startswith("model name"):
-                cpu_model = line.split(":", 1)[1].strip()
-                break
+                return line.split(":", 1)[1].strip()
     except OSError:
         pass
+    return ""
+
+
+def host_info() -> dict:
+    cpu_model = _cpu_model()
     gpus = gpu_stats()
     return {
         "hostname": socket.gethostname(),
@@ -306,8 +415,22 @@ def telemetry() -> dict:
 # ---------------------------------------------------------------------------------------
 # llama.cpp rpc-server: find, download, supervise
 # ---------------------------------------------------------------------------------------
+def _is_rpc_server(path: Path) -> bool:
+    return path.is_file() and path.name.lower() in {n.lower() for n in RPC_SERVER_NAMES}
+
+
+def _rpc_servers_under(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return sorted(path for path in root.rglob("*") if _is_rpc_server(path))
+
+
 def _executable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
+    if not path.is_file():
+        return False
+    if is_windows():
+        return path.suffix.lower() in {".exe", ".bat", ".cmd"} or _is_rpc_server(path)
+    return os.access(path, os.X_OK)
 
 
 def find_rpc_server(cfg: dict | None = None) -> Path | None:
@@ -319,15 +442,16 @@ def find_rpc_server(cfg: dict | None = None) -> Path | None:
     llama_dir = home_dir() / "llama"
     build = str(cfg.get("llama_build") or "")
     if build and (llama_dir / build).is_dir():
-        candidates.extend(sorted((llama_dir / build).rglob("rpc-server")))
+        candidates.extend(_rpc_servers_under(llama_dir / build))
     if llama_dir.is_dir():
-        candidates.extend(sorted(llama_dir.rglob("rpc-server"), reverse=True))
+        candidates.extend(reversed(_rpc_servers_under(llama_dir)))
     anvil_core = Path("/opt/llm-dash/data/llama-core/current")
     if anvil_core.is_dir():
-        candidates.extend(sorted(anvil_core.rglob("rpc-server")))
-    which = shutil.which("rpc-server")
-    if which:
-        candidates.append(Path(which))
+        candidates.extend(_rpc_servers_under(anvil_core))
+    for name in ("rpc-server", "rpc-server.exe"):
+        which = shutil.which(name)
+        if which:
+            candidates.append(Path(which))
     for path in candidates:
         if _executable(path):
             return path
@@ -347,28 +471,85 @@ def _has_token(name: str, token: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", name) is not None
 
 
+def _os_tokens(system: str) -> tuple[str, ...]:
+    system = (system or "").lower()
+    if system in {"windows", "win", "win32", "cygwin", "msys"}:
+        return ("win", "windows")
+    if system == "linux":
+        return ("ubuntu", "linux")
+    if system in {"darwin", "macos"}:
+        return ("macos",)
+    return (system,)
+
+
+def _cuda_major(name: str) -> int | None:
+    match = re.search(r"(?:cuda[-_]?|cu)(\d{1,2})(?:\.\d+)?", name, re.I)
+    return int(match.group(1)) if match else None
+
+
+def _cuda_minor(name: str) -> int:
+    match = re.search(r"(?:cuda[-_]?|cu)\d{1,2}\.(\d+)", name, re.I)
+    return int(match.group(1)) if match else 0
+
+
 def pick_asset(assets: list[dict], backend: str = "cpu", arch: str | None = None, system: str | None = None) -> dict | None:
-    """Pick the llama.cpp release archive for this host (Linux: ``…-bin-ubuntu-<arch>``)."""
+    """Pick the llama.cpp release archive for this host.
+
+    Linux: ``…-bin-ubuntu-<arch>`` (CPU or Vulkan). Windows CUDA: the official
+    ``…-bin-win-cuda-12.x-<arch>.zip`` (not the cudart zip, which is separate).
+    """
     arch = arch or _arch_token()
     system = (system or platform.system()).lower()
-    os_tokens = ("ubuntu", "linux") if system == "linux" else ("macos",) if system == "darwin" else (system,)
+    os_tokens = _os_tokens(system)
     backend = (backend or "cpu").lower()
+    want_cuda = backend in {"cuda", "cuda12"}
     best = None
+    best_key: tuple = ()
     for asset in assets or []:
         name = str(asset.get("name") or "").lower()
         if not (name.endswith(".zip") or name.endswith(".tar.gz")):
             continue
         if not any(_has_token(name, tok) for tok in os_tokens) or not _has_token(name, arch):
             continue
-        if any(_has_token(name, tok) for tok in EXCLUDE_TOKENS):
+        if _has_token(name, "cudart"):
             continue
-        has_vulkan = _has_token(name, "vulkan")
-        if backend == "vulkan" and not has_vulkan:
+        if want_cuda:
+            if not _has_token(name, "cuda"):
+                continue
+            if any(_has_token(name, tok) for tok in EXCLUDE_TOKENS if tok != "cuda"):
+                continue
+            major = _cuda_major(name) or 0
+            # Prefer official CUDA 12 builds; fall back to another CUDA major if needed.
+            score = (2, major, _cuda_minor(name), -len(name)) if major == 12 else (1, major, _cuda_minor(name), -len(name))
+        else:
+            if any(_has_token(name, tok) for tok in EXCLUDE_TOKENS):
+                continue
+            has_vulkan = _has_token(name, "vulkan")
+            if backend == "vulkan" and not has_vulkan:
+                continue
+            if backend != "vulkan" and has_vulkan:
+                continue
+            score = (0, 0, 0, -len(name))
+        if best is None or score > best_key:
+            best, best_key = asset, score
+    return best
+
+
+def pick_cudart_asset(assets: list[dict], arch: str | None = None, cuda_major: int = 12) -> dict | None:
+    """Pick the matching Windows CUDA runtime zip (``cudart-llama-bin-win-cuda-12.x-…``)."""
+    arch = arch or _arch_token()
+    best = None
+    best_key: tuple = ()
+    for asset in assets or []:
+        name = str(asset.get("name") or "").lower()
+        if not name.endswith(".zip") or not _has_token(name, "cudart"):
             continue
-        if backend != "vulkan" and has_vulkan:
+        if not any(_has_token(name, tok) for tok in ("win", "windows")) or not _has_token(name, arch):
             continue
-        if best is None or len(name) < len(str(best.get("name") or "")):
-            best = asset
+        major = _cuda_major(name) or 0
+        score = (2, major, _cuda_minor(name), -len(name)) if major == cuda_major else (1, major, _cuda_minor(name), -len(name))
+        if best is None or score > best_key:
+            best, best_key = asset, score
     return best
 
 
@@ -389,7 +570,10 @@ def _safe_extract(archive: Path, dest: Path) -> None:
                 zf.extract(member, dest)
                 mode = (member.external_attr >> 16) & 0o777
                 if mode:
-                    os.chmod(target, mode)
+                    try:
+                        os.chmod(target, mode)
+                    except OSError:
+                        pass
     else:
         with tarfile.open(archive) as tf:
             if hasattr(tarfile, "data_filter"):
@@ -409,8 +593,11 @@ def _safe_extract(archive: Path, dest: Path) -> None:
                     safe.append(member)
                 tf.extractall(dest, members=safe)  # noqa: S202 (members checked above)
     for path in dest.rglob("*"):
-        if path.is_file() and (path.name in {"rpc-server", "llama-server", "llama-cli"} or path.suffix == ".so" or ".so." in path.name):
-            path.chmod(path.stat().st_mode | 0o755)
+        if path.is_file() and (path.name.lower() in {"rpc-server", "rpc-server.exe", "llama-server", "llama-server.exe", "llama-cli", "llama-cli.exe"} or path.suffix == ".so" or ".so." in path.name):
+            try:
+                path.chmod(path.stat().st_mode | 0o755)
+            except OSError:
+                pass
 
 
 def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
@@ -429,17 +616,45 @@ def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
         raise RuntimeError(f"llama.cpp {tag} has no {backend} build for {platform.system()} {_arch_token()}")
     dest = home_dir() / "llama" / tag
     dest.mkdir(parents=True, exist_ok=True)
-    say(f"  Downloading {asset['name']} …")
-    with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / asset["name"]
-        request = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "anvil-worker"})
-        with urllib.request.urlopen(request, timeout=600) as response, open(archive, "wb") as out:  # noqa: S310
-            shutil.copyfileobj(response, out, 1024 * 1024)
-        _safe_extract(archive, dest)
-    found = sorted(dest.rglob("rpc-server"))
+
+    def _fetch(item: dict) -> None:
+        say(f"  Downloading {item['name']} …")
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / item["name"]
+            request = urllib.request.Request(item["browser_download_url"], headers={"User-Agent": "anvil-worker"})
+            with urllib.request.urlopen(request, timeout=600) as response, open(archive, "wb") as out:  # noqa: S310
+                shutil.copyfileobj(response, out, 1024 * 1024)
+            _safe_extract(archive, dest)
+
+    _fetch(asset)
+    if backend in {"cuda", "cuda12"}:
+        cudart = pick_cudart_asset(release.get("assets") or [])
+        if cudart:
+            _fetch(cudart)
+        else:
+            say("  No matching CUDA runtime (cudart) zip was found; rpc-server may fail to start without it.")
+    found = _rpc_servers_under(dest)
     if not found:
         raise RuntimeError(f"{asset['name']} does not contain rpc-server")
+    _colocate_windows_dlls(dest, found[0])
     return found[0]
+
+
+def _colocate_windows_dlls(dest: Path, binary: Path) -> None:
+    """Copy CUDA runtime DLLs next to rpc-server.exe so Windows can load them."""
+    if binary.suffix.lower() != ".exe":
+        return
+    target_dir = binary.parent
+    for path in dest.rglob("*"):
+        if not path.is_file() or path.suffix.lower() != ".dll" or path.parent == target_dir:
+            continue
+        dest_path = target_dir / path.name
+        if dest_path.exists():
+            continue
+        try:
+            shutil.copy2(path, dest_path)
+        except OSError:
+            pass
 
 
 def port_open(host: str, port: int, timeout: float = 1.0) -> bool:
@@ -448,6 +663,26 @@ def port_open(host: str, port: int, timeout: float = 1.0) -> bool:
             return True
     except OSError:
         return False
+
+
+def _stop_process(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if is_windows():
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 class RpcSupervisor:
@@ -491,7 +726,11 @@ class RpcSupervisor:
         except OSError:
             log = subprocess.DEVNULL
         env = dict(os.environ)
-        env["LD_LIBRARY_PATH"] = str(binary.parent) + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        libdir = str(binary.parent)
+        if is_windows():
+            env["PATH"] = libdir + os.pathsep + env.get("PATH", "")
+        else:
+            env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         try:
             self.proc = subprocess.Popen(self.command(binary), stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
             self.started_at = time.time()
@@ -534,14 +773,7 @@ class RpcSupervisor:
         with self._lock:
             proc, self.proc = self.proc, None
         if proc and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-                proc.wait(timeout=10)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+            _stop_process(proc)
         if self._thread:
             self._thread.join(timeout=5)
 
@@ -752,13 +984,65 @@ def install_deps(backend: str, say=print) -> None:
 
 
 def default_backend() -> str:
-    if shutil.which("nvidia-smi") or (Path("/dev/dri/renderD128").exists() and shutil.which("vulkaninfo")):
+    if is_windows():
+        return "cuda" if nvidia_smi() else "cpu"
+    if nvidia_smi() or (Path("/dev/dri/renderD128").exists() and shutil.which("vulkaninfo")):
         return "vulkan"
     return "cpu"
 
 
+def _copy_agent_into_home() -> Path:
+    home = home_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    target = home / "anvil_worker.py"
+    if Path(__file__).resolve() != target.resolve():
+        shutil.copy2(__file__, target)
+    try:
+        target.chmod(0o755)
+    except OSError:
+        pass
+    return target
+
+
+def install_scheduled_task(say=print) -> bool:
+    """Start the worker at logon via a scheduled task (not a Windows service)."""
+    if os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1":
+        say("  (Skipping the logon task; run 'anvil-worker run' yourself to keep the worker online.)")
+        return False
+    if not shutil.which("schtasks"):
+        say("  (schtasks not found: run 'anvil-worker run' yourself to keep the worker online.)")
+        return False
+    target = _copy_agent_into_home()
+    launcher = home_dir() / "run-anvil-worker.cmd"
+    cmd = "@echo off\r\ncd /d \"{home}\"\r\n\"{python}\" \"{target}\" run\r\n".format(
+        home=home_dir(), python=sys.executable, target=target
+    )
+    launcher.write_text(cmd, encoding="utf-8")
+    create = [
+        "schtasks", "/Create", "/TN", TASK_NAME, "/TR", str(launcher),
+        "/SC", "ONLOGON", "/RL", "LIMITED", "/F",
+    ]
+    result = subprocess.run(create, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+        say(f"  Could not create the logon task ({detail}). Start it with: {sys.executable} {target} run")
+        return False
+    subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], check=False, capture_output=True)
+    say(f"  Scheduled task '{TASK_NAME}' will start at logon and has been started now.")
+    return True
+
+
+def remove_scheduled_task() -> None:
+    if not is_windows() or not shutil.which("schtasks"):
+        return
+    subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], check=False, capture_output=True)
+    subprocess.run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False, capture_output=True)
+
+
 def install_service(say=print) -> bool:
-    """Copy the agent to /opt/anvil-worker and register the systemd service (root only)."""
+    """Install autostart: systemd on Linux (root), a logon scheduled task on Windows."""
+    if is_windows():
+        return install_scheduled_task(say)
     if not is_root() or not shutil.which("systemctl") or os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1":
         say("  (No systemd/root: run 'anvil-worker run' yourself to keep the worker online.)")
         return False
@@ -855,9 +1139,13 @@ def cmd_join(args, say=print) -> int:
                 say(f"  Could not download llama.cpp ({exc}). Put rpc-server on PATH or set ANVIL_RPC_SERVER.")
     if not args.no_service:
         if install_service(say):
-            say(f"  Service '{SERVICE_NAME}' installed and started.")
+            label = f"scheduled task '{TASK_NAME}'" if is_windows() else f"service '{SERVICE_NAME}'"
+            say(f"  {label[0].upper() + label[1:]} installed and started.")
     say(f"Done. Status page: http://{cfg['host']}:{agent_port}/  — it will show on the master's Cluster tab within a few seconds.")
     say("Note: rpc-server has no password. Keep the worker on your LAN/Tailscale only.")
+    if is_windows():
+        say(f"Note: Windows Firewall must allow inbound TCP {rpc_port} (RPC) and {agent_port} (status page). The installer asks to add those rules.")
+        say("Note: splitting a model over a 1 Gbit LAN is often slow because RPC moves tensors between machines.")
     return 0
 
 
@@ -877,7 +1165,10 @@ def cmd_leave(args, say=print) -> int:
     for key in ("worker_id", "secret"):
         cfg.pop(key, None)
     save_config(cfg)
-    if is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
+    if is_windows():
+        # Stay installed locally; just stop using the master. The logon task keeps the agent ready to rejoin.
+        pass
+    elif is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
         subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
     return 0
 
@@ -887,7 +1178,9 @@ def cmd_uninstall(args, say=print) -> int:
     if joined(cfg):
         args.force = True
         cmd_leave(args, say)
-    if is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
+    if is_windows():
+        remove_scheduled_task()
+    elif is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
         subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
         Path(f"/etc/systemd/system/{SERVICE_NAME}.service").unlink(missing_ok=True)
         subprocess.run(["systemctl", "daemon-reload"], check=False)
@@ -960,11 +1253,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="", help="address the master should use to reach this worker")
     parser.add_argument("--rpc-port", type=int, default=0)
     parser.add_argument("--agent-port", type=int, default=0)
-    parser.add_argument("--backend", default="", choices=["", "cpu", "vulkan"])
+    parser.add_argument("--backend", default="", choices=["", "cpu", "vulkan", "cuda"])
     parser.add_argument("--insecure", action="store_true", help="trust the master's self-signed HTTPS certificate")
     parser.add_argument("--ca-file", default="")
     parser.add_argument("--skip-llama", action="store_true", help="do not download llama.cpp")
-    parser.add_argument("--no-service", action="store_true", help="do not install the systemd service")
+    parser.add_argument("--no-service", action="store_true", help="do not install the systemd service (Linux) or logon scheduled task (Windows)")
     parser.add_argument("--force", action="store_true")
     return parser
 
