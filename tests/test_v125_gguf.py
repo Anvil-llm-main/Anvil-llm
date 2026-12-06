@@ -135,7 +135,7 @@ class GgufUploadValidationTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9n")
+        self.assertEqual(self.health.get("version"), "1.5.9o")
 
     def _init(self, filename: str, size: int):
         status, init = _request(

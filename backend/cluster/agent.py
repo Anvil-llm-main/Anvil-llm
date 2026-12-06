@@ -703,23 +703,14 @@ def _fallback_backends(backend: str) -> list[str]:
 
 
 def _select_release(build: str, backend: str, say=print) -> tuple[dict, str, dict]:
-    """Pick a release+asset, falling back to a nearby nightly if the requested tag is missing."""
+    """Pick the master's exact llama.cpp tag. Same tag only: CUDA, then Vulkan, then CPU.
+
+    A different nightly is never installed in place of a known master build — that
+    breaks the RPC handshake. If the exact tag cannot be used, this raises a clear error.
+    When the master did not report a build, a current nightly may be used.
+    """
     backends = _fallback_backends(backend)
     requested = _valid_build_tag(build)
-    if build and not requested:
-        say(f"  The master reported llama.cpp build '{build}', which is not a real nightly tag; looking up a current build.")
-    candidates: list[dict] = []
-    if requested:
-        rel = None
-        try:
-            rel = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/tags/{requested}")
-        except Exception as exc:  # noqa: BLE001
-            say(f"  Build {requested} was not found via the GitHub API ({exc}); checking the releases page …")
-            rel = _release_from_html(requested)
-        if _release_has_binaries(rel if isinstance(rel, dict) else None):
-            candidates.append(rel)
-        elif requested:
-            say(f"  llama.cpp {requested} has no downloadable binaries (or the tag does not exist).")
 
     def _pick(rel: dict) -> tuple[str, dict] | None:
         assets = rel.get("assets") or []
@@ -729,10 +720,39 @@ def _select_release(build: str, backend: str, say=print) -> tuple[dict, str, dic
                 return name, asset
         return None
 
-    for rel in candidates:
+    def _use(rel: dict, tag: str) -> tuple[dict, str, dict]:
         found = _pick(rel)
-        if found:
-            return rel, found[0], found[1]
+        if not found:
+            raise RuntimeError(
+                f"llama.cpp {tag} has no {'/'.join(backends)} build for {platform.system()} {_arch_token()}. "
+                "The worker must use the same build as the master."
+            )
+        chosen, asset = found
+        if chosen != backends[0]:
+            say(f"  No {backends[0]} build in {tag}; using {chosen} from the same tag ({asset['name']}).")
+        return rel, chosen, asset
+
+    if build and not requested:
+        raise RuntimeError(
+            f"The master reported llama.cpp build '{build}', which is not a real nightly tag "
+            "(expected e.g. b12774). The worker must use the same build as the master; "
+            "fix the reported master build, then re-run setup."
+        )
+
+    if requested:
+        rel = None
+        try:
+            rel = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/tags/{requested}")
+        except Exception as exc:  # noqa: BLE001
+            say(f"  Build {requested} was not found via the GitHub API ({exc}); checking the releases page …")
+            rel = _release_from_html(requested)
+        if not _release_has_binaries(rel if isinstance(rel, dict) else None):
+            raise RuntimeError(
+                f"llama.cpp {requested} has no downloadable binaries (or the tag does not exist). "
+                "The worker must use the same build as the master. "
+                "Update llama.cpp on the master, or place that exact build under llama/<tag> on this PC."
+            )
+        return _use(rel, requested)
 
     for rel in _binary_releases(say):
         found = _pick(rel)
@@ -740,19 +760,13 @@ def _select_release(build: str, backend: str, say=print) -> tuple[dict, str, dic
             continue
         tag = str(rel.get("tag_name") or "unknown")
         chosen, asset = found
-        if requested and tag != requested:
-            say(
-                f"  WARNING: using llama.cpp {tag} because {requested} was not available. "
-                "The RPC protocol should match the master's build; if chat fails, update llama.cpp on the master."
-            )
-        elif not requested:
-            say(f"  Using llama.cpp {tag}.")
+        say(f"  Using llama.cpp {tag} (master did not report a build).")
         if chosen != backends[0]:
-            say(f"  No {backends[0]} build in {tag}; falling back to {chosen} ({asset['name']}).")
+            say(f"  No {backends[0]} build in {tag}; using {chosen} ({asset['name']}).")
         return rel, chosen, asset
     raise RuntimeError(
-        f"llama.cpp has no {'/'.join(backends)} build for {platform.system()} {_arch_token()}"
-        + (f" (looked for {requested})" if requested else " (looked at recent nightly releases, not GitHub 'latest')")
+        f"llama.cpp has no {'/'.join(backends)} build for {platform.system()} {_arch_token()} "
+        "(looked at recent nightly releases, not GitHub 'latest')"
     )
 
 

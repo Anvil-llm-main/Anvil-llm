@@ -247,6 +247,7 @@ def test_build_mismatch_flagged(cluster):
     _hb(cluster.client, joined, rpc={"running": True, "build": "b5000"})
     (worker,) = cluster.client.get("/api/cluster").json()["workers"]
     assert worker["build_mismatch"] is True
+    assert worker["status"] == "mismatch"
 
 
 def test_probe_endpoint(cluster):
@@ -537,10 +538,42 @@ def test_parse_llama_build_rejects_fake_b1():
     assert parse_llama_build("version: 6123 (abcdef)") == "b6123"
     assert parse_llama_build("llama server version: 1.1.1 (b13032)") == "b13032"
     assert parse_llama_build("llama-b13032-bin-win-cuda-12.4-x64.zip") == "b13032"
+    assert parse_llama_build("version: 1.1.0-dev (build 12774, commit 171527522)") == "b12774"
+
+
+def test_master_llama_build_uses_installed_current(monkeypatch, tmp_path):
+    """latest.json may name a newer nightly; the reported build must be the core in use."""
+    from backend.cluster import master as cluster_master
+
+    current = tmp_path / "current" / "llama-b12774"
+    current.mkdir(parents=True)
+    binary = current / "llama-server"
+    binary.write_text("")
+    latest = {
+        "release": {
+            "tag": "b12977",
+            "name": "b12977",
+            "asset": {"name": "llama-b12977-bin-ubuntu-x64.tar.gz", "url": "https://example/b12977"},
+        }
+    }
+
+    monkeypatch.setattr("backend.updater.core._paths", lambda: {"current": tmp_path / "current", "cache": tmp_path / "latest.json"})
+    monkeypatch.setattr("backend.updater.core._read_cache", lambda: latest)
+    monkeypatch.setattr("backend.updater.core.find_llama_server", lambda: binary)
+    monkeypatch.setattr(
+        "backend.updater.core.llama_server_version",
+        lambda path=None: "version: 1.1.0-dev (build 12774, commit 171527522)",
+    )
+    assert cluster_master.master_llama_build() == "b12774"
+
+    # Even if --version is unhelpful, the current path name wins over the cache.
+    monkeypatch.setattr("backend.updater.core.llama_server_version", lambda path=None: "version: 1.1.0-dev")
+    assert cluster_master.master_llama_build() == "b12774"
 
 
 def test_valid_build_tag_and_release_fallback(monkeypatch):
     from backend.cluster import agent
+    import pytest
 
     assert agent._valid_build_tag("b1") == ""
     assert agent._valid_build_tag("b12") == ""
@@ -556,8 +589,19 @@ def test_valid_build_tag_and_release_fallback(monkeypatch):
             {"name": "llama-b13032-bin-win-vulkan-x64.zip", "browser_download_url": "http://example/vk.zip"},
         ],
     }
+    vulkan_only = {
+        "tag_name": "b12774",
+        "assets": [
+            {"name": "llama-b12774-bin-win-vulkan-x64.zip", "browser_download_url": "http://example/vk.zip"},
+            {"name": "llama-b12774-bin-win-cpu-x64.zip", "browser_download_url": "http://example/cpu.zip"},
+        ],
+    }
 
     def fake_json(url: str):
+        if url.endswith("/releases/tags/b12774"):
+            return vulkan_only
+        if url.endswith("/releases/tags/b13032"):
+            return nightly
         if url.endswith("/releases/latest"):
             return {"tag_name": "v1.1.1", "assets": [{"name": "nightly-tag.txt"}]}
         if "releases?per_page" in url:
@@ -569,11 +613,30 @@ def test_valid_build_tag_and_release_fallback(monkeypatch):
     monkeypatch.setattr(agent, "_release_from_html", lambda tag: None)
     monkeypatch.setattr(agent.platform, "system", lambda: "Windows")
     monkeypatch.setattr(agent, "_arch_token", lambda: "x64")
-    release, backend, asset = agent._select_release("b1", "cuda", say=notes.append)
+
+    with pytest.raises(RuntimeError, match="not a real nightly tag"):
+        agent._select_release("b1", "cuda", say=notes.append)
+
+    with pytest.raises(RuntimeError, match="no downloadable binaries"):
+        agent._select_release("b99999", "cuda", say=notes.append)
+
+    release, backend, asset = agent._select_release("b13032", "cuda", say=notes.append)
     assert release["tag_name"] == "b13032"
     assert backend == "cuda"
     assert asset["name"] == "llama-b13032-bin-win-cuda-12.4-x64.zip"
-    assert any("not a real nightly" in line or "b1" in line for line in notes)
+
+    notes.clear()
+    release, backend, asset = agent._select_release("b12774", "cuda", say=notes.append)
+    assert release["tag_name"] == "b12774"
+    assert backend == "vulkan"
+    assert asset["name"] == "llama-b12774-bin-win-vulkan-x64.zip"
+    assert any("same tag" in line for line in notes)
+
+    notes.clear()
+    release, backend, asset = agent._select_release("", "cuda", say=notes.append)
+    assert release["tag_name"] == "b13032"
+    assert backend == "cuda"
+    assert any("did not report a build" in line for line in notes)
 
 
 def test_agent_pick_asset():
@@ -828,7 +891,7 @@ def test_frontend_gate_wiring():
 
 
 # ---------------------------------------------------------------------------------------
-# 1.5.9n: worker-hosted local llama-server
+# 1.5.9o: worker-hosted local llama-server
 # ---------------------------------------------------------------------------------------
 def test_local_server_path_validation_and_endpoints(tmp_path):
     from backend.cluster import agent as ag

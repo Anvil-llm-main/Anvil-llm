@@ -104,42 +104,102 @@ def parse_llama_build(text: str) -> str:
     """Return a real llama.cpp nightly tag such as ``b6123``, or ``""``.
 
     ``version: 1.1.1`` must not become ``b1``: only a 3–6 digit build number is accepted
-    (from ``b6123`` or ``version: 6123 (abcdef)``).
+    (from ``b6123``, ``version: 6123 (abcdef)``, or ``version: 1.1.0-dev (build 12774, …)``).
     """
     raw = str(text or "")
-    match = re.search(r"\bb(\d{3,6})\b", raw, re.I) or re.search(r"version:\s*(\d{3,6})\b", raw, re.I)
+    match = (
+        re.search(r"\bb(\d{3,6})\b", raw, re.I)
+        or re.search(r"\bbuild\s+(\d{3,6})\b", raw, re.I)
+        or re.search(r"version:\s*(\d{3,6})\b", raw, re.I)
+    )
     return f"b{int(match.group(1))}" if match else ""
 
 
-def master_llama_build() -> str:
-    """``b6123`` for the master's installed llama.cpp core (workers fetch the same build:
-    the RPC protocol must match on both ends). Never reports a fake tag such as ``b1``."""
-    texts: list[str] = []
-    try:
-        from backend.updater.core import _paths, _read_cache, find_llama_server, llama_server_version
-
-        texts.append(llama_server_version(find_llama_server()) or "")
-        cache = _read_cache() or {}
-        release = cache.get("release") if isinstance(cache, dict) else None
-        if isinstance(release, dict):
-            texts.extend([str(release.get("tag") or ""), str(release.get("name") or ""), str(release.get("asset") or "")])
-            asset = release.get("asset")
-            if isinstance(asset, dict):
-                texts.extend([str(asset.get("name") or ""), str(asset.get("url") or "")])
-        current = _paths()["current"]
-        if current.exists():
-            texts.append(current.name)
-            try:
-                texts.extend(path.name for path in current.rglob("*") if path.name)
-            except OSError:
-                pass
-    except Exception:  # noqa: BLE001
-        pass
+def _first_build(texts: list[str]) -> str:
     for text in texts:
         tag = parse_llama_build(text)
         if tag:
             return tag
     return ""
+
+
+def master_llama_build() -> str:
+    """``b6123`` for the llama.cpp core *actually in use* on the master.
+
+    Prefers the running/installed binary under ``llama-core/current`` (and
+    ``llama-server --version``, including ``(build 12774)``). The updater cache
+    (``latest.json``) may name a newer nightly that is only available, not
+    installed — that must not be reported, or workers will fetch the wrong RPC
+    build and the cluster card will show a false mismatch.
+    """
+    installed: list[str] = []
+    cached: list[str] = []
+    try:
+        from backend.updater.core import _paths, _read_cache, find_llama_server, llama_server_version
+
+        binary = find_llama_server()
+        installed.append(llama_server_version(binary) or "")
+        if binary:
+            installed.append(str(binary))
+        current = _paths()["current"]
+        if current.exists():
+            installed.append(str(current))
+            try:
+                installed.extend(path.name for path in current.iterdir())
+                installed.extend(str(path) for path in current.rglob("*") if path.name)
+            except OSError:
+                pass
+        cache = _read_cache() or {}
+        release = cache.get("release") if isinstance(cache, dict) else None
+        if isinstance(release, dict):
+            cached.extend([str(release.get("tag") or ""), str(release.get("name") or ""), str(release.get("asset") or "")])
+            asset = release.get("asset")
+            if isinstance(asset, dict):
+                cached.extend([str(asset.get("name") or ""), str(asset.get("url") or "")])
+    except Exception:  # noqa: BLE001
+        pass
+    return _first_build(installed) or _first_build(cached)
+
+
+_RPC_HANDSHAKE_RE = re.compile(r"RPC (?:server version mismatch|handshake failed)[^\n]*", re.I)
+
+
+def rpc_handshake_issues(limit: int = 6) -> list[dict[str, Any]]:
+    """Recent RPC handshake / version-mismatch lines from the current llama-server log session."""
+    try:
+        from backend import config
+    except Exception:  # noqa: BLE001
+        return []
+    log_dir = Path(config.DATA_DIR) / "runtime-logs"
+    if not log_dir.is_dir():
+        return []
+    found: list[dict[str, Any]] = []
+    try:
+        paths = sorted(log_dir.glob("llama-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    for path in paths[:12]:
+        try:
+            body = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        session = body
+        lower = body.lower()
+        idx = lower.rfind("llama_server: initializing")
+        if idx != -1:
+            session = body[idx:]
+        messages: list[str] = []
+        for match in _RPC_HANDSHAKE_RE.findall(session):
+            line = " ".join(match.split())
+            if line and line not in messages:
+                messages.append(line)
+        if not messages:
+            continue
+        server_id = path.stem[6:] if path.stem.startswith("llama-") else path.stem
+        found.append({"server_id": server_id, "log": path.name, "messages": messages[-3:]})
+        if len(found) >= limit:
+            break
+    return found
 
 
 def _servers_using(worker_id: str) -> list[Any]:
@@ -153,6 +213,9 @@ def _worker_view(item: dict[str, Any], now: float, master_build: str) -> dict[st
     view["servers"] = [{"id": rt.id, "name": rt.name or rt.id, "status": rt.status} for rt in _servers_using(item["id"])]
     worker_build = str((item.get("rpc") or {}).get("build") or "")
     view["build_mismatch"] = bool(master_build and worker_build and worker_build != master_build)
+    # A version mismatch must not show as "online" / up — the RPC handshake will fail.
+    if view["build_mismatch"] and view["status"] == "online":
+        view["status"] = "mismatch"
     return view
 
 
@@ -437,6 +500,7 @@ def cluster_state() -> dict[str, Any]:
         "workers": workers,
         "counts": counts,
         "events": _EVENTS[:20],
+        "rpc_handshake_errors": rpc_handshake_issues(),
     }
 
 

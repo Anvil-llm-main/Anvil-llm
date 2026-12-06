@@ -2,6 +2,14 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9o
+
+Fix: **Cluster workers use the llama.cpp build actually running on the master.**
+
+- The master was reporting the newest tag from the updater cache (`latest.json`, e.g. b12977) when `llama-server --version` looked like `version: 1.1.0-dev (build 12774, …)`. Workers then downloaded the wrong RPC server and the handshake failed (`RPC server version mismatch`). The reported build now comes from the core in `llama-core/current` (the running binary path and `(build NNNNN)` in `--version`); the cache is only a last resort.
+- Workers install that exact tag (CUDA, then Vulkan, then CPU, same tag). A different nightly is no longer used as a silent fallback; setup fails with a clear error instead.
+- The Cluster worker row shows `RPC version mismatch: master bNNNN, worker bMMMM` rather than Online when the builds differ. Handshake failures from the current llama-server log session appear on the Cluster card.
+
 ## v1.5.9n
 
 Feature: **Worker-hosted llama-server.** A cluster worker can run its own `llama-server` alongside (or instead of only) rpc-server, and advertise it to the master as an OpenAI-compatible model.

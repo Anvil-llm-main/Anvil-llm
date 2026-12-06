@@ -44,10 +44,18 @@ let revealedToken = "";
 const STATUS_LABEL = {
   online: "Online",
   degraded: "RPC down",
+  mismatch: "RPC version mismatch",
   stale: "Late",
   offline: "Offline",
   disabled: "Disabled",
 };
+
+function mismatchLabel(worker) {
+  if (!worker?.build_mismatch) return "";
+  const master = lastState?.llama_build || "?";
+  const workerBuild = (worker.rpc || {}).build || "?";
+  return `RPC version mismatch: master ${master}, worker ${workerBuild}`;
+}
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -137,7 +145,7 @@ function workerRow(worker) {
     "tr",
     { "data-worker-row": worker.id },
     el("td", {}, el("div", { class: "cluster-name" }, dot, el("strong", { text: worker.name || worker.id })), el("small", { class: "hint", text: `${info.hostname || ""} ${info.arch || ""}`.trim() })),
-    el("td", {}, el("span", { class: `pill cluster-pill is-${status}`, text: STATUS_LABEL[status] || status }), el("br"), el("small", { class: "hint", text: `seen ${ago(worker.last_seen_ago)}` })),
+    el("td", {}, el("span", { class: `pill cluster-pill is-${status}`, text: mismatchLabel(worker) || STATUS_LABEL[status] || status }), el("br"), el("small", { class: "hint", text: `seen ${ago(worker.last_seen_ago)}` })),
     el("td", {}, `${tele.cpu_percent ?? "–"}%`, el("br"), el("small", { class: "hint", text: `${info.cpu_count || "?"} threads` })),
     el("td", {}, `${gb(tele.ram_used)} / ${gb(tele.ram_total || info.ram_total)}`),
     el("td", {}, gpus.length ? gpus.join("; ") : "CPU only"),
@@ -145,7 +153,7 @@ function workerRow(worker) {
       "td",
       {},
       rpcText,
-      worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: `llama.cpp ${rpc.build} ≠ master ${lastState?.llama_build} — re-run setup on the worker` }) : null,
+      worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: mismatchLabel(worker) }) : null,
       !rpc.running ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
     el("td", {}, ...hostedModelCells(worker)),
@@ -162,7 +170,7 @@ function renderCluster() {
   if (summary) {
     const total = (lastState.workers || []).length;
     summary.textContent = total
-      ? `${total} worker${total === 1 ? "" : "s"} · ${counts.online || 0} online${counts.offline ? ` · ${counts.offline} offline` : ""}${counts.degraded ? ` · ${counts.degraded} RPC down` : ""}`
+      ? `${total} worker${total === 1 ? "" : "s"} · ${counts.online || 0} online${counts.offline ? ` · ${counts.offline} offline` : ""}${counts.degraded ? ` · ${counts.degraded} RPC down` : ""}${counts.mismatch ? ` · ${counts.mismatch} RPC version mismatch` : ""}`
       : "No workers yet";
   }
   const tokenBox = document.getElementById("cluster-token");
@@ -174,6 +182,13 @@ function renderCluster() {
   if (!body) return;
   body.replaceChildren(...(lastState.workers || []).map(workerRow));
   if (empty) empty.hidden = (lastState.workers || []).length > 0;
+  const rpcErrors = document.getElementById("cluster-rpc-errors");
+  if (rpcErrors) {
+    const items = lastState.rpc_handshake_errors || [];
+    const bits = items.flatMap((item) => (item.messages || []).map((msg) => `${item.server_id || item.log}: ${msg}`));
+    rpcErrors.hidden = bits.length === 0;
+    rpcErrors.textContent = bits.join(" · ");
+  }
   const events = document.getElementById("cluster-events");
   if (events) {
     events.replaceChildren(
