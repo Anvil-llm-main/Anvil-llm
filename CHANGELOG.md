@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9t
+
+- Settings: a read-only Status key so tools like Boris can read server, cluster and update status when login is required, without a browser session. Clients send `Authorization: Bearer anvil-st-...`. The key only allows GET (and HEAD) on `/api/servers`, `/api/cluster`, `/api/updates/status`, `/api/updates/anvil/status` and `/api/updates/overview`. It cannot change settings, start or stop servers, or reveal keys. A full API is planned later.
+
 ## v1.5.9s
 
 - Telemetry: an always-on Network card sits directly above Prompt Processing, in the same strip layout. It shows live receive and transmit throughput for the Anvil host (sum of physical NICs, excluding lo, docker*, veth*, br-* and tailscale* unless those are the only interfaces), a sparkline auto-scaled to 125 MB/s for a 1Gb link and higher if needed, plus current, peak and last rates. Not tied to a running job.

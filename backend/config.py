@@ -347,6 +347,7 @@ def get_app_settings() -> dict:
         "login_required": _as_bool(get_setting("login_required", "false"), False),
         "unified_router_enabled": _as_bool(get_setting("unified_router_enabled", "false"), False),
         "inference_api_key_enabled": _as_bool(get_setting("inference_api_key_enabled", "false"), False),
+        "status_api_key_enabled": _as_bool(get_setting("status_api_key_enabled", "false"), False),
         **get_app_settings_light(),
         **detection,
     }

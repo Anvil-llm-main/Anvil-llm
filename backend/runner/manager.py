@@ -265,9 +265,10 @@ def runner_for(runtime: ServerRuntime) -> Runner:
 
 
 def append_log(level: str, source: str, instance: str, message: str) -> dict[str, Any]:
-    from backend.inference_key import redact
+    from backend.inference_key import redact as redact_inference_key
+    from backend.status_key import redact as redact_status_key
 
-    message = redact(str(message))
+    message = redact_status_key(redact_inference_key(str(message)))
     entry = {
         "id": f"log-{time.time_ns()}",
         "time": time.strftime("%H:%M:%S", time.localtime()),

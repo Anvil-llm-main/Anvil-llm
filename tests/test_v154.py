@@ -23,10 +23,10 @@ def card_ids(html):
 
 
 def test_version():
-    assert '__version__ = "1.5.9s"' in (ROOT / "backend/__init__.py").read_text()
-    assert 'version = "1.5.9s"' in (ROOT / "pyproject.toml").read_text()
-    assert "v1.5.9s" in INDEX and '"v1.5.9s"' in APP
-    assert "v1.5.9s" in (ROOT / "frontend/licenses.html").read_text()
+    assert '__version__ = "1.5.9t"' in (ROOT / "backend/__init__.py").read_text()
+    assert 'version = "1.5.9t"' in (ROOT / "pyproject.toml").read_text()
+    assert "v1.5.9t" in INDEX and '"v1.5.9t"' in APP
+    assert "v1.5.9t" in (ROOT / "frontend/licenses.html").read_text()
     assert "## v1.5.5" in (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.4" in (ROOT / "CHANGELOG.md").read_text()
 
@@ -38,7 +38,7 @@ def test_general_advanced_split():
         "supervision-card", "updates-card", "backup-card",
     ]
     adv = card_ids(panel("advanced"))
-    for cid in ["web-interface-card", "unified-router-card", "inference-key-card", "switching-card",
+    for cid in ["web-interface-card", "unified-router-card", "inference-key-card", "status-key-card", "switching-card",
                 "storage-card", "radar-card", "log-management-card", "mqtt-card", "tls-card", "danger-card", "engines-card"]:
         assert cid in adv
 
@@ -70,8 +70,8 @@ def test_cache_headers():
         r = client.get(path)
         if r.status_code == 200:
             assert r.headers.get("cache-control") == "no-cache", path
-    assert 'href="/css/styles.css?v=1.5.9s"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9s">' in INDEX
+    assert 'href="/css/styles.css?v=1.5.9t"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9t">' in INDEX
 
 
 def test_led_pill():

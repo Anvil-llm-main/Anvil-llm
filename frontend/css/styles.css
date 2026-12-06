@@ -4999,12 +4999,14 @@ input[type="password"] {
   gap: 8px;
   margin: 2px 0 8px;
 }
-#inference-key-value {
+#inference-key-value,
+#status-key-value {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   text-overflow: ellipsis;
 }
-#inference-key-card .hint code {
+#inference-key-card .hint code,
+#status-key-card .hint code {
   overflow-wrap: anywhere;
   font-size: 11px;
 }

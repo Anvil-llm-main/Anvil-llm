@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9s";
+    const label = data?.version ? `v${data.version}` : "v1.5.9t";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -6616,6 +6616,167 @@ function bindInferenceKeyCard() {
   });
 }
 
+/* === STATUS KEY (read-only) === */
+const statusKey = { enabled: false, hasKey: false, masked: "", revealed: false, value: "" };
+
+function renderStatusKeyUi(note) {
+  setSwitch("toggle-status-key", statusKey.enabled);
+  const badge = document.getElementById("status-key-badge");
+  if (badge) {
+    badge.textContent = statusKey.enabled ? "On" : "Off";
+    badge.classList.toggle("is-live", statusKey.enabled);
+  }
+  const input = document.getElementById("status-key-value");
+  if (input) {
+    input.type = statusKey.revealed ? "text" : "password";
+    input.value = statusKey.hasKey ? (statusKey.revealed ? statusKey.value : statusKey.masked) : "";
+  }
+  const show = document.getElementById("status-key-show");
+  if (show) {
+    show.disabled = !statusKey.hasKey;
+    show.textContent = statusKey.revealed ? "Hide" : "Reveal";
+  }
+  const copy = document.getElementById("status-key-copy");
+  if (copy) copy.disabled = !statusKey.hasKey;
+  const regen = document.getElementById("status-key-regenerate");
+  if (regen) regen.textContent = statusKey.hasKey ? "Regenerate" : "Generate";
+  const hint = document.getElementById("status-key-hint");
+  if (hint) {
+    hint.replaceChildren();
+    if (note) {
+      hint.append(document.createTextNode(note));
+    } else {
+      hint.append(
+        document.createTextNode("Clients send "),
+      );
+      const auth = document.createElement("code");
+      auth.textContent = "Authorization: Bearer <key>";
+      hint.append(auth, document.createTextNode(". It only allows GET on "));
+      const paths = ["/api/servers", "/api/cluster", "/api/updates/status", "/api/updates/anvil/status", "/api/updates/overview"];
+      paths.forEach((path, index) => {
+        const code = document.createElement("code");
+        code.textContent = path;
+        hint.append(code);
+        if (index < paths.length - 2) hint.append(document.createTextNode(", "));
+        else if (index === paths.length - 2) hint.append(document.createTextNode(" and "));
+      });
+      hint.append(document.createTextNode("."));
+    }
+  }
+}
+
+async function loadStatusKey() {
+  const data = await api("/api/status-key");
+  applyStatusKeyState(data);
+}
+
+function applyStatusKeyState(data) {
+  statusKey.enabled = Boolean(data?.enabled);
+  statusKey.hasKey = Boolean(data?.has_key);
+  statusKey.masked = String(data?.masked || "");
+  if (!statusKey.hasKey) {
+    statusKey.revealed = false;
+    statusKey.value = "";
+  }
+}
+
+async function updateStatusKey(patch, note) {
+  try {
+    const data = await api("/api/status-key", { method: "POST", body: JSON.stringify(patch) });
+    const rotated = Boolean(data?.rotated);
+    applyStatusKeyState(data);
+    if (rotated) {
+      statusKey.value = "";
+      if (statusKey.revealed) await revealStatusKey();
+    }
+    renderStatusKeyUi(note);
+    window.clearTimeout(updateStatusKey._timer);
+    updateStatusKey._timer = window.setTimeout(() => renderStatusKeyUi(), 8000);
+  } catch (error) {
+    showToast(error.message || "Could not update the status key.", "error");
+  }
+}
+
+async function revealStatusKey() {
+  const data = await api("/api/status-key/reveal");
+  statusKey.value = String(data?.key || "");
+  statusKey.revealed = true;
+}
+
+async function toggleStatusKeyReveal() {
+  try {
+    if (statusKey.revealed) {
+      statusKey.revealed = false;
+      statusKey.value = "";
+    } else {
+      await revealStatusKey();
+    }
+    renderStatusKeyUi();
+  } catch (error) {
+    showToast(error.message || "Could not show the status key.", "error");
+  }
+}
+
+async function copyStatusKey() {
+  try {
+    const data = await api("/api/status-key/reveal");
+    const key = String(data?.key || "");
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(key);
+    } else {
+      const input = document.getElementById("status-key-value");
+      const wasPassword = input.type === "password";
+      input.type = "text";
+      input.value = key;
+      input.select();
+      document.execCommand("copy");
+      input.setSelectionRange(0, 0);
+      if (wasPassword && !statusKey.revealed) {
+        input.type = "password";
+        input.value = statusKey.masked;
+      }
+    }
+    renderStatusKeyUi("Copied to clipboard.");
+    window.setTimeout(() => renderStatusKeyUi(), 2500);
+  } catch (error) {
+    showToast(error.message || "Could not copy the status key.", "error");
+  }
+}
+
+function bindStatusKeyCard() {
+  document.getElementById("toggle-status-key")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const want = !statusKey.enabled;
+    updateStatusKey(
+      { enabled: want },
+      want ? "Status key enabled for read-only server, cluster and update status." : "Status key disabled.",
+    );
+  });
+  document.getElementById("status-key-show")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    toggleStatusKeyReveal();
+  });
+  document.getElementById("status-key-copy")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    copyStatusKey();
+  });
+  document.getElementById("status-key-regenerate")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    const button = event.currentTarget;
+    if (statusKey.hasKey && button.dataset.armed !== "1") {
+      button.dataset.armed = "1";
+      button.textContent = "Click again to confirm";
+      window.setTimeout(() => {
+        button.dataset.armed = "";
+        button.textContent = statusKey.hasKey ? "Regenerate" : "Generate";
+      }, 4000);
+      return;
+    }
+    button.dataset.armed = "";
+    updateStatusKey({ regenerate: true }, "New status key generated. The old key stopped working.");
+  });
+}
+
 /* === INFERENCE MODE (Settings card removed in v1.5.4e; production stays Live) ===
    The /api/dev-emulator hook remains for tests. All DOM lookups are optional so
    a missing Settings card cannot throw. The dashboard instances-mode-pill still
@@ -7282,6 +7443,7 @@ function init() {
   paintIdleCharts();
   bindDevEmulatorCard();
   bindInferenceKeyCard();
+  bindStatusKeyCard();
   startAuthenticatedApp();
 }
 
@@ -7317,6 +7479,7 @@ function loadDashboardData() {
     loadDevEmulatorSetting().catch(() => {}),
     loadServerDefaults().catch(() => {}),
     loadInferenceKey().then(() => renderInferenceKeyUi()).catch(() => {}),
+    loadStatusKey().then(() => renderStatusKeyUi()).catch(() => {}),
     loadServersFromBackend().catch(() => {
       serverSyncReady = false;
     }),

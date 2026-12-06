@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response as Star
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.config import _init_schema, connect, get_setting, set_setting
+from backend.status_key import status_key_allows
 
 COOKIE_NAME = "anvilllm_session"
 SESSION_DAYS = 14
@@ -536,6 +537,9 @@ class AuthGuardMiddleware:
             return
 
         if login_is_required() and not user and not is_public_path(path):
+            if status_key_allows(request, path):
+                await self.app(scope, receive, send)
+                return
             if is_html_redirect_path(path):
                 response = _secure_response(RedirectResponse("/login", status_code=302))
             else:

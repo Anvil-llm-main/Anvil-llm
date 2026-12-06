@@ -282,8 +282,10 @@ app.include_router(mqtt_router)
 app.include_router(tls_router)
 app.include_router(presets_router)
 from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response
+from backend.status_key import router as status_key_router
 
 app.include_router(inference_key_router)
+app.include_router(status_key_router)
 
 
 @app.exception_handler(InvalidInferenceKey)

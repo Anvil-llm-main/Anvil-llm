@@ -25,6 +25,7 @@ MAX_BACKUP_BYTES = 8 * 1024 * 1024
 # Never exported or restored: raw secrets, password/session material, per-install state.
 SENSITIVE_SETTING_KEYS = {
     "inference_api_key",
+    "status_api_key",
     "auth_secret",
     "session_secret",
     "github_token",

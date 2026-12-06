@@ -249,13 +249,13 @@ class VersionTests(unittest.TestCase):
         from backend import __version__
         from backend.updater import anvil
 
-        self.assertEqual(__version__, "1.5.9s")
-        self.assertIn('version = "1.5.9s"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, "1.5.9t")
+        self.assertIn('version = "1.5.9t"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn("v1.5.9s", index)
-        self.assertIn("Anvil-LLM v1.5.9s", index)
-        self.assertIn("Anvil-LLM v1.5.9s", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.9s"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertIn("v1.5.9t", index)
+        self.assertIn("Anvil-LLM v1.5.9t", index)
+        self.assertIn("Anvil-LLM v1.5.9t", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn('"v1.5.9t"', (ROOT / "frontend/js/app.js").read_text())
         self.assertGreater(anvil.parse_version("1.5.3b"), anvil.parse_version("1.5.3a"))
         changelog = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn("v1.5.4", changelog)
