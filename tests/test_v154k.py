@@ -26,15 +26,15 @@ def _run(coro):
 
 
 def test_version_154k():
-    assert __version__ == "1.5.9i"
-    assert 'version = "1.5.9i"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9i' in INDEX
-    assert 'id="dashboard-version">v1.5.9i' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9i' in INDEX
-    assert "Anvil-LLM v1.5.9i" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9i"' in APP
-    assert 'href="/css/styles.css?v=1.5.9i"' in INDEX
-    assert '<script type="module" src="/js/app.js?v=1.5.9i">' in INDEX
+    assert __version__ == "1.5.9j"
+    assert 'version = "1.5.9j"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9j' in INDEX
+    assert 'id="dashboard-version">v1.5.9j' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9j' in INDEX
+    assert "Anvil-LLM v1.5.9j" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9j"' in APP
+    assert 'href="/css/styles.css?v=1.5.9j"' in INDEX
+    assert '<script type="module" src="/js/app.js?v=1.5.9j">' in INDEX
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.5.5" in changelog
     assert changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4j\n")
@@ -43,7 +43,7 @@ def test_version_154k():
     assert "voice" in changelog.lower() and "piper" in changelog.lower()
     assert "/api/engines/tts/voice" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9i"' in readme
+    assert '"version": "1.5.9j"' in readme
     assert "## v1.5.5 highlights" in readme
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4j")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4i")

@@ -120,7 +120,7 @@ class FolderOpsTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9i")
+        self.assertEqual(self.health.get("version"), "1.5.9j")
 
     def test_browse_reports_writable_and_free_space(self):
         status, payload = _request(self.base, f"/api/models/browse?path={self.models_dir}")

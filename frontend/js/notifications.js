@@ -605,6 +605,7 @@ function bindNotifications() {
     event.preventDefault();
     event.stopPropagation();
     clearActivity();
+    closeNotifications();
   });
   document.addEventListener("click", (event) => {
     if (!isOpen()) return;

@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9j
+
+Fix: **Settings sections start collapsed, and Clear closes the notifications box.**
+
+- Licence, Appearance & Accessibility, and Access & Security were missing the `is-collapsed` class, so they opened fully whenever you opened Settings. Every Settings card now starts collapsed on page load. Previously opened sections are no longer restored from `localStorage`. Deep links (`#settings/updates-card`) and notification links still open the target section.
+- Pressing **Clear** in the notifications box now closes the box after clearing the list.
+
 ## v1.5.9i
 
 Feature: **Stop all jobs** on the Servers page. A red button on Inference Instances (with a confirm dialog) calls `POST /api/jobs/stop-all` and:

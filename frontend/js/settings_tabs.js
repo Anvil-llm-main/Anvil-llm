@@ -161,9 +161,11 @@ export function initSettingsTabs({ goToServers } = {}) {
   }
   setSettingsTab(saved, { persist: false });
 
-  const openSet = readOpenSet();
+  // Always start collapsed on load. We used to re-open cards saved in
+  // llm-dash-settings-open, which brought previously opened sections back
+  // after a refresh. Deep links still call openSettingsCard() after init.
+  collapseAllSettingsCards();
   document.querySelectorAll(".settings-collapsible").forEach((card) => {
-    if (card.id && openSet.has(card.id)) card.classList.remove("is-collapsed");
     bindCollapsible(card);
   });
 

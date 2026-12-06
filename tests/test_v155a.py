@@ -17,9 +17,9 @@ from tests.test_v155 import APP, INDEX, ROOT, _Isolated
 # version
 # --------------------------------------------------------------------------------------------
 def test_version_155a():
-    assert __version__ == "1.5.9i"
-    assert 'version = "1.5.9i"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9i' in INDEX
+    assert __version__ == "1.5.9j"
+    assert 'version = "1.5.9j"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9j' in INDEX
     assert anvil.parse_version("1.5.7") > anvil.parse_version("1.5.5")
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.7\n") < changelog.index("## v1.5.5\n")
