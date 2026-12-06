@@ -25,6 +25,9 @@ export function applyClusterGate() {
   if (!allowed) {
     lastState = null;
     revealedToken = "";
+    joinCommands = { command: "", windows_command: "", windows_cmd_command: "" };
+    const commandBox = document.getElementById("cluster-command");
+    if (commandBox) commandBox.value = "";
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -40,6 +43,14 @@ let bound = false;
 let pollTimer = null;
 let lastState = null;
 let revealedToken = "";
+const JOIN_PLATFORM_KEY = "anvil.cluster.joinPlatform";
+const JOIN_PLATFORMS = {
+  linux: { key: "command", hint: "Paste into a terminal as a user with sudo." },
+  "windows-ps": { key: "windows_command", hint: "Paste into PowerShell 5.1 or 7. Not Command Prompt." },
+  "windows-cmd": { key: "windows_cmd_command", hint: "Paste into Command Prompt (cmd.exe). Not PowerShell." },
+};
+let joinCommands = { command: "", windows_command: "", windows_cmd_command: "" };
+let joinPlatform = "linux";
 
 const STATUS_LABEL = {
   online: "Online",
@@ -274,19 +285,62 @@ function fitCommandBox(el) {
   el.style.height = `${Math.max(el.scrollHeight + 2, 96)}px`;
 }
 
+function looksLikeWindowsHost() {
+  const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  const ua = navigator.userAgent || "";
+  return /win/i.test(platform) || /windows/i.test(ua);
+}
+
+function detectDefaultJoinPlatform() {
+  try {
+    const saved = localStorage.getItem(JOIN_PLATFORM_KEY);
+    if (saved && JOIN_PLATFORMS[saved]) return saved;
+  } catch {
+    /* ignore quota / privacy mode */
+  }
+  return looksLikeWindowsHost() ? "windows-ps" : "linux";
+}
+
+function currentJoinPlatform() {
+  const selected = document.querySelector('input[name="cluster-command-platform"]:checked');
+  if (selected && JOIN_PLATFORMS[selected.value]) return selected.value;
+  return JOIN_PLATFORMS[joinPlatform] ? joinPlatform : detectDefaultJoinPlatform();
+}
+
+function applyJoinPlatform(platform, { persist = true } = {}) {
+  if (!JOIN_PLATFORMS[platform]) platform = detectDefaultJoinPlatform();
+  joinPlatform = platform;
+  document.querySelectorAll('input[name="cluster-command-platform"]').forEach((input) => {
+    input.checked = input.value === platform;
+  });
+  const hint = document.getElementById("cluster-command-hint");
+  if (hint) hint.textContent = JOIN_PLATFORMS[platform].hint;
+  const box = document.getElementById("cluster-command");
+  if (box) {
+    const value = joinCommands[JOIN_PLATFORMS[platform].key] || "";
+    box.value = value;
+    if (value) fitCommandBox(box);
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(JOIN_PLATFORM_KEY, platform);
+    } catch {
+      /* ignore quota / privacy mode */
+    }
+  }
+}
+
 async function showJoinCommand() {
-  const linux = document.getElementById("cluster-command");
-  const windows = document.getElementById("cluster-command-windows");
-  const windowsCmd = document.getElementById("cluster-command-windows-cmd");
-  if (!linux && !windows && !windowsCmd) return;
+  const box = document.getElementById("cluster-command");
+  if (!box) return;
   try {
     const data = await ctx.api(`/api/cluster/join-command?master=${encodeURIComponent(masterAddress())}`);
-    if (linux) linux.value = data.command || "";
-    if (windows) windows.value = data.windows_command || "";
-    if (windowsCmd) windowsCmd.value = data.windows_cmd_command || "";
-    fitCommandBox(linux);
-    fitCommandBox(windows);
-    fitCommandBox(windowsCmd);
+    joinCommands = {
+      command: data.command || "",
+      windows_command: data.windows_command || "",
+      windows_cmd_command: data.windows_cmd_command || "",
+    };
+    applyJoinPlatform(currentJoinPlatform(), { persist: false });
   } catch (error) {
     ctx.showToast(error.message, "error");
   }
@@ -311,20 +365,15 @@ function bind() {
     if (!revealedToken) await revealToken();
     copyField("cluster-token");
   });
+  applyJoinPlatform(detectDefaultJoinPlatform(), { persist: false });
+  document.getElementById("cluster-command-platform")?.addEventListener("change", (event) => {
+    const value = event.target && event.target.value;
+    if (JOIN_PLATFORMS[value]) applyJoinPlatform(value);
+  });
   document.getElementById("cluster-command-show")?.addEventListener("click", showJoinCommand);
   document.getElementById("cluster-command-copy")?.addEventListener("click", async () => {
     await showJoinCommand();
     copyField("cluster-command");
-  });
-  document.getElementById("cluster-command-windows-show")?.addEventListener("click", showJoinCommand);
-  document.getElementById("cluster-command-windows-copy")?.addEventListener("click", async () => {
-    await showJoinCommand();
-    copyField("cluster-command-windows");
-  });
-  document.getElementById("cluster-command-windows-cmd-show")?.addEventListener("click", showJoinCommand);
-  document.getElementById("cluster-command-windows-cmd-copy")?.addEventListener("click", async () => {
-    await showJoinCommand();
-    copyField("cluster-command-windows-cmd");
   });
   document.getElementById("cluster-refresh")?.addEventListener("click", () => loadCluster({ quiet: false }));
 }

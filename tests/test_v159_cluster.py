@@ -792,12 +792,20 @@ def test_agent_removed_by_master(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------------------
 def test_cluster_ui_wiring():
     assert 'data-tab="cluster"' in INDEX and 'id="view-cluster"' in INDEX
-    for element in ("cluster-command", "cluster-command-windows", "cluster-command-windows-cmd", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
+    for element in ("cluster-command", "cluster-command-platform", "cluster-command-hint", "cluster-command-show", "cluster-command-copy", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
         assert f'id="{element}"' in INDEX
+    assert 'id="cluster-command-windows"' not in INDEX
+    assert 'id="cluster-command-windows-cmd"' not in INDEX
+    assert 'value="linux"' in INDEX and 'value="windows-ps"' in INDEX and 'value="windows-cmd"' in INDEX
+    assert "Windows PowerShell" in INDEX and "Windows Command Prompt" in INDEX
+    assert 'download="anvil-worker.bat"' in INDEX
     assert 'from "./cluster.js"' in APP and "...clusterStartFields(server)" in APP
     assert "bindClusterControls(panel, server" in APP and "${clusterFieldset()}" in APP
     assert "rpcWorkers:" in APP and "rpcPolicy:" in APP and "setClusterVisible(name === \"cluster\")" in APP
     assert "rpc_workers" in CLUSTER_JS and "rpc_policy" in CLUSTER_JS and "/api/cluster/join-command" in CLUSTER_JS
+    assert "anvil.cluster.joinPlatform" in CLUSTER_JS
+    assert "windows-ps" in CLUSTER_JS and "windows-cmd" in CLUSTER_JS
+    assert "looksLikeWindowsHost" in CLUSTER_JS and "localStorage" in CLUSTER_JS
     # CSP: no inline styles or handlers in the new UI.
     assert "style=" not in CLUSTER_JS and "onclick" not in CLUSTER_JS.lower()
     assert "innerHTML" not in CLUSTER_JS
@@ -902,7 +910,7 @@ def test_frontend_gate_wiring():
 
 
 # ---------------------------------------------------------------------------------------
-# 1.5.9q: worker-hosted local llama-server
+# 1.5.9r: worker-hosted local llama-server
 # ---------------------------------------------------------------------------------------
 def test_local_server_path_validation_and_endpoints(tmp_path):
     from backend.cluster import agent as ag

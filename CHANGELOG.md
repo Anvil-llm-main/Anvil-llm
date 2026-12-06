@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9r
+
+- Cluster tab: the Add a worker section now has one command box with Linux, Windows PowerShell and Windows Command Prompt buttons. The hint under the heading follows the selected platform, Show/Copy act on the visible command, and the last choice is remembered (Windows browsers default to PowerShell).
+
 ## v1.5.9q
 
 - Windows worker installer: re-running `anvil-worker.bat` from its install folder no longer fails with "Cannot overwrite the item ... with itself". It only copies itself into the install folder when run from somewhere else.

@@ -7466,6 +7466,37 @@ a.btn[hidden] {
   color: var(--text-muted);
 }
 .cluster-command-block > .hint { margin: 0; }
+.cluster-command-block .segmented {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.cluster-command-block .segmented-option {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+}
+.cluster-command-block .segmented-option span {
+  display: block;
+  box-sizing: border-box;
+  text-align: center;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .cluster-command-block .segmented {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
+    border-radius: 12px;
+  }
+  .cluster-command-block .segmented-option + .segmented-option span {
+    border-top: var(--border-width) solid var(--border-strong);
+  }
+  .cluster-command-block .segmented-option span {
+    white-space: normal;
+    padding: 10px 12px;
+  }
+}
 .cluster-command {
   display: block;
   width: 100%;
