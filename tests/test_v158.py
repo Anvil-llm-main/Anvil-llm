@@ -12,17 +12,17 @@ from backend import __version__, licensing  # noqa: E402
 
 
 def test_version_everywhere():
-    assert __version__ == "1.5.9m"
-    assert 'version = "1.5.9m"' in (ROOT / "pyproject.toml").read_text()
+    assert __version__ == "1.5.9n"
+    assert 'version = "1.5.9n"' in (ROOT / "pyproject.toml").read_text()
     index = (ROOT / "frontend/index.html").read_text()
-    assert 'id="version-pill">v1.5.9m' in index
-    assert 'id="dashboard-version">v1.5.9m' in index
-    assert 'id="footer-version">Anvil-LLM v1.5.9m' in index
-    assert "?v=1.5.9m" in index
-    assert "Anvil-LLM v1.5.9m" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9m"' in (ROOT / "frontend/js/app.js").read_text()
+    assert 'id="version-pill">v1.5.9n' in index
+    assert 'id="dashboard-version">v1.5.9n' in index
+    assert 'id="footer-version">Anvil-LLM v1.5.9n' in index
+    assert "?v=1.5.9n" in index
+    assert "Anvil-LLM v1.5.9n" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9n"' in (ROOT / "frontend/js/app.js").read_text()
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.5.9m"' in readme and "## v1.5.9 highlights" in readme
+    assert '"version": "1.5.9n"' in readme and "## v1.5.9 highlights" in readme
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.9\n") < changelog.index("## v1.5.7\n") < changelog.index("## v1.5.6a\n")
 

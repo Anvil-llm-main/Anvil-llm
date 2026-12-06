@@ -7,10 +7,12 @@ Stdlib only, single file, so a worker needs nothing but Python 3.8+. It:
 * runs llama.cpp's ``rpc-server`` (the same llama.cpp build as the master; downloaded if
   missing) and restarts it if it crashes,
 * sends a heartbeat with telemetry (CPU, RAM, GPUs, rpc-server state) every few seconds,
+* can also supervise a local ``llama-server`` on this machine and advertise it to the master,
 * serves a small local status page (default http://<worker>:50070/).
 
 Run with no arguments for the guided menu:
   1) Add this worker to a master   2) Remove it from the master   3) Uninstall   4) Status
+  5) Configure a local llama-server
 
 Non-interactive: ``anvil-worker setup --master https://192.168.1.143 --token anvj_… [--insecure]``.
 
@@ -26,6 +28,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -52,6 +55,11 @@ SERVICE_NAME = "anvil-worker"
 SERVICE_USER = "anvil-worker"
 TASK_NAME = "Anvil-Worker"
 RPC_SERVER_NAMES = ("ggml-rpc-server.exe", "ggml-rpc-server", "rpc-server.exe", "rpc-server")
+LLAMA_SERVER_NAMES = ("llama-server.exe", "llama-server")
+DEFAULT_SERVER_PORT = 8081
+DEFAULT_SERVER_NGL = 99
+DEFAULT_SERVER_CTX = 8192
+FIREWALL_SERVER_RULE = "Anvil-Worker llama-server"
 EXCLUDE_TOKENS = ("cuda", "rocm", "hip", "sycl", "openvino", "kleidiai", "musa", "cann", "s390x", "xcframework")
 
 
@@ -449,6 +457,46 @@ def find_rpc_server(cfg: dict | None = None) -> Path | None:
     if anvil_core.is_dir():
         candidates.extend(_rpc_servers_under(anvil_core))
     for name in RPC_SERVER_NAMES:
+        which = shutil.which(name)
+        if which:
+            candidates.append(Path(which))
+    for path in candidates:
+        if _executable(path):
+            return path
+    return None
+
+
+def _is_llama_server(path: Path) -> bool:
+    return path.is_file() and path.name.lower() in {n.lower() for n in LLAMA_SERVER_NAMES}
+
+
+def _llama_servers_under(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return sorted(path for path in root.rglob("*") if _is_llama_server(path))
+
+
+def find_llama_server(cfg: dict | None = None) -> Path | None:
+    """Locate llama-server in the same downloaded llama.cpp folder as rpc-server."""
+    cfg = cfg or {}
+    candidates: list[Path] = []
+    for value in (os.environ.get("ANVIL_LLAMA_SERVER"), cfg.get("llama_server")):
+        if value:
+            candidates.append(Path(value).expanduser())
+    rpc = find_rpc_server(cfg)
+    if rpc is not None:
+        for name in LLAMA_SERVER_NAMES:
+            candidates.append(rpc.parent / name)
+    llama_dir = home_dir() / "llama"
+    build = str(cfg.get("llama_build") or "")
+    if build and (llama_dir / build).is_dir():
+        candidates.extend(_llama_servers_under(llama_dir / build))
+    if llama_dir.is_dir():
+        candidates.extend(reversed(_llama_servers_under(llama_dir)))
+    anvil_core = Path("/opt/llm-dash/data/llama-core/current")
+    if anvil_core.is_dir():
+        candidates.extend(_llama_servers_under(anvil_core))
+    for name in LLAMA_SERVER_NAMES:
         which = shutil.which(name)
         if which:
             candidates.append(Path(which))
@@ -969,12 +1017,348 @@ class RpcSupervisor:
 
 
 # ---------------------------------------------------------------------------------------
+# local llama-server: configure, supervise, advertise to the master
+# ---------------------------------------------------------------------------------------
+def normalize_model_path(value: str) -> Path:
+    """Accept a pasted Windows/Unix path, with or without wrapping quotes."""
+    text = str(value or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    return Path(text).expanduser()
+
+
+def validate_gguf(path: Path) -> Path:
+    if not str(path):
+        raise ValueError("A model file path is required")
+    if not path.exists():
+        raise ValueError(f"Model file not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"Not a file: {path}")
+    if path.suffix.lower() != ".gguf":
+        raise ValueError("The model must be a .gguf file")
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
+def local_server_settings(cfg: dict | None) -> dict:
+    raw = (cfg or {}).get("local_server")
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def ensure_local_api_key(settings: dict) -> str:
+    key = str(settings.get("api_key") or "").strip()
+    if not key:
+        key = "anvl_" + secrets.token_urlsafe(24)
+        settings["api_key"] = key
+    return key
+
+
+def probe_llama_health(port: int, api_key: str = "", timeout: float = 2.0) -> bool:
+    url = f"http://127.0.0.1:{int(port)}/health"
+    attempts: list[dict[str, str]] = [{}]
+    if api_key:
+        attempts.insert(0, {"Authorization": f"Bearer {api_key}"})
+    for headers in attempts:
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310
+                if 200 <= int(response.status) < 300:
+                    return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def local_endpoints(cfg: dict, state: dict | None = None) -> list[dict]:
+    """Advertise the local llama-server only while it is healthy."""
+    settings = local_server_settings(cfg)
+    if not settings.get("enabled"):
+        return []
+    if not (state or {}).get("healthy"):
+        return []
+    host = str(cfg.get("host") or "").strip()
+    port = int(settings.get("port") or DEFAULT_SERVER_PORT)
+    name = str(settings.get("name") or Path(str(settings.get("model") or "")).stem or "local")
+    if not host or not name:
+        return []
+    return [{"model": name, "url": f"http://{host}:{port}", "api_key": str(settings.get("api_key") or "")}]
+
+
+def _binary_supports(binary: Path, token: str) -> bool:
+    try:
+        proc = subprocess.run([str(binary), "-h"], capture_output=True, text=True, timeout=8, check=False)
+        text = (proc.stdout or "") + (proc.stderr or "")
+        return token in text
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _elevate_windows_script(script: str, stem: str) -> bool:
+    tmp = Path(tempfile.gettempdir()) / f"{stem}.ps1"
+    try:
+        tmp.write_text(script, encoding="utf-8")
+    except OSError:
+        return False
+    quoted = str(tmp).replace("'", "''")
+    try:
+        proc = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                f"Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru "
+                f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{quoted}'",
+            ],
+            check=False,
+            timeout=180,
+        )
+        return proc.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_windows_firewall_port(port: int, remove: bool = False, say=print) -> None:
+    if not is_windows() or not port:
+        return
+    name = FIREWALL_SERVER_RULE.replace("'", "")
+    if remove:
+        script = (
+            "$ErrorActionPreference = 'SilentlyContinue'\n"
+            f"netsh advfirewall firewall delete rule name='{name}' | Out-Null\n"
+        )
+        _elevate_windows_script(script, "anvil-worker-firewall-server-remove")
+        return
+    say(f"Windows Firewall needs an inbound rule for TCP {port} (local llama-server).")
+    say("A Windows elevation prompt will appear. Please accept it so the rule can be added.")
+    script = (
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        f"netsh advfirewall firewall delete rule name='{name}' | Out-Null\n"
+        f"netsh advfirewall firewall add rule name='{name}' dir=in action=allow "
+        f"protocol=TCP localport={int(port)} profile=any | Out-Null\n"
+        "if ($LASTEXITCODE -ne 0) { exit 1 }\n"
+    )
+    if _elevate_windows_script(script, "anvil-worker-firewall-server"):
+        say(f"  Firewall rule added for port {port}.")
+    else:
+        say(f"  The firewall rule was not added. Add inbound TCP {port} yourself, or the master will not reach this llama-server.")
+
+
+class LocalServerSupervisor:
+    """Keeps a local llama-server running when config.local_server.enabled is set."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.proc: subprocess.Popen | None = None
+        self.restarts = 0
+        self.error = ""
+        self.started_at = 0.0
+        self.binary: Path | None = None
+        self.healthy = False
+        self._fingerprint = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    def _reload(self) -> None:
+        try:
+            disk = load_config()
+        except Exception:  # noqa: BLE001
+            return
+        if "local_server" in disk:
+            self.cfg["local_server"] = disk["local_server"]
+        elif "local_server" in self.cfg:
+            self.cfg.pop("local_server", None)
+        for key in ("host", "llama_build", "llama_server"):
+            if disk.get(key) not in (None, ""):
+                self.cfg[key] = disk[key]
+
+    def settings(self) -> dict:
+        return local_server_settings(self.cfg)
+
+    def enabled(self) -> bool:
+        return bool(self.settings().get("enabled"))
+
+    @property
+    def port(self) -> int:
+        return int(self.settings().get("port") or DEFAULT_SERVER_PORT)
+
+    def fingerprint(self) -> tuple:
+        s = self.settings()
+        return (
+            bool(s.get("enabled")),
+            str(s.get("model") or ""),
+            str(s.get("name") or ""),
+            int(s.get("ngl") or DEFAULT_SERVER_NGL),
+            int(s.get("ctx") or DEFAULT_SERVER_CTX),
+            int(s.get("port") or DEFAULT_SERVER_PORT),
+            bool(s.get("flash_attn")),
+            str(s.get("api_key") or ""),
+        )
+
+    def command(self, binary: Path, settings: dict) -> list[str]:
+        model = str(settings.get("model") or "")
+        cmd = [
+            str(binary),
+            "-m",
+            model,
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(int(settings.get("port") or DEFAULT_SERVER_PORT)),
+            "--ctx-size",
+            str(int(settings.get("ctx") or DEFAULT_SERVER_CTX)),
+            "--gpu-layers",
+            str(int(settings.get("ngl") or DEFAULT_SERVER_NGL)),
+            "--api-key",
+            str(settings.get("api_key") or ""),
+        ]
+        alias = str(settings.get("name") or Path(model).stem or "")
+        if alias and _binary_supports(binary, "--alias"):
+            cmd += ["--alias", alias]
+        if settings.get("flash_attn"):
+            if _binary_supports(binary, "--flash-attn"):
+                cmd += ["--flash-attn", "auto"]
+            elif _binary_supports(binary, "-fa"):
+                cmd += ["-fa", "auto"]
+        return cmd
+
+    def _kill(self) -> None:
+        with self._lock:
+            proc, self.proc = self.proc, None
+        if proc and proc.poll() is None:
+            _stop_process(proc)
+        self.healthy = False
+
+    def _spawn(self) -> None:
+        settings = self.settings()
+        binary = find_llama_server(self.cfg)
+        self.binary = binary
+        if binary is None:
+            self.error = "llama-server not found; run 'anvil-worker setup' to download llama.cpp"
+            return
+        model = Path(str(settings.get("model") or ""))
+        try:
+            validate_gguf(model)
+        except ValueError as exc:
+            self.error = str(exc)
+            return
+        if not settings.get("api_key"):
+            ensure_local_api_key(settings)
+            self.cfg["local_server"] = settings
+        log_path = home_dir() / "logs" / "llama-server.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log = open(log_path, "ab")
+        except OSError:
+            log = subprocess.DEVNULL
+        env = dict(os.environ)
+        libdir = str(binary.parent)
+        if is_windows():
+            env["PATH"] = libdir + os.pathsep + env.get("PATH", "")
+        else:
+            env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        try:
+            self.proc = subprocess.Popen(self.command(binary, settings), stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            self.started_at = time.time()
+            self.error = ""
+            self.healthy = False
+            self._fingerprint = self.fingerprint()
+        except OSError as exc:
+            self.error = f"could not start llama-server: {exc}"
+            self.proc = None
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()
+
+    def _loop(self) -> None:
+        backoff = 1.0
+        while not self._stop.is_set():
+            self._reload()
+            if not self.enabled():
+                if self.proc is not None:
+                    self._kill()
+                self.error = "disabled" if self.settings() else "not configured"
+                self._fingerprint = self.fingerprint()
+                self._stop.wait(2.0)
+                continue
+            if self._fingerprint is not None and self._fingerprint != self.fingerprint():
+                self._kill()
+                backoff = 1.0
+            with self._lock:
+                if self.proc is None or self.proc.poll() is not None:
+                    if self.proc is not None:
+                        code = self.proc.returncode
+                        self.error = f"llama-server exited (code {code}); restarting"
+                        self.restarts += 1
+                        self.proc = None
+                        self.healthy = False
+                        if time.time() - self.started_at > 60:
+                            backoff = 1.0
+                    self._spawn()
+                    wait = 5.0 if self.binary is None or self.proc is None else backoff
+                    backoff = min(30.0, backoff * 2)
+                else:
+                    settings = self.settings()
+                    self.healthy = probe_llama_health(self.port, str(settings.get("api_key") or ""))
+                    if not self.healthy and not self.error:
+                        self.error = "starting" if time.time() - self.started_at < 60 else "llama-server is not healthy"
+                    elif self.healthy:
+                        self.error = ""
+                    wait = 2.0
+            self._stop.wait(wait)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="llama-server-supervisor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._kill()
+        if self._thread:
+            self._thread.join(timeout=8)
+
+    def state(self) -> dict:
+        settings = self.settings()
+        running = bool(self.proc and self.proc.poll() is None)
+        listening = running and port_open("127.0.0.1", self.port, 0.5)
+        healthy = bool(running and listening and self.healthy)
+        name = str(settings.get("name") or Path(str(settings.get("model") or "")).stem or "")
+        return {
+            "enabled": bool(settings.get("enabled")),
+            "configured": bool(settings),
+            "running": running,
+            "listening": listening,
+            "healthy": healthy,
+            "pid": self.proc.pid if running and self.proc else None,
+            "port": self.port,
+            "model": str(settings.get("model") or ""),
+            "name": name,
+            "ngl": int(settings.get("ngl") or DEFAULT_SERVER_NGL) if settings else None,
+            "ctx": int(settings.get("ctx") or DEFAULT_SERVER_CTX) if settings else None,
+            "flash_attn": bool(settings.get("flash_attn")) if settings else False,
+            "restarts": self.restarts,
+            "error": "" if healthy else (self.error or ("disabled" if not settings.get("enabled") else "not running")),
+            "binary": str(self.binary or ""),
+            "url": f"http://{self.cfg.get('host') or '127.0.0.1'}:{self.port}" if settings.get("enabled") else "",
+        }
+
+
+# ---------------------------------------------------------------------------------------
 # daemon: heartbeats + local status page
 # ---------------------------------------------------------------------------------------
 class Agent:
+
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.rpc = RpcSupervisor(cfg)
+        self.local = LocalServerSupervisor(cfg)
         self.master_state = "starting"
         self.master_error = ""
         self.last_ok = 0.0
@@ -991,7 +1375,8 @@ class Agent:
         return {
             "telemetry": self.last_telemetry,
             "rpc": self.rpc.state(),
-            "endpoints": list(self.cfg.get("endpoints") or []),
+            "local_server": self.local.state(),
+            "endpoints": local_endpoints(self.cfg, self.local.state()),
             "host": self.cfg.get("host") or "",
             "rpc_port": self.rpc.port,
             **({} if self._info_sent else {"info": host_info()}),
@@ -1006,6 +1391,7 @@ class Agent:
                 self.master_state = "removed"
                 self.master_error = "This worker was removed on the master. Run 'anvil-worker' and choose 1 to add it again."
                 self.rpc.stop()
+                self.local.stop()
                 return False
             self.master_state = "unreachable" if exc.status == 0 else "error"
             self.master_error = str(exc)
@@ -1064,10 +1450,11 @@ class Agent:
             "last_heartbeat": self.last_ok,
             "disabled_on_master": self.disabled,
             "rpc": self.rpc.state(),
+            "local_server": self.local.state(),
             "llama_build": self.cfg.get("llama_build") or "",
             "master_llama_build": self.cfg.get("master_llama_build") or "",
             "telemetry": self.last_telemetry or telemetry(),
-            "endpoints": [{"model": e.get("model"), "url": e.get("url")} for e in self.cfg.get("endpoints") or []],
+            "endpoints": [{"model": e.get("model"), "url": e.get("url")} for e in local_endpoints(self.cfg, self.local.state())],
         }
 
     def run(self) -> None:
@@ -1077,6 +1464,7 @@ class Agent:
         self.serve_status()
         if joined(self.cfg):
             self.rpc.start()
+            self.local.start()
         failures = 0
         while not self._stop.is_set():
             if not joined(self.cfg) or self.removed:
@@ -1088,6 +1476,7 @@ class Agent:
             wait = self.interval if ok else min(60.0, self.interval * (1 + min(failures, 5)))
             self._stop.wait(wait)
         self.rpc.stop()
+        self.local.stop()
         if self.httpd:
             self.httpd.shutdown()
 
@@ -1096,6 +1485,7 @@ def render_status_page(status: dict) -> str:
     esc = lambda v: html.escape(str(v if v is not None else ""))  # noqa: E731
     tele = status.get("telemetry") or {}
     rpc = status.get("rpc") or {}
+    local = status.get("local_server") or {}
 
     def gb(value) -> str:
         try:
@@ -1123,6 +1513,10 @@ def render_status_page(status: dict) -> str:
 <div class="card"><b>rpc-server:</b> <span class="{'ok' if rpc_ok else 'bad'}">{'running' if rpc_ok else 'down'}</span>
 on port {esc(rpc.get('port'))} · build {esc(status.get('llama_build') or '?')} (master {esc(status.get('master_llama_build') or '?')})
 · restarts {esc(rpc.get('restarts'))}{(' · ' + esc(rpc.get('error'))) if rpc.get('error') else ''}</div>
+<div class="card"><b>local llama-server:</b> <span class="{'ok' if local.get('healthy') else 'bad'}">{'healthy' if local.get('healthy') else ('running' if local.get('running') else ('disabled' if not local.get('enabled') else 'down'))}</span>
+{(' · ' + esc(local.get('name'))) if local.get('name') else ''}{(' · ' + esc(local.get('url'))) if local.get('url') else ''}
+on port {esc(local.get('port') or DEFAULT_SERVER_PORT)} · restarts {esc(local.get('restarts') or 0)}
+{(' · ' + esc(local.get('error'))) if local.get('error') else ''}</div>
 <div class="card"><b>CPU</b> {esc(tele.get('cpu_percent'))}% · <b>RAM</b> {gb(tele.get('ram_used'))} / {gb(tele.get('ram_total'))}
 · <b>Load</b> {esc(', '.join(f'{x:.2f}' for x in tele.get('load') or []))}
 <table><tr><th>GPU</th><th>Use</th><th>VRAM</th><th>Temp</th></tr>{gpus}</table></div>
@@ -1397,6 +1791,9 @@ def cmd_uninstall(args, say=print) -> int:
         args.force = True
         cmd_leave(args, say)
     if is_windows():
+        port = int(local_server_settings(cfg).get("port") or 0)
+        if port:
+            ensure_windows_firewall_port(port, remove=True, say=say)
         remove_scheduled_task()
     elif is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
         subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
@@ -1432,13 +1829,165 @@ def cmd_status(_args, say=print) -> int:
     say(f"Address: {cfg.get('host')}  rpc {cfg.get('rpc_port') or DEFAULT_RPC_PORT}  status page {port}")
     if status:
         rpc = status.get("rpc") or {}
+        local = status.get("local_server") or {}
         say(f"Service: running · master {status.get('master_state')} · rpc-server {'up' if rpc.get('running') else 'down'} {rpc.get('error') or ''}")
+        if local.get("enabled") or local.get("configured"):
+            label = "healthy" if local.get("healthy") else ("running" if local.get("running") else "down")
+            say(f"Local llama-server: {label} · {local.get('name') or '-'} {local.get('url') or ''} {local.get('error') or ''}")
+        else:
+            say("Local llama-server: not configured (menu 5 or 'anvil-worker server')")
     else:
         say("Service: not running")
+        local = local_server_settings(cfg)
+        if local:
+            say(f"Local llama-server: configured but the agent is not running ({local.get('name') or local.get('model')})")
+    return 0
+
+
+
+def _parse_positive_int(value, default: int, lo: int, hi: int, label: str) -> int:
+    if value in (None, "", -1):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a number") from exc
+    if number < lo or number > hi:
+        raise ValueError(f"{label} must be between {lo} and {hi}")
+    return number
+
+
+def apply_local_server_config(cfg: dict, *, model: str, name: str = "", ngl=None, ctx=None, port=None, flash_attn: bool = False, enabled: bool = True) -> dict:
+    path = validate_gguf(normalize_model_path(model))
+    current = local_server_settings(cfg)
+    settings = dict(current)
+    settings["model"] = str(path)
+    settings["name"] = (name or settings.get("name") or path.stem).strip() or path.stem
+    settings["ngl"] = _parse_positive_int(ngl, int(current.get("ngl") or DEFAULT_SERVER_NGL), 0, 999, "GPU layers")
+    settings["ctx"] = _parse_positive_int(ctx, int(current.get("ctx") or DEFAULT_SERVER_CTX), 256, 1048576, "Context size")
+    settings["port"] = _parse_positive_int(port, int(current.get("port") or DEFAULT_SERVER_PORT), 1, 65535, "Port")
+    settings["flash_attn"] = bool(flash_attn)
+    settings["enabled"] = bool(enabled)
+    ensure_local_api_key(settings)
+    cfg["local_server"] = settings
+    if not enabled:
+        cfg["endpoints"] = []
+    save_config(cfg)
+    return settings
+
+
+def _cli_wants_server_action(args) -> bool:
+    return bool(
+        getattr(args, "model", "")
+        or getattr(args, "disable", False)
+        or getattr(args, "remove_server", False)
+        or getattr(args, "enable", False)
+    )
+
+
+def cmd_server(args, say=print) -> int:
+    """Configure, enable, disable or remove the worker's own llama-server."""
+    cfg = load_config()
+    if not cfg:
+        say("Not set up yet. Run 'anvil-worker' and choose 1 first.")
+        return 1
+    current = local_server_settings(cfg)
+    if getattr(args, "remove_server", False):
+        cfg.pop("local_server", None)
+        cfg["endpoints"] = []
+        save_config(cfg)
+        ensure_windows_firewall_port(int(current.get("port") or DEFAULT_SERVER_PORT), remove=True, say=say)
+        say("Local llama-server config removed. The running agent will stop it shortly.")
+        return 0
+    if getattr(args, "disable", False):
+        if not current:
+            say("No local llama-server is configured.")
+            return 0
+        current["enabled"] = False
+        cfg["local_server"] = current
+        cfg["endpoints"] = []
+        save_config(cfg)
+        ensure_windows_firewall_port(int(current.get("port") or DEFAULT_SERVER_PORT), remove=True, say=say)
+        say("Local llama-server disabled. The running agent will stop it shortly.")
+        return 0
+    if not _cli_wants_server_action(args):
+        if current:
+            say(
+                f"Current: {'enabled' if current.get('enabled') else 'disabled'} · "
+                f"{current.get('name') or '-'} · {current.get('model')} · "
+                f"port {current.get('port') or DEFAULT_SERVER_PORT} · "
+                f"ngl {current.get('ngl') or DEFAULT_SERVER_NGL} · "
+                f"ctx {current.get('ctx') or DEFAULT_SERVER_CTX}"
+                + (" · flash-attn auto" if current.get("flash_attn") else "")
+            )
+        else:
+            say("No local llama-server is configured yet.")
+        say("Warning: running the local llama-server and an RPC split on the same GPU at once will compete for VRAM.")
+        print("  1) Configure / enable")
+        print("  2) Disable")
+        print("  3) Remove")
+        print("  0) Back")
+        choice = ask("Choose", "1" if not current else "1")
+        if choice == "2":
+            args.disable = True
+            return cmd_server(args, say=say)
+        if choice == "3":
+            args.remove_server = True
+            return cmd_server(args, say=say)
+        if choice in {"0", "q", "exit"}:
+            return 0
+        # fall through to configure
+    try:
+        model = str(getattr(args, "model", "") or "") or ask("Model file (.gguf)", str(current.get("model") or ""))
+        path = validate_gguf(normalize_model_path(model))
+        default_name = str(current.get("name") or path.stem)
+        name = str(getattr(args, "model_name", "") or "")
+        if not name:
+            name = default_name if getattr(args, "model", "") else ask("Display / model name", default_name)
+        ngl_in = getattr(args, "ngl", None)
+        if ngl_in in (None, -1) and not getattr(args, "model", ""):
+            ngl_in = ask("GPU layers (-ngl)", str(current.get("ngl") or DEFAULT_SERVER_NGL))
+        ctx_in = getattr(args, "ctx", None)
+        if not ctx_in and not getattr(args, "model", ""):
+            ctx_in = ask("Context size", str(current.get("ctx") or DEFAULT_SERVER_CTX))
+        port_in = getattr(args, "port", None)
+        if not port_in and not getattr(args, "model", ""):
+            port_in = ask("Port", str(current.get("port") or DEFAULT_SERVER_PORT))
+        flash = bool(getattr(args, "flash_attn", False))
+        if not getattr(args, "model", "") and not getattr(args, "flash_attn", False):
+            flash = ask("Enable --flash-attn auto? (y/n)", "y" if current.get("flash_attn") else "n").lower().startswith("y")
+        settings = apply_local_server_config(
+            cfg,
+            model=str(path),
+            name=name,
+            ngl=ngl_in,
+            ctx=ctx_in,
+            port=port_in,
+            flash_attn=flash,
+            enabled=True,
+        )
+    except ValueError as exc:
+        say(str(exc))
+        return 1
+    say("Warning: running the local llama-server and an RPC split on the same GPU at once will compete for VRAM.")
+    ensure_windows_firewall_port(int(settings["port"]), say=say)
+    binary = find_llama_server(cfg)
+    if binary is None:
+        say("Note: llama-server was not found yet. Re-run 'anvil-worker' and choose 1 so llama.cpp is downloaded.")
+    else:
+        say(f"Using {binary}")
+    say(
+        f"Local llama-server enabled: {settings['name']}  {settings['model']}  "
+        f"port {settings['port']}  ngl {settings['ngl']}  ctx {settings['ctx']}"
+        + ("  flash-attn auto" if settings.get("flash_attn") else "")
+    )
+    say(f"When healthy it is advertised to the master as {settings['name']} at http://{cfg.get('host') or '<this-pc>'}:{settings['port']}")
+    say("The running agent picks this up on its next loop — no extra restart is needed if the worker service is already up.")
     return 0
 
 
 def menu(args) -> int:
+
     while True:
         cfg = load_config()
         state = f"joined to {cfg.get('master')}" if joined(cfg) else "not joined"
@@ -1447,6 +1996,7 @@ def menu(args) -> int:
         print("  2) Remove this worker from its master")
         print("  3) Uninstall anvil-worker")
         print("  4) Show status")
+        print("  5) Configure a local llama-server")
         print("  0) Exit")
         choice = ask("Choose", "4" if joined(cfg) else "1")
         if choice == "1":
@@ -1458,13 +2008,15 @@ def menu(args) -> int:
                 return cmd_uninstall(args)
         elif choice == "4":
             cmd_status(args)
+        elif choice == "5":
+            cmd_server(args)
         elif choice in {"0", "q", "exit"}:
             return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
-    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run"])
+    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server"])
     parser.add_argument("--master", default="")
     parser.add_argument("--token", default="")
     parser.add_argument("--name", default="")
@@ -1477,6 +2029,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-llama", action="store_true", help="do not download llama.cpp")
     parser.add_argument("--no-service", action="store_true", help="do not install the systemd service (Linux) or logon scheduled task (Windows)")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--model", default="", help="GGUF model file for the local llama-server")
+    parser.add_argument("--model-name", default="", dest="model_name", help="display name advertised to the master (default: file name)")
+    parser.add_argument("--ngl", type=int, default=-1, help="GPU layers for the local llama-server (default 99)")
+    parser.add_argument("--ctx", type=int, default=0, help="context size for the local llama-server (default 8192)")
+    parser.add_argument("--port", type=int, default=0, help="local llama-server port (default 8081)")
+    parser.add_argument("--flash-attn", dest="flash_attn", action="store_true", help="pass --flash-attn auto to llama-server")
+    parser.add_argument("--enable", action="store_true", help="enable the local llama-server")
+    parser.add_argument("--disable", action="store_true", help="stop and disable the local llama-server")
+    parser.add_argument("--remove", dest="remove_server", action="store_true", help="remove the local llama-server config")
     return parser
 
 
@@ -1489,6 +2050,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         Agent(cfg).run()
         return 0
+    if args.command == "server":
+        return cmd_server(args)
     if args.command != "status" and str(config_path()).startswith("/etc/") and not is_root():
         print("Please run this with sudo (anvil-worker is installed system-wide).", file=sys.stderr)
         return 1

@@ -206,12 +206,12 @@ globalThis.window = globalThis;
 # version
 # --------------------------------------------------------------------------------------------
 def test_version_155():
-    assert __version__ == "1.5.9m"
-    assert 'version = "1.5.9m"' in (ROOT / "pyproject.toml").read_text()
-    assert 'id="version-pill">v1.5.9m' in INDEX
-    assert 'id="footer-version">Anvil-LLM v1.5.9m' in INDEX
-    assert "Anvil-LLM v1.5.9m" in (ROOT / "frontend/licenses.html").read_text()
-    assert '"v1.5.9m"' in APP
+    assert __version__ == "1.5.9n"
+    assert 'version = "1.5.9n"' in (ROOT / "pyproject.toml").read_text()
+    assert 'id="version-pill">v1.5.9n' in INDEX
+    assert 'id="footer-version">Anvil-LLM v1.5.9n' in INDEX
+    assert "Anvil-LLM v1.5.9n" in (ROOT / "frontend/licenses.html").read_text()
+    assert '"v1.5.9n"' in APP
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.7\n") < changelog.index("## v1.5.5\n") < changelog.index("## v1.5.4m\n")
     readme = (ROOT / "README.md").read_text()
@@ -394,18 +394,18 @@ def test_6_assets_are_version_stamped_at_serve_time():
 
         client = TestClient(app)
         page = client.get("/").text
-        assert 'href="/css/styles.css?v=1.5.9m"' in page
-        assert 'src="/js/app.js?v=1.5.9m"' in page
+        assert 'href="/css/styles.css?v=1.5.9n"' in page
+        assert 'src="/js/app.js?v=1.5.9n"' in page
         login = client.get("/login").text
-        assert 'src="/js/login.js?v=1.5.9m"' in login
-        assert 'href="/css/styles.css?v=1.5.9m"' in login
-        res = client.get("/js/app.js?v=1.5.9m")
+        assert 'src="/js/login.js?v=1.5.9n"' in login
+        assert 'href="/css/styles.css?v=1.5.9n"' in login
+        res = client.get("/js/app.js?v=1.5.9n")
         assert res.status_code == 200
-        assert 'from "./marketplace.js?v=1.5.9m"' in res.text
+        assert 'from "./marketplace.js?v=1.5.9n"' in res.text
         assert res.headers["cache-control"] == "no-cache"
         etag = res.headers["etag"]
         assert client.get("/js/app.js", headers={"If-None-Match": etag}).status_code == 304
-        assert 'from "./marketplace.js?v=1.5.9m"' in client.get("/js/notifications.js").text
+        assert 'from "./marketplace.js?v=1.5.9n"' in client.get("/js/notifications.js").text
         assert client.get("/js/../../backend/config.py").status_code == 404
         assert client.get("/js/missing.js").status_code == 404
     # Stale ?v= in a file is corrected to the running version.

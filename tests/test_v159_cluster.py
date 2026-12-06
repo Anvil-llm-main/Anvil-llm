@@ -727,6 +727,8 @@ def test_cluster_ui_wiring():
     # CSP: no inline styles or handlers in the new UI.
     assert "style=" not in CLUSTER_JS and "onclick" not in CLUSTER_JS.lower()
     assert "innerHTML" not in CLUSTER_JS
+    assert "<th>Hosted model</th>" in INDEX
+    assert "hostedModelCells" in CLUSTER_JS and "worker.endpoints" in CLUSTER_JS
 
 
 def test_cluster_is_in_the_feature_list():
@@ -823,3 +825,108 @@ def test_frontend_gate_wiring():
     assert "if (!ctx.api || !clusterAllowed()) return null;" in CLUSTER_JS
     assert '!== "llama" || !clusterAllowed()) return {};' in CLUSTER_JS
     assert "box.hidden = !clusterAllowed()" in CLUSTER_JS
+
+
+# ---------------------------------------------------------------------------------------
+# 1.5.9n: worker-hosted local llama-server
+# ---------------------------------------------------------------------------------------
+def test_local_server_path_validation_and_endpoints(tmp_path):
+    from backend.cluster import agent as ag
+
+    model = tmp_path / "Qwen2.5-7B-Instruct.gguf"
+    model.write_bytes(b"GGUF")
+    assert ag.normalize_model_path(f'"{model}"') == Path(str(model)).expanduser()
+    assert ag.normalize_model_path(f"'{model}'") == Path(str(model)).expanduser()
+    assert ag.validate_gguf(ag.normalize_model_path(f'"{model}"')) == model.resolve()
+    with pytest.raises(ValueError, match="not found"):
+        ag.validate_gguf(tmp_path / "missing.gguf")
+    other = tmp_path / "model.bin"
+    other.write_bytes(b"x")
+    with pytest.raises(ValueError, match="gguf"):
+        ag.validate_gguf(other)
+
+    cfg = {
+        "host": "192.168.1.131",
+        "local_server": {
+            "enabled": True,
+            "model": str(model.resolve()),
+            "name": "qwen-pc",
+            "port": 8081,
+            "ngl": 99,
+            "ctx": 8192,
+            "api_key": "anvl_secret",
+        },
+    }
+    assert ag.local_endpoints(cfg, {"healthy": True}) == [
+        {"model": "qwen-pc", "url": "http://192.168.1.131:8081", "api_key": "anvl_secret"},
+    ]
+    assert ag.local_endpoints(cfg, {"healthy": False}) == []
+    cfg["local_server"]["enabled"] = False
+    assert ag.local_endpoints(cfg, {"healthy": True}) == []
+
+
+def test_apply_local_server_config_and_command(tmp_path, monkeypatch):
+    from backend.cluster import agent as ag
+
+    model = tmp_path / "phi.gguf"
+    model.write_bytes(b"GGUF")
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text("{\"host\": \"192.168.1.131\", \"name\": \"pc\"}")
+    monkeypatch.setenv("ANVIL_WORKER_CONFIG", str(cfg_path))
+    monkeypatch.setattr(ag, "is_windows", lambda: False)
+    cfg = ag.load_config()
+    settings = ag.apply_local_server_config(cfg, model=f'"{model}"', name="", ngl=99, ctx=8192, port=8081, flash_attn=True, enabled=True)
+    assert settings["model"] == str(model.resolve())
+    assert settings["name"] == "phi"
+    assert settings["ngl"] == 99 and settings["ctx"] == 8192 and settings["port"] == 8081
+    assert settings["flash_attn"] is True and settings["enabled"] is True
+    assert settings["api_key"].startswith("anvl_")
+    saved = ag.load_config()
+    assert saved["local_server"]["api_key"] == settings["api_key"]
+
+    binary = tmp_path / "llama-server"
+    binary.write_text("x")
+    binary.chmod(0o755)
+    supervisor = ag.LocalServerSupervisor(saved)
+    monkeypatch.setattr(ag, "_binary_supports", lambda _binary, _token: True)
+    cmd = supervisor.command(binary, saved["local_server"])
+    assert cmd[0] == str(binary)
+    assert cmd[cmd.index("-m") + 1] == str(model.resolve())
+    assert cmd[cmd.index("--host") + 1] == "0.0.0.0"
+    assert cmd[cmd.index("--port") + 1] == "8081"
+    assert cmd[cmd.index("--gpu-layers") + 1] == "99"
+    assert cmd[cmd.index("--ctx-size") + 1] == "8192"
+    assert cmd[cmd.index("--api-key") + 1] == settings["api_key"]
+    assert cmd[cmd.index("--flash-attn") + 1] == "auto"
+    assert cmd[cmd.index("--alias") + 1] == "phi"
+
+
+def test_find_llama_server_beside_rpc(tmp_path, monkeypatch):
+    from backend.cluster import agent as ag
+
+    monkeypatch.setattr(ag, "home_dir", lambda: tmp_path)
+    monkeypatch.setattr(ag, "is_windows", lambda: False)
+    monkeypatch.delenv("ANVIL_RPC_SERVER", raising=False)
+    monkeypatch.delenv("ANVIL_LLAMA_SERVER", raising=False)
+    build = tmp_path / "llama" / "b12977"
+    build.mkdir(parents=True)
+    rpc = build / "ggml-rpc-server"
+    server = build / "llama-server"
+    rpc.write_text("x")
+    server.write_text("x")
+    rpc.chmod(0o755)
+    server.chmod(0o755)
+    cfg = {"llama_build": "b12977"}
+    assert ag.find_rpc_server(cfg) == rpc
+    assert ag.find_llama_server(cfg) == server
+
+
+def test_master_uses_remote_key_for_worker_endpoints():
+    from backend.runner import router as router_mod
+    from backend.cluster.master import remote_runtimes
+
+    src = Path(router_mod.__file__).read_text()
+    assert "_remote_key" in src
+    assert 'Authorization' in src
+    master_src = Path(remote_runtimes.__code__.co_filename).read_text()
+    assert '"_remote_key": entry.get("api_key")' in master_src

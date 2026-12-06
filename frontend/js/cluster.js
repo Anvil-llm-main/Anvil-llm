@@ -100,6 +100,15 @@ async function loadCluster({ quiet = true } = {}) {
   return lastState;
 }
 
+
+function hostedModelCells(worker) {
+  const hosted = (worker.endpoints || []).filter((entry) => entry && entry.model && entry.url);
+  if (!hosted.length) return [el("span", { class: "hint", text: "—" })];
+  return hosted.map((entry) =>
+    el("div", { class: "cluster-hosted" }, el("strong", { text: entry.model }), el("br"), el("small", { class: "hint", text: entry.url })),
+  );
+}
+
 function workerRow(worker) {
   const tele = worker.telemetry || {};
   const info = worker.info || {};
@@ -139,6 +148,7 @@ function workerRow(worker) {
       worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: `llama.cpp ${rpc.build} ≠ master ${lastState?.llama_build} — re-run setup on the worker` }) : null,
       !rpc.running ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
+    el("td", {}, ...hostedModelCells(worker)),
     el("td", {}, usedBy || el("span", { class: "hint", text: "—" })),
     el("td", {}, actions),
   );

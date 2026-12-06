@@ -11,7 +11,7 @@
 # logon scheduled task (not a Windows service).
 #
 # Menu afterwards:
-#   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status
+#   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status  5) Local llama-server
 #
 # Windows Firewall must allow inbound TCP 50052 (rpc-server) and 50070 (status
 # page) from the master. This script will ask for permission to add those rules.
@@ -189,6 +189,7 @@ function Remove-AnvilFirewallRules {
 `$ErrorActionPreference = 'SilentlyContinue'
 netsh advfirewall firewall delete rule name='Anvil-Worker RPC' | Out-Null
 netsh advfirewall firewall delete rule name='Anvil-Worker status' | Out-Null
+netsh advfirewall firewall delete rule name='Anvil-Worker llama-server' | Out-Null
 "@
     $tmp = Join-Path $env:TEMP "anvil-worker-firewall-remove.ps1"
     Set-Content -Path $tmp -Value $script -Encoding UTF8
@@ -231,6 +232,7 @@ function Show-Notes {
     Write-Info "  * Status page: http://<this-pc>:$AgentPort/"
     Write-Info "  * Splitting a model over a 1 Gbit LAN is often slow, because llama.cpp RPC moves tensors between machines. A faster link (or keeping more of the model on the 3060) works better."
     Write-Info "  * rpc-server has no password. Keep this PC on your LAN or Tailscale only."
+    Write-Info "  * A local llama-server (menu 5) is advertised to the master as its own model. Running it and an RPC split on the same GPU at once will compete for VRAM."
 }
 
 function Install-Worker([string]$Python) {
@@ -305,6 +307,9 @@ if ($action -in @("uninstall", "3")) {
 if ($action -in @("status", "4")) {
     exit (Invoke-Agent -Subcommand "status" -Python $python)
 }
+if ($action -in @("server", "5")) {
+    exit (Invoke-Agent -Subcommand "server" -Python $python)
+}
 if ($action -in @("run")) {
     exit (Invoke-Agent -Subcommand "run" -Python $python)
 }
@@ -318,6 +323,7 @@ while ($true) {
     Write-Info "  2) Remove this worker from master"
     Write-Info "  3) Uninstall"
     Write-Info "  4) Status"
+    Write-Info "  5) Configure a local llama-server"
     Write-Info "  0) Exit"
     $choice = Ask "Choose" $(if ($joined) { "4" } else { "1" })
     switch ($choice) {
@@ -328,7 +334,8 @@ while ($true) {
             if ($yes -match "^y") { exit (Uninstall-Worker $python) }
         }
         "4" { Invoke-Agent -Subcommand "status" -Python $python | Out-Null }
+        "5" { Invoke-Agent -Subcommand "server" -Python $python | Out-Null }
         { $_ -in @("0", "q", "exit") } { exit 0 }
-        default { Write-Info "Please choose 1, 2, 3, 4 or 0." }
+        default { Write-Info "Please choose 1, 2, 3, 4, 5 or 0." }
     }
 }

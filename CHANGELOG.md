@@ -2,6 +2,16 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9n
+
+Feature: **Worker-hosted llama-server.** A cluster worker can run its own `llama-server` alongside (or instead of only) rpc-server, and advertise it to the master as an OpenAI-compatible model.
+
+- New `anvil-worker` menu option 5 and CLI subcommand `server` configure a local server: GGUF path (Windows paths may be pasted with or without quotes; the file must exist and end in `.gguf`), GPU layers (default 99), context size (default 8192), port (default 8081), optional display name (default: file name), and optional `--flash-attn auto`. Enable, disable, or remove is stored in `config.local_server`.
+- The agent supervises `llama-server` / `llama-server.exe` from the same downloaded llama.cpp folder as rpc-server (including builds that renamed rpc-server to `ggml-rpc-server`). It binds to `0.0.0.0`, restarts on crash with backoff, and shows state on the local status page and in `/status` JSON.
+- When `GET /health` succeeds, the worker heartbeat's `endpoints` is set to `{model, url: http://<worker-host>:<port>, api_key}` so the master's `/v1` router can reach it. The endpoint is cleared when the server is stopped or unhealthy. A random `--api-key` is generated and passed as `api_key`; the master already sends that key as `Authorization` when proxying (`_remote_key`).
+- On Windows, enabling the server prompts for elevation and adds an inbound firewall rule for the chosen port (`Anvil-Worker llama-server`). A warning is shown that a local llama-server and an RPC split on the same GPU will compete for VRAM.
+- The Cluster workers table has a read-only **Hosted model** column (name and URL). Master-side start/stop of the worker server is not in this release.
+
 ## v1.5.9m
 
 Feature: **Flash Attention** as a per-server Auto / On / Off setting for llama.cpp servers (default Auto).

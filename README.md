@@ -22,7 +22,11 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9m"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9n"}`.
+
+## v1.5.9n highlights
+
+- **Worker-hosted llama-server.** A cluster worker can run its own `llama-server` (from the same llama.cpp download as rpc-server) and advertise it to the master as a model. On the worker: menu option 5, or `anvil-worker server --model D:\models\x.gguf`. Defaults: 99 GPU layers, context 8192, port 8081, optional `--flash-attn auto`. When `GET /health` is OK, the master lists it under `/v1/models` and routes chat to `http://<worker-ip>:<port>`. A random API key protects the LAN port. The Cluster workers table shows the hosted model and URL (read-only). After updating Aibackend, re-run `anvil-worker.bat` so the new agent is fetched, then choose option 5. Warning: running this and an RPC split on the same GPU at once will compete for VRAM.
 
 ## v1.5.9m highlights
 
@@ -138,7 +142,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9n`, `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 
