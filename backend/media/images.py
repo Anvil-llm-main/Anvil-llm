@@ -12,7 +12,50 @@ from fastapi import HTTPException
 
 MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 2048
+SIZE_MULTIPLE = 64
 DEFAULT_STRENGTH = 0.75
+
+# One source of truth for Image Generation size presets (GET /v1/images/sizes
+# and the Settings test-box dropdown). Thursday's new sizes only need adding here.
+SIZE_PRESETS: list[dict[str, Any]] = [
+    {"id": "256x256", "width": 256, "height": 256, "label": "Square 256", "aspect": "1:1", "note": None},
+    {"id": "512x512", "width": 512, "height": 512, "label": "Square 512", "aspect": "1:1", "note": None},
+    {"id": "768x768", "width": 768, "height": 768, "label": "Square 768", "aspect": "1:1", "note": None},
+    {"id": "1024x1024", "width": 1024, "height": 1024, "label": "Square 1024", "aspect": "1:1", "note": None},
+    {"id": "1024x1536", "width": 1024, "height": 1536, "label": "Portrait 1024×1536", "aspect": "2:3", "note": None},
+    {"id": "1536x1024", "width": 1536, "height": 1024, "label": "Landscape 1536×1024", "aspect": "3:2", "note": None},
+    {"id": "1280x1280", "width": 1280, "height": 1280, "label": "Square 1280", "aspect": "1:1", "note": None},
+    {"id": "1536x1536", "width": 1536, "height": 1536, "label": "Square 1536", "aspect": "1:1", "note": None},
+    {"id": "2048x2048", "width": 2048, "height": 2048, "label": "Square 2048", "aspect": "1:1", "note": "slow on CPU"},
+]
+
+
+def default_image_size() -> str:
+    """Size used when a client does not send one: the running image server, else 512x512."""
+    try:
+        from backend.engines.runners import resolve_image_server
+        from backend.runner import diffusion
+
+        server = resolve_image_server()
+        if server is not None:
+            settings = diffusion.settings(server)
+            width = int(settings.get("sd_width") or 512)
+            height = int(settings.get("sd_height") or 512)
+            return f"{width}x{height}"
+    except Exception:  # noqa: BLE001
+        pass
+    return "512x512"
+
+
+def sizes_payload() -> dict[str, Any]:
+    """JSON body for GET /v1/images/sizes (and the dashboard media settings)."""
+    return {
+        "default": default_image_size(),
+        "max_side": MAX_SIDE,
+        "multiple_of": SIZE_MULTIPLE,
+        "sizes": [dict(item) for item in SIZE_PRESETS],
+    }
+
 _DATA_URL_RE = re.compile(r"^data:image/[a-z0-9.+-]+;base64,", re.I)
 EDIT_MODEL_RE = re.compile(r"edit|kontext", re.I)
 

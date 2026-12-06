@@ -31,12 +31,13 @@ class MediaSettingsBody(BaseModel):
 @router.get("/settings")
 def read_media_settings() -> dict:
     from backend.media import enhance
+    from backend.media import images as media_images
 
     chat = [
         {"id": item.id, "name": item.name, "model": item.model_name or Path(str(item.model or "")).name}
         for item in enhance.chat_runtimes()
     ]
-    return {**media_settings.get_settings(), "chat_servers": chat}
+    return {**media_settings.get_settings(), "chat_servers": chat, "image_sizes": media_images.sizes_payload()}
 
 
 @router.post("/settings")

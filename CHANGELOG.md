@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9x
+
+- Image sizes: clients such as Boris can GET `/v1/images/sizes` for the supported size presets (the same list as the Image Generation test box). The response includes the server's default size, the 2048 px limit, and that sizes are multiples of 64. The test-box dropdown now uses that shared list, so later sizes only need adding in one place. Auth is the same as the other `/v1/images` routes (the inference key, when it is enabled). The status key is unchanged.
+
 ## v1.5.9w
 
 - Image generation: the default wait is now 90 minutes (5400 seconds), up from 30 minutes, so long CPU renders are less likely to hit a 504. The maximum is still 2 hours (7200 seconds); 0 still means wait as long as it takes. A saved setting of 0 was previously treated as the 30-minute default by mistake, and now correctly waits without a limit.

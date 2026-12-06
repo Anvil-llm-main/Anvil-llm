@@ -92,7 +92,28 @@ function applyMediaSettings(data) {
   if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 5400);
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
+  applySizePresets(mediaSettings.image_sizes);
   applyPromptModeUi();
+}
+
+function applySizePresets(payload) {
+  const select = $("image-test-size");
+  const sizes = payload?.sizes;
+  if (!select || !Array.isArray(sizes) || !sizes.length) return;
+  const current = select.value;
+  const blank = select.querySelector('option[value=""]');
+  const keep = blank ? blank.cloneNode(true) : Object.assign(document.createElement("option"), { value: "", textContent: "Same as source picture" });
+  select.replaceChildren(keep);
+  for (const item of sizes) {
+    const id = item.id || `${item.width}x${item.height}`;
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = item.note ? `${id} (${item.note})` : id;
+    select.append(opt);
+  }
+  const preferred = current || "512x512";
+  if ([...select.options].some((opt) => opt.value === preferred)) select.value = preferred;
+  else if ([...select.options].some((opt) => opt.value === "512x512")) select.value = "512x512";
 }
 
 async function loadMediaSettings() {
