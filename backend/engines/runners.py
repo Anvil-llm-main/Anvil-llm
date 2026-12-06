@@ -63,6 +63,45 @@ def get_image_job(job_id: str) -> dict[str, Any] | None:
     return {k: v for k, v in job.items() if not str(k).startswith("_")}
 
 
+def running_image_job_count() -> int:
+    return sum(1 for job in _IMAGE_JOBS.values() if job.get("status") == "running")
+
+
+def list_running_image_jobs() -> list[dict[str, Any]]:
+    """Public views of in-flight image jobs, for the Active Requests list."""
+    now = time.time()
+    items: list[dict[str, Any]] = []
+    for job in list(_IMAGE_JOBS.values()):
+        if job.get("status") != "running":
+            continue
+        started = float(job.get("started") or now)
+        size = str(job.get("size") or "")
+        try:
+            steps = int(job.get("steps") or 0)
+        except (TypeError, ValueError):
+            steps = 0
+        items.append({
+            "id": f"img-{job.get('id') or ''}",
+            "path": "/v1/images/generations",
+            "model": str(job.get("model") or "image")[:160],
+            "instance_id": str(job.get("server") or ""),
+            "instance": str(job.get("server_name") or job.get("server") or "image"),
+            "client": str(job.get("source") or ""),
+            "source": str(job.get("source") or ""),
+            "stream": False,
+            "state": "generating",
+            "kind": "image",
+            "tokens": 0,
+            "elapsed_s": round(max(0.0, now - started), 1),
+            "tps": 0.0,
+            "started_at": started,
+            "size": size,
+            "steps": steps,
+        })
+    items.sort(key=lambda item: item.get("started_at") or 0)
+    return items
+
+
 def _save_job_image(job: dict[str, Any], result: dict[str, Any], *, source: str = "test", force: bool = False) -> None:
     """File the finished PNG in Generated content (and when the client has already disconnected)."""
     if job.get("saved"):
@@ -326,11 +365,23 @@ async def generate_images(
 
     # None = use the Image Generation setting; 0 = wait as long as it takes.
     wait = image_timeout() if timeout is None else (None if timeout <= 0 else float(timeout))
+    from backend.media.prompts import apply_negative_prompt
+
+    body = apply_negative_prompt(dict(body))
     job_id = uuid.uuid4().hex[:12]
+    size_hint = str(body.get("size") or "")
+    if not size_hint and body.get("width") and body.get("height"):
+        size_hint = f"{body['width']}x{body['height']}"
+    try:
+        steps_hint = int(body["steps"]) if body.get("steps") not in (None, "") else 0
+    except (TypeError, ValueError):
+        steps_hint = 0
     job: dict[str, Any] = {
         "id": job_id, "status": "running", "prompt": str(body.get("prompt") or "")[:4000],
         "started": time.time(), "image": "", "url": "", "error": "", "saved": [],
-        "size": "", "steps": 0, "elapsed_seconds": 0, "model": "",
+        "size": size_hint, "steps": steps_hint, "elapsed_seconds": 0,
+        "model": str(body.get("model") or "")[:160],
+        "source": str(body.get("_anvil_source") or ""),
     }
     _IMAGE_JOBS[job_id] = job
 
@@ -547,6 +598,16 @@ async def _generate_images_impl(
         raise HTTPException(status_code=400, detail="steps, n, cfg_scale and seed must be numbers.") from None
     negative = str(body.get("negative_prompt") or defaults.get("sd_negative_prompt") or "")[:2000]
     sampler = str(body.get("sampler") or body.get("sampling_method") or defaults.get("sd_sampler") or "").strip()
+    current = _current_image_job.get()
+    if current is not None:
+        current["size"] = f"{width}x{height}"
+        current["steps"] = steps
+        if server is not None:
+            current["model"] = server.model_name or Path(str(server.model or "")).name or current.get("model") or ""
+            current["server"] = server.id
+            current["server_name"] = server.name or server.id
+        elif model:
+            current["model"] = current.get("model") or model.name
     started = time.perf_counter()
     images = []
     async with _locks["image"]:

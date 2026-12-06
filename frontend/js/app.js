@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9l";
+    const label = data?.version ? `v${data.version}` : "v1.5.9m";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2167,6 +2167,7 @@ function defaultServer() {
     moeNCpu: 0,
     moeCacheMib: 0,
     moeCacheCpuShare: -1,
+    flashAttn: "auto",
     rpcWorkers: [],
     rpcPolicy: "skip",
     ...DIFFUSION_DEFAULTS,
@@ -2300,6 +2301,7 @@ function normalizeServer(raw, index = 0) {
     moeNCpu: clampNumber(raw?.moeNCpu ?? raw?.n_cpu_moe, 0, 4096, 0, true),
     moeCacheMib: clampNumber(raw?.moeCacheMib ?? raw?.moe_cache_mib, 0, 1048576, 0, true),
     moeCacheCpuShare: clampNumber(raw?.moeCacheCpuShare ?? raw?.moe_cache_cpu_share, -1, 1, -1),
+    flashAttn: normalizeFlashAttn(raw?.flashAttn ?? raw?.flash_attn),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
     kind: serverKind(raw),
@@ -2312,6 +2314,13 @@ function clampNumber(value, min, max, fallback, integer = false) {
   if (!Number.isFinite(num)) return fallback;
   const clamped = Math.max(min, Math.min(max, num));
   return integer ? Math.round(clamped) : clamped;
+}
+
+function normalizeFlashAttn(value) {
+  const text = String(value ?? "auto").trim().toLowerCase();
+  if (["on", "1", "true", "yes"].includes(text)) return "on";
+  if (["off", "0", "false", "no"].includes(text)) return "off";
+  return "auto";
 }
 
 function normalizeTensorSplit(value) {
@@ -4006,9 +4015,18 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
             <span>W</span>
           </div>
         </label>
+        <label class="field field-full" id="instance-flash-attn-field">
+          <span>Flash Attention</span>
+          <select id="instance-flash-attn" aria-label="Flash Attention">
+            <option value="auto">Auto (llama.cpp default)</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+          <small class="hint">Auto does not pass a flag, so current behaviour is unchanged. On or Off is mapped to <code>-fa</code> / <code>--flash-attn</code> in the form your llama.cpp build supports. Applies on next start.</small>
+        </label>
         <label class="field field-full">
           <span class="label-slot" data-label="flags"></span>
-          <input type="text" id="instance-flags" placeholder="--flash-attn --no-mmap" />
+          <input type="text" id="instance-flags" placeholder="--no-mmap" />
         </label>
         <label class="check-field field-full">
           <input type="checkbox" id="instance-lan-bind" />
@@ -4237,6 +4255,19 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     server.extraFlags = flags.value;
     persistServers();
   });
+  const flashAttn = panel.querySelector("#instance-flash-attn");
+  if (flashAttn) {
+    flashAttn.value = normalizeFlashAttn(server.flashAttn);
+    flashAttn.addEventListener("change", () => {
+      server.flashAttn = normalizeFlashAttn(flashAttn.value);
+      flashAttn.value = server.flashAttn;
+      persistServers();
+      const status = runtimeFor(server.id).status;
+      if (status === "running" || status === "loading") {
+        showToast(`Restart ${server.name} to apply Flash Attention ${server.flashAttn}.`, "info", "", { notify: false });
+      }
+    });
+  }
   threads?.addEventListener("change", () => {
     server.threads = Math.max(0, Math.min(256, Math.round(Number(threads.value) || 0)));
     threads.value = String(server.threads);
@@ -4336,7 +4367,7 @@ const LLAMA_ONLY_SELECTORS = [
   ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
   "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
   "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
-  "#instance-standby-wrap", ".moe-fieldset",
+  "#instance-standby-wrap", ".moe-fieldset", "#instance-flash-attn-field",
 ];
 
 function applyServerKindLayout(panel, server, { creating = false } = {}) {
@@ -5693,6 +5724,7 @@ function serverStartPayload(server) {
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
+    flash_attn: normalizeFlashAttn(server.flashAttn),
     ...moeStartFields(server),
     ...clusterStartFields(server),
     kind: serverKind(server),

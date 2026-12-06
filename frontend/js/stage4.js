@@ -57,14 +57,23 @@ export function renderInflight(requests) {
     top.append(el("strong", "inflight-model", req.model || "—"));
     top.append(el("span", `pill inflight-state${req.state === "generating" ? " is-live" : ""}`, req.state || "running"));
     const meta = el("div", "inflight-meta");
-    const parts = [
-      req.instance ? `on ${req.instance}` : null,
-      req.client ? `client ${req.client}` : null,
-      `${Number(req.tokens) || 0} tok`,
-      fmtElapsed(req.elapsed_s),
-      `${(Number(req.tps) || 0).toFixed(1)} tok/s`,
-      req.stream ? "stream" : null,
-    ].filter(Boolean);
+    const isImage = req.kind === "image" || String(req.path || "").includes("/images");
+    const parts = isImage
+      ? [
+          req.instance ? `on ${req.instance}` : null,
+          req.client ? `client ${req.client}` : null,
+          req.size || null,
+          Number(req.steps) > 0 ? `${req.steps} steps` : null,
+          fmtElapsed(req.elapsed_s),
+        ].filter(Boolean)
+      : [
+          req.instance ? `on ${req.instance}` : null,
+          req.client ? `client ${req.client}` : null,
+          `${Number(req.tokens) || 0} tok`,
+          fmtElapsed(req.elapsed_s),
+          `${(Number(req.tps) || 0).toFixed(1)} tok/s`,
+          req.stream ? "stream" : null,
+        ].filter(Boolean);
     meta.textContent = parts.join(" · ");
     item.append(top, meta);
     list.append(item);

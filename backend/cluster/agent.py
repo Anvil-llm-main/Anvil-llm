@@ -51,7 +51,7 @@ GITHUB_API = os.environ.get("ANVIL_GITHUB_API", "https://api.github.com").rstrip
 SERVICE_NAME = "anvil-worker"
 SERVICE_USER = "anvil-worker"
 TASK_NAME = "Anvil-Worker"
-RPC_SERVER_NAMES = ("rpc-server.exe", "rpc-server")
+RPC_SERVER_NAMES = ("ggml-rpc-server.exe", "ggml-rpc-server", "rpc-server.exe", "rpc-server")
 EXCLUDE_TOKENS = ("cuda", "rocm", "hip", "sycl", "openvino", "kleidiai", "musa", "cann", "s390x", "xcframework")
 
 
@@ -448,7 +448,7 @@ def find_rpc_server(cfg: dict | None = None) -> Path | None:
     anvil_core = Path("/opt/llm-dash/data/llama-core/current")
     if anvil_core.is_dir():
         candidates.extend(_rpc_servers_under(anvil_core))
-    for name in ("rpc-server", "rpc-server.exe"):
+    for name in RPC_SERVER_NAMES:
         which = shutil.which(name)
         if which:
             candidates.append(Path(which))
@@ -742,11 +742,37 @@ def _safe_extract(archive: Path, dest: Path) -> None:
                     safe.append(member)
                 tf.extractall(dest, members=safe)  # noqa: S202 (members checked above)
     for path in dest.rglob("*"):
-        if path.is_file() and (path.name.lower() in {"rpc-server", "rpc-server.exe", "llama-server", "llama-server.exe", "llama-cli", "llama-cli.exe"} or path.suffix == ".so" or ".so." in path.name):
+        if path.is_file() and (path.name.lower() in {n.lower() for n in RPC_SERVER_NAMES} | {"llama-server", "llama-server.exe", "llama-cli", "llama-cli.exe"} or path.suffix == ".so" or ".so." in path.name):
             try:
                 path.chmod(path.stat().st_mode | 0o755)
             except OSError:
                 pass
+
+
+def llama_build_from_path(path: Path) -> str:
+    """Build tag from a binary under ``<home>/llama/<tag>/...``, else empty."""
+    llama_root = home_dir() / "llama"
+    try:
+        rel = path.resolve().relative_to(llama_root.resolve())
+    except (ValueError, OSError):
+        return ""
+    if not rel.parts:
+        return ""
+    return _valid_build_tag(rel.parts[0]) or rel.parts[0]
+
+
+def remember_rpc_server(cfg: dict, path: Path | None, *, backend: str | None = None) -> dict:
+    """Write rpc_server and llama_build into the worker config after a successful find/download."""
+    if path is None:
+        return cfg
+    cfg["rpc_server"] = str(path)
+    tag = llama_build_from_path(path)
+    if tag:
+        cfg["llama_build"] = tag
+    if backend:
+        cfg["backend"] = backend
+    save_config(cfg)
+    return cfg
 
 
 def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
@@ -774,7 +800,7 @@ def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
             say("  No matching CUDA runtime (cudart) zip was found; rpc-server may fail to start without it.")
     found = _rpc_servers_under(dest)
     if not found:
-        raise RuntimeError(f"{asset['name']} does not contain rpc-server")
+        raise RuntimeError(f"{asset['name']} does not contain rpc-server or ggml-rpc-server")
     _colocate_windows_dlls(dest, found[0])
     return found[0]
 
@@ -1296,14 +1322,12 @@ def cmd_join(args, say=print) -> int:
         want_build = _valid_build_tag(build)
         if existing and (not want_build or want_build == have_build):
             say(f"  Using rpc-server at {existing}")
+            remember_rpc_server(cfg, existing, backend=backend)
             llama_ok = True
         else:
             try:
                 path = download_llama(build, backend, say)
-                cfg["llama_build"] = path.relative_to(home_dir() / "llama").parts[0]
-                cfg["rpc_server"] = str(path)
-                cfg["backend"] = backend
-                save_config(cfg)
+                remember_rpc_server(cfg, path, backend=backend)
                 say(f"  rpc-server ready: {path}")
                 llama_ok = True
             except Exception as exc:  # noqa: BLE001

@@ -16,12 +16,12 @@ class TelemetrySelectOverlapTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.5.9l"', init)
-        self.assertIn('version = "1.5.9l"', pyproject)
-        self.assertIn("v1.5.9l", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9l', index)
-        self.assertIn('"v1.5.9l"', app)
-        self.assertIn("v1.5.9l", licenses)
+        self.assertIn('__version__ = "1.5.9m"', init)
+        self.assertIn('version = "1.5.9m"', pyproject)
+        self.assertIn("v1.5.9m", index)
+        self.assertIn('id="footer-version">Anvil-LLM v1.5.9m', index)
+        self.assertIn('"v1.5.9m"', app)
+        self.assertIn("v1.5.9m", licenses)
 
     def test_gpu_select_is_constrained_and_pills_do_not_shrink(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

@@ -2,6 +2,24 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9m
+
+Feature: **Flash Attention** as a per-server Auto / On / Off setting for llama.cpp servers (default Auto).
+
+- Auto does not pass a flag, so existing servers keep their current start command.
+- On start, Anvil reads `llama-server --help` and passes either `-fa on|off` / `--flash-attn on|off` (newer cores) or a bare `--flash-attn` (older cores). Off is skipped on older cores that have no off switch. A flag already typed in Extra flags wins.
+- The setting is on the server's Advanced & GPU Settings panel, persisted with the other per-server options, and included in the start payload / `ServerStartBody` schema.
+
+Feature: **Image jobs in Active Requests.** Running image generations appear in the telemetry / Dashboard in-progress list (the same `/api/requests/active` feed as chat), showing the image model name plus size and steps when they are known. Tracking already used by **Stop all jobs** is reused; chat and image counts are combined.
+
+Feature: **Inline negative prompts** on every Anvil image path (OpenAI-compatible `/v1/images/generations` and `/v1/images/edits`, the Settings test generator, Open WebUI, OpenBot, and other API callers).
+
+- If the prompt contains `-negative_prompt`, `--negative_prompt`, `-negative-prompt`, `--neg`, or `negative_prompt:`, the text after the flag (up to the next ` -flag` or the end) is used as the negative prompt and removed from the positive prompt.
+- An explicit `negative_prompt` field in the request wins over the parsed value; the flag is still stripped from the prompt. Parsing runs on the server before prompt enhancement, so the chat model does not see the flag.
+- The Telegram bridge is unchanged (that is Inky's).
+
+Fix: **Newer llama.cpp RPC binary names.** Current releases (for example Windows CUDA b12977) ship `ggml-rpc-server.exe` / `ggml-rpc-server` instead of `rpc-server`. The worker now accepts both names when searching, chmod'ing and installing. After a successful download or when an existing binary is reused, `llama_build` and `rpc_server` are written to the worker config (previously a b12977 download could finish and still report "rpc-server not found" because the new filename was not recognised, so those keys were never saved).
+
 ## v1.5.9l
 
 Fix: **Windows worker join command, Cluster card layout, and llama.cpp download.**

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import os
 import shlex
 import signal
@@ -223,12 +224,94 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     command.extend(gpu_args(runtime))
     command.extend(context_args(runtime))
     command.extend(moe_command_args(runtime, binary))
+    command.extend(flash_attn_args(runtime, binary))
     if rpc_endpoints:
         from backend.cluster.master import rpc_command_args
 
         command.extend(rpc_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
     return command
+
+
+def normalize_flash_attn(value: Any) -> str:
+    text = str(value or "auto").strip().lower()
+    if text in {"on", "1", "true", "yes"}:
+        return "on"
+    if text in {"off", "0", "false", "no"}:
+        return "off"
+    return "auto"
+
+
+_FLASH_FLAGS = {"-fa", "--flash-attn", "--flash-attention"}
+# Newer llama.cpp: "-fa, --flash-attn [on|off|auto]". Older builds take a bare -fa.
+_FLASH_VALUE_RE = re.compile(
+    r"(?:-fa|--flash-attn|--flash-attention)\b[^\n]{0,120}?(?:on\|off\|auto|auto\|on\|off)",
+    re.I,
+)
+
+
+def flash_attn_syntax(help_text: str = "", flags: set[str] | None = None) -> str:
+    """``value`` if the core wants ``-fa on|off|auto``, ``flag`` if it takes a bare ``-fa``, else ``""``."""
+    listed = flags is None or "--flash-attn" in flags or "-fa" in flags or "--flash-attention" in flags
+    if flags is not None and not listed:
+        return ""
+    if _FLASH_VALUE_RE.search(help_text or ""):
+        return "value"
+    if flags is not None and listed:
+        return "flag"
+    if help_text and ("--flash-attn" in help_text or "-fa " in help_text or help_text.startswith("-fa")):
+        return "flag"
+    return ""
+
+
+def _flash_flag_name(flags: set[str] | None, help_text: str = "") -> str:
+    if flags is not None:
+        if "--flash-attn" in flags:
+            return "--flash-attn"
+        if "-fa" in flags:
+            return "-fa"
+    if "--flash-attn" in (help_text or ""):
+        return "--flash-attn"
+    return "--flash-attn"
+
+
+def flash_attn_args(runtime: ServerRuntime, binary: Path) -> list[str]:
+    """v1.5.9m: map the server's Flash Attention setting to the installed llama-server flag.
+
+    Auto omits the flag (same as before this option existed). Extra flags that already
+    contain ``-fa`` / ``--flash-attn`` win. The value form is used when ``--help`` lists
+    ``on|off|auto``; otherwise On is a bare ``--flash-attn`` and Off is skipped.
+    """
+    mode = normalize_flash_attn((runtime.config or {}).get("flash_attn"))
+    if mode == "auto":
+        return []
+    if _user_flags(runtime.extra_flags) & _FLASH_FLAGS:
+        return []
+    from backend.runner.moe import help_output
+
+    help = help_output(binary)
+    flags = help[0] if help else None
+    text = help[1] if help else ""
+    syntax = flash_attn_syntax(text, flags)
+    if not syntax:
+        _flash_attn_warn(runtime, "Flash Attention is not listed by this llama.cpp core, or --help could not be read; the setting was not passed.")
+        return []
+    flag = _flash_flag_name(flags, text)
+    if mode == "on":
+        return [flag, "on"] if syntax == "value" else [flag]
+    if syntax == "value":
+        return [flag, "off"]
+    _flash_attn_warn(runtime, "This llama.cpp core only supports a bare --flash-attn (On); Off was not passed.")
+    return []
+
+
+def _flash_attn_warn(runtime: ServerRuntime, message: str) -> None:
+    try:
+        from backend.runner.manager import append_log
+
+        append_log("WARN", "llama-server", runtime.name or runtime.id, message)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def moe_command_args(runtime: ServerRuntime, binary: Path) -> list[str]:

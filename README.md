@@ -22,7 +22,14 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9l"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.5.9m"}`.
+
+## v1.5.9m highlights
+
+- **Flash Attention** is a per-server Auto / On / Off setting (Auto is the default and does not pass a flag). On start, Anvil maps it to the form your llama.cpp build supports: newer cores get `-fa on|off`, older ones a bare `--flash-attn`.
+- **Active Requests** on the telemetry page now includes in-flight image jobs, with the image model name plus size and steps when they are known.
+- **Inline negative prompts** in the image API: add `-negative_prompt …` (or `--negative_prompt`, `-negative-prompt`, `--neg`, or `negative_prompt:`) to the prompt. An explicit `negative_prompt` field still wins. This applies to `/v1/images`, the Settings test generator, Open WebUI and OpenBot.
+- **Windows / newer llama.cpp workers:** rpc-server is also recognised as `ggml-rpc-server` (the name in current CUDA builds such as b12977). A successful download now records `llama_build` and `rpc_server` in the worker config. After updating Aibackend, re-run worker setup so the new agent is fetched — the already-downloaded files are reused.
 
 ## v1.5.9l highlights
 
@@ -131,7 +138,7 @@ Anvil-LLM checks one of two channels (Settings → Advanced → Update Channels)
 | Channel | Branch | Versions |
 |---|---|---|
 | Stable (default) | `main` | `1.5.7`, `1.5.8`, `1.5.9`, `1.5.9a`, `1.5.9b`, `1.5.9c`, `1.5.9d` … |
-| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
+| Beta | `beta` (override with the `anvil_beta_branch` setting or `ANVIL_UPDATE_BRANCH`) | `1.5.9m`, `1.5.9l`, `1.5.9k`, `1.5.9j`, `1.5.9i`, `1.5.9h`, `1.5.9g`, `1.5.9f`, `1.5.9e`, `1.5.9-beta.1`, `1.5.9-beta.2` … |
 
 Publishing a Beta:
 

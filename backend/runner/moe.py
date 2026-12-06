@@ -43,7 +43,7 @@ GPU_ONLY = {"moe_cache_mib", "moe_cache_cpu_share"}
 VERIFIED_BUILD = "b12774"
 VENDORED_SCRIPT = Path(__file__).resolve().parent.parent / "vendor" / "llama_cpp" / "moe-cache-tune.py"
 
-_HELP_CACHE: dict[tuple[str, float, int], set[str]] = {}
+_HELP_CACHE: dict[tuple[str, float, int], tuple[set[str], str]] = {}
 _HELP_LOCK = Lock()
 _FLAG_RE = re.compile(r"(?<![\w-])(--?[a-zA-Z][a-zA-Z0-9-]*)")
 
@@ -53,8 +53,8 @@ def parse_help_flags(text: str) -> set[str]:
     return {match.group(1) for match in _FLAG_RE.finditer(text or "")}
 
 
-def help_flags(binary: Path | None) -> set[str] | None:
-    """Flags the installed llama-server supports (None when no binary / --help failed)."""
+def help_output(binary: Path | None) -> tuple[set[str], str] | None:
+    """``(flags, --help text)`` for the installed llama-server, or None if it cannot be read."""
     if binary is None:
         return None
     try:
@@ -78,8 +78,14 @@ def help_flags(binary: Path | None) -> set[str] | None:
     with _HELP_LOCK:
         if len(_HELP_CACHE) > 16:
             _HELP_CACHE.clear()
-        _HELP_CACHE[key] = flags
-    return flags
+        _HELP_CACHE[key] = (flags, text)
+    return flags, text
+
+
+def help_flags(binary: Path | None) -> set[str] | None:
+    """Flags the installed llama-server supports (None when no binary / --help failed)."""
+    result = help_output(binary)
+    return None if result is None else result[0]
 
 
 def _binary() -> Path | None:

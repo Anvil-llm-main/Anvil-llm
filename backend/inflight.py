@@ -156,16 +156,34 @@ def count_stream_tokens(chunk: bytes) -> int:
     return count
 
 
+def _image_views() -> list[dict[str, Any]]:
+    try:
+        from backend.engines.runners import list_running_image_jobs
+
+        return list_running_image_jobs()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def active(limit: int = MAX_LISTED) -> list[dict[str, Any]]:
     now = time.monotonic()
     with _LOCK:
         items = sorted(_ACTIVE.values(), key=lambda item: item.started)
-    return [item.view(now) for item in items[: max(0, int(limit))]]
+    views = [item.view(now) for item in items] + _image_views()
+    views.sort(key=lambda item: item.get("started_at") or 0)
+    return views[: max(0, int(limit))]
 
 
 def active_count() -> int:
     with _LOCK:
-        return len(_ACTIVE)
+        chat = len(_ACTIVE)
+    try:
+        from backend.engines.runners import running_image_job_count
+
+        images = running_image_job_count()
+    except Exception:  # noqa: BLE001
+        images = 0
+    return chat + images
 
 
 def busy_instances() -> set[str]:

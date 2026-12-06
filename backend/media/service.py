@@ -23,7 +23,9 @@ async def generate(
     """
     from backend.engines.runners import generate_images
     from backend.media import enhance
+    from backend.media.prompts import apply_negative_prompt
 
+    body = apply_negative_prompt(dict(body))
     mode = str(prompt_mode or "original").strip().lower()
     if mode not in RENDER_MODES:
         mode = "original"

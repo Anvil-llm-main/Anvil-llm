@@ -82,6 +82,8 @@ class ServerStartBody(BaseModel):
     # llama.cpp RPC. "skip" leaves unreachable workers out; "fail" refuses to start.
     rpc_workers: list[str] = Field(default_factory=list, max_length=32)
     rpc_policy: str = Field(default="skip", max_length=8)
+    # v1.5.9m: Flash Attention. "auto" omits the flag so existing servers keep current behaviour.
+    flash_attn: str = Field(default="auto", max_length=8)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -97,6 +99,19 @@ class ServerStartBody(BaseModel):
     sd_clip_g: str = Field(default="", max_length=4096)
     sd_t5xxl: str = Field(default="", max_length=4096)
     sd_llm: str = Field(default="", max_length=4096)
+
+
+    @field_validator("flash_attn")
+    @classmethod
+    def _check_flash_attn(cls, value: str) -> str:
+        text = str(value or "auto").strip().lower()
+        if text in {"", "auto", "default"}:
+            return "auto"
+        if text in {"on", "1", "true", "yes"}:
+            return "on"
+        if text in {"off", "0", "false", "no"}:
+            return "off"
+        raise ValueError("flash_attn must be auto, on or off.")
 
     @field_validator("kind")
     @classmethod
