@@ -17,6 +17,7 @@ def _bytes_to_gb(value: int) -> float:
 def prime_cpu() -> None:
     if psutil is not None:
         psutil.cpu_percent(interval=None)
+    prime_network()
 
 
 def _status_kb(pid: int, field: str) -> int:
@@ -136,4 +137,120 @@ def read_host() -> dict:
         "memory": memory_breakdown(mem),
         "uptime_seconds": uptime,
         "disk": disk_payload,
+    }
+
+
+# Virtual / overlay interfaces excluded from the host throughput total unless
+# they are the only ones present (so a container-only or Tailscale-only host
+# still shows traffic).
+_SKIP_IFACE_EXACT = frozenset({"lo", "lo0"})
+_SKIP_IFACE_PREFIXES = ("docker", "veth", "br-", "tailscale", "loopback")
+
+_net_prev: tuple[float, int, int] | None = None
+
+
+def _iface_skipped(name: str) -> bool:
+    lower = (name or "").strip().lower()
+    if not lower or lower in _SKIP_IFACE_EXACT:
+        return True
+    return lower.startswith(_SKIP_IFACE_PREFIXES)
+
+
+def _parse_proc_net_dev() -> dict[str, tuple[int, int]]:
+    """bytes_recv, bytes_sent per interface from /proc/net/dev."""
+    counters: dict[str, tuple[int, int]] = {}
+    try:
+        with open("/proc/net/dev", encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return counters
+    for line in lines[2:]:
+        if ":" not in line:
+            continue
+        name, rest = line.split(":", 1)
+        parts = rest.split()
+        if len(parts) < 9:
+            continue
+        try:
+            counters[name.strip()] = (int(parts[0]), int(parts[8]))
+        except ValueError:
+            continue
+    return counters
+
+
+def _pernic_counters() -> dict[str, tuple[int, int]]:
+    if psutil is not None:
+        try:
+            raw = psutil.net_io_counters(pernic=True) or {}
+            out: dict[str, tuple[int, int]] = {}
+            for name, stats in raw.items():
+                out[str(name)] = (int(getattr(stats, "bytes_recv", 0) or 0), int(getattr(stats, "bytes_sent", 0) or 0))
+            if out:
+                return out
+        except Exception:
+            pass
+    return _parse_proc_net_dev()
+
+
+def _selected_ifaces(pernic: dict[str, tuple[int, int]]) -> list[str]:
+    names = list(pernic.keys())
+    physical = [name for name in names if not _iface_skipped(name)]
+    return physical or names
+
+
+def _net_totals() -> tuple[int, int, list[str]]:
+    pernic = _pernic_counters()
+    ifaces = _selected_ifaces(pernic)
+    rx = tx = 0
+    for name in ifaces:
+        recv, sent = pernic.get(name, (0, 0))
+        rx += recv
+        tx += sent
+    return rx, tx, ifaces
+
+def prime_network() -> None:
+    """Take a baseline counter reading so the first rate sample is not a huge delta."""
+    global _net_prev
+    rx, tx, _ifaces = _net_totals()
+    _net_prev = (time.monotonic(), rx, tx)
+
+
+def read_network() -> dict:
+    """Live receive/transmit throughput in MB/s (1 MB = 1,000,000 bytes).
+
+    Rates are computed from counter deltas since the previous call (the 1s
+    telemetry sampler). Always available, independent of running jobs.
+    """
+    global _net_prev
+    rx_total, tx_total, ifaces = _net_totals()
+    now = time.monotonic()
+    rx_bps = tx_bps = 0.0
+    prev = _net_prev
+    if prev is not None:
+        prev_t, prev_rx, prev_tx = prev
+        dt = now - prev_t
+        if dt < 0.2 or dt > 15:
+            # Too soon (prime then immediate snapshot) or a long gap (sleep):
+            # keep a zero reading and refresh the baseline.
+            _net_prev = (now, rx_total, tx_total)
+            return {
+                "rx_bytes_per_sec": 0.0,
+                "tx_bytes_per_sec": 0.0,
+                "rx_mb_per_sec": 0.0,
+                "tx_mb_per_sec": 0.0,
+                "interfaces": ifaces,
+            }
+        if rx_total >= prev_rx:
+            rx_bps = (rx_total - prev_rx) / dt
+        if tx_total >= prev_tx:
+            tx_bps = (tx_total - prev_tx) / dt
+    _net_prev = (now, rx_total, tx_total)
+    rx_mbs = rx_bps / 1_000_000
+    tx_mbs = tx_bps / 1_000_000
+    return {
+        "rx_bytes_per_sec": round(rx_bps, 1),
+        "tx_bytes_per_sec": round(tx_bps, 1),
+        "rx_mb_per_sec": round(rx_mbs, 5),
+        "tx_mb_per_sec": round(tx_mbs, 5),
+        "interfaces": ifaces,
     }

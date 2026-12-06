@@ -730,7 +730,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9r";
+    const label = data?.version ? `v${data.version}` : "v1.5.9s";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2900,6 +2900,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   const emulated = document.getElementById("telemetry-emulated-badge");
   if (emulated) emulated.hidden = !snapshot.emulated;
   applyThroughput(snapshot);
+  applyNetworkThroughput(snapshot);
   paintIdleCharts();
 }
 
@@ -2927,6 +2928,81 @@ function applyRamBreakdown(ram) {
 function formatTps(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n.toFixed(1) : "0.0";
+}
+
+function networkRates(snapshot) {
+  const net = (snapshot && (snapshot.network || snapshot.host?.network)) || {};
+  const fromBytes = (bytes, mbs) => {
+    const raw = Number(bytes);
+    if (Number.isFinite(raw) && raw >= 0) return raw / 1_000_000;
+    const fallback = Number(mbs);
+    return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
+  };
+  return {
+    rx: fromBytes(net.rx_bytes_per_sec, net.rx_mb_per_sec),
+    tx: fromBytes(net.tx_bytes_per_sec, net.tx_mb_per_sec),
+  };
+}
+
+function formatRateMBs(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "0.0";
+  if (n >= 100) return n.toFixed(0);
+  if (n >= 10) return n.toFixed(1);
+  if (n >= 1) return n.toFixed(1);
+  if (n >= 0.01) return n.toFixed(2);
+  return n.toFixed(3);
+}
+
+function formatRateLabel(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return { value: "0.0", unit: "MB/s", text: "0.0 MB/s" };
+  if (n >= 1) {
+    const valueText = formatRateMBs(n);
+    return { value: valueText, unit: "MB/s", text: `${valueText} MB/s` };
+  }
+  const kbs = n * 1000;
+  const valueText = kbs >= 10 ? kbs.toFixed(0) : kbs >= 1 ? kbs.toFixed(1) : kbs.toFixed(2);
+  return { value: valueText, unit: "KB/s", text: `${valueText} KB/s` };
+}
+
+function networkScaleMax(peak) {
+  const grown = Math.max(0, Number(peak) || 0) * 1.15;
+  if (grown <= 1) return 1;
+  if (grown <= 5) return 5;
+  if (grown <= 10) return 10;
+  if (grown <= 25) return 25;
+  if (grown <= 50) return 50;
+  if (grown <= 125) return 125;
+  return niceCeiling(grown);
+}
+
+function applyNetworkThroughput(snapshot) {
+  const strip = document.getElementById("net-strip");
+  if (!strip) return;
+  const { rx, tx } = networkRates(snapshot);
+  const current = rx + tx;
+  const series = seriesFromHistory("net");
+  const historyPeak = series.reduce((max, value) => Math.max(max, Number(value) || 0), current);
+  const prev = series.length >= 2 ? Number(series[series.length - 2]) || 0 : current;
+  const busy = current >= 0.01;
+  strip.classList.toggle("is-active", busy);
+  const currentFmt = formatRateLabel(current);
+  const value = document.getElementById("net-value");
+  if (value) value.textContent = currentFmt.value;
+  const unit = document.getElementById("net-unit");
+  if (unit) unit.textContent = currentFmt.unit;
+  const state = document.getElementById("net-state");
+  if (state) {
+    state.textContent = busy ? "Active" : "Idle";
+    state.classList.toggle("is-live", busy);
+  }
+  const sub = document.getElementById("net-sub");
+  if (sub) sub.textContent = `↓ rx ${formatRateLabel(rx).text} · ↑ tx ${formatRateLabel(tx).text}`;
+  const peakEl = document.getElementById("net-peak");
+  if (peakEl) peakEl.textContent = formatRateLabel(historyPeak).text;
+  const lastEl = document.getElementById("net-last");
+  if (lastEl) lastEl.textContent = formatRateLabel(prev).text;
 }
 
 function applyThroughput(snapshot) {
@@ -3024,6 +3100,12 @@ function seriesFromHistory(key) {
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
     if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
     if (key === "pp") return Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+    if (key === "net" || key === "net-rx" || key === "net-tx") {
+      const rates = networkRates(snapshot);
+      if (key === "net-rx") return rates.rx;
+      if (key === "net-tx") return rates.tx;
+      return rates.rx + rates.tx;
+    }
     return 0;
   });
 }
@@ -3138,7 +3220,9 @@ function paintIdleCharts() {
     const parent = canvas.parentElement;
     const cssWidth = Math.max(parent?.clientWidth || canvas.clientWidth || 200, 80);
     const cssHeight = Number(canvas.dataset.height) || 72;
-    const isTps = canvas.dataset.series === "tps" || canvas.dataset.series === "pp";
+    const seriesKey = canvas.dataset.series || "";
+    const isTps = seriesKey === "tps" || seriesKey === "pp";
+    const isNet = seriesKey === "net" || seriesKey === "net-rx" || seriesKey === "net-tx";
     const dpr = window.devicePixelRatio || 1;
 
     canvas.width = Math.round(cssWidth * dpr);
@@ -3151,13 +3235,18 @@ function paintIdleCharts() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-    const series = seriesFromHistory(canvas.dataset.series || "");
+    const series = seriesFromHistory(seriesKey);
     const values = series.length ? series : [0];
-    const maxVal = isTps
-      ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
-      : sparklineMax(values);
-    const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${canvas.dataset.series}"]`);
-    if (scale) scale.textContent = isTps ? `scale: 0–${maxVal} tok/s` : `scale: 0–${maxVal}%`;
+    const maxVal = isNet
+      ? networkScaleMax(Math.max(...values, 0))
+      : isTps
+        ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
+        : sparklineMax(values);
+    const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
+    if (scale) {
+      const unit = isNet ? (canvas.dataset.unit || "MB/s") : isTps ? "tok/s" : "%";
+      scale.textContent = `scale: 0–${maxVal} ${unit}`;
+    }
 
     ctx.strokeStyle = grid;
     ctx.lineWidth = gridWidth;

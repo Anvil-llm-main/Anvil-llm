@@ -8,7 +8,7 @@ from collections import deque
 from backend import throughput
 from backend.telemetry import history as long_history
 from backend.telemetry.gpu import read_gpus
-from backend.telemetry.host import prime_cpu, read_host
+from backend.telemetry.host import prime_cpu, read_host, read_network
 
 HISTORY_SECONDS = 60
 
@@ -102,6 +102,8 @@ def history_point(snapshot: dict, gpu: str | int | None = "all") -> dict:
         "gpu_power_w": selected.get("power_w"),
         "tokens_per_sec": (filtered.get("throughput") or {}).get("tokens_per_sec", 0.0),
         "prompt_tokens_per_sec": (filtered.get("throughput") or {}).get("prompt_tokens_per_sec", 0.0),
+        "rx_mb_per_sec": (filtered.get("network") or {}).get("rx_mb_per_sec", 0.0),
+        "tx_mb_per_sec": (filtered.get("network") or {}).get("tx_mb_per_sec", 0.0),
         "memory_cached_gb": ram.get("cached_gb", 0.0),
         "memory_model_mmap_gb": ram.get("model_mmap_gb", 0.0),
     }
@@ -118,6 +120,7 @@ def take_snapshot() -> dict:
         "gpu": gpu.get("gpu"),
         "emulated": False,
         "throughput": throughput.snapshot(),
+        "network": read_network(),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
     try:

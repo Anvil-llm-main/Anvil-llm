@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9s
+
+- Telemetry: an always-on Network card sits directly above Prompt Processing, in the same strip layout. It shows live receive and transmit throughput for the Anvil host (sum of physical NICs, excluding lo, docker*, veth*, br-* and tailscale* unless those are the only interfaces), a sparkline auto-scaled to 125 MB/s for a 1Gb link and higher if needed, plus current, peak and last rates. Not tied to a running job.
+
 ## v1.5.9r
 
 - Cluster tab: the Add a worker section now has one command box with Linux, Windows PowerShell and Windows Command Prompt buttons. The hint under the heading follows the selected platform, Show/Copy act on the visible command, and the last choice is remembered (Windows browsers default to PowerShell).
