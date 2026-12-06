@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.9q
+
+- Windows worker installer: re-running `anvil-worker.bat` from its install folder no longer fails with "Cannot overwrite the item ... with itself". It only copies itself into the install folder when run from somewhere else.
+
 ## v1.5.9p
 
 Feature: **RPC tensor cache** on cluster workers. `ggml-rpc-server` / `rpc-server` is started with `-c` (`--cache`) and `LLAMA_CACHE` set to the worker install's `rpc-cache` folder (`%LOCALAPPDATA%\Anvil-Worker\rpc-cache` on Windows, under the worker home on Linux). The directory is created up front (helps older Windows builds). The worker status page and CLI status show the cache path and size. Cache is on by default; set `"rpc_cache": false` in the worker config to turn it off.

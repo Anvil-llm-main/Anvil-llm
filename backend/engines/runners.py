@@ -549,7 +549,7 @@ async def _generate_images_impl(
         extra = _extra("image")
     if not binary or not model:
         raise _not_ready("image")
-    # v1.5.9p: Pony quality tags, applied once the resolved model name is known,
+    # v1.5.9q: Pony quality tags, applied once the resolved model name is known,
     # after any prompt rewrite, so Telegram / WebUI / OpenBot / the API all get them.
     try:
         from backend.media.prompts import apply_pony_quality_tags

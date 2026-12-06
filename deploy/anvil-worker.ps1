@@ -148,10 +148,14 @@ function Get-AgentFromMaster([string]$MasterUrl) {
     }
     $self = $PSCommandPath
     if ($self) {
-        Copy-Item $self (Join-Path $InstallDir "anvil-worker.ps1") -Force
-        $bat = Join-Path (Split-Path -Parent $self) "anvil-worker.bat"
-        if (Test-Path $bat) {
-            Copy-Item $bat (Join-Path $InstallDir "anvil-worker.bat") -Force
+        $srcDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $self)).TrimEnd('\')
+        $dstDir = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+        if ($srcDir -ine $dstDir) {
+            Copy-Item $self (Join-Path $InstallDir "anvil-worker.ps1") -Force
+            $bat = Join-Path $srcDir "anvil-worker.bat"
+            if (Test-Path $bat) {
+                Copy-Item $bat (Join-Path $InstallDir "anvil-worker.bat") -Force
+            }
         }
     }
 }

@@ -902,7 +902,7 @@ def test_frontend_gate_wiring():
 
 
 # ---------------------------------------------------------------------------------------
-# 1.5.9p: worker-hosted local llama-server
+# 1.5.9q: worker-hosted local llama-server
 # ---------------------------------------------------------------------------------------
 def test_local_server_path_validation_and_endpoints(tmp_path):
     from backend.cluster import agent as ag
