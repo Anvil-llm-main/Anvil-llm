@@ -2,7 +2,14 @@
 
 All notable changes to Anvil-LLM are documented here.
 
-## v1.5.9k
+## v1.5.9l
+
+Fix: **Windows worker join command, Cluster card layout, and llama.cpp download.**
+
+- The Cluster tab's Windows command is now a native PowerShell one-liner (safe to paste into PowerShell 5.1 or 7). There is a separate, labelled Command Prompt (cmd.exe) command — the previous `powershell -Command "..."` form expanded `$m` / `$p` too early when pasted into PowerShell.
+- The Add a worker card wraps text, uses full-width command boxes and spaced labels (cluster CSS was trapped in an unclosed mobile `@media` query, so desktop used tiny default textareas). Copy fills the boxes without pressing Show first.
+- The master no longer reports a fake llama.cpp build of `b1` (from `version: 1.1.1`). It now requires a 3–6 digit build number from `llama-server --version` or install metadata. Workers that are given a missing or invalid tag fetch the closest nightly (CUDA 12, then Vulkan, then CPU), warn that RPC versions should match, and print a clear error instead of joining silently without `rpc-server`. GitHub's `/releases/latest` (the v1.x tag, which has no binaries) is not used as the download source.
+
 
 Feature: **Windows cluster worker** so a Windows 11 PC (for example one with an RTX 3060) can join an Anvil-LLM master as an `anvil-worker`.
 

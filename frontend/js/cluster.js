@@ -235,20 +235,26 @@ async function rotateToken() {
   }
 }
 
+function fitCommandBox(el) {
+  if (!el) return;
+  el.hidden = false;
+  el.style.height = "auto";
+  el.style.height = `${Math.max(el.scrollHeight + 2, 96)}px`;
+}
+
 async function showJoinCommand() {
   const linux = document.getElementById("cluster-command");
   const windows = document.getElementById("cluster-command-windows");
-  if (!linux && !windows) return;
+  const windowsCmd = document.getElementById("cluster-command-windows-cmd");
+  if (!linux && !windows && !windowsCmd) return;
   try {
     const data = await ctx.api(`/api/cluster/join-command?master=${encodeURIComponent(masterAddress())}`);
-    if (linux) {
-      linux.value = data.command || "";
-      linux.hidden = false;
-    }
-    if (windows) {
-      windows.value = data.windows_command || "";
-      windows.hidden = false;
-    }
+    if (linux) linux.value = data.command || "";
+    if (windows) windows.value = data.windows_command || "";
+    if (windowsCmd) windowsCmd.value = data.windows_cmd_command || "";
+    fitCommandBox(linux);
+    fitCommandBox(windows);
+    fitCommandBox(windowsCmd);
   } catch (error) {
     ctx.showToast(error.message, "error");
   }
@@ -282,6 +288,11 @@ function bind() {
   document.getElementById("cluster-command-windows-copy")?.addEventListener("click", async () => {
     await showJoinCommand();
     copyField("cluster-command-windows");
+  });
+  document.getElementById("cluster-command-windows-cmd-show")?.addEventListener("click", showJoinCommand);
+  document.getElementById("cluster-command-windows-cmd-copy")?.addEventListener("click", async () => {
+    await showJoinCommand();
+    copyField("cluster-command-windows-cmd");
   });
   document.getElementById("cluster-refresh")?.addEventListener("click", () => loadCluster({ quiet: false }));
 }

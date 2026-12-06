@@ -7436,12 +7436,52 @@ a.btn[hidden] {
 @media (max-width: 640px) {
   .segmented-option span { padding: 8px 12px; }
   .generated-table th:nth-child(2), .generated-table td:nth-child(2) { display: none; }
+}
 
 /* Stage 4c-5: Cluster tab (Pro feature) */
-.cluster-root { display: grid; gap: 16px; }
-.cluster-steps { margin: 0 0 8px; padding-left: 20px; color: var(--text-dim); }
-.cluster-copy-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin: 8px 0; }
-.cluster-command { width: 100%; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; resize: vertical; }
+.cluster-root { display: grid; gap: 16px; min-width: 0; }
+.cluster-join-card p,
+.cluster-join-card li,
+.cluster-join-card .hint {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.cluster-steps { margin: 0 0 12px; padding-left: 1.3rem; color: var(--text-dim); display: grid; gap: 6px; }
+.cluster-join-card > .hint { margin: 0 0 8px; }
+.cluster-command-block {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  min-width: 0;
+}
+.cluster-command-block .cluster-command-label {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cluster-command-block > .hint { margin: 0; }
+.cluster-command {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 6.5rem;
+  padding: 10px 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  resize: vertical;
+}
+.cluster-command-block .btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cluster-copy-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin: 18px 0 8px; }
 .cluster-table td { vertical-align: top; }
 .cluster-name { display: flex; align-items: center; gap: 8px; }
 .cluster-actions { flex-wrap: wrap; gap: 6px; }
@@ -7459,6 +7499,7 @@ a.btn[hidden] {
 .cluster-fieldset .cluster-pick { display: grid; gap: 6px; }
 @media (max-width: 720px) {
   .cluster-copy-row { grid-template-columns: 1fr; }
+  .cluster-command { min-height: 8rem; }
   .cluster-table th:nth-child(3), .cluster-table td:nth-child(3),
   .cluster-table th:nth-child(5), .cluster-table td:nth-child(5) { display: none; }
 }

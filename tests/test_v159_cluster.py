@@ -184,7 +184,14 @@ def test_token_rotation_and_join_command(cluster):
     cmd = data["command"]
     assert "https://192.168.1.143/cluster/anvil-worker.sh" in cmd and f"--token {new}" in cmd and "--insecure" in cmd
     win = data["windows_command"]
+    assert "Set-ExecutionPolicy -Scope Process Bypass" in win
+    assert win.strip().startswith("Set-ExecutionPolicy")
+    assert "powershell -NoProfile -ExecutionPolicy Bypass -Command" not in win
+    assert "$m=" in win and "$p=Join-Path $env:TEMP" in win
     assert "anvil-worker.ps1" in win and f"-Token '{new}'" in win and "-Insecure" in win and "192.168.1.143" in win
+    cmd = data["windows_cmd_command"]
+    assert cmd.startswith("powershell -NoProfile -ExecutionPolicy Bypass -Command")
+    assert "anvil-worker.ps1" in cmd and f"-Token '{new}'" in cmd and "-Insecure" in cmd
     assert client.get("/api/cluster/join-command", params={"master": "javascript:alert(1)"}).status_code == 400
 
 
@@ -521,6 +528,54 @@ def test_v1_routes_to_worker_endpoint(cluster):
 # ---------------------------------------------------------------------------------------
 # 6. the anvil-worker agent (mock master + fake rpc-server binary)
 # ---------------------------------------------------------------------------------------
+def test_parse_llama_build_rejects_fake_b1():
+    from backend.cluster.master import parse_llama_build
+
+    assert parse_llama_build("version: 1") == ""
+    assert parse_llama_build("version: 1.1.1") == ""
+    assert parse_llama_build("b1") == ""
+    assert parse_llama_build("version: 6123 (abcdef)") == "b6123"
+    assert parse_llama_build("llama server version: 1.1.1 (b13032)") == "b13032"
+    assert parse_llama_build("llama-b13032-bin-win-cuda-12.4-x64.zip") == "b13032"
+
+
+def test_valid_build_tag_and_release_fallback(monkeypatch):
+    from backend.cluster import agent
+
+    assert agent._valid_build_tag("b1") == ""
+    assert agent._valid_build_tag("b12") == ""
+    assert agent._valid_build_tag("b6123") == "b6123"
+    assert agent._valid_build_tag("13032") == "b13032"
+
+    nightly = {
+        "tag_name": "b13032",
+        "assets": [
+            {"name": "llama-b13032-bin-win-cuda-12.4-x64.zip", "browser_download_url": "http://example/cuda.zip"},
+            {"name": "cudart-llama-bin-win-cuda-12.4-x64.zip", "browser_download_url": "http://example/cudart.zip"},
+            {"name": "llama-b13032-bin-win-cpu-x64.zip", "browser_download_url": "http://example/cpu.zip"},
+            {"name": "llama-b13032-bin-win-vulkan-x64.zip", "browser_download_url": "http://example/vk.zip"},
+        ],
+    }
+
+    def fake_json(url: str):
+        if url.endswith("/releases/latest"):
+            return {"tag_name": "v1.1.1", "assets": [{"name": "nightly-tag.txt"}]}
+        if "releases?per_page" in url:
+            return [{"tag_name": "v1.1.1", "assets": [{"name": "nightly-tag.txt"}]}, nightly]
+        raise RuntimeError(url)
+
+    notes: list[str] = []
+    monkeypatch.setattr(agent, "_github_json", fake_json)
+    monkeypatch.setattr(agent, "_release_from_html", lambda tag: None)
+    monkeypatch.setattr(agent.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(agent, "_arch_token", lambda: "x64")
+    release, backend, asset = agent._select_release("b1", "cuda", say=notes.append)
+    assert release["tag_name"] == "b13032"
+    assert backend == "cuda"
+    assert asset["name"] == "llama-b13032-bin-win-cuda-12.4-x64.zip"
+    assert any("not a real nightly" in line or "b1" in line for line in notes)
+
+
 def test_agent_pick_asset():
     from backend.cluster import agent
 
@@ -663,7 +718,7 @@ def test_agent_removed_by_master(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------------------
 def test_cluster_ui_wiring():
     assert 'data-tab="cluster"' in INDEX and 'id="view-cluster"' in INDEX
-    for element in ("cluster-command", "cluster-command-windows", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
+    for element in ("cluster-command", "cluster-command-windows", "cluster-command-windows-cmd", "cluster-token", "cluster-token-rotate", "cluster-workers-body"):
         assert f'id="{element}"' in INDEX
     assert 'from "./cluster.js"' in APP and "...clusterStartFields(server)" in APP
     assert "bindClusterControls(panel, server" in APP and "${clusterFieldset()}" in APP

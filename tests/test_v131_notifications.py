@@ -14,10 +14,10 @@ class NotificationUxTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
-        self.assertIn('__version__ = "1.5.9k"', init)
-        self.assertIn('version = "1.5.9k"', pyproject)
-        self.assertIn("v1.5.9k", index)
-        self.assertIn('"v1.5.9k"', app)
+        self.assertIn('__version__ = "1.5.9l"', init)
+        self.assertIn('version = "1.5.9l"', pyproject)
+        self.assertIn("v1.5.9l", index)
+        self.assertIn('"v1.5.9l"', app)
 
     def test_bell_and_popover_markup(self):
         index = (ROOT / "frontend/index.html").read_text()

@@ -100,17 +100,46 @@ def _client_host(request: Request) -> str:
     return store.clean_host(host)
 
 
+def parse_llama_build(text: str) -> str:
+    """Return a real llama.cpp nightly tag such as ``b6123``, or ``""``.
+
+    ``version: 1.1.1`` must not become ``b1``: only a 3–6 digit build number is accepted
+    (from ``b6123`` or ``version: 6123 (abcdef)``).
+    """
+    raw = str(text or "")
+    match = re.search(r"\bb(\d{3,6})\b", raw, re.I) or re.search(r"version:\s*(\d{3,6})\b", raw, re.I)
+    return f"b{int(match.group(1))}" if match else ""
+
+
 def master_llama_build() -> str:
     """``b6123`` for the master's installed llama.cpp core (workers fetch the same build:
-    the RPC protocol must match on both ends)."""
+    the RPC protocol must match on both ends). Never reports a fake tag such as ``b1``."""
+    texts: list[str] = []
     try:
-        from backend.updater.core import find_llama_server, llama_server_version
+        from backend.updater.core import _paths, _read_cache, find_llama_server, llama_server_version
 
-        text = llama_server_version(find_llama_server()) or ""
+        texts.append(llama_server_version(find_llama_server()) or "")
+        cache = _read_cache() or {}
+        release = cache.get("release") if isinstance(cache, dict) else None
+        if isinstance(release, dict):
+            texts.extend([str(release.get("tag") or ""), str(release.get("name") or ""), str(release.get("asset") or "")])
+            asset = release.get("asset")
+            if isinstance(asset, dict):
+                texts.extend([str(asset.get("name") or ""), str(asset.get("url") or "")])
+        current = _paths()["current"]
+        if current.exists():
+            texts.append(current.name)
+            try:
+                texts.extend(path.name for path in current.rglob("*") if path.name)
+            except OSError:
+                pass
     except Exception:  # noqa: BLE001
-        text = ""
-    match = re.search(r"version:\s*(\d+)", text) or re.search(r"\bb(\d{3,6})\b", text)
-    return f"b{match.group(1)}" if match else ""
+        pass
+    for text in texts:
+        tag = parse_llama_build(text)
+        if tag:
+            return tag
+    return ""
 
 
 def _servers_using(worker_id: str) -> list[Any]:
@@ -438,26 +467,39 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
         f"curl -fsSL{insecure} {base}/cluster/anvil-worker.sh | sudo bash -s -- "
         f"--master {base} --token {token}{flag}"
     )
-    return {"command": command, "windows_command": _windows_join_command(base, token), "master": base}
+    return {
+        "command": command,
+        "windows_command": _windows_powershell_command(base, token),
+        "windows_cmd_command": _windows_cmd_command(base, token),
+        "master": base,
+    }
 
 
-def _windows_join_command(base: str, token: str) -> str:
-    """One-liner for Windows PowerShell (skips the master's self-signed certificate when using HTTPS)."""
+def _windows_powershell_command(base: str, token: str) -> str:
+    """Native PowerShell one-liner. Safe to paste into PowerShell 5.1 or pwsh 7 (not cmd)."""
     insecure = " -Insecure" if base.startswith("https://") else ""
-    prefix = ""
-    if base.startswith("https://"):
-        prefix = (
-            "Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;"
-            "public class AnvilTrustAll:ICertificatePolicy{"
-            "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}';"
-            "[Net.ServicePointManager]::CertificatePolicy=New-Object AnvilTrustAll;"
-            "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
-        )
-    inner = (
-        f"{prefix}$m='{base}'; $p=Join-Path $env:TEMP 'anvil-worker.ps1'; "
-        "Invoke-WebRequest ($m+'/cluster/anvil-worker.ps1') -OutFile $p -UseBasicParsing; "
+    # ICertificatePolicy works in Windows PowerShell 5.1; pwsh 7 uses -SkipCertificateCheck.
+    # This is a native script (not powershell -Command "..."), so $m / $p / $env:TEMP
+    # are only expanded when the pasted command actually runs.
+    return (
+        "Set-ExecutionPolicy -Scope Process Bypass -Force; "
+        "if (-not ('AnvilTrustAll' -as [type])) { "
+        "try { Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;"
+        "public class AnvilTrustAll:ICertificatePolicy{"
+        "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}' } catch {} }; "
+        "try { [Net.ServicePointManager]::CertificatePolicy = New-Object AnvilTrustAll } catch {}; "
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+        f"$m='{base}'; $p=Join-Path $env:TEMP 'anvil-worker.ps1'; "
+        "$iwr = @{ Uri = ($m+'/cluster/anvil-worker.ps1'); OutFile = $p; UseBasicParsing = $true }; "
+        "if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('SkipCertificateCheck')) { $iwr.SkipCertificateCheck = $true }; "
+        "Invoke-WebRequest @iwr; "
         f"& $p -Master $m -Token '{token}'{insecure}"
     )
+
+
+def _windows_cmd_command(base: str, token: str) -> str:
+    """Command Prompt (cmd.exe) one-liner. Do not paste this into PowerShell."""
+    inner = _windows_powershell_command(base, token).replace('"', '\"')
     return 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + inner + '"'
 
 

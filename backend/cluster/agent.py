@@ -553,10 +553,159 @@ def pick_cudart_asset(assets: list[dict], arch: str | None = None, cuda_major: i
     return best
 
 
-def _github_json(url: str) -> dict:
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "anvil-worker"})
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
-        return json.loads(response.read().decode())
+def _http_get(url: str, timeout: float = 30) -> bytes:
+    request = urllib.request.Request(
+        url,
+        headers={"Accept": "application/vnd.github+json, text/html, */*", "User-Agent": "anvil-worker"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        return response.read()
+
+
+def _github_json(url: str):
+    return json.loads(_http_get(url).decode())
+
+
+def _valid_build_tag(build: str) -> str:
+    text = str(build or "").strip()
+    if re.fullmatch(r"b\d{3,6}", text, re.I):
+        return "b" + str(int(text[1:]))
+    if re.fullmatch(r"\d{3,6}", text):
+        return f"b{int(text)}"
+    return ""
+
+
+def _assets_from_html(html: str) -> list[dict]:
+    assets: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for tag, name in re.findall(
+        r'/releases/download/([^/"\s]+)/([^"\s]+\.(?:zip|tar\.gz))', html, re.I
+    ):
+        key = (tag, name)
+        if key in seen:
+            continue
+        seen.add(key)
+        assets.append({
+            "name": name,
+            "browser_download_url": f"https://github.com/{LLAMA_REPO}/releases/download/{tag}/{name}",
+            "tag_name": tag,
+        })
+    return assets
+
+
+def _release_from_html(tag: str) -> dict | None:
+    for url in (
+        f"https://github.com/{LLAMA_REPO}/releases/expanded_assets/{tag}",
+        f"https://github.com/{LLAMA_REPO}/releases/tag/{tag}",
+    ):
+        try:
+            html = _http_get(url, timeout=30).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            continue
+        assets = _assets_from_html(html)
+        if assets:
+            return {"tag_name": tag, "assets": assets}
+    return None
+
+
+def _release_has_binaries(release: dict | None) -> bool:
+    if not isinstance(release, dict):
+        return False
+    return any(str(a.get("name") or "").endswith((".zip", ".tar.gz")) for a in (release.get("assets") or []))
+
+
+def _binary_releases(say=print) -> list[dict]:
+    """Recent llama.cpp releases that actually contain binaries.
+
+    GitHub's /releases/latest is the stable v1.x tag and often only ships
+    nightly-tag.txt, so it is never used as the binary source.
+    """
+    releases: list[dict] = []
+    try:
+        data = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases?per_page=30")
+        if isinstance(data, list):
+            releases = [item for item in data if isinstance(item, dict)]
+    except Exception as exc:  # noqa: BLE001
+        say(f"  GitHub API unavailable ({exc}); trying the releases page instead.")
+    if not releases:
+        try:
+            html = _http_get(f"https://github.com/{LLAMA_REPO}/releases", timeout=30).decode("utf-8", "replace")
+        except Exception as exc:  # noqa: BLE001
+            say(f"  Could not read the llama.cpp releases page: {exc}")
+            return []
+        tags: list[str] = []
+        for tag in re.findall(r"/releases/tag/(b\d{3,6})", html, re.I):
+            if tag not in tags:
+                tags.append(tag)
+        for tag in tags[:8]:
+            rel = _release_from_html(tag)
+            if rel:
+                releases.append(rel)
+    return [rel for rel in releases if _release_has_binaries(rel)]
+
+
+def _fallback_backends(backend: str) -> list[str]:
+    primary = (backend or "cpu").lower()
+    backends = [primary]
+    if primary in {"cuda", "cuda12"}:
+        for name in ("vulkan", "cpu"):
+            if name not in backends:
+                backends.append(name)
+    return backends
+
+
+def _select_release(build: str, backend: str, say=print) -> tuple[dict, str, dict]:
+    """Pick a release+asset, falling back to a nearby nightly if the requested tag is missing."""
+    backends = _fallback_backends(backend)
+    requested = _valid_build_tag(build)
+    if build and not requested:
+        say(f"  The master reported llama.cpp build '{build}', which is not a real nightly tag; looking up a current build.")
+    candidates: list[dict] = []
+    if requested:
+        rel = None
+        try:
+            rel = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/tags/{requested}")
+        except Exception as exc:  # noqa: BLE001
+            say(f"  Build {requested} was not found via the GitHub API ({exc}); checking the releases page …")
+            rel = _release_from_html(requested)
+        if _release_has_binaries(rel if isinstance(rel, dict) else None):
+            candidates.append(rel)
+        elif requested:
+            say(f"  llama.cpp {requested} has no downloadable binaries (or the tag does not exist).")
+
+    def _pick(rel: dict) -> tuple[str, dict] | None:
+        assets = rel.get("assets") or []
+        for name in backends:
+            asset = pick_asset(assets, name)
+            if asset:
+                return name, asset
+        return None
+
+    for rel in candidates:
+        found = _pick(rel)
+        if found:
+            return rel, found[0], found[1]
+
+    for rel in _binary_releases(say):
+        found = _pick(rel)
+        if not found:
+            continue
+        tag = str(rel.get("tag_name") or "unknown")
+        chosen, asset = found
+        if requested and tag != requested:
+            say(
+                f"  WARNING: using llama.cpp {tag} because {requested} was not available. "
+                "The RPC protocol should match the master's build; if chat fails, update llama.cpp on the master."
+            )
+        elif not requested:
+            say(f"  Using llama.cpp {tag}.")
+        if chosen != backends[0]:
+            say(f"  No {backends[0]} build in {tag}; falling back to {chosen} ({asset['name']}).")
+        return rel, chosen, asset
+    raise RuntimeError(
+        f"llama.cpp has no {'/'.join(backends)} build for {platform.system()} {_arch_token()}"
+        + (f" (looked for {requested})" if requested else " (looked at recent nightly releases, not GitHub 'latest')")
+    )
 
 
 def _safe_extract(archive: Path, dest: Path) -> None:
@@ -601,19 +750,9 @@ def _safe_extract(archive: Path, dest: Path) -> None:
 
 
 def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
-    """Download the llama.cpp release (same build as the master when known) and return rpc-server."""
-    url = f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/tags/{build}" if build else f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/latest"
-    try:
-        release = _github_json(url)
-    except Exception as exc:  # noqa: BLE001
-        if not build:
-            raise RuntimeError(f"could not read llama.cpp releases: {exc}") from exc
-        say(f"  Build {build} not found ({exc}); using the latest release instead.")
-        release = _github_json(f"{GITHUB_API}/repos/{LLAMA_REPO}/releases/latest")
-    tag = str(release.get("tag_name") or build or "latest")
-    asset = pick_asset(release.get("assets") or [], backend)
-    if not asset:
-        raise RuntimeError(f"llama.cpp {tag} has no {backend} build for {platform.system()} {_arch_token()}")
+    """Download a llama.cpp release (same build as the master when it exists) and return rpc-server."""
+    release, backend, asset = _select_release(build, backend, say)
+    tag = str(release.get("tag_name") or _valid_build_tag(build) or "nightly")
     dest = home_dir() / "llama" / tag
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -713,7 +852,17 @@ class RpcSupervisor:
             cmd += ["-d", str(self.cfg["rpc_device"])]
         return cmd
 
+    def _reload_rpc_config(self) -> None:
+        try:
+            disk = load_config()
+        except Exception:  # noqa: BLE001
+            return
+        for key in ("rpc_server", "llama_build", "rpc_port", "rpc_bind", "rpc_cache", "rpc_threads", "rpc_device"):
+            if disk.get(key) not in (None, ""):
+                self.cfg[key] = disk[key]
+
     def _spawn(self) -> None:
+        self._reload_rpc_config()
         binary = find_rpc_server(self.cfg)
         self.binary = binary
         if binary is None:
@@ -755,7 +904,7 @@ class RpcSupervisor:
                         if time.time() - self.started_at > 60:
                             backoff = 1.0
                     self._spawn()
-                    wait = backoff
+                    wait = 5.0 if self.binary is None else backoff
                     backoff = min(30.0, backoff * 2)
                 else:
                     wait = 1.0
@@ -1032,6 +1181,21 @@ def install_scheduled_task(say=print) -> bool:
     return True
 
 
+def restart_autostart(say=print) -> None:
+    """Restart a running worker so it picks up a rpc-server that was just installed."""
+    if is_windows() and shutil.which("schtasks"):
+        subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], check=False, capture_output=True)
+        time.sleep(0.4)
+        result = subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], check=False, capture_output=True)
+        if result.returncode == 0:
+            say(f"  Restarted scheduled task '{TASK_NAME}' so it uses the rpc-server just installed.")
+        return
+    if shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
+        result = subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False, capture_output=True)
+        if result.returncode == 0:
+            say(f"  Restarted service '{SERVICE_NAME}' so it uses the rpc-server just installed.")
+
+
 def remove_scheduled_task() -> None:
     if not is_windows() or not shutil.which("schtasks"):
         return
@@ -1121,27 +1285,57 @@ def cmd_join(args, say=print) -> int:
     })
     save_config(cfg)
     say(f"  Joined. Worker id {cfg['worker_id']}.")
-    # rpc-server must be the same llama.cpp build as the master (the RPC protocol is versioned).
+    # rpc-server must be the same llama.cpp build as the master when that tag exists.
+    llama_ok = False
     if not args.skip_llama:
         install_deps(backend, say)
-        build = str(reply.get("llama_build") or "")
+        build = str(reply.get("llama_build") or cfg.get("master_llama_build") or "")
+        say(f"  Installing llama.cpp rpc-server (master build {build or 'unknown'}, backend {backend}) …")
         existing = find_rpc_server(cfg)
-        if existing and (not build or build == cfg.get("llama_build")):
+        have_build = _valid_build_tag(str(cfg.get("llama_build") or ""))
+        want_build = _valid_build_tag(build)
+        if existing and (not want_build or want_build == have_build):
             say(f"  Using rpc-server at {existing}")
+            llama_ok = True
         else:
             try:
                 path = download_llama(build, backend, say)
                 cfg["llama_build"] = path.relative_to(home_dir() / "llama").parts[0]
                 cfg["rpc_server"] = str(path)
+                cfg["backend"] = backend
                 save_config(cfg)
                 say(f"  rpc-server ready: {path}")
+                llama_ok = True
             except Exception as exc:  # noqa: BLE001
-                say(f"  Could not download llama.cpp ({exc}). Put rpc-server on PATH or set ANVIL_RPC_SERVER.")
+                say("")
+                say("=" * 72)
+                say("FAILED to install llama.cpp rpc-server.")
+                say(f"  {exc}")
+                say("This PC has joined the master, but rpc-server is not running,")
+                say("so it cannot take a share of a model yet.")
+                say("After fixing the error, run setup again on this machine.")
+                if is_windows():
+                    say('  In Command Prompt:  "%LOCALAPPDATA%\\Anvil-Worker\\anvil-worker.bat"')
+                    say("  then choose 1 and enter the master address and join token.")
+                else:
+                    say("  sudo anvil-worker setup --master … --token …")
+                say("=" * 72)
+                say("")
+    else:
+        llama_ok = bool(find_rpc_server(cfg))
     if not args.no_service:
         if install_service(say):
             label = f"scheduled task '{TASK_NAME}'" if is_windows() else f"service '{SERVICE_NAME}'"
             say(f"  {label[0].upper() + label[1:]} installed and started.")
-    say(f"Done. Status page: http://{cfg['host']}:{agent_port}/  — it will show on the master's Cluster tab within a few seconds.")
+        if llama_ok:
+            restart_autostart(say)
+    elif llama_ok:
+        restart_autostart(say)
+    if llama_ok:
+        say(f"Done. Status page: http://{cfg['host']}:{agent_port}/  — it will show on the master's Cluster tab within a few seconds.")
+    else:
+        say(f"Joined, but rpc-server is missing. Status page: http://{cfg['host']}:{agent_port}/")
+        return 1
     say("Note: rpc-server has no password. Keep the worker on your LAN/Tailscale only.")
     if is_windows():
         say(f"Note: Windows Firewall must allow inbound TCP {rpc_port} (RPC) and {agent_port} (status page). The installer asks to add those rules.")
