@@ -28,6 +28,9 @@ HOLD_SECONDS = 3.0  # keep showing the finished generation's speed this long
 METRICS_TIMEOUT = 0.8
 METRICS_BACKOFF = 15.0
 METRICS_FRESH = 3.0
+# Ignore tiny time bases: a whole prompt-eval token jump divided by one poll
+# interval (or a 1ms seconds-counter blip) produces absurd tok/s figures.
+MIN_RATE_SECONDS = 0.05
 
 _METRIC_LINE = re.compile(r"^(llamacpp:[A-Za-z0-9_]+)(?:\{[^}]*\})?\s+([-+0-9.eE]+|NaN|[+-]?Inf)\s*$")
 _METRIC_KEYS = {
@@ -35,7 +38,9 @@ _METRIC_KEYS = {
     "llamacpp:prompt_tokens_seconds": "prompt_tps",
     "llamacpp:requests_processing": "requests_processing",
     "llamacpp:tokens_predicted_total": "tokens_predicted_total",
+    "llamacpp:tokens_predicted_seconds_total": "tokens_predicted_seconds_total",
     "llamacpp:prompt_tokens_total": "prompt_tokens_total",
+    "llamacpp:prompt_seconds_total": "prompt_seconds_total",
     "llamacpp:prompt_tokens_cached_total": "prompt_tokens_cached_total",
     "llamacpp:kv_cache_usage_ratio": "kv_cache_usage_ratio",
     "llamacpp:kv_cache_tokens": "kv_cache_tokens",
@@ -333,6 +338,15 @@ class StreamTracker:
         )
 
 
+def counter_rate(delta_tokens: float, delta_seconds: float) -> float:
+    """Tokens / eval time. Zero if there is no work or the time base is too short."""
+    tokens = _num(delta_tokens)
+    seconds = _num(delta_seconds)
+    if tokens <= 0 or seconds < MIN_RATE_SECONDS:
+        return 0.0
+    return tokens / seconds
+
+
 def _refresh_rates(item: _Instance, now: float) -> None:
     """Compute live tok/s from /metrics counters and /slots token counts since the last poll."""
     dt = now - item._rate_at if item._rate_at else 0.0
@@ -342,24 +356,32 @@ def _refresh_rates(item: _Instance, now: float) -> None:
         cur_m = item.metrics
         if prev_m and cur_m:
             dpred = cur_m.get("tokens_predicted_total", 0.0) - prev_m.get("tokens_predicted_total", 0.0)
+            dpred_s = cur_m.get("tokens_predicted_seconds_total", 0.0) - prev_m.get("tokens_predicted_seconds_total", 0.0)
             dprom = cur_m.get("prompt_tokens_total", 0.0) - prev_m.get("prompt_tokens_total", 0.0)
-            if dpred > 0:
-                gen = dpred / dt
-            if dprom > 0:
-                prompt = dprom / dt
+            dprom_s = cur_m.get("prompt_seconds_total", 0.0) - prev_m.get("prompt_seconds_total", 0.0)
+            # prompt_tokens_total already excludes cache hits. Divide by the
+            # server's prompt/generation eval time, not the poll interval —
+            # otherwise a finished prompt eval looks like thousands of tok/s.
+            gen = counter_rate(dpred, dpred_s)
+            prompt = counter_rate(dprom, dprom_s)
+            if gen <= 0 and dpred > 0 and "tokens_predicted_seconds_total" not in cur_m:
+                gen = counter_rate(dpred, dt)
+            if prompt <= 0 and dprom > 0 and "prompt_seconds_total" not in cur_m:
+                prompt = counter_rate(dprom, dt)
         if item.slots and item._rate_slots:
             prev_by_id = {int(s["id"]): s for s in item._rate_slots}
-            ddec = dproc = 0
+            ddec = 0
             for slot in item.slots:
                 prev = prev_by_id.get(int(slot["id"]))
                 if not prev:
                     continue
                 ddec += max(0, int(slot["tokens_generated"]) - int(prev["tokens_generated"]))
-                dproc += max(0, int(slot["prompt_processed"]) - int(prev["prompt_processed"]))
-            if ddec > 0:
-                gen = max(gen, ddec / dt)
-            if dproc > 0:
-                prompt = max(prompt, dproc / dt)
+            # Generation tokens trickle in, so a slot delta over the poll window
+            # is a reasonable live fallback. Do not do the same for prompt
+            # tokens: n_prompt_tokens_processed often jumps by the whole eval
+            # at once, and is easy to confuse with cache hits.
+            if gen <= 0 and ddec > 0:
+                gen = counter_rate(ddec, dt)
     if gen > 0:
         item.delta_tps = gen
         item.delta_at = now
@@ -512,8 +534,12 @@ def _instance_view(item: _Instance, now: float, inflight_tps: float = 0.0) -> di
         tps = max(tps, item.last_tps)
         prompt = max(prompt, item.last_prompt_tps)
     if item.metrics_at and now - item.metrics_at <= METRICS_FRESH:
-        tps = max(tps, item.metrics.get("predicted_tps", 0.0))
-        prompt = max(prompt, item.metrics.get("prompt_tps", 0.0))
+        # The Prometheus gauges can also divide a whole prompt-eval jump by the
+        # time since the last scrape. Only use them when we have no better rate.
+        if tps <= 0:
+            tps = item.metrics.get("predicted_tps", 0.0)
+        if prompt <= 0:
+            prompt = item.metrics.get("prompt_tps", 0.0)
     # Hold the last prompt rate for the rest of a generation (prompt eval has finished).
     if busy and prompt <= 0 and item.last_prompt_tps > 0:
         prompt = item.last_prompt_tps

@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10d
+
+- Telemetry: the Prompt Processing meter no longer reports inflated tok/s (for example 5,656 when llama-server itself logged about 1,000). The live rate now uses only tokens that were actually evaluated — `/metrics` `prompt_tokens_total` already excludes cache hits — divided by the server's prompt eval time (`prompt_seconds_total`), which is the same basis as the log's "prompt eval time" lines. Cached tokens from a resubmitted chat are ignored, and a whole prompt-eval finishing between two polls is no longer divided by the short poll interval. Token Throughput uses the same eval-time method (`tokens_predicted_total` / `tokens_predicted_seconds_total`) so generation speed cannot be inflated the same way.
+
 ## v1.5.10c
 
 - Telemetry: the Prompt Processing and Token Throughput meters now show a live tok/s reading while a request is running, taken from llama-server `/metrics` and `/slots` (and from the in-flight request tracker if those gauges are sitting at zero mid-request). When nothing is running, the meters keep the last reading instead of dropping to 0.0. The in-flight row's "on …" label now shows where the model is actually running — the RPC worker's name, or RPC GPU, or CPU + RPC when some layers stay on the host — rather than only the server name.
