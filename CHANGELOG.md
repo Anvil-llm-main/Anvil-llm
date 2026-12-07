@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10b
+
+- Servers: each running llama-server card now shows live stats from llama-server itself — prompt reading speed, generation speed, tokens in the current reply, prompt-processing progress, context used versus the context window (n_ctx), and busy/idle status for each slot. Figures refresh every couple of seconds while the Dashboard is visible, and the row is hidden if `/metrics` or `/slots` is not available (for example a server started without `--metrics`, or with `--no-slots`). Diffusion and emulated servers are unchanged. Works with cluster RPC workers; nothing is hard-coded to a particular machine.
+
 ## v1.5.10a
 
 - Cluster: the Workers table now shows the loaded model under Used by when a worker is lending its GPU over RPC to a server on the master (server name, then the model in bold). Worker-hosted endpoints were already listed in Hosted model; this covers the RPC case. The worker count in the header is unchanged.

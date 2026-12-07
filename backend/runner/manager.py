@@ -837,6 +837,14 @@ def read_servers() -> dict:
     }
 
 
+@router.get("/api/servers/stats")
+def read_server_stats() -> dict:
+    """v1.5.10b: live per-server tok/s, context and slot stats from llama-server /metrics and /slots."""
+    from backend import throughput
+
+    return {"servers": throughput.live_stats()}
+
+
 @router.get("/api/logs")
 def read_logs() -> dict:
     return {"logs": list_logs(), "count": len(list_logs())}

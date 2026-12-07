@@ -9,7 +9,7 @@ import { initMedia } from "./media.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
-import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
+import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, SERVER_STATS_POLL_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
 
 const VIEWS = {
   dashboard: {
@@ -2755,6 +2755,7 @@ function switchTab(name, { updateHash = true } = {}) {
   }
 
   setClusterVisible(name === "cluster");
+  setServerStatsVisible(name === "dashboard");
   if (name === "dashboard") paintIdleCharts();
   if (name === "settings") ensureEngineInstallButtons();
   if (name === "marketplace") {
@@ -3703,6 +3704,173 @@ function fillStandbySelect(select, current) {
   fillModelSelect(select, current, "Select a standby .gguf…");
 }
 
+
+/* v1.5.10b: live llama-server stats on each running Inference Instances card. */
+let serverStatsTimer = null;
+let serverStatsBusy = false;
+let lastServerStats = {};
+
+function currentViewName() {
+  return document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab || "";
+}
+
+function dashboardVisible() {
+  return document.visibilityState === "visible" && currentViewName() === "dashboard";
+}
+
+function formatCount(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return n.toLocaleString();
+}
+
+function ensureServerLiveStatsEl(block) {
+  let el = block.querySelector(".instance-live-stats");
+  if (el) return el;
+  el = document.createElement("div");
+  el.className = "instance-live-stats";
+  el.hidden = true;
+  el.setAttribute("aria-live", "polite");
+  el.setAttribute("aria-label", "Live server stats");
+  const load = block.querySelector(".instance-load");
+  if (load) load.after(el);
+  else {
+    const row = block.querySelector(".instance-row");
+    if (row) row.after(el);
+    else block.append(el);
+  }
+  return el;
+}
+
+function makeLiveBar(ratio) {
+  const track = document.createElement("div");
+  track.className = "instance-live-bar";
+  track.setAttribute("aria-hidden", "true");
+  const fill = document.createElement("div");
+  fill.className = "instance-live-bar-fill";
+  const pct = Math.max(0, Math.min(100, (Number(ratio) || 0) * 100));
+  fill.style.setProperty("--progress", `${pct}%`);
+  track.append(fill);
+  return track;
+}
+
+function makeLiveStat(key, label, value, unit, extra) {
+  const wrap = document.createElement("div");
+  wrap.className = "instance-live-stat";
+  wrap.dataset.stat = key;
+  const dt = document.createElement("dt");
+  dt.textContent = label;
+  const dd = document.createElement("dd");
+  if (value !== "" && value != null) {
+    const reading = document.createElement("span");
+    reading.className = "instance-live-value";
+    reading.textContent = value;
+    dd.append(reading);
+    if (unit) {
+      const unitEl = document.createElement("span");
+      unitEl.className = "instance-live-unit";
+      unitEl.textContent = ` ${unit}`;
+      dd.append(unitEl);
+    }
+  }
+  if (extra) dd.append(extra);
+  wrap.append(dt, dd);
+  return wrap;
+}
+
+function paintServerLiveStats(serverId, stats) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  if (!block) return;
+  const el = ensureServerLiveStatsEl(block);
+  const runtime = runtimeFor(serverId);
+  const server = servers.find((item) => item.id === serverId);
+  const show = Boolean(stats && stats.available)
+    && (runtime.status || "stopped") === "running"
+    && serverKind(server || {}) !== "diffusion"
+    && !runtime.emulated;
+  if (!show) {
+    el.hidden = true;
+    el.classList.remove("is-busy");
+    el.replaceChildren();
+    return;
+  }
+  el.hidden = false;
+  el.classList.toggle("is-busy", Boolean(stats.busy));
+
+  const list = document.createElement("dl");
+  list.className = "instance-live-grid";
+  list.append(
+    makeLiveStat("pp", "Prompt", formatTps(stats.prompt_tokens_per_sec), "tok/s"),
+    makeLiveStat("tg", "Generate", formatTps(stats.tokens_per_sec), "tok/s"),
+    makeLiveStat("reply", "Reply", formatCount(stats.tokens_generated), "tokens"),
+  );
+  const progress = stats.prompt_progress_percent;
+  if (progress != null && Number.isFinite(Number(progress))) {
+    const pct = Math.max(0, Math.min(100, Number(progress)));
+    list.append(makeLiveStat("prompt", "Prompt read", `${Math.round(pct)}%`, "", makeLiveBar(pct / 100)));
+  }
+  if (stats.context_total != null && Number(stats.context_total) > 0) {
+    const used = Math.max(0, Number(stats.context_used) || 0);
+    const total = Number(stats.context_total);
+    list.append(makeLiveStat("ctx", "Context", `${formatCount(used)} / ${formatCount(total)}`, "", makeLiveBar(used / total)));
+  }
+  const slotCount = Number(stats.slot_count) || 0;
+  if (slotCount > 0) {
+    const slotsWrap = document.createElement("div");
+    slotsWrap.className = "instance-live-slots";
+    (stats.slots || []).forEach((slot, index) => {
+      const pill = document.createElement("span");
+      pill.className = `pill instance-slot-pill${slot.busy ? " is-busy" : ""}`;
+      const number = Number.isInteger(slot.id) ? slot.id + 1 : index + 1;
+      pill.textContent = slotCount === 1
+        ? (slot.busy ? "Busy" : "Idle")
+        : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
+      slotsWrap.append(pill);
+    });
+    list.append(makeLiveStat("slots", slotCount === 1 ? "Slot" : "Slots", "", "", slotsWrap));
+  }
+  el.replaceChildren(list);
+}
+
+function paintAllServerLiveStats(payload) {
+  lastServerStats = payload && typeof payload === "object" ? payload : {};
+  const ids = new Set([
+    ...servers.map((server) => server.id),
+    ...Object.keys(lastServerStats),
+  ]);
+  ids.forEach((id) => paintServerLiveStats(id, lastServerStats[id]));
+}
+
+async function pullServerLiveStats() {
+  if (serverStatsBusy || !dashboardVisible()) return;
+  serverStatsBusy = true;
+  try {
+    const data = await api("/api/servers/stats");
+    paintAllServerLiveStats(data?.servers || {});
+  } catch {
+    /* next tick retries */
+  } finally {
+    serverStatsBusy = false;
+  }
+}
+
+function setServerStatsVisible(isVisible) {
+  if (serverStatsTimer) {
+    window.clearInterval(serverStatsTimer);
+    serverStatsTimer = null;
+  }
+  if (!isVisible) return;
+  pullServerLiveStats();
+  serverStatsTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible") pullServerLiveStats();
+  }, SERVER_STATS_POLL_MS);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && currentViewName() === "dashboard") {
+    pullServerLiveStats();
+  }
+});
+
 function renderInstances() {
   const list = document.getElementById("instance-list");
   if (!list) return;
@@ -3922,6 +4090,7 @@ function renderInstances() {
   renderLogFilter();
   renderStandbyTable();
   renderLogs();
+  paintAllServerLiveStats(lastServerStats);
 }
 
 function fillMmprojSelect(select, hint, server) {

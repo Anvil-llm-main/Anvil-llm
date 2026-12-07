@@ -4,6 +4,8 @@ Both generation (``tg tok/s``) and prompt processing (``pp tok/s``) are tracked.
 
 Sources, merged per instance:
 * llama-server ``/metrics`` (needs ``--metrics``), polled by the telemetry loop.
+* llama-server ``/slots`` (disabled with ``--no-slots``), polled alongside ``/metrics``
+  for per-server live stats on the Servers page.
 * Completion responses and SSE streams that pass through Anvil-LLM
   (``/v1/*`` and the built-in Chat), using ``timings`` when present.
 * The Dev Emulator's simulated generations.
@@ -34,6 +36,9 @@ _METRIC_KEYS = {
     "llamacpp:requests_processing": "requests_processing",
     "llamacpp:tokens_predicted_total": "tokens_predicted_total",
     "llamacpp:prompt_tokens_total": "prompt_tokens_total",
+    "llamacpp:prompt_tokens_cached_total": "prompt_tokens_cached_total",
+    "llamacpp:kv_cache_usage_ratio": "kv_cache_usage_ratio",
+    "llamacpp:kv_cache_tokens": "kv_cache_tokens",
 }
 
 
@@ -54,6 +59,83 @@ def parse_metrics(text: str) -> dict[str, float]:
         if value != value or value in (float("inf"), float("-inf")):
             continue
         out[key] = max(0.0, value)
+    return out
+
+
+def _int(value: Any, default: int = 0) -> int:
+    number = _num(value)
+    if number <= 0:
+        try:
+            return int(default)
+        except (TypeError, ValueError):
+            return 0
+    return int(number)
+
+
+def _next_token(slot: dict[str, Any]) -> dict[str, Any]:
+    """llama.cpp has used both an object and a single-item list for ``next_token``."""
+    raw = slot.get("next_token")
+    if isinstance(raw, list):
+        raw = raw[-1] if raw else {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def parse_slot(raw: Any) -> dict[str, Any] | None:
+    """Safe per-slot stats from a ``/slots`` entry. Prompts and sampling params are dropped."""
+    if not isinstance(raw, dict):
+        return None
+    nxt = _next_token(raw)
+    decoded = _int(nxt.get("n_decoded"), 0) or _int(raw.get("n_decoded"), 0)
+    n_ctx = _int(raw.get("n_ctx"), 0)
+    prompt_tokens = _int(raw.get("n_prompt_tokens"), 0)
+    processed = _int(raw.get("n_prompt_tokens_processed"), 0)
+    cached = _int(raw.get("n_prompt_tokens_cache"), 0)
+    past = _int(raw.get("n_past"), 0)
+    # Current context fill: n_prompt_tokens is cache + newly processed + decoded on current llama.cpp.
+    used = prompt_tokens or past or (cached + processed + decoded)
+    if n_ctx:
+        used = min(used, n_ctx)
+    busy = bool(raw.get("is_processing"))
+    progress = None
+    if busy and decoded <= 0 and prompt_tokens > 0:
+        # Prompt-eval phase: show how much of the new (uncached) prompt has been read.
+        pending = max(prompt_tokens - cached, 0)
+        if pending > 0:
+            progress = max(0.0, min(100.0, 100.0 * processed / pending))
+        elif prompt_tokens > 0:
+            progress = 100.0
+    slot_id = raw.get("id")
+    try:
+        slot_id = int(slot_id)
+    except (TypeError, ValueError):
+        slot_id = 0
+    return {
+        "id": slot_id,
+        "busy": busy,
+        "n_ctx": n_ctx,
+        "context_used": used,
+        "tokens_generated": decoded,
+        "prompt_tokens": prompt_tokens,
+        "prompt_processed": processed,
+        "prompt_cached": cached,
+        "prompt_progress_percent": None if progress is None else round(progress, 1),
+    }
+
+
+def parse_slots(payload: Any) -> list[dict[str, Any]]:
+    """Parse ``GET /slots``. Returns [] if the body is not a slot list."""
+    if isinstance(payload, dict):
+        # Some builds wrap the list; never treat an error object as slots.
+        if "error" in payload:
+            return []
+        payload = payload.get("slots") or payload.get("data")
+    if not isinstance(payload, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in payload:
+        parsed = parse_slot(item)
+        if parsed is not None:
+            out.append(parsed)
     return out
 
 
@@ -92,6 +174,18 @@ class _Instance:
     metrics_at: float = 0.0
     metrics_baseline: float | None = None
     metrics_skip_until: float = 0.0
+    # /slots (v1.5.10b: per-server live stats on the Servers card)
+    slots: list[dict[str, Any]] = field(default_factory=list)
+    slots_at: float = 0.0
+    slots_skip_until: float = 0.0
+    # instantaneous tok/s from counter / slot deltas between polls
+    delta_tps: float = 0.0
+    delta_prompt_tps: float = 0.0
+    delta_at: float = 0.0
+    _rate_metrics: dict[str, float] = field(default_factory=dict)
+    _rate_slots: list[dict[str, Any]] = field(default_factory=list)
+    _rate_at: float = 0.0
+    last_reply_tokens: int = 0
 
 
 _STATE: dict[str, _Instance] = {}
@@ -239,9 +333,49 @@ class StreamTracker:
         )
 
 
-async def _poll_one(client: httpx.AsyncClient, runtime: Any, headers: dict[str, str]) -> None:
-    item = _inst(runtime.id, False)
-    now = time.time()
+def _refresh_rates(item: _Instance, now: float) -> None:
+    """Compute live tok/s from /metrics counters and /slots token counts since the last poll."""
+    dt = now - item._rate_at if item._rate_at else 0.0
+    gen = prompt = 0.0
+    if dt >= 0.2:
+        prev_m = item._rate_metrics
+        cur_m = item.metrics
+        if prev_m and cur_m:
+            dpred = cur_m.get("tokens_predicted_total", 0.0) - prev_m.get("tokens_predicted_total", 0.0)
+            dprom = cur_m.get("prompt_tokens_total", 0.0) - prev_m.get("prompt_tokens_total", 0.0)
+            if dpred > 0:
+                gen = dpred / dt
+            if dprom > 0:
+                prompt = dprom / dt
+        if item.slots and item._rate_slots:
+            prev_by_id = {int(s["id"]): s for s in item._rate_slots}
+            ddec = dproc = 0
+            for slot in item.slots:
+                prev = prev_by_id.get(int(slot["id"]))
+                if not prev:
+                    continue
+                ddec += max(0, int(slot["tokens_generated"]) - int(prev["tokens_generated"]))
+                dproc += max(0, int(slot["prompt_processed"]) - int(prev["prompt_processed"]))
+            if ddec > 0:
+                gen = max(gen, ddec / dt)
+            if dproc > 0:
+                prompt = max(prompt, dproc / dt)
+    if gen > 0:
+        item.delta_tps = gen
+        item.delta_at = now
+    if prompt > 0:
+        item.delta_prompt_tps = prompt
+        item.delta_at = now
+    if item.slots:
+        busy_tokens = sum(int(s["tokens_generated"]) for s in item.slots if s.get("busy"))
+        if busy_tokens > 0:
+            item.last_reply_tokens = busy_tokens
+    item._rate_metrics = dict(item.metrics)
+    item._rate_slots = [dict(s) for s in item.slots]
+    item._rate_at = now
+
+
+async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[str, str], item: _Instance, now: float) -> None:
     if now < item.metrics_skip_until:
         return
     try:
@@ -262,6 +396,47 @@ async def _poll_one(client: httpx.AsyncClient, runtime: Any, headers: dict[str, 
     total = parsed.get("tokens_predicted_total")
     if total is not None and item.metrics_baseline is None:
         item.metrics_baseline = total
+
+
+async def _fetch_slots(client: httpx.AsyncClient, runtime: Any, headers: dict[str, str], item: _Instance, now: float) -> None:
+    if now < item.slots_skip_until:
+        return
+    try:
+        response = await client.get(f"http://127.0.0.1:{int(runtime.port)}/slots", headers=headers)
+    except Exception:  # noqa: BLE001
+        item.slots_skip_until = now + METRICS_BACKOFF
+        return
+    if response.status_code != 200:
+        # --no-slots, older builds, or auth mismatch: retry later and hide slot-backed stats.
+        item.slots_skip_until = now + METRICS_BACKOFF
+        item.slots = []
+        return
+    try:
+        payload = response.json()
+    except Exception:  # noqa: BLE001
+        item.slots_skip_until = now + METRICS_BACKOFF
+        item.slots = []
+        return
+    parsed = parse_slots(payload)
+    # An empty list is valid (no slots reported). A parse failure on a non-list error body
+    # already returned [] from parse_slots; treat a JSON object error as unavailable.
+    if not parsed and isinstance(payload, dict) and "error" in payload:
+        item.slots_skip_until = now + METRICS_BACKOFF
+        item.slots = []
+        return
+    item.slots = parsed
+    item.slots_at = now
+
+
+async def _poll_one(client: httpx.AsyncClient, runtime: Any, headers: dict[str, str]) -> None:
+    item = _inst(runtime.id, False)
+    now = time.time()
+    await asyncio.gather(
+        _fetch_metrics(client, runtime, headers, item, now),
+        _fetch_slots(client, runtime, headers, item, now),
+        return_exceptions=True,
+    )
+    _refresh_rates(item, time.time())
 
 
 async def poll_metrics() -> None:
@@ -350,3 +525,126 @@ def _inflight_view() -> dict[str, Any]:
         return {"requests": items, "inflight_count": inflight.active_count()}
     except Exception:  # noqa: BLE001
         return {"requests": [], "inflight_count": 0}
+
+
+def _fresh(item: _Instance, attr_at: str, now: float, window: float = METRICS_FRESH) -> bool:
+    stamp = float(getattr(item, attr_at, 0) or 0)
+    return bool(stamp) and now - stamp <= window
+
+
+def live_stats() -> dict[str, Any]:
+    """Per-running-llama-server live stats for the Servers page (no prompts or keys)."""
+    try:
+        from backend.runner.manager import running_servers
+    except Exception:  # noqa: BLE001
+        return {}
+    now = time.time()
+    out: dict[str, Any] = {}
+    for runtime in running_servers():
+        if runtime.emulated or (getattr(runtime, "kind", "llama") or "llama") == "diffusion":
+            continue
+        if runtime.status != "running":
+            continue
+        item = _STATE.get(runtime.id)
+        out[runtime.id] = _live_view(item, runtime, now)
+    return out
+
+
+def _live_view(item: _Instance | None, runtime: Any, now: float) -> dict[str, Any]:
+    hidden = {
+        "available": False,
+        "prompt_tokens_per_sec": 0.0,
+        "tokens_per_sec": 0.0,
+        "tokens_generated": 0,
+        "prompt_progress_percent": None,
+        "context_used": None,
+        "context_total": None,
+        "slots": [],
+        "busy_slots": 0,
+        "idle_slots": 0,
+        "slot_count": 0,
+        "busy": False,
+    }
+    if item is None:
+        return hidden
+    metrics_ok = _fresh(item, "metrics_at", now)
+    slots_ok = _fresh(item, "slots_at", now) and bool(item.slots or item.slots_at)
+    # slots_at with an empty list still means /slots is available
+    if not slots_ok:
+        slots_ok = _fresh(item, "slots_at", now)
+    if not metrics_ok and not slots_ok:
+        return hidden
+
+    tps = 0.0
+    prompt = 0.0
+    if metrics_ok:
+        tps = max(tps, item.metrics.get("predicted_tps", 0.0))
+        prompt = max(prompt, item.metrics.get("prompt_tps", 0.0))
+    if item.delta_at and now - item.delta_at <= HOLD_SECONDS:
+        tps = max(tps, item.delta_tps)
+        prompt = max(prompt, item.delta_prompt_tps)
+    if item.last_at and now - item.last_at <= HOLD_SECONDS:
+        tps = max(tps, item.last_tps)
+        prompt = max(prompt, item.last_prompt_tps)
+
+    slots = [dict(s) for s in item.slots] if slots_ok else []
+    busy_slots = sum(1 for s in slots if s.get("busy"))
+    slot_count = len(slots)
+    idle_slots = max(0, slot_count - busy_slots)
+    processing = 0
+    if metrics_ok:
+        processing = int(item.metrics.get("requests_processing", 0) or 0)
+    busy = busy_slots > 0 or processing > 0 or tps > 0 or prompt > 0
+
+    tokens_generated = 0
+    progress = None
+    context_used = None
+    context_total = None
+    if slots:
+        tokens_generated = sum(int(s.get("tokens_generated") or 0) for s in slots if s.get("busy"))
+        if tokens_generated <= 0 and item.last_reply_tokens and now - item.delta_at <= HOLD_SECONDS:
+            tokens_generated = int(item.last_reply_tokens)
+        used = sum(int(s.get("context_used") or 0) for s in slots)
+        total = sum(int(s.get("n_ctx") or 0) for s in slots)
+        if total > 0:
+            context_used = used
+            context_total = total
+        for slot in slots:
+            pct = slot.get("prompt_progress_percent")
+            if pct is None:
+                continue
+            progress = pct if progress is None else max(progress, float(pct))
+    if context_total is None:
+        configured = int(getattr(runtime, "context", 0) or 0)
+        if configured > 0 and metrics_ok:
+            ratio = item.metrics.get("kv_cache_usage_ratio")
+            tokens = item.metrics.get("kv_cache_tokens")
+            if ratio is not None and 0 <= ratio <= 1:
+                context_total = configured
+                context_used = int(round(configured * ratio))
+            elif tokens is not None and tokens >= 0:
+                context_total = configured
+                context_used = min(int(tokens), configured)
+
+    if not busy and tokens_generated and now - item.delta_at > HOLD_SECONDS:
+        tokens_generated = 0
+        tps = 0.0
+        # keep last prompt rate only while holding
+        if not (item.last_at and now - item.last_at <= HOLD_SECONDS) and not (item.delta_at and now - item.delta_at <= HOLD_SECONDS):
+            prompt = 0.0
+
+    return {
+        "available": True,
+        "prompt_tokens_per_sec": round(prompt, 1),
+        "tokens_per_sec": round(tps, 1),
+        "tokens_generated": int(tokens_generated),
+        "prompt_progress_percent": None if progress is None else round(float(progress), 1),
+        "context_used": context_used,
+        "context_total": context_total,
+        "slots": slots,
+        "busy_slots": int(busy_slots),
+        "idle_slots": int(idle_slots),
+        "slot_count": int(slot_count),
+        "busy": bool(busy),
+    }
+

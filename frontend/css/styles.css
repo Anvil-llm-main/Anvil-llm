@@ -7637,3 +7637,135 @@ a.btn[hidden] {
     line-height: 1.2;
   }
 }
+
+/* ---- v1.5.10b: live llama-server stats on each Inference Instances card ---- */
+.instance-live-stats {
+  margin-top: 8px;
+  padding: 8px 10px 10px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-muted);
+}
+
+.instance-live-stats[hidden] {
+  display: none !important;
+}
+
+.instance-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 10px 12px;
+  margin: 0;
+}
+
+.instance-live-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.instance-live-stat dt {
+  font-size: 10px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.instance-live-stat dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.instance-live-unit {
+  font-size: 11px;
+  font-weight: 450;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.instance-live-stats.is-busy .instance-live-stat[data-stat="pp"] .instance-live-value,
+.instance-live-stats.is-busy .instance-live-stat[data-stat="tg"] .instance-live-value,
+.instance-live-stats.is-busy .instance-live-stat[data-stat="reply"] .instance-live-value,
+.instance-live-stats.is-busy .instance-live-stat[data-stat="prompt"] .instance-live-value {
+  color: var(--accent);
+}
+
+.instance-live-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: var(--border-width) solid var(--border);
+  overflow: hidden;
+}
+
+.instance-live-bar-fill {
+  height: 100%;
+  width: var(--progress, 0%);
+  background: var(--accent);
+  border-radius: inherit;
+}
+
+.instance-live-stat[data-stat="slots"],
+.instance-live-stat[data-stat="ctx"] {
+  grid-column: auto;
+}
+
+.instance-live-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.instance-slot-pill.is-busy {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--accent-softer);
+}
+
+@media (max-width: 640px) {
+  .instance-live-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .instance-live-stat[data-stat="ctx"],
+  .instance-live-stat[data-stat="slots"] {
+    grid-column: 1 / -1;
+  }
+
+  .instance-live-stat dd {
+    font-size: 15px;
+  }
+}
+
+[data-theme="high-contrast"] .instance-live-stats,
+[data-theme="high-contrast"] .instance-live-bar {
+  border-width: 2px;
+  border-color: #ffffff;
+}
+
+[data-theme="high-contrast"] .instance-live-stats.is-busy .instance-live-stat .instance-live-value,
+[data-theme="high-contrast"] .instance-slot-pill.is-busy {
+  color: #ffd400;
+}
+
+[data-theme="high-contrast"] .instance-live-bar-fill,
+[data-theme="high-contrast"] .instance-slot-pill.is-busy {
+  background: #ffd400;
+}
+
+[data-theme="high-contrast"] .instance-slot-pill.is-busy {
+  color: #000000;
+  border-color: #ffd400;
+}
