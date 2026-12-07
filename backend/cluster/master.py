@@ -324,6 +324,18 @@ def rpc_handshake_issues(limit: int = 6) -> list[dict[str, Any]]:
     return found
 
 
+def _runtime_model_label(rt: Any) -> str:
+    """Friendly loaded-model name, else the model file's base name."""
+    name = str(getattr(rt, "model_name", None) or "").strip()
+    if name:
+        return name
+    raw = str(getattr(rt, "model", None) or "").replace("\\", "/").rstrip("/")
+    file = raw.split("/")[-1]
+    if file.lower().endswith(".gguf"):
+        file = file[:-5]
+    return file
+
+
 def _servers_using(worker_id: str) -> list[Any]:
     from backend.runner.manager import running_servers
 
@@ -332,7 +344,15 @@ def _servers_using(worker_id: str) -> list[Any]:
 
 def _worker_view(item: dict[str, Any], now: float, master_build: str) -> dict[str, Any]:
     view = store.public(item, now)
-    view["servers"] = [{"id": rt.id, "name": rt.name or rt.id, "status": rt.status} for rt in _servers_using(item["id"])]
+    view["servers"] = [
+        {
+            "id": rt.id,
+            "name": rt.name or rt.id,
+            "status": rt.status,
+            "model": _runtime_model_label(rt),
+        }
+        for rt in _servers_using(item["id"])
+    ]
     worker_build = str((item.get("rpc") or {}).get("build") or "")
     view["build_mismatch"] = bool(master_build and worker_build and worker_build != master_build)
     # A version mismatch must not show as "online" / up — the RPC handshake will fail.

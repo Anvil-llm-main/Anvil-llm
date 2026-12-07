@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10a
+
+- Cluster: the Workers table now shows the loaded model under Used by when a worker is lending its GPU over RPC to a server on the master (server name, then the model in bold). Worker-hosted endpoints were already listed in Hosted model; this covers the RPC case. The worker count in the header is unchanged.
+
 ## v1.5.10
 
 - Updates: the Check for Updates action now recognises llama.cpp version lines such as `version: 1.1.0-dev (build 12774, …)`, so the Update llama.cpp button appears when a newer nightly (or stable) build is available. It previously only understood `b12774` or `version: 12774`, treated the current install as having no build number, and hid the button even when an update existed.

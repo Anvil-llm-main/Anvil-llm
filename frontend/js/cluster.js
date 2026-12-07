@@ -130,6 +130,17 @@ function hostedModelCells(worker) {
   );
 }
 
+function usedByCells(worker) {
+  const servers = (worker.servers || []).filter((item) => item && (item.name || item.id));
+  if (!servers.length) return [el("span", { class: "hint", text: "—" })];
+  return servers.map((item) => {
+    const name = item.name || item.id;
+    const model = String(item.model || "").trim();
+    if (!model) return el("div", { class: "cluster-hosted" }, name);
+    return el("div", { class: "cluster-hosted" }, name, el("br"), el("strong", { text: model }));
+  });
+}
+
 function workerRow(worker) {
   const tele = worker.telemetry || {};
   const info = worker.info || {};
@@ -148,7 +159,6 @@ function workerRow(worker) {
   const rpcText = rpcUp
     ? `rpc ${worker.rpc_endpoint}${inUse ? (rpcPeer ? ` · in use (${rpcPeer})` : " · in use") : (probe.latency_ms !== undefined && probe.ok ? ` · ${probe.latency_ms} ms` : "")}`
     : `rpc down${rpc.error ? ` — ${rpc.error}` : ""}`;
-  const usedBy = (worker.servers || []).map((s) => s.name).join(", ");
   const actions = el(
     "div",
     { class: "btn-row cluster-actions" },
@@ -173,7 +183,7 @@ function workerRow(worker) {
       !rpcUp ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
     el("td", {}, ...hostedModelCells(worker)),
-    el("td", {}, usedBy || el("span", { class: "hint", text: "—" })),
+    el("td", {}, ...usedByCells(worker)),
     el("td", {}, actions),
   );
 }
