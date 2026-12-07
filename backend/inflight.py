@@ -39,18 +39,21 @@ class InflightRequest:
     cancelled: bool = False
     http_client: Any = None
     http_response: Any = None
+    placement: str = ""
 
     def view(self, now: float | None = None) -> dict[str, Any]:
         stamp = time.monotonic() if now is None else now
         elapsed = max(0.0, stamp - self.started)
         gen_window = max(0.0, stamp - (self.first_token_at or stamp))
         tps = self.tokens / gen_window if self.tokens > 1 and gen_window > 0.05 else 0.0
+        placement = self.placement or _placement_for(self.instance_id)
         return {
             "id": self.id,
             "path": self.path,
             "model": self.model,
             "instance_id": self.instance_id,
             "instance": self.instance_name or self.instance_id,
+            "placement": placement,
             "client": self.client,
             "source": self.source,
             "stream": self.stream,
@@ -80,6 +83,26 @@ def client_from_headers(headers: Any, remote: str = "") -> tuple[str, str]:
     return label or "unknown", source
 
 
+def _placement_for_runtime(runtime: Any) -> str:
+    try:
+        from backend.runner.placement import placement_label
+
+        return placement_label(runtime) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _placement_for(instance_id: str) -> str:
+    if not instance_id:
+        return ""
+    try:
+        from backend.runner.manager import get_runtime
+
+        return _placement_for_runtime(get_runtime(instance_id))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def begin(path: str, *, model: str = "", runtime: Any = None, client: str = "", source: str = "", stream: bool = False, state: str = "running") -> InflightRequest:
     req = InflightRequest(
         id=f"req-{next(_COUNTER)}",
@@ -105,6 +128,7 @@ def attach(req: InflightRequest | None, runtime: Any, state: str = "running") ->
         return
     req.instance_id = str(getattr(runtime, "id", "") or "")
     req.instance_name = str(getattr(runtime, "name", "") or "")
+    req.placement = _placement_for_runtime(runtime)
     if not req.model:
         req.model = str(getattr(runtime, "model_name", "") or "")
     req.state = state

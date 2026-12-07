@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10c
+
+- Telemetry: the Prompt Processing and Token Throughput meters now show a live tok/s reading while a request is running, taken from llama-server `/metrics` and `/slots` (and from the in-flight request tracker if those gauges are sitting at zero mid-request). When nothing is running, the meters keep the last reading instead of dropping to 0.0. The in-flight row's "on …" label now shows where the model is actually running — the RPC worker's name, or RPC GPU, or CPU + RPC when some layers stay on the host — rather than only the server name.
+
 ## v1.5.10b
 
 - Servers: each running llama-server card now shows live stats from llama-server itself — prompt reading speed, generation speed, tokens in the current reply, prompt-processing progress, context used versus the context window (n_ctx), and busy/idle status for each slot. Figures refresh every couple of seconds while the Dashboard is visible, and the row is hidden if `/metrics` or `/slots` is not available (for example a server started without `--metrics`, or with `--no-slots`). Diffusion and emulated servers are unchanged. Works with cluster RPC workers; nothing is hard-coded to a particular machine.

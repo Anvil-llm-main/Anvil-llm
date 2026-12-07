@@ -69,7 +69,7 @@ export function renderInflight(requests) {
           fmtElapsed(req.elapsed_s),
         ].filter(Boolean)
       : [
-          req.instance ? `on ${req.instance}` : null,
+          (req.placement || req.instance) ? `on ${req.placement || req.instance}` : null,
           req.client ? `client ${req.client}` : null,
           `${Number(req.tokens) || 0} tok`,
           fmtElapsed(req.elapsed_s),

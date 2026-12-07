@@ -363,9 +363,14 @@ def _refresh_rates(item: _Instance, now: float) -> None:
     if gen > 0:
         item.delta_tps = gen
         item.delta_at = now
+        item.last_tps = gen
+        item.last_at = now
     if prompt > 0:
         item.delta_prompt_tps = prompt
         item.delta_at = now
+        item.last_prompt_tps = prompt
+        if not item.last_at:
+            item.last_at = now
     if item.slots:
         busy_tokens = sum(int(s["tokens_generated"]) for s in item.slots if s.get("busy"))
         if busy_tokens > 0:
@@ -462,18 +467,61 @@ async def poll_metrics() -> None:
         return
 
 
-def _instance_view(item: _Instance, now: float) -> dict[str, float]:
+def _instance_busy(item: _Instance, now: float, inflight_tps: float = 0.0) -> bool:
+    if item.active > 0 or inflight_tps > 0:
+        return True
+    if _fresh(item, "metrics_at", now) and int(item.metrics.get("requests_processing", 0) or 0) > 0:
+        return True
+    if _fresh(item, "slots_at", now) and any(slot.get("busy") for slot in item.slots):
+        return True
+    return False
+
+
+def _inflight_tps_by_instance() -> dict[str, float]:
+    """Live tok/s already computed for the in-flight request list, keyed by server id."""
+    rates: dict[str, float] = {}
+    try:
+        from backend import inflight
+
+        for entry in inflight.active():
+            if entry.get("kind") == "image":
+                continue
+            instance_id = str(entry.get("instance_id") or "")
+            tps = _num(entry.get("tps"))
+            if instance_id and tps > 0:
+                rates[instance_id] = rates.get(instance_id, 0.0) + tps
+    except Exception:  # noqa: BLE001
+        return {}
+    return rates
+
+
+def _instance_view(item: _Instance, now: float, inflight_tps: float = 0.0) -> dict[str, float]:
     tps = 0.0
     prompt = 0.0
+    busy = _instance_busy(item, now, inflight_tps)
     if item.live_at and now - item.live_at <= 1.5 and item.active > 0:
         tps = item.live_tps
+    # llama-server /metrics gauges are often 0 mid-request (bucket resets on scrape).
+    # Use slot/counter deltas and the in-flight tracker for a live reading.
+    if inflight_tps > 0:
+        tps = max(tps, inflight_tps)
+    if item.delta_at and (busy or now - item.delta_at <= HOLD_SECONDS):
+        tps = max(tps, item.delta_tps)
+        prompt = max(prompt, item.delta_prompt_tps)
     if item.last_at and now - item.last_at <= HOLD_SECONDS:
         tps = max(tps, item.last_tps)
         prompt = max(prompt, item.last_prompt_tps)
     if item.metrics_at and now - item.metrics_at <= METRICS_FRESH:
         tps = max(tps, item.metrics.get("predicted_tps", 0.0))
         prompt = max(prompt, item.metrics.get("prompt_tps", 0.0))
+    # Hold the last prompt rate for the rest of a generation (prompt eval has finished).
+    if busy and prompt <= 0 and item.last_prompt_tps > 0:
+        prompt = item.last_prompt_tps
     active = max(item.active, int(item.metrics.get("requests_processing", 0)) if now - item.metrics_at <= METRICS_FRESH else 0)
+    if inflight_tps > 0:
+        active = max(active, 1)
+    if busy:
+        active = max(active, 1)
     total = item.total_tokens
     if item.metrics_baseline is not None and "tokens_predicted_total" in item.metrics:
         total = max(total, int(item.metrics["tokens_predicted_total"] - item.metrics_baseline))
@@ -489,8 +537,9 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
     last_tps = 0.0
     last_prompt = 0.0
     last_at = 0.0
-    for item in list(_STATE.values()):
-        view = _instance_view(item, stamp)
+    inflight_rates = _inflight_tps_by_instance()
+    for instance_id, item in list(_STATE.items()):
+        view = _instance_view(item, stamp, inflight_rates.pop(instance_id, 0.0))
         tps += view["tps"]
         prompt += view["prompt"]
         active += view["active"]
@@ -499,6 +548,11 @@ def snapshot(now: float | None = None) -> dict[str, Any]:
             emulated_active = True
         if item.last_at > last_at:
             last_at, last_tps, last_prompt = item.last_at, item.last_tps, item.last_prompt_tps
+    # In-flight requests whose server has no throughput state yet.
+    for extra_tps in inflight_rates.values():
+        if extra_tps > 0:
+            tps += extra_tps
+            active += 1
     busy = tps > 0 or active > 0
     source = "idle" if not busy else ("emulated" if emulated_active else "live")
     return {

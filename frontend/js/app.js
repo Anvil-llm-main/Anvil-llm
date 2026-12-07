@@ -3034,10 +3034,11 @@ function applyThroughput(snapshot) {
   const strip = document.getElementById("throughput-strip");
   if (!strip) return;
   const tp = snapshot.throughput || {};
-  const current = Number(tp.tokens_per_sec) || 0;
+  const live = Number(tp.tokens_per_sec) || 0;
   const active = Number(tp.active_requests) || 0;
   const last = Number(tp.last_tokens_per_sec) || 0;
-  const generating = current > 0 || active > 0;
+  const generating = live > 0 || active > 0;
+  const current = live > 0 ? live : last;
   const series = seriesFromHistory("tps");
   const peak = series.reduce((max, value) => Math.max(max, Number(value) || 0), current);
   strip.classList.toggle("is-active", generating);
@@ -3064,7 +3065,7 @@ function applyThroughput(snapshot) {
   const peakEl = document.getElementById("throughput-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
   const promptEl = document.getElementById("throughput-prompt");
-  if (promptEl) promptEl.textContent = formatTps(tp.prompt_tokens_per_sec);
+  if (promptEl) promptEl.textContent = formatTps((Number(tp.prompt_tokens_per_sec) || 0) > 0 ? tp.prompt_tokens_per_sec : tp.last_prompt_tokens_per_sec);
   const activeEl = document.getElementById("throughput-active");
   if (activeEl) activeEl.textContent = String(Math.max(active, Number(tp.inflight_count) || 0));
   window.dispatchEvent(new CustomEvent("anvil:throughput", { detail: tp }));
@@ -3074,11 +3075,12 @@ function applyThroughput(snapshot) {
 function applyPromptThroughput(tp, generating) {
   const strip = document.getElementById("pp-strip");
   if (!strip) return;
-  const current = Number(tp.prompt_tokens_per_sec) || 0;
+  const live = Number(tp.prompt_tokens_per_sec) || 0;
   const last = Number(tp.last_prompt_tokens_per_sec) || 0;
+  const current = live > 0 ? live : last;
   const series = seriesFromHistory("pp");
   const peak = series.reduce((max, value) => Math.max(max, Number(value) || 0), current);
-  const busy = current > 0;
+  const busy = live > 0;
   strip.classList.toggle("is-active", busy);
   const value = document.getElementById("pp-value");
   if (value) value.textContent = formatTps(current);
