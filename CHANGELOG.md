@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10e
+
+- Servers: loading a model onto cluster (RPC) workers now shows what is happening instead of looking hung. The server card shows the load stage (starting, connecting to workers, uploading model to workers, loading layers, warming up) and a progress bar. While the model uploads, each worker shows how many MB have been sent, the speed in MB/s and the time left. After a worker cache clear the first load re-sends the whole model, which can take minutes. The same load finds the exact per-worker share in llama-server's log when it prints it; until then the figure is labelled "up to" the full model size. A warning appears if no data moves to a worker for 30 seconds during upload. If a worker already has the model cached, the row says so and nothing looks stuck at 0%. Bytes sent are read from the kernel's per-connection counters for the llama-server process (`ss -tin`, no root needed); if `ss` is not available you still get the stage text. The stage is also in `/api/servers` under `load`. Nothing is tied to a particular worker or machine.
+
 ## v1.5.10d
 
 - Telemetry: the Prompt Processing meter no longer reports inflated tok/s (for example 5,656 when llama-server itself logged about 1,000). The live rate now uses only tokens that were actually evaluated — `/metrics` `prompt_tokens_total` already excludes cache hits — divided by the server's prompt eval time (`prompt_seconds_total`), which is the same basis as the log's "prompt eval time" lines. Cached tokens from a resubmitted chat are ignored, and a whole prompt-eval finishing between two polls is no longer divided by the short poll interval. Token Throughput uses the same eval-time method (`tokens_predicted_total` / `tokens_predicted_seconds_total`) so generation speed cannot be inflated the same way.

@@ -4035,6 +4035,10 @@ function renderInstances() {
     loadLabel.className = "instance-load-label";
     loadLabel.textContent = runtime.status_text || (status === "loading" ? `Loading ${modelRecordFor(server)?.name || "model"}… ${pct}%` : "");
     load.append(track, loadLabel);
+    const loadDetail = document.createElement("div");
+    loadDetail.className = "instance-load-detail";
+    load.append(loadDetail);
+    renderLoadDetail(load, runtime);
     block.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
     if (!locked && status === "running" && rejoin.length) {
@@ -6317,6 +6321,70 @@ function applyRuntimeMap(payload) {
   applyServerLeds(serverRuntimes, servers);
 }
 
+/* v1.5.10e: cluster (RPC) load feedback — stage, per-worker upload size, speed and time left. */
+function formatLoadBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return `${Math.round(n / (1024 * 1024)).toLocaleString()} MB`;
+}
+
+function formatLoadEta(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${s}s`;
+}
+
+function renderLoadDetail(load, runtime) {
+  const detail = load?.querySelector(".instance-load-detail");
+  if (!detail) return;
+  const info = runtime && runtime.load;
+  const status = runtime?.status || "stopped";
+  const show = status === "loading" && info && info.rpc && Array.isArray(info.workers) && info.workers.length;
+  if (!show) {
+    detail.hidden = true;
+    detail.replaceChildren();
+    load.classList.remove("is-stalled");
+    return;
+  }
+  detail.hidden = false;
+  load.classList.toggle("is-stalled", !!info.stalled);
+  const rows = [];
+  if (info.stalled) {
+    const warn = document.createElement("div");
+    warn.className = "instance-load-warn";
+    warn.textContent = "No data has moved to a worker for 30 seconds. The worker may be busy, offline or its network link may have dropped. It will carry on if it recovers.";
+    rows.push(warn);
+  }
+  info.workers.forEach((worker) => {
+    const line = document.createElement("div");
+    line.className = `instance-load-worker is-${worker.state || "waiting"}`;
+    const name = document.createElement("strong");
+    name.textContent = worker.name || worker.endpoint;
+    const text = document.createElement("span");
+    const parts = [];
+    if (worker.state === "cached") {
+      parts.push("already on the worker (cache) — little to send");
+    } else if (worker.state === "waiting") {
+      parts.push("waiting to connect");
+    } else if (info.tracking === false) {
+      parts.push("upload size not available on this host");
+    } else {
+      const bound = worker.expected_exact ? "" : "up to ";
+      parts.push(worker.expected ? `${formatLoadBytes(worker.sent)} of ${bound}${formatLoadBytes(worker.expected)}` : `${formatLoadBytes(worker.sent)} sent`);
+      if (worker.rate > 0) parts.push(`${(worker.rate / (1024 * 1024)).toFixed(1)} MB/s`);
+      if (worker.eta != null && worker.expected_exact) parts.push(`${formatLoadEta(worker.eta)} left`);
+      else if (worker.eta != null) parts.push(`under ${formatLoadEta(worker.eta)} left`);
+      if (worker.state === "done") parts.push("sent");
+      if (worker.state === "stalled") parts.push("stalled");
+    }
+    text.textContent = parts.join(" · ");
+    line.append(name, text);
+    rows.push(line);
+  });
+  detail.replaceChildren(...rows);
+}
+
 function updateServerLoadDom(serverId) {
   const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
   if (!block) return false;
@@ -6331,6 +6399,7 @@ function updateServerLoadDom(serverId) {
   if (label) {
     label.textContent = runtime.status_text || (status === "loading" ? `Loading… ${pct}%` : "");
   }
+  renderLoadDetail(load, runtime);
   return true;
 }
 

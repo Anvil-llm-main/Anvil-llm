@@ -587,6 +587,41 @@ def _running_text(runtime: ServerRuntime) -> str:
     return f"Running · split over {count} worker{'s' if count != 1 else ''}"
 
 
+def _make_tracker(runtime: ServerRuntime, log_file: Path, pid: int | None, log_start: int) -> Any:
+    """Load-stage tracker for this start (v1.5.10e). Never allowed to break a start."""
+    try:
+        from backend.runner.loadprogress import LoadTracker
+
+        endpoints = list(runtime.rpc_endpoints or [])
+        names: list[str] = []
+        if endpoints:
+            try:
+                from backend.cluster import store
+                from backend.cluster.master import _worker_label
+
+                for wid in list(runtime.rpc_workers or []):
+                    names.append(_worker_label(store.get_worker(wid), wid))
+            except Exception:  # noqa: BLE001
+                names = []
+        return LoadTracker(endpoints, names, runtime.model, log_file, pid, log_start)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _apply_tracker(runtime: ServerRuntime, tracker: Any) -> None:
+    try:
+        from backend.runner.loadprogress import status_line
+
+        snap = await tracker.poll()
+        runtime.load = snap
+        if tracker.workers:
+            # Cluster load: the stage text and bar replace the generic time-based figure.
+            runtime.progress = max(0, min(99, int(snap.get("progress") or 0)))
+            runtime.status_text = status_line(snap, runtime.model_name or "model")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class LlamaServerRunner(Runner):
     name = "llama-server"
 
@@ -644,6 +679,11 @@ class LlamaServerRunner(Runner):
         await self._terminate(runtime.id)
         log_file = _log_path(runtime.id)
         try:
+            log_start = log_file.stat().st_size
+        except OSError:
+            log_start = 0
+        runtime.load = None
+        try:
             log_file.parent.mkdir(parents=True, exist_ok=True)
             out = open(log_file, "ab")
         except OSError:
@@ -683,12 +723,21 @@ class LlamaServerRunner(Runner):
         self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc, log_file))
 
         base = f"http://127.0.0.1:{int(runtime.port)}"
+        tracker = _make_tracker(runtime, log_file, proc.pid, log_start)
         try:
-            await self._wait_healthy(runtime, proc, base)
+            await self._wait_healthy(runtime, proc, base, tracker)
         except BaseException:
+            if tracker is not None:
+                try:
+                    snap = tracker.snapshot()
+                    snap.update({"stage": "failed", "stage_text": "Failed", "stalled": False})
+                    runtime.load = snap
+                except Exception:  # noqa: BLE001
+                    runtime.load = None
             if not self._detached:
                 await self._terminate(runtime.id)
             raise
+        runtime.load = None
         runtime.status = "running"
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
@@ -696,7 +745,7 @@ class LlamaServerRunner(Runner):
         append_log("INFO", self.name, label, f"healthy on {base}")
         return runtime
 
-    async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str) -> None:
+    async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str, tracker: Any = None) -> None:
         timeout = start_timeout()
         deadline = time.monotonic() + timeout
         async with httpx.AsyncClient(timeout=3.0) as client:
@@ -711,6 +760,8 @@ class LlamaServerRunner(Runner):
                     pass
                 elapsed = timeout - (deadline - time.monotonic())
                 runtime.progress = min(95, int(elapsed * 4))
+                if tracker is not None:
+                    await _apply_tracker(runtime, tracker)
                 await asyncio.sleep(0.5)
         raise HTTPException(status_code=504, detail="llama-server did not become healthy in time.")
 

@@ -86,6 +86,8 @@ class ServerRuntime:
     rpc_skipped: list[str] = field(default_factory=list)
     rpc_skipped_names: list[str] = field(default_factory=list)
     rpc_rejoin_available: list[dict] = field(default_factory=list)
+    # v1.5.10e: live load stage / upload progress while status is "loading" (see runner/loadprogress.py).
+    load: dict | None = None
 
     def public(self) -> dict[str, Any]:
         return {
@@ -115,6 +117,7 @@ class ServerRuntime:
             "rpc_skipped": list(self.rpc_skipped or []),
             "rpc_skipped_names": list(self.rpc_skipped_names or []),
             "rpc_rejoin_available": list(self.rpc_rejoin_available or []),
+            "load": dict(self.load) if self.load and self.status in ("loading", "error") else None,
         }
 
 

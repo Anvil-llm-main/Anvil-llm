@@ -3667,6 +3667,56 @@ button.cap-icon[aria-pressed="false"]:hover {
   font-size: 11px;
 }
 
+.instance-load-detail {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.instance-load-detail[hidden] {
+  display: none !important;
+}
+
+.instance-load-worker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.instance-load-worker strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.instance-load-worker.is-done span {
+  color: var(--ok);
+}
+
+.instance-load-warn {
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: var(--border-width) solid var(--warn, #d9a400);
+  color: var(--warn, #d9a400);
+  overflow-wrap: anywhere;
+}
+
+.instance-load.is-stalled .instance-load-fill {
+  background: var(--warn, #d9a400);
+}
+
+@media (max-width: 640px) {
+  .instance-load-worker {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+
 .telemetry-emulated {
   letter-spacing: 0.08em;
   text-transform: uppercase;
