@@ -7,11 +7,14 @@
 # Python if needed (portable embeddable build under %LOCALAPPDATA%\Anvil-Worker),
 # fetches the worker agent from the master, downloads the official llama.cpp
 # Windows CUDA 12 build plus its cudart zip, opens the firewall for the RPC
-# and status ports (with an elevation prompt), and starts the worker as a
-# logon scheduled task (not a Windows service).
+# and status ports (with an elevation prompt), and starts the worker in the
+# background for this session. Starting at logon (scheduled task, not a Windows
+# service) is optional: setup asks, or pass -Autostart / -NoAutostart.
+#   -Command "autostart on|off|status"   turn the logon task on or off, or show it
 #
 # Menu afterwards:
 #   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status  5) Local llama-server
+#   6) Autostart at logon
 #
 # Windows Firewall must allow inbound TCP 50052 (rpc-server) and 50070 (status
 # page) from the master. This script will ask for permission to add those rules.
@@ -25,6 +28,8 @@ param(
     [int]$AgentPort = 50070,
     [switch]$SkipLlama,
     [switch]$NoTask,
+    [switch]$Autostart,
+    [switch]$NoAutostart,
     [string]$Command = ""
 )
 
@@ -211,7 +216,8 @@ function Get-AgentArgs([string]$Subcommand) {
     if ($RpcPort -and $RpcPort -ne $DefaultRpcPort) { $argsList += @("--rpc-port", "$RpcPort") }
     if ($AgentPort -and $AgentPort -ne $DefaultAgentPort) { $argsList += @("--agent-port", "$AgentPort") }
     if ($SkipLlama) { $argsList += "--skip-llama" }
-    if ($NoTask) { $argsList += "--no-service" }
+    if ($NoTask -or $NoAutostart) { $argsList += "--no-autostart" }
+    if ($Autostart) { $argsList += "--autostart" }
     return $argsList
 }
 
@@ -232,7 +238,8 @@ function Invoke-Agent {
 function Show-Notes {
     Write-Info ""
     Write-Info "Notes:"
-    Write-Info "  * The worker lives in $InstallDir and starts at logon (scheduled task '$TaskName'), not as a Windows service."
+    Write-Info "  * The worker lives in $InstallDir. It only starts at logon if you chose autostart (menu 6 or 'autostart on')."
+    Write-Info "  * Without autostart, start it again after a reboot by running:  anvil-worker.bat -Command run"
     Write-Info "  * Status page: http://<this-pc>:$AgentPort/"
     Write-Info "  * Splitting a model over a 1 Gbit LAN is often slow, because llama.cpp RPC moves tensors between machines. A faster link (or keeping more of the model on the 3060) works better."
     Write-Info "  * rpc-server has no password. Keep this PC on your LAN or Tailscale only."
@@ -265,12 +272,48 @@ function Install-Worker([string]$Python) {
     return 0
 }
 
+function Remove-AnvilLogonTask {
+    $startup = Join-Path ([Environment]::GetFolderPath("Startup")) "$TaskName.cmd"
+    if (Test-Path $startup) { Remove-Item -LiteralPath $startup -Force -ErrorAction SilentlyContinue }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $null = & schtasks /Query /TN $TaskName 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { return }
+        $out = & schtasks /Delete /TN $TaskName /F 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    } catch {
+        $out = "$_"
+        $code = 1
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($code -ne 0) {
+        Write-Info "  Could not remove the scheduled task '$TaskName': $($out.Trim())"
+        Write-Info "  Open Command Prompt or PowerShell as administrator and run:"
+        Write-Info "    schtasks /Delete /TN $TaskName /F"
+    }
+}
+
+function Invoke-Autostart([string]$Python, [string]$Mode) {
+    if (-not $Mode) { $Mode = "status" }
+    if ($Mode -notin @("on", "off", "status")) {
+        Write-Info "Use: autostart on, autostart off or autostart status"
+        return 2
+    }
+    if (-not (Test-Path $AgentPath)) {
+        Write-Info "The worker agent is not installed yet. Choose option 1 first."
+        return 1
+    }
+    & $Python $AgentPath autostart $Mode
+    return $LASTEXITCODE
+}
+
 function Uninstall-Worker([string]$Python) {
     if (Test-Path $AgentPath) {
         $null = Invoke-Agent -Subcommand "uninstall" -Python $Python
     } else {
-        try { schtasks /End /TN $TaskName 2>$null | Out-Null } catch {}
-        try { schtasks /Delete /TN $TaskName /F 2>$null | Out-Null } catch {}
+        Remove-AnvilLogonTask
     }
     Remove-AnvilFirewallRules
     if (Test-Path $InstallDir) {
@@ -317,6 +360,10 @@ if ($action -in @("server", "5")) {
 if ($action -in @("run")) {
     exit (Invoke-Agent -Subcommand "run" -Python $python)
 }
+if ($action -like "autostart*") {
+    $mode = ($action -replace "^autostart", "").Trim()
+    exit (Invoke-Autostart $python $mode)
+}
 
 # Guided menu (same as the Linux worker).
 while ($true) {
@@ -328,6 +375,7 @@ while ($true) {
     Write-Info "  3) Uninstall"
     Write-Info "  4) Status"
     Write-Info "  5) Configure a local llama-server"
+    Write-Info "  6) Autostart at logon (on / off)"
     Write-Info "  0) Exit"
     $choice = Ask "Choose" $(if ($joined) { "4" } else { "1" })
     switch ($choice) {
@@ -339,7 +387,20 @@ while ($true) {
         }
         "4" { Invoke-Agent -Subcommand "status" -Python $python | Out-Null }
         "5" { Invoke-Agent -Subcommand "server" -Python $python | Out-Null }
+        "6" {
+            if (Test-Path $AgentPath) {
+                & $python $AgentPath autostart status
+                Write-Info "  1) Turn autostart on (start the worker when you log in)"
+                Write-Info "  2) Turn autostart off"
+                Write-Info "  0) Back"
+                $auto = Ask "Choose" "0"
+                if ($auto -eq "1") { Invoke-Autostart $python "on" | Out-Null }
+                elseif ($auto -eq "2") { Invoke-Autostart $python "off" | Out-Null }
+            } else {
+                Write-Info "The worker agent is not installed yet. Choose option 1 first."
+            }
+        }
         { $_ -in @("0", "q", "exit") } { exit 0 }
-        default { Write-Info "Please choose 1, 2, 3, 4, 5 or 0." }
+        default { Write-Info "Please choose 1, 2, 3, 4, 5, 6 or 0." }
     }
 }

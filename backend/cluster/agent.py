@@ -12,7 +12,11 @@ Stdlib only, single file, so a worker needs nothing but Python 3.8+. It:
 
 Run with no arguments for the guided menu:
   1) Add this worker to a master   2) Remove it from the master   3) Uninstall   4) Status
-  5) Configure a local llama-server
+  5) Configure a local llama-server   6) Autostart at logon (on / off)
+
+Setup asks whether the worker should start automatically when you log in (default No).
+``anvil-worker autostart on|off|status`` changes or shows that later. Without autostart, setup
+starts the worker in the background for this session; run ``anvil-worker run`` to start it again.
 
 Non-interactive: ``anvil-worker setup --master https://192.168.1.143 --token anvj_… [--insecure]``.
 
@@ -1675,6 +1679,7 @@ class Agent:
         }
 
     def run(self) -> None:
+        _write_worker_pid()
         signal.signal(signal.SIGTERM, lambda *_: self._stop.set())
         signal.signal(signal.SIGINT, lambda *_: self._stop.set())
         cpu_percent()
@@ -1696,6 +1701,7 @@ class Agent:
         self.local.stop()
         if self.httpd:
             self.httpd.shutdown()
+        _clear_worker_pid()
 
 
 def render_status_page(status: dict) -> str:
@@ -1794,61 +1800,383 @@ def _copy_agent_into_home() -> Path:
     return target
 
 
-def install_scheduled_task(say=print) -> bool:
-    """Start the worker at logon via a scheduled task (not a Windows service)."""
-    if os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1":
-        say("  (Skipping the logon task; run 'anvil-worker run' yourself to keep the worker online.)")
+# ---------------------------------------------------------------------------------------
+# autostart (optional) + background worker for this session
+# ---------------------------------------------------------------------------------------
+WORKER_PID_FILE = "anvil-worker.pid"
+
+
+def _no_systemd_env() -> bool:
+    return os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1"
+
+
+def worker_pid_path() -> Path:
+    return home_dir() / WORKER_PID_FILE
+
+
+def _write_worker_pid() -> None:
+    try:
+        path = worker_pid_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(os.getpid()))
+    except OSError:
+        pass
+
+
+def _clear_worker_pid() -> None:
+    try:
+        path = worker_pid_path()
+        if path.read_text().strip() == str(os.getpid()):
+            path.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    # os.kill(pid, 0) calls TerminateProcess on Windows, so use OpenProcess instead.
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return kernel32.GetLastError() == 5  # ERROR_ACCESS_DENIED: exists, owned by someone else
+        try:
+            code = wintypes.DWORD()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return code.value == 259  # STILL_ACTIVE
+            return True
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001
         return False
-    if not shutil.which("schtasks"):
-        say("  (schtasks not found: run 'anvil-worker run' yourself to keep the worker online.)")
+
+
+def process_alive(pid: int) -> bool:
+    if pid <= 0:
         return False
+    if is_windows():
+        return _windows_pid_alive(pid)
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        if stat.rsplit(")", 1)[-1].split()[0] == "Z":
+            return False
+    except (OSError, IndexError):
+        pass
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_worker_pid() -> int:
+    try:
+        return int(worker_pid_path().read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _find_worker_pids_fallback() -> list[int]:
+    """Find `anvil-worker run` processes started before pid files existed."""
+    me = os.getpid()
+    found: list[int] = []
+    if is_windows():
+        script = (
+            "Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
+            "Where-Object { $_.CommandLine -match 'anvil[_-]worker(\\.py)?\"?\\s+run(\\s|$)' } | "
+            "ForEach-Object { $_.ProcessId }"
+        )
+        try:
+            result = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=20, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        for line in (result.stdout or "").splitlines():
+            if line.strip().isdigit() and int(line.strip()) != me:
+                found.append(int(line.strip()))
+        return found
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) == me:
+            continue
+        try:
+            argv = entry.joinpath("cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        parts = [p.decode(errors="replace") for p in argv if p]
+        if len(parts) < 3 or "run" not in parts[1:]:
+            continue
+        script_name = Path(parts[1]).name if len(parts) > 1 else ""
+        if script_name in {"anvil_worker.py", "anvil-worker", "agent.py"} and "run" in parts[2:]:
+            found.append(int(entry.name))
+    return found
+
+
+def worker_process_pids() -> list[int]:
+    pid = _read_worker_pid()
+    if pid and pid != os.getpid() and process_alive(pid):
+        return [pid]
+    return [p for p in _find_worker_pids_fallback() if process_alive(p)]
+
+
+def _agent_script_path() -> Path:
+    target = home_dir() / "anvil_worker.py"
+    if target.exists():
+        return target
+    return _copy_agent_into_home()
+
+
+def start_background_worker(say=print) -> bool:
+    """Start `anvil-worker run` detached, so it keeps running after setup (or its window) closes."""
+    existing = worker_process_pids()
+    if existing:
+        say(f"  The worker is already running (pid {', '.join(map(str, existing))}).")
+        return True
+    target = _agent_script_path()
+    log_path = home_dir() / "logs" / "anvil-worker.log"
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log = open(log_path, "ab")
+    except OSError:
+        log = subprocess.DEVNULL
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "cwd": str(home_dir())}
+    if is_windows():
+        detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        breakaway = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
+        kwargs["creationflags"] = detached | breakaway
+    else:
+        kwargs["start_new_session"] = True
+    cmd = [sys.executable, str(target), "run"]
+    try:
+        try:
+            proc = subprocess.Popen(cmd, **kwargs)
+        except OSError:
+            if not is_windows():
+                raise
+            kwargs["creationflags"] = detached  # job does not allow breakaway
+            proc = subprocess.Popen(cmd, **kwargs)
+    except OSError as exc:
+        say(f"  Could not start the worker in the background ({exc}). Start it with: anvil-worker run")
+        return False
+    finally:
+        if log is not subprocess.DEVNULL:
+            log.close()
+    try:
+        worker_pid_path().write_text(str(proc.pid))
+    except OSError:
+        pass
+    time.sleep(1.0)
+    if proc.poll() is not None:
+        say(f"  The worker stopped straight away (exit {proc.returncode}). See {log_path}, or run: anvil-worker run")
+        return False
+    say(f"  Worker started in the background for this session (pid {proc.pid}). Log: {log_path}")
+    if not autostart_state()[0]:
+        say("  It will not start by itself after a reboot or log-out. To start it again later, run: anvil-worker run")
+    return True
+
+
+def stop_worker_processes(say=print) -> bool:
+    pids = worker_process_pids()
+    if not pids:
+        return False
+    for pid in pids:
+        if is_windows():
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+    deadline = time.time() + 10
+    while time.time() < deadline and any(process_alive(p) for p in pids):
+        time.sleep(0.2)
+    for pid in pids:
+        if process_alive(pid) and not is_windows():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    try:
+        worker_pid_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True
+
+
+# ----- Windows scheduled task helpers -----
+def _schtasks(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["schtasks", *args], capture_output=True, text=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(["schtasks", *args], 1, "", str(exc))
+
+
+def _access_denied(result: subprocess.CompletedProcess) -> bool:
+    text = f"{result.stdout or ''} {result.stderr or ''}".lower()
+    return "access is denied" in text or "access denied" in text or "0x80070005" in text
+
+
+def windows_task_exists() -> bool:
+    if not is_windows() or not shutil.which("schtasks"):
+        return False
+    return _schtasks("/Query", "/TN", TASK_NAME).returncode == 0
+
+
+def _windows_user() -> str:
+    user = os.environ.get("USERNAME") or ""
+    domain = os.environ.get("USERDOMAIN") or ""
+    return f"{domain}\\{user}" if domain and user else user
+
+
+def windows_startup_launcher() -> Path | None:
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return None
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / f"{TASK_NAME}.cmd"
+
+
+def _task_launcher() -> Path:
     target = _copy_agent_into_home()
     launcher = home_dir() / "run-anvil-worker.cmd"
     cmd = "@echo off\r\ncd /d \"{home}\"\r\n\"{python}\" \"{target}\" run\r\n".format(
         home=home_dir(), python=sys.executable, target=target
     )
     launcher.write_text(cmd, encoding="utf-8")
-    create = [
-        "schtasks", "/Create", "/TN", TASK_NAME, "/TR", str(launcher),
-        "/SC", "ONLOGON", "/RL", "LIMITED", "/F",
-    ]
-    result = subprocess.run(create, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
-        say(f"  Could not create the logon task ({detail}). Start it with: {sys.executable} {target} run")
+    return launcher
+
+
+def install_scheduled_task(say=print, start_now: bool = True) -> bool:
+    """Start the worker at logon via a per-user scheduled task (not a Windows service).
+
+    The task is registered for the current user only (/RU <user> /IT), so that user can
+    remove it later without an administrator terminal. If that fails, fall back to a
+    launcher in the user's Startup folder, which is also removable without admin.
+    """
+    if _no_systemd_env():
+        say("  (Skipping the logon task; run 'anvil-worker run' yourself to keep the worker online.)")
         return False
-    subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], check=False, capture_output=True)
-    say(f"  Scheduled task '{TASK_NAME}' will start at logon and has been started now.")
-    return True
+    problems: list[str] = []
+    if shutil.which("schtasks"):
+        launcher = _task_launcher()
+        tr = f'"{launcher}"' if " " in str(launcher) else str(launcher)
+        base = ["schtasks", "/Create", "/TN", TASK_NAME, "/TR", tr, "/SC", "ONLOGON", "/RL", "LIMITED", "/F"]
+        user = _windows_user()
+        attempts = [base + ["/RU", user, "/IT"]] if user else [base]
+        for create in attempts:
+            try:
+                result = subprocess.run(create, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=60)
+            except subprocess.TimeoutExpired:
+                problems.append("schtasks timed out")
+                continue
+            except OSError as exc:
+                problems.append(str(exc))
+                continue
+            if result.returncode == 0 and windows_task_exists():
+                if start_now:
+                    _schtasks("/Run", "/TN", TASK_NAME)
+                say(f"  Scheduled task '{TASK_NAME}' will start the worker when you log in.")
+                return True
+            problems.append((result.stderr or result.stdout or "").strip() or f"exit {result.returncode}")
+    else:
+        problems.append("schtasks not found")
+    startup = windows_startup_launcher()
+    if startup is not None:
+        try:
+            launcher = _task_launcher()
+            startup.parent.mkdir(parents=True, exist_ok=True)
+            startup.write_text(f'@echo off\r\nstart "" /min "{launcher}"\r\n', encoding="utf-8")
+            say(f"  Could not create the scheduled task ({'; '.join(problems)}).")
+            say(f"  Added a Startup-folder launcher instead: {startup}")
+            return True
+        except OSError as exc:
+            problems.append(f"Startup folder: {exc}")
+    say(f"  Could not set up autostart ({'; '.join(problems)}).")
+    return False
 
 
-def restart_autostart(say=print) -> None:
-    """Restart a running worker so it picks up a rpc-server that was just installed."""
-    if is_windows() and shutil.which("schtasks"):
-        subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], check=False, capture_output=True)
-        time.sleep(0.4)
-        result = subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], check=False, capture_output=True)
-        if result.returncode == 0:
-            say(f"  Restarted scheduled task '{TASK_NAME}' so it uses the rpc-server just installed.")
-        return
-    if shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
-        result = subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False, capture_output=True)
-        if result.returncode == 0:
-            say(f"  Restarted service '{SERVICE_NAME}' so it uses the rpc-server just installed.")
+def remove_windows_autostart(say=print) -> bool:
+    """Remove the logon task and Startup-folder launcher. True if nothing is left."""
+    clean = True
+    startup = windows_startup_launcher()
+    if startup is not None and startup.exists():
+        try:
+            startup.unlink()
+            say("  Removed the Startup-folder launcher.")
+        except OSError as exc:
+            clean = False
+            say(f"  Could not remove {startup} ({exc}). Delete that file yourself.")
+    if windows_task_exists():
+        result = _schtasks("/Delete", "/TN", TASK_NAME, "/F")
+        if result.returncode == 0 and not windows_task_exists():
+            say(f"  Removed the logon scheduled task '{TASK_NAME}'.")
+        else:
+            clean = False
+            detail = (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+            if _access_denied(result):
+                say(f"  Could not remove the scheduled task '{TASK_NAME}': Access is denied (it was probably created by an administrator).")
+            else:
+                say(f"  Could not remove the scheduled task '{TASK_NAME}' ({detail}).")
+            say("  Open Command Prompt or PowerShell as administrator and run:")
+            say(f"    schtasks /Delete /TN {TASK_NAME} /F")
+    return clean
 
 
-def remove_scheduled_task() -> None:
-    if not is_windows() or not shutil.which("schtasks"):
-        return
-    subprocess.run(["schtasks", "/End", "/TN", TASK_NAME], check=False, capture_output=True)
-    subprocess.run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False, capture_output=True)
+# ----- Linux systemd helpers -----
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["systemctl", *args], capture_output=True, text=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(["systemctl", *args], 1, "", str(exc))
 
 
-def install_service(say=print) -> bool:
+def linux_service_installed() -> bool:
+    if is_windows() or not shutil.which("systemctl") or _no_systemd_env():
+        return False
+    return Path(f"/etc/systemd/system/{SERVICE_NAME}.service").exists()
+
+
+def linux_service_enabled() -> bool:
+    if not linux_service_installed():
+        return False
+    return _systemctl("is-enabled", SERVICE_NAME).stdout.strip() in {"enabled", "enabled-runtime", "alias", "static"}
+
+
+def linux_service_active() -> bool:
+    if not linux_service_installed():
+        return False
+    return _systemctl("is-active", SERVICE_NAME).stdout.strip() == "active"
+
+
+def autostart_state() -> tuple[bool, str]:
+    """(enabled, description)"""
+    if is_windows():
+        parts = []
+        if windows_task_exists():
+            parts.append(f"scheduled task '{TASK_NAME}'")
+        startup = windows_startup_launcher()
+        if startup is not None and startup.exists():
+            parts.append("Startup-folder launcher")
+        return (bool(parts), " and ".join(parts) if parts else "no logon task")
+    if linux_service_enabled():
+        return (True, f"systemd service '{SERVICE_NAME}'")
+    if linux_service_installed():
+        return (False, f"systemd service '{SERVICE_NAME}' is installed but disabled")
+    return (False, "no systemd service")
+
+
+def install_service(say=print, start_now: bool = True) -> bool:
     """Install autostart: systemd on Linux (root), a logon scheduled task on Windows."""
     if is_windows():
-        return install_scheduled_task(say)
-    if not is_root() or not shutil.which("systemctl") or os.environ.get("ANVIL_WORKER_NO_SYSTEMD") == "1":
+        return install_scheduled_task(say, start_now=start_now)
+    if not is_root() or not shutil.which("systemctl") or _no_systemd_env():
         say("  (No systemd/root: run 'anvil-worker run' yourself to keep the worker online.)")
         return False
     home = home_dir()
@@ -1884,13 +2212,190 @@ KillMode=control-group
 WantedBy=multi-user.target
 """
     Path(f"/etc/systemd/system/{SERVICE_NAME}.service").write_text(unit)
-    subprocess.run(["systemctl", "daemon-reload"], check=False)
-    subprocess.run(["systemctl", "enable", "--now", SERVICE_NAME], check=False)
-    subprocess.run(["systemctl", "restart", SERVICE_NAME], check=False)
+    _systemctl("daemon-reload")
+    _systemctl("enable", SERVICE_NAME)
+    if start_now:
+        _systemctl("restart", SERVICE_NAME)
+    say(f"  systemd service '{SERVICE_NAME}' will start the worker at boot.")
+    return linux_service_enabled()
+
+
+def remove_autostart(say=print) -> bool:
+    """Turn autostart off without stopping a worker that is running now."""
+    if is_windows():
+        return remove_windows_autostart(say)
+    if linux_service_installed():
+        result = _systemctl("disable", SERVICE_NAME)
+        if linux_service_enabled():
+            detail = (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+            say(f"  Could not disable the systemd service '{SERVICE_NAME}' ({detail}).")
+            say(f"  Run: sudo systemctl disable {SERVICE_NAME}")
+            return False
+        say(f"  systemd service '{SERVICE_NAME}' will no longer start at boot.")
     return True
 
 
+def _worker_running_now(cfg: dict) -> bool:
+    if linux_service_active() or worker_process_pids():
+        return True
+    port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    return port_open("127.0.0.1", port, timeout=0.5)
+
+
+def ensure_worker_running(say=print) -> bool:
+    """Make sure a worker runs for this session, without relying on autostart."""
+    if linux_service_active():
+        return True
+    if not is_windows() and linux_service_enabled() and is_root():
+        _systemctl("start", SERVICE_NAME)
+        if linux_service_active():
+            say(f"  Started service '{SERVICE_NAME}'.")
+            return True
+    if worker_process_pids():
+        return True
+    if is_windows() and windows_task_exists() and _schtasks("/Run", "/TN", TASK_NAME).returncode == 0:
+        time.sleep(1.5)
+        say(f"  Started the worker through the logon task '{TASK_NAME}'.")
+        return True
+    cfg = load_config()
+    port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    if port_open("127.0.0.1", port, timeout=0.5):
+        return True  # a worker started earlier (for example by the logon task) with no pid file
+    return start_background_worker(say)
+
+
+def restart_autostart(say=print) -> None:
+    """Restart a running worker so it picks up a rpc-server that was just installed."""
+    if not is_windows() and linux_service_active():
+        result = _systemctl("restart", SERVICE_NAME)
+        if result.returncode == 0:
+            say(f"  Restarted service '{SERVICE_NAME}' so it uses the rpc-server just installed.")
+        else:
+            say(f"  Could not restart service '{SERVICE_NAME}'. Run: sudo systemctl restart {SERVICE_NAME}")
+        return
+    if worker_process_pids():
+        stop_worker_processes(say)
+        time.sleep(0.4)
+        if start_background_worker(say):
+            say("  Restarted the background worker so it uses the rpc-server just installed.")
+        return
+    if is_windows() and windows_task_exists():
+        _schtasks("/End", "/TN", TASK_NAME)
+        time.sleep(0.4)
+        if _schtasks("/Run", "/TN", TASK_NAME).returncode == 0:
+            say(f"  Restarted scheduled task '{TASK_NAME}' so it uses the rpc-server just installed.")
+            return
+    cfg = load_config()
+    port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    if port_open("127.0.0.1", port, timeout=0.5):
+        say("  The worker is running but setup cannot find its process. Restart it yourself so it uses the rpc-server just installed:")
+        say("    stop the running 'anvil-worker run', then run: anvil-worker run")
+        return
+    start_background_worker(say)
+
+
+def remove_scheduled_task(say=print) -> bool:
+    if not is_windows():
+        return True
+    return remove_windows_autostart(say)
+
+
+def _stdin_is_tty() -> bool:
+    try:
+        return bool(sys.stdin) and sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def decide_autostart(args, say=print) -> bool | None:
+    """True/False from flags, else ask (default No). None means conflicting flags."""
+    yes = bool(getattr(args, "autostart", False))
+    no = bool(getattr(args, "no_autostart", False) or getattr(args, "no_service", False))
+    if yes and no:
+        say("Use either --autostart or --no-autostart, not both.")
+        return None
+    if yes:
+        return True
+    if no:
+        return False
+    if not _stdin_is_tty():
+        return False
+    enabled, _detail = autostart_state()
+    if enabled:
+        say("  Autostart is currently on for this worker.")
+    try:
+        answer = input("Start the worker automatically when you log in? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    return answer.startswith("y")
+
+
+def _startup_exists() -> bool:
+    startup = windows_startup_launcher() if is_windows() else None
+    return bool(startup and startup.exists())
+
+
+def apply_autostart_choice(want: bool, say=print) -> None:
+    if want:
+        if not install_service(say, start_now=False):
+            say("  Autostart is not set up.")
+        ensure_worker_running(say)
+        return
+    enabled, _detail = autostart_state()
+    if enabled or _startup_exists():
+        remove_autostart(say)
+    else:
+        say("  Autostart is off. The worker will not start by itself when you log in.")
+    ensure_worker_running(say)
+
+
+def cmd_autostart(args, say=print) -> int:
+    action = (getattr(args, "autostart_action", "") or "status").lower()
+    if action == "status":
+        enabled, detail = autostart_state()
+        say(f"Autostart: {'on' if enabled else 'off'} ({detail})")
+        pids = worker_process_pids()
+        if linux_service_active():
+            say(f"Worker:    running (systemd service '{SERVICE_NAME}')")
+        elif pids:
+            say(f"Worker:    running (pid {', '.join(map(str, pids))})")
+        else:
+            cfg = load_config()
+            port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+            say("Worker:    running" if port_open("127.0.0.1", port, timeout=0.5) else "Worker:    not running")
+        return 0
+    if action == "on":
+        if install_service(say, start_now=False):
+            ensure_worker_running(say)
+            return 0
+        return 1
+    if action == "off":
+        ok = remove_autostart(say)
+        enabled, _detail = autostart_state()
+        if ok and not enabled:
+            say("Autostart is off. A worker that is running now keeps running until you stop it or log out.")
+        return 0 if ok else 1
+    say("Use: anvil-worker autostart on|off|status")
+    return 2
+
+
+def autostart_menu(args) -> None:
+    enabled, detail = autostart_state()
+    print(f"\nAutostart is {'on' if enabled else 'off'} ({detail}).")
+    print("  1) Turn autostart on (start the worker when you log in)")
+    print("  2) Turn autostart off")
+    print("  0) Back")
+    choice = ask("Choose", "0")
+    parser = build_parser()
+    if choice == "1":
+        cmd_autostart(parser.parse_args(["autostart", "on"]))
+    elif choice == "2":
+        cmd_autostart(parser.parse_args(["autostart", "off"]))
+
 def cmd_join(args, say=print) -> int:
+    if getattr(args, "autostart", False) and (getattr(args, "no_autostart", False) or getattr(args, "no_service", False)):
+        say("Use either --autostart or --no-autostart, not both.")
+        return 2
     cfg = load_config()
     interactive = not (args.master and args.token)
     master = normalize_master(args.master or (ask("Master address (e.g. https://192.168.1.143)", cfg.get("master", "")) if interactive else ""))
@@ -1905,6 +2410,7 @@ def cmd_join(args, say=print) -> int:
     rpc_port = int(args.rpc_port or cfg.get("rpc_port") or DEFAULT_RPC_PORT)
     agent_port = int(args.agent_port or cfg.get("agent_port") or DEFAULT_AGENT_PORT)
     backend = (args.backend or cfg.get("backend") or default_backend()).lower()
+    running_before = _worker_running_now(cfg)
     cfg.update({"master": master, "insecure": insecure, "name": name, "rpc_port": rpc_port, "agent_port": agent_port, "backend": backend})
     if args.ca_file:
         cfg["ca_file"] = args.ca_file
@@ -1964,13 +2470,11 @@ def cmd_join(args, say=print) -> int:
                 say("")
     else:
         llama_ok = bool(find_rpc_server(cfg))
-    if not args.no_service:
-        if install_service(say):
-            label = f"scheduled task '{TASK_NAME}'" if is_windows() else f"service '{SERVICE_NAME}'"
-            say(f"  {label[0].upper() + label[1:]} installed and started.")
-        if llama_ok:
-            restart_autostart(say)
-    elif llama_ok:
+    want_autostart = decide_autostart(args, say)
+    if want_autostart is None:
+        return 2
+    apply_autostart_choice(want_autostart, say)
+    if llama_ok and running_before:
         restart_autostart(say)
     if llama_ok:
         say(f"Done. Status page: http://{cfg['host']}:{agent_port}/  — it will show on the master's Cluster tab within a few seconds.")
@@ -2017,7 +2521,7 @@ def cmd_uninstall(args, say=print) -> int:
         port = int(local_server_settings(cfg).get("port") or 0)
         if port:
             ensure_windows_firewall_port(port, remove=True, say=say)
-        remove_scheduled_task()
+        remove_scheduled_task(say)
     elif is_root() and shutil.which("systemctl") and os.environ.get("ANVIL_WORKER_NO_SYSTEMD") != "1":
         subprocess.run(["systemctl", "disable", "--now", SERVICE_NAME], check=False, capture_output=True)
         Path(f"/etc/systemd/system/{SERVICE_NAME}.service").unlink(missing_ok=True)
@@ -2025,6 +2529,7 @@ def cmd_uninstall(args, say=print) -> int:
         Path("/usr/local/bin/anvil-worker").unlink(missing_ok=True)
         if shutil.which("userdel"):
             subprocess.run(["userdel", SERVICE_USER], check=False, capture_output=True)
+    stop_worker_processes(say)
     shutil.rmtree(home_dir(), ignore_errors=True)
     path = config_path()
     path.unlink(missing_ok=True)
@@ -2223,6 +2728,7 @@ def menu(args) -> int:
         print("  3) Uninstall anvil-worker")
         print("  4) Show status")
         print("  5) Configure a local llama-server")
+        print("  6) Autostart at logon (on / off)")
         print("  0) Exit")
         choice = ask("Choose", "4" if joined(cfg) else "1")
         if choice == "1":
@@ -2236,13 +2742,17 @@ def menu(args) -> int:
             cmd_status(args)
         elif choice == "5":
             cmd_server(args)
+        elif choice == "6":
+            autostart_menu(args)
         elif choice in {"0", "q", "exit"}:
             return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
-    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server"])
+    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart"])
+    parser.add_argument("autostart_action", nargs="?", default="status", choices=["on", "off", "status"],
+                        help="for 'autostart': turn starting at logon on or off, or show it")
     parser.add_argument("--master", default="")
     parser.add_argument("--token", default="")
     parser.add_argument("--name", default="")
@@ -2253,7 +2763,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--insecure", action="store_true", help="trust the master's self-signed HTTPS certificate")
     parser.add_argument("--ca-file", default="")
     parser.add_argument("--skip-llama", action="store_true", help="do not download llama.cpp")
-    parser.add_argument("--no-service", action="store_true", help="do not install the systemd service (Linux) or logon scheduled task (Windows)")
+    parser.add_argument("--autostart", action="store_true", help="setup: start the worker automatically at logon (scheduled task on Windows, systemd on Linux)")
+    parser.add_argument("--no-autostart", dest="no_autostart", action="store_true", help="setup: do not start the worker automatically at logon (the default)")
+    parser.add_argument("--no-service", action="store_true", help="same as --no-autostart (kept for older scripts)")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--model", default="", help="GGUF model file for the local llama-server")
     parser.add_argument("--model-name", default="", dest="model_name", help="display name advertised to the master (default: file name)")
@@ -2287,6 +2799,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_leave(args)
     if args.command == "uninstall":
         return cmd_uninstall(args)
+    if args.command == "autostart":
+        return cmd_autostart(args)
     if args.command == "status":
         return cmd_status(args)
     return menu(args)
