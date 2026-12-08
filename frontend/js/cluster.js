@@ -93,6 +93,14 @@ function gb(bytes) {
   return `${(num / 1024 ** 3).toFixed(1)} GB`;
 }
 
+function cacheSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "0 B";
+  if (num < 1024 ** 2) return `${(num / 1024).toFixed(0)} KB`;
+  if (num < 1024 ** 3) return `${(num / 1024 ** 2).toFixed(0)} MB`;
+  return `${(num / 1024 ** 3).toFixed(1)} GB`;
+}
+
 function ago(seconds) {
   if (seconds === null || seconds === undefined) return "never";
   const s = Math.max(0, Math.round(Number(seconds)));
@@ -179,6 +187,9 @@ function workerRow(worker) {
       "td",
       {},
       rpcText,
+      rpc.cache_dir
+        ? el("div", { class: "hint", text: `cache ${rpc.cache_dir} · ${cacheSize(rpc.cache_bytes)}`, title: `RPC tensor cache on the worker: ${rpc.cache_dir}` })
+        : null,
       worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: mismatchLabel(worker) }) : null,
       !rpcUp ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),

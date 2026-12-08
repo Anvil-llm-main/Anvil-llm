@@ -12,11 +12,14 @@ Stdlib only, single file, so a worker needs nothing but Python 3.8+. It:
 
 Run with no arguments for the guided menu:
   1) Add this worker to a master   2) Remove it from the master   3) Uninstall   4) Status
-  5) Configure a local llama-server   6) Autostart at logon (on / off)
+  5) Configure a local llama-server   6) Autostart at logon (on / off)   7) Change cache/data drive
 
 Setup asks whether the worker should start automatically when you log in (default No).
 ``anvil-worker autostart on|off|status`` changes or shows that later. Without autostart, setup
 starts the worker in the background for this session; run ``anvil-worker run`` to start it again.
+
+``anvil-worker cache-dir [PATH] [--move]`` shows or changes where the RPC tensor cache (and new
+llama.cpp downloads) are kept, for example on another drive. Setup also asks, or takes ``--cache-dir PATH``.
 
 Non-interactive: ``anvil-worker setup --master https://192.168.1.143 --token anvj_… [--insecure]``.
 
@@ -452,12 +455,12 @@ def find_rpc_server(cfg: dict | None = None) -> Path | None:
     for value in (os.environ.get("ANVIL_RPC_SERVER"), cfg.get("rpc_server")):
         if value:
             candidates.append(Path(value).expanduser())
-    llama_dir = home_dir() / "llama"
     build = str(cfg.get("llama_build") or "")
-    if build and (llama_dir / build).is_dir():
-        candidates.extend(_rpc_servers_under(llama_dir / build))
-    if llama_dir.is_dir():
-        candidates.extend(reversed(_rpc_servers_under(llama_dir)))
+    for llama_dir in llama_roots(cfg):
+        if build and (llama_dir / build).is_dir():
+            candidates.extend(_rpc_servers_under(llama_dir / build))
+        if llama_dir.is_dir():
+            candidates.extend(reversed(_rpc_servers_under(llama_dir)))
     anvil_core = Path("/opt/llm-dash/data/llama-core/current")
     if anvil_core.is_dir():
         candidates.extend(_rpc_servers_under(anvil_core))
@@ -492,12 +495,12 @@ def find_llama_server(cfg: dict | None = None) -> Path | None:
     if rpc is not None:
         for name in LLAMA_SERVER_NAMES:
             candidates.append(rpc.parent / name)
-    llama_dir = home_dir() / "llama"
     build = str(cfg.get("llama_build") or "")
-    if build and (llama_dir / build).is_dir():
-        candidates.extend(_llama_servers_under(llama_dir / build))
-    if llama_dir.is_dir():
-        candidates.extend(reversed(_llama_servers_under(llama_dir)))
+    for llama_dir in llama_roots(cfg):
+        if build and (llama_dir / build).is_dir():
+            candidates.extend(_llama_servers_under(llama_dir / build))
+        if llama_dir.is_dir():
+            candidates.extend(reversed(_llama_servers_under(llama_dir)))
     anvil_core = Path("/opt/llm-dash/data/llama-core/current")
     if anvil_core.is_dir():
         candidates.extend(_llama_servers_under(anvil_core))
@@ -816,16 +819,17 @@ def _safe_extract(archive: Path, dest: Path) -> None:
                 pass
 
 
-def llama_build_from_path(path: Path) -> str:
-    """Build tag from a binary under ``<home>/llama/<tag>/...``, else empty."""
-    llama_root = home_dir() / "llama"
-    try:
-        rel = path.resolve().relative_to(llama_root.resolve())
-    except (ValueError, OSError):
-        return ""
-    if not rel.parts:
-        return ""
-    return _valid_build_tag(rel.parts[0]) or rel.parts[0]
+def llama_build_from_path(path: Path, cfg: dict | None = None) -> str:
+    """Build tag from a binary under ``<data or home>/llama/<tag>/...``, else empty."""
+    for root in llama_roots(cfg):
+        try:
+            rel = path.resolve().relative_to(root.resolve())
+        except (ValueError, OSError):
+            continue
+        if not rel.parts:
+            continue
+        return _valid_build_tag(rel.parts[0]) or rel.parts[0]
+    return ""
 
 
 def remember_rpc_server(cfg: dict, path: Path | None, *, backend: str | None = None) -> dict:
@@ -833,7 +837,7 @@ def remember_rpc_server(cfg: dict, path: Path | None, *, backend: str | None = N
     if path is None:
         return cfg
     cfg["rpc_server"] = str(path)
-    tag = llama_build_from_path(path)
+    tag = llama_build_from_path(path, cfg)
     if tag:
         cfg["llama_build"] = tag
     if backend:
@@ -842,11 +846,11 @@ def remember_rpc_server(cfg: dict, path: Path | None, *, backend: str | None = N
     return cfg
 
 
-def download_llama(build: str = "", backend: str = "cpu", say=print) -> Path:
+def download_llama(build: str = "", backend: str = "cpu", say=print, cfg: dict | None = None) -> Path:
     """Download a llama.cpp release (same build as the master when it exists) and return rpc-server."""
     release, backend, asset = _select_release(build, backend, say)
     tag = str(release.get("tag_name") or _valid_build_tag(build) or "nightly")
-    dest = home_dir() / "llama" / tag
+    dest = llama_root(cfg) / tag
     dest.mkdir(parents=True, exist_ok=True)
 
     def _fetch(item: dict) -> None:
@@ -915,12 +919,52 @@ def port_connect_state(host: str, port: int, timeout: float = 1.0) -> str:
         return "refused"
 
 
+def data_dir(cfg: dict | None = None) -> Path:
+    """Folder for the worker's big files (downloaded llama.cpp builds, default RPC cache).
+
+    Defaults to the home folder, so config.json and the agent script never move.
+    """
+    value = (cfg or {}).get("data_dir")
+    if value:
+        return Path(str(value)).expanduser()
+    return home_dir()
+
+
+def llama_root(cfg: dict | None = None) -> Path:
+    return data_dir(cfg) / "llama"
+
+
+def llama_roots(cfg: dict | None = None) -> list[Path]:
+    """llama.cpp download folders to search: the data drive first, then the home folder."""
+    roots = [llama_root(cfg)]
+    home_llama = home_dir() / "llama"
+    if not _same_path(roots[0], home_llama):
+        roots.append(home_llama)
+    return roots
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+    except (OSError, ValueError):
+        return False
+
+
+def _path_within(child: Path, parent: Path) -> bool:
+    try:
+        c = os.path.normcase(os.path.abspath(str(child)))
+        p = os.path.normcase(os.path.abspath(str(parent)))
+        return os.path.commonpath([c, p]) == p
+    except (OSError, ValueError):
+        return False
+
+
 def rpc_cache_dir(cfg: dict | None = None) -> Path:
     """Local tensor cache for rpc-server (``-c`` / ``LLAMA_CACHE``)."""
     override = (cfg or {}).get("rpc_cache_dir") or os.environ.get("ANVIL_RPC_CACHE")
     if override:
         return Path(str(override)).expanduser()
-    return home_dir() / "rpc-cache"
+    return data_dir(cfg) / "rpc-cache"
 
 
 def cache_enabled(cfg: dict | None) -> bool:
@@ -1105,7 +1149,7 @@ class RpcSupervisor:
             disk = load_config()
         except Exception:  # noqa: BLE001
             return
-        for key in ("rpc_server", "llama_build", "rpc_port", "rpc_bind", "rpc_cache", "rpc_threads", "rpc_device"):
+        for key in ("rpc_server", "llama_build", "rpc_port", "rpc_bind", "rpc_cache", "rpc_threads", "rpc_device", "rpc_cache_dir", "data_dir"):
             if disk.get(key) not in (None, ""):
                 self.cfg[key] = disk[key]
 
@@ -2432,6 +2476,13 @@ def cmd_join(args, say=print) -> int:
     })
     save_config(cfg)
     say(f"  Joined. Worker id {cfg['worker_id']}.")
+    setup_cache_dir(args, cfg, say)
+    disk = load_config()  # setup_cache_dir may have saved rpc_cache_dir / data_dir
+    for key in ("rpc_cache_dir", "data_dir"):
+        if disk.get(key):
+            cfg[key] = disk[key]
+        else:
+            cfg.pop(key, None)
     # rpc-server must be the same llama.cpp build as the master when that tag exists.
     llama_ok = False
     if not args.skip_llama:
@@ -2441,7 +2492,7 @@ def cmd_join(args, say=print) -> int:
         existing = find_rpc_server(cfg)
         have_build = _valid_build_tag(str(cfg.get("llama_build") or ""))
         if existing:
-            have_build = _valid_build_tag(llama_build_from_path(existing) or "") or have_build
+            have_build = _valid_build_tag(llama_build_from_path(existing, cfg) or "") or have_build
         want_build = _valid_build_tag(build)
         if existing and (not want_build or want_build == have_build):
             say(f"  Using rpc-server at {existing}")
@@ -2449,7 +2500,7 @@ def cmd_join(args, say=print) -> int:
             llama_ok = True
         else:
             try:
-                path = download_llama(build, backend, say)
+                path = download_llama(build, backend, say, cfg)
                 remember_rpc_server(cfg, path, backend=backend)
                 say(f"  rpc-server ready: {path}")
                 llama_ok = True
@@ -2538,6 +2589,12 @@ def cmd_uninstall(args, say=print) -> int:
     except OSError:
         pass
     say("anvil-worker removed (llama.cpp download, config and service).")
+    leftovers = []
+    for folder in (rpc_cache_dir(cfg), llama_root(cfg)):
+        if folder.is_dir() and not _path_within(folder, home_dir()) and folder not in leftovers:
+            leftovers.append(folder)
+    for folder in leftovers:
+        say(f"  Left on the other drive (delete it yourself if you want the space back): {folder} ({format_bytes(dir_size(folder))})")
     return 0
 
 
@@ -2569,6 +2626,8 @@ def cmd_status(_args, say=print) -> int:
             say("Local llama-server: not configured (menu 5 or 'anvil-worker server')")
     else:
         say("Service: not running")
+        cache = rpc_cache_dir(cfg)
+        say(f"RPC cache: {cache} ({format_bytes(dir_size(cache) if cache.is_dir() else 0)})")
         local = local_server_settings(cfg)
         if local:
             say(f"Local llama-server: configured but the agent is not running ({local.get('name') or local.get('model')})")
@@ -2717,6 +2776,381 @@ def cmd_server(args, say=print) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------------------
+# cache / data drive (where the RPC tensor cache and llama.cpp downloads live)
+# ---------------------------------------------------------------------------------------
+LOW_SPACE_BYTES = 20 * 1024 ** 3
+
+
+def free_space(path: Path) -> int | None:
+    """Free bytes on the drive that holds ``path`` (walks up to an existing parent)."""
+    probe = Path(path)
+    for _ in range(64):
+        if probe.exists():
+            break
+        if probe.parent == probe:
+            return None
+        probe = probe.parent
+    try:
+        return shutil.disk_usage(probe).free
+    except OSError:
+        return None
+
+
+def windows_fixed_drives() -> list[tuple[str, int]]:
+    """[(``C:``, free_bytes), ...] for fixed (non-removable, non-network) drives on Windows."""
+    if not is_windows():
+        return []
+    import ctypes
+
+    drives: list[tuple[str, int]] = []
+    try:
+        kernel32 = ctypes.windll.kernel32
+        mask = int(kernel32.GetLogicalDrives())
+    except Exception:  # noqa: BLE001
+        return []
+    for index in range(26):
+        if not mask & (1 << index):
+            continue
+        root = f"{chr(ord('A') + index)}:\\"
+        try:
+            if int(kernel32.GetDriveTypeW(ctypes.c_wchar_p(root))) != 3:  # DRIVE_FIXED
+                continue
+            free = ctypes.c_ulonglong(0)
+            total = ctypes.c_ulonglong(0)
+            total_free = ctypes.c_ulonglong(0)
+            if not kernel32.GetDiskFreeSpaceExW(ctypes.c_wchar_p(root), ctypes.byref(free), ctypes.byref(total), ctypes.byref(total_free)):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        drives.append((root[:2], int(free.value)))
+    return drives
+
+
+def suggested_cache_dir(drives: list[tuple[str, int]]) -> str:
+    if not drives:
+        return ""
+    best = max(drives, key=lambda item: item[1])
+    return f"{best[0]}\\Anvil-Worker\\rpc-cache"
+
+
+def normalize_cache_input(text: str) -> str:
+    """Strip quotes; on Windows a bare drive (``D``, ``D:``, ``D:\\``) means ``D:\\Anvil-Worker\\rpc-cache``."""
+    value = str(text or "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    if is_windows():
+        if re.fullmatch(r"[A-Za-z]", value):
+            return f"{value.upper()}:\\Anvil-Worker\\rpc-cache"
+        if re.fullmatch(r"[A-Za-z]:[\\/]?", value):
+            return f"{value[0].upper()}:\\Anvil-Worker\\rpc-cache"
+    return value
+
+
+def data_dir_for_cache(cache: Path) -> Path:
+    """Big-file folder that goes with a cache folder: the folder that contains it (llama.cpp goes next to the cache)."""
+    parent = cache.parent
+    if _same_path(parent, cache):
+        return cache
+    return parent
+
+
+def validate_storage_dir(path: Path, say=print) -> bool:
+    """Create the folder, check it is writable, warn when the drive has under ~20 GB free."""
+    try:
+        if path.exists() and not path.is_dir():
+            say(f"  {path} is a file, not a folder.")
+            return False
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".anvil-write-test-{os.getpid()}"
+        probe.write_text("ok")
+        probe.unlink()
+    except OSError as exc:
+        say(f"  Cannot use {path}: {exc}")
+        return False
+    free = free_space(path)
+    if free is not None and free < LOW_SPACE_BYTES:
+        say(f"  Warning: only {format_bytes(free)} free on that drive. About 20 GB is recommended for the RPC cache.")
+    return True
+
+
+def _grant_service_user(path: Path) -> None:
+    """Linux system install: the systemd service runs as 'anvil-worker', so give it the new folder."""
+    if is_windows() or not is_root() or not linux_service_installed():
+        return
+    try:
+        import pwd
+
+        entry = pwd.getpwnam(SERVICE_USER)
+    except (KeyError, ImportError):
+        return
+    for target in [path, *path.rglob("*")]:
+        try:
+            os.chown(target, entry.pw_uid, entry.pw_gid)
+        except OSError:
+            pass
+
+
+def describe_cache(cfg: dict) -> list[str]:
+    cache = rpc_cache_dir(cfg)
+    free = free_space(cache)
+    size = dir_size(cache) if cache.is_dir() else 0
+    lines = [f"RPC cache: {cache} ({format_bytes(size)})" + (f" · {format_bytes(free)} free on that drive" if free is not None else "")]
+    if not cache_enabled(cfg):
+        lines.append("  (The RPC cache is turned off in config.json: rpc_cache = false.)")
+    llama = llama_root(cfg)
+    llama_size = dir_size(llama) if llama.is_dir() else 0
+    lines.append(f"llama.cpp downloads: {llama} ({format_bytes(llama_size)})")
+    home_llama = home_dir() / "llama"
+    if not _same_path(llama, home_llama) and home_llama.is_dir():
+        lines.append(f"  older llama.cpp folder still in the home folder: {home_llama} ({format_bytes(dir_size(home_llama))})")
+    lines.append(f"Config and agent script: {home_dir()}")
+    return lines
+
+
+def _ask_yes(prompt: str, default_yes: bool = False) -> bool:
+    suffix = " [Y/n] " if default_yes else " [y/N] "
+    try:
+        answer = input(prompt + suffix).strip().lower()
+    except EOFError:
+        return False
+    if not answer:
+        return default_yes
+    return answer.startswith("y")
+
+
+def prompt_cache_dir(cfg: dict, say=print) -> str:
+    """Ask where to keep the RPC cache. Returns '' to keep the current location."""
+    current = rpc_cache_dir(cfg)
+    say("")
+    say("Where should the RPC tensor cache be kept? (It can grow to many GB.)")
+    drives = windows_fixed_drives()
+    if drives:
+        say("  Drives: " + ", ".join(f"{name} {format_bytes(free)} free" for name, free in drives))
+        suggestion = suggested_cache_dir(drives)
+        if suggestion and not _same_path(Path(suggestion), current):
+            say(f"  Suggested: {suggestion}  (or type just the drive letter, e.g. {suggestion[:1]})")
+    say("  Downloaded llama.cpp builds go on the same drive. Press Enter to keep the current location.")
+    try:
+        answer = input(f"RPC cache folder [{current}]: ").strip()
+    except EOFError:
+        return ""
+    return normalize_cache_input(answer)
+
+
+def _merge_move(src: Path, dst: Path, say=print) -> bool:
+    """Move the contents of src into dst (works across drives). Returns True if src is gone."""
+    if not src.is_dir():
+        return True
+    dst.mkdir(parents=True, exist_ok=True)
+    problems = 0
+    for item in list(src.iterdir()):
+        target = dst / item.name
+        try:
+            if item.is_dir() and not item.is_symlink():
+                if target.exists() and target.is_dir():
+                    _merge_move(item, target, say)
+                    continue
+            if target.exists():
+                say(f"  Skipped {item.name}: already exists in {dst}")
+                problems += 1
+                continue
+            shutil.move(str(item), str(target))
+        except (OSError, shutil.Error) as exc:
+            say(f"  Could not move {item}: {exc}")
+            problems += 1
+    try:
+        src.rmdir()
+    except OSError:
+        pass
+    return problems == 0 and not src.exists()
+
+
+def _rewrite_recorded_paths(cfg: dict, old_root: Path, new_root: Path) -> None:
+    for key in ("rpc_server", "llama_server"):
+        value = cfg.get(key)
+        if not value:
+            continue
+        path = Path(str(value))
+        if _path_within(path, old_root) and not _same_path(path, old_root):
+            try:
+                rel = Path(os.path.abspath(str(path))).relative_to(os.path.abspath(str(old_root)))
+            except ValueError:
+                continue
+            cfg[key] = str(new_root / rel)
+
+
+def change_cache_dir(new_value: str, *, move: bool | None = None, move_llama: bool | None = None, say=print) -> int:
+    """Point the RPC cache (and new llama.cpp downloads) at ``new_value``.
+
+    move: True = move the old cache without asking, False = leave it, None = ask when there is a terminal.
+    """
+    cfg = load_config()
+    old_cache = rpc_cache_dir(cfg)
+    text = normalize_cache_input(new_value)
+    if not text:
+        return 2
+    new_cache = Path(text).expanduser()
+    if not new_cache.is_absolute():
+        new_cache = Path.cwd() / new_cache
+    if _same_path(new_cache, old_cache):
+        say(f"The RPC cache is already at {old_cache}.")
+        return 0
+    if _path_within(new_cache, old_cache) or _path_within(old_cache, new_cache):
+        say(f"  {new_cache} is inside the current cache ({old_cache}) or the other way round. Choose a separate folder.")
+        return 1
+    if not validate_storage_dir(new_cache, say):
+        return 1
+
+    old_data = data_dir(cfg)
+    new_data = data_dir_for_cache(new_cache)
+    old_llama = old_data / "llama"
+    new_llama = new_data / "llama"
+    home_llama = home_dir() / "llama"
+    llama_sources = [old_llama]
+    if not _same_path(home_llama, old_llama):
+        llama_sources.append(home_llama)
+    llama_sources = [p for p in llama_sources if p.is_dir() and not _same_path(p, new_llama) and not _path_within(new_llama, p)]
+
+    old_size = dir_size(old_cache) if old_cache.is_dir() else 0
+    was_running = _worker_running_now(cfg)
+
+    # Save first so a worker restarted from here uses the new folder.
+    cfg["rpc_cache_dir"] = str(new_cache)
+    if _same_path(new_data, home_dir()):
+        cfg.pop("data_dir", None)
+    else:
+        cfg["data_dir"] = str(new_data)
+    save_config(cfg)
+    say(f"RPC cache folder is now {new_cache}.")
+    say(f"New llama.cpp downloads will go to {new_llama}.")
+
+    want_move_cache = False
+    if old_size > 0:
+        if move is None:
+            if _stdin_is_tty():
+                want_move_cache = _ask_yes(f"Move the existing cache ({format_bytes(old_size)}) from {old_cache} to {new_cache}?")
+            else:
+                say("  The old cache was left where it is. Add --move to move it.")
+        else:
+            want_move_cache = bool(move)
+
+    want_move_llama = False
+    llama_size = sum(dir_size(p) for p in llama_sources)
+    if llama_sources and llama_size > 0:
+        names = ", ".join(str(p) for p in llama_sources)
+        if move_llama is None:
+            if _stdin_is_tty():
+                want_move_llama = _ask_yes(f"Also move the downloaded llama.cpp files ({format_bytes(llama_size)}) from {names} to {new_llama}?")
+        else:
+            want_move_llama = bool(move_llama)
+
+    if was_running and (want_move_cache or want_move_llama):
+        say("  Stopping the worker so the cache files are not in use while they move …")
+        _stop_running_worker(say)
+
+    if want_move_cache:
+        say(f"  Moving {format_bytes(old_size)} from {old_cache} …")
+        if _merge_move(old_cache, new_cache, say):
+            say(f"  Moved the cache to {new_cache}.")
+        else:
+            say(f"  Some files were left in {old_cache}. You can delete that folder once you have checked {new_cache}.")
+    elif old_size > 0:
+        say(f"  The old cache ({format_bytes(old_size)}) is still in {old_cache}. Delete it yourself if you want the space back.")
+
+    if want_move_llama:
+        for src in llama_sources:
+            say(f"  Moving {src} …")
+            ok = _merge_move(src, new_llama, say)
+            _rewrite_recorded_paths(cfg, src, new_llama)
+            if ok:
+                say(f"  Moved llama.cpp files to {new_llama}.")
+            else:
+                say(f"  Some files were left in {src}.")
+        save_config(cfg)
+    _grant_service_user(new_cache)
+    if not _same_path(new_llama, new_cache):
+        _grant_service_user(new_llama)
+
+    if was_running:
+        say("  Restarting the worker so rpc-server uses the new cache folder …")
+        say("  If a model is loaded across the cluster right now, it will stop; start it again afterwards.")
+        _restart_running_worker(say)
+    else:
+        say("  The worker is not running. It will use the new folder when you start it (anvil-worker run).")
+    return 0
+
+
+def _stop_running_worker(say=print) -> None:
+    if not is_windows() and linux_service_active():
+        _systemctl("stop", SERVICE_NAME)
+        return
+    if worker_process_pids():
+        stop_worker_processes(say)
+        return
+    if is_windows() and windows_task_exists():
+        _schtasks("/End", "/TN", TASK_NAME)
+        time.sleep(0.5)
+
+
+def _restart_running_worker(say=print) -> None:
+    """Stop and start the worker (any start method) so rpc-server re-reads LLAMA_CACHE."""
+    if not is_windows() and linux_service_installed():
+        if linux_service_active() or linux_service_enabled():
+            result = _systemctl("restart", SERVICE_NAME)
+            if result.returncode == 0:
+                say(f"  Restarted service '{SERVICE_NAME}'.")
+                return
+    if worker_process_pids():
+        stop_worker_processes(say)
+        time.sleep(0.4)
+    cfg = load_config()
+    port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    if port_open("127.0.0.1", port, timeout=0.5):
+        say("  The worker is still running but its process could not be found, so it was not restarted.")
+        say("  Restart it yourself so rpc-server uses the new cache folder: stop the running 'anvil-worker run', then run: anvil-worker run")
+        return
+    start_background_worker(say)
+
+
+def cmd_cache_dir(args, say=print) -> int:
+    cfg = load_config()
+    path = normalize_cache_input(getattr(args, "extra", "") or getattr(args, "cache_dir", "") or "")
+    move = True if getattr(args, "move", False) else None
+    if not path:
+        for line in describe_cache(cfg):
+            say(line)
+        if getattr(args, "ask", False):
+            chosen = prompt_cache_dir(cfg, say)
+            if chosen:
+                return change_cache_dir(chosen, move=move, say=say)
+            return 0
+        say("To change it: anvil-worker cache-dir PATH [--move]   (menu option 7 asks step by step)")
+        return 0
+    return change_cache_dir(path, move=move, say=say)
+
+
+def cache_dir_menu(args, say=print) -> None:
+    for line in describe_cache(load_config()):
+        say(line)
+    chosen = prompt_cache_dir(load_config(), say)
+    if chosen:
+        change_cache_dir(chosen, say=say)
+
+
+def setup_cache_dir(args, cfg: dict, say=print) -> None:
+    """Setup step: --cache-dir PATH, else ask when there is a terminal, else keep the current folder."""
+    flag = normalize_cache_input(getattr(args, "cache_dir", "") or "")
+    if flag:
+        change_cache_dir(flag, move=True if getattr(args, "move", False) else False, say=say)
+        return
+    if not _stdin_is_tty():
+        return
+    chosen = prompt_cache_dir(cfg, say)
+    if chosen and not _same_path(Path(chosen).expanduser(), rpc_cache_dir(cfg)):
+        change_cache_dir(chosen, say=say)
+
+
 def menu(args) -> int:
 
     while True:
@@ -2729,6 +3163,7 @@ def menu(args) -> int:
         print("  4) Show status")
         print("  5) Configure a local llama-server")
         print("  6) Autostart at logon (on / off)")
+        print("  7) Change cache/data drive")
         print("  0) Exit")
         choice = ask("Choose", "4" if joined(cfg) else "1")
         if choice == "1":
@@ -2744,15 +3179,20 @@ def menu(args) -> int:
             cmd_server(args)
         elif choice == "6":
             autostart_menu(args)
+        elif choice == "7":
+            cache_dir_menu(args)
         elif choice in {"0", "q", "exit"}:
             return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
-    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart"])
-    parser.add_argument("autostart_action", nargs="?", default="status", choices=["on", "off", "status"],
-                        help="for 'autostart': turn starting at logon on or off, or show it")
+    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart", "cache-dir"])
+    parser.add_argument("extra", nargs="?", default="",
+                        help="for 'autostart': on, off or status; for 'cache-dir': the new folder")
+    parser.add_argument("--cache-dir", dest="cache_dir", default="", help="folder for the RPC tensor cache, e.g. D:\\Anvil-Worker\\rpc-cache")
+    parser.add_argument("--move", action="store_true", help="cache-dir: move the existing cache to the new folder without asking")
+    parser.add_argument("--ask", action="store_true", help="cache-dir: show the current folder, then ask for a new one (used by menu option 7)")
     parser.add_argument("--master", default="")
     parser.add_argument("--token", default="")
     parser.add_argument("--name", default="")
@@ -2800,7 +3240,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "uninstall":
         return cmd_uninstall(args)
     if args.command == "autostart":
+        args.autostart_action = args.extra or "status"
         return cmd_autostart(args)
+    if args.command == "cache-dir":
+        return cmd_cache_dir(args)
     if args.command == "status":
         return cmd_status(args)
     return menu(args)

@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10g
+
+- Cluster worker: you can now choose which drive or folder holds the RPC tensor cache, so it no longer has to fill the C: drive. Setup asks "RPC cache folder [<current>]" after joining. On Windows it lists the fixed drives with their free space (for example "C: 51.0 GB free, D: 1450.0 GB free") and suggests the drive with the most free space, as `<drive>:\Anvil-Worker\rpc-cache`. Type a path, or just a drive letter such as `D`. Press Enter to keep the current folder. With no terminal, or when nothing is typed, the current folder is kept. `--cache-dir PATH` on setup (Windows installer: `-CacheDir PATH`) answers without the prompt.
+- Cluster worker: new command `anvil-worker cache-dir [PATH] [--move]`. With no PATH it shows the current cache folder and size, the free space on that drive, and where llama.cpp downloads go. With a PATH it checks the folder (creates it, checks it is writable, warns if the drive has less than about 20 GB free), saves it in config.json as `rpc_cache_dir`, offers to move the existing cache (or moves it with `--move`), and restarts the worker so rpc-server uses the new folder. Menu option 7 "Change cache/data drive" does the same step by step. On Windows: `anvil-worker.bat -Command "cache-dir"` and `anvil-worker.bat -Command "cache-dir D:\Anvil-Worker\rpc-cache --move"`.
+- Cluster worker: downloaded llama.cpp builds follow the same drive. They go in a `llama` folder next to the chosen cache folder (saved as `data_dir` in config.json). When you change the folder, the worker offers to move the existing llama.cpp files too and updates the saved rpc-server path. config.json and the agent script stay in the home folder (`%LOCALAPPDATA%\Anvil-Worker` on Windows). Uninstall does not delete a cache or llama.cpp folder on another drive; it tells you where it is.
+- Cluster page: each worker's RPC column shows the worker's cache folder and size, as the worker's own status page already did.
+
 ## v1.5.10f
 
 - Cluster worker: setup no longer installs autostart (the Windows logon scheduled task `Anvil-Worker`, or the Linux systemd service) by itself. It now asks "Start the worker automatically when you log in? [y/N]" (default No). Use `--autostart` or `--no-autostart` to answer without the prompt; `--no-service` still works and means no. With no terminal and no flag, the answer is No. If you re-run setup on a PC that already has the logon task and answer No, setup removes the task.

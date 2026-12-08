@@ -11,10 +11,13 @@
 # background for this session. Starting at logon (scheduled task, not a Windows
 # service) is optional: setup asks, or pass -Autostart / -NoAutostart.
 #   -Command "autostart on|off|status"   turn the logon task on or off, or show it
+#   -Command "cache-dir"                 show where the RPC cache is and how big it is
+#   -Command "cache-dir D:\Anvil-Worker\rpc-cache --move"
+#                                        change the RPC cache folder and move the existing cache there
 #
 # Menu afterwards:
 #   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status  5) Local llama-server
-#   6) Autostart at logon
+#   6) Autostart at logon  7) Change cache/data drive
 #
 # Windows Firewall must allow inbound TCP 50052 (rpc-server) and 50070 (status
 # page) from the master. This script will ask for permission to add those rules.
@@ -30,7 +33,8 @@ param(
     [switch]$NoTask,
     [switch]$Autostart,
     [switch]$NoAutostart,
-    [string]$Command = ""
+    [string]$Command = "",
+    [string]$CacheDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -218,6 +222,7 @@ function Get-AgentArgs([string]$Subcommand) {
     if ($SkipLlama) { $argsList += "--skip-llama" }
     if ($NoTask -or $NoAutostart) { $argsList += "--no-autostart" }
     if ($Autostart) { $argsList += "--autostart" }
+    if ($CacheDir) { $argsList += @("--cache-dir", $CacheDir) }
     return $argsList
 }
 
@@ -309,6 +314,26 @@ function Invoke-Autostart([string]$Python, [string]$Mode) {
     return $LASTEXITCODE
 }
 
+function Split-CommandText([string]$Text) {
+    # Split on spaces, keeping "quoted parts" together (paths with spaces).
+    $items = @()
+    foreach ($m in [regex]::Matches($Text, '"([^"]*)"|(\S+)')) {
+        if ($m.Groups[1].Success) { $items += $m.Groups[1].Value } else { $items += $m.Groups[2].Value }
+    }
+    return $items
+}
+
+function Invoke-CacheDir([string]$Python, [string[]]$Rest) {
+    if (-not (Test-Path $AgentPath)) {
+        Write-Info "The worker agent is not installed yet. Choose option 1 first."
+        return 1
+    }
+    $agentArgs = @($AgentPath, "cache-dir")
+    if ($Rest) { $agentArgs += $Rest }
+    & $Python @agentArgs
+    return $LASTEXITCODE
+}
+
 function Uninstall-Worker([string]$Python) {
     if (Test-Path $AgentPath) {
         $null = Invoke-Agent -Subcommand "uninstall" -Python $Python
@@ -360,6 +385,15 @@ if ($action -in @("server", "5")) {
 if ($action -in @("run")) {
     exit (Invoke-Agent -Subcommand "run" -Python $python)
 }
+$cacheVerbs = @("cache-dir", "cachedir", "cache")
+$firstWord = ""
+$commandParts = @(Split-CommandText $Command.Trim())
+if ($commandParts.Count -gt 0) { $firstWord = $commandParts[0].ToLower() }
+if ($cacheVerbs -contains $firstWord) {
+    $rest = @()
+    if ($commandParts.Count -gt 1) { $rest = @($commandParts[1..($commandParts.Count - 1)]) }
+    exit (Invoke-CacheDir $python $rest)
+}
 if ($action -like "autostart*") {
     $mode = ($action -replace "^autostart", "").Trim()
     exit (Invoke-Autostart $python $mode)
@@ -376,6 +410,7 @@ while ($true) {
     Write-Info "  4) Status"
     Write-Info "  5) Configure a local llama-server"
     Write-Info "  6) Autostart at logon (on / off)"
+    Write-Info "  7) Change cache/data drive"
     Write-Info "  0) Exit"
     $choice = Ask "Choose" $(if ($joined) { "4" } else { "1" })
     switch ($choice) {
@@ -401,6 +436,14 @@ while ($true) {
             }
         }
         { $_ -in @("0", "q", "exit") } { exit 0 }
-        default { Write-Info "Please choose 1, 2, 3, 4, 5, 6 or 0." }
+        "7" {
+            if (Test-Path $AgentPath) {
+                # Shows the current folder, lists drives and asks for the new folder (and whether to move).
+                & $python $AgentPath cache-dir --ask
+            } else {
+                Write-Info "The worker agent is not installed yet. Choose option 1 first."
+            }
+        }
+        default { Write-Info "Please choose 1, 2, 3, 4, 5, 6, 7 or 0." }
     }
 }
