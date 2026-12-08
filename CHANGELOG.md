@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.5.10h
+
+- Cluster worker (Windows): fixed cmd windows repeatedly opening and closing after v1.5.10f. The background worker was started without a console, so rpc-server and every helper command opened its own window. The worker now starts with a hidden console, and all child processes are created with no window.
+
 ## v1.5.10g
 
 - Cluster worker: you can now choose which drive or folder holds the RPC tensor cache, so it no longer has to fill the C: drive. Setup asks "RPC cache folder [<current>]" after joining. On Windows it lists the fixed drives with their free space (for example "C: 51.0 GB free, D: 1450.0 GB free") and suggests the drive with the most free space, as `<drive>:\Anvil-Worker\rpc-cache`. Type a path, or just a drive letter such as `D`. Press Enter to keep the current folder. With no terminal, or when nothing is typed, the current folder is kept. `--cache-dir PATH` on setup (Windows installer: `-CacheDir PATH`) answers without the prompt.

@@ -54,6 +54,21 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+if os.name == "nt":
+    # A worker started in the background has no console, so every child
+    # process (rpc-server, netstat, schtasks, powershell...) would otherwise
+    # pop up its own cmd window. Hide them unless a caller sets flags itself.
+    _CREATE_NO_WINDOW = 0x08000000
+    _OrigPopen = subprocess.Popen
+
+    class _HiddenPopen(_OrigPopen):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            if not kwargs.get("creationflags"):
+                kwargs["creationflags"] = _CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _HiddenPopen  # type: ignore[misc]
+
 AGENT_VERSION = "1.1.1"
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
@@ -1993,7 +2008,9 @@ def start_background_worker(say=print) -> bool:
         log = subprocess.DEVNULL
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "cwd": str(home_dir())}
     if is_windows():
-        detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # CREATE_NO_WINDOW (hidden console, inherited by rpc-server and helpers) | CREATE_NEW_PROCESS_GROUP.
+        # DETACHED_PROCESS left the worker without a console, so each child opened a visible cmd window.
+        detached = 0x08000000 | 0x00000200
         breakaway = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
         kwargs["creationflags"] = detached | breakaway
     else:
