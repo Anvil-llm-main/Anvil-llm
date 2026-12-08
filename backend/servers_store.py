@@ -237,6 +237,8 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
             "mmproj": payload.get("mmproj") or "auto",
             "thinking": payload.get("thinking", True) is not False,
             "kind": payload.get("kind") or "llama",
+            "chatTemplate": payload.get("chat_template") or "builtin",
+            "chatTemplateThinking": payload.get("chat_template_thinking") or "auto",
             # A browser's richer card replaces this stub during the one-time migration.
             "autoCreated": True,
         }

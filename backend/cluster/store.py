@@ -247,6 +247,20 @@ def heartbeat(worker_id: str, payload: dict[str, Any], *, host: str = "") -> dic
             item["host"] = host
         if payload.get("rpc_port"):
             item["rpc_port"] = clean_port(payload.get("rpc_port"), item.get("rpc_port") or DEFAULT_RPC_PORT)
+        # v1.5.10i: worker agent version on every heartbeat (older agents only send it once, in "info").
+        version = str(payload.get("agent_version") or "")[:20]
+        if version:
+            item["agent_version"] = version
+        reported = payload.get("cache_clear")
+        if isinstance(reported, dict):
+            item["cache_clear_report"] = {
+                "id": str(reported.get("id") or "")[:64],
+                "state": str(reported.get("state") or "")[:20],
+                "freed_bytes": max(0, int(reported.get("freed_bytes") or 0)) if str(reported.get("freed_bytes") or "0").lstrip("-").isdigit() else 0,
+                "error": str(reported.get("error") or "")[:300],
+                "source": str(reported.get("source") or "")[:20],
+                "ts": float(reported.get("ts") or 0) if isinstance(reported.get("ts"), (int, float)) else 0.0,
+            }
         item["heartbeats"] = int(item.get("heartbeats") or 0) + 1
         _save(force=False)
         return dict(item)

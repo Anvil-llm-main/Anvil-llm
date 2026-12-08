@@ -85,6 +85,11 @@ class ServerStartBody(BaseModel):
     rpc_auto_rejoin: bool = False
     # v1.5.9m: Flash Attention. "auto" omits the flag so existing servers keep current behaviour.
     flash_attn: str = Field(default="auto", max_length=8)
+    # v1.5.10i: chat template. "builtin" omits the flag (template from the GGUF), a llama.cpp
+    # built-in name, or "file:<name>" for an uploaded template.
+    chat_template: str = Field(default="builtin", max_length=160)
+    # v1.5.10i: template thinking via --chat-template-kwargs {"enable_thinking": ...}. auto = no flag.
+    chat_template_thinking: str = Field(default="auto", max_length=8)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -113,6 +118,20 @@ class ServerStartBody(BaseModel):
         if text in {"off", "0", "false", "no"}:
             return "off"
         raise ValueError("flash_attn must be auto, on or off.")
+
+    @field_validator("chat_template")
+    @classmethod
+    def _check_chat_template(cls, value: str) -> str:
+        from backend.chat_templates import normalize_chat_template
+
+        return normalize_chat_template(value)
+
+    @field_validator("chat_template_thinking")
+    @classmethod
+    def _check_chat_template_thinking(cls, value: str) -> str:
+        from backend.chat_templates import normalize_thinking
+
+        return normalize_thinking(value)
 
     @field_validator("kind")
     @classmethod
@@ -720,6 +739,8 @@ def _adopt_runtimes() -> None:
             "lanBind": runtime.lan_bind,
             "standbyModel": runtime.standby_model,
             "enabledCapabilities": runtime.enabled_capabilities,
+            "chatTemplate": cfg.get("chat_template") or "builtin",
+            "chatTemplateThinking": cfg.get("chat_template_thinking") or "auto",
         }
         servers_store.upsert_card(card)
         if runtime.status in {"running", "loading"} and cfg:

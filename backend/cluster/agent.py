@@ -69,7 +69,7 @@ if os.name == "nt":
 
     subprocess.Popen = _HiddenPopen  # type: ignore[misc]
 
-AGENT_VERSION = "1.1.1"
+AGENT_VERSION = "1.2.0"  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
@@ -1144,6 +1144,7 @@ class RpcSupervisor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._paused = threading.Event()  # v1.5.10i: set while the RPC cache is being cleared
 
     @property
     def port(self) -> int:
@@ -1210,7 +1211,9 @@ class RpcSupervisor:
         backoff = 1.0
         while not self._stop.is_set():
             with self._lock:
-                if self.proc is None or self.proc.poll() is not None:
+                if self._paused.is_set():
+                    wait = 0.5
+                elif self.proc is None or self.proc.poll() is not None:
                     if self.proc is not None:
                         code = self.proc.returncode
                         self.error = f"rpc-server exited (code {code}); restarting"
@@ -1240,6 +1243,26 @@ class RpcSupervisor:
             _stop_process(proc)
         if self._thread:
             self._thread.join(timeout=5)
+
+    def pause(self) -> bool:
+        """v1.5.10i: stop rpc-server without ending the supervisor; it stays down until resume().
+
+        Returns True if an rpc-server process was running and has now exited.
+        """
+        self._paused.set()
+        with self._lock:
+            proc, self.proc = self.proc, None
+        was_running = bool(proc and proc.poll() is None)
+        if was_running:
+            _stop_process(proc)
+        return was_running
+
+    def resume(self) -> None:
+        self._paused.clear()
+
+    @property
+    def paused(self) -> bool:
+        return self._paused.is_set()
 
     def state(self) -> dict:
         running = bool(self.proc and self.proc.poll() is None)
@@ -1631,6 +1654,172 @@ class LocalServerSupervisor:
 
 
 # ---------------------------------------------------------------------------------------
+# v1.5.10i: clear the RPC tensor cache (master command, `anvil-worker cache-clear`, menu 8)
+# ---------------------------------------------------------------------------------------
+CACHE_CLEAR_REQUEST_FILE = "cache-clear.request"
+CACHE_CLEAR_RESULT_FILE = "cache-clear.result.json"
+_PROTECTED_CACHE_NAMES = {"config.json", "anvil_worker.py", "llama", "logs", "run-anvil-worker.cmd"}
+_PROTECTED_CACHE_PREFIXES = ("anvil-worker",)
+
+
+def _is_root_path(path: Path) -> bool:
+    resolved = Path(os.path.abspath(str(path)))
+    return resolved.parent == resolved
+
+
+def _is_reparse_point(path: Path) -> bool:
+    """Symlink, or a Windows junction / directory symlink."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        if callable(is_junction) and is_junction():
+            return True
+        if is_windows():
+            attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+            return bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except OSError:
+        return False
+    return False
+
+
+def _looks_like_llama_build(path: Path) -> bool:
+    try:
+        for name in (*RPC_SERVER_NAMES, *LLAMA_SERVER_NAMES):
+            if (path / name).exists():
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def cache_clear_problem(cfg: dict, cache: Path) -> str:
+    """Why the cache folder must not be emptied ('' when it is safe)."""
+    if not cache_enabled(cfg):
+        return "The RPC cache is turned off for this worker (rpc_cache = false), so there is nothing to clear."
+    if _is_root_path(cache):
+        return f"Refusing to clear {cache}: it is a drive root."
+    try:
+        if cache.exists() and not cache.is_dir():
+            return f"Refusing to clear {cache}: it is not a folder."
+    except OSError as exc:
+        return f"Cannot read {cache}: {exc}"
+    for label, other in (
+        ("the worker's home folder", home_dir()),
+        ("the folder with config.json", config_path().parent),
+        ("the user's home folder", Path.home()),
+        ("the downloaded llama.cpp folder", llama_root(cfg)),
+    ):
+        try:
+            if _same_path(cache, other) or _path_within(other, cache):
+                return f"Refusing to clear {cache}: it is {label} or contains it. Move the RPC cache to its own folder first (anvil-worker cache-dir)."
+        except (OSError, RuntimeError):
+            continue
+    if _looks_like_llama_build(cache):
+        return f"Refusing to clear {cache}: it contains llama.cpp programs. Move the RPC cache to its own folder first (anvil-worker cache-dir)."
+    return ""
+
+
+def _remove_tree_no_links(path: Path, errors: list[str]) -> int:
+    """Delete a folder tree without ever following symlinks/junctions. Returns bytes removed."""
+    freed = 0
+    try:
+        entries = list(os.scandir(path))
+    except OSError as exc:
+        errors.append(f"{path}: {exc}")
+        return 0
+    for entry in entries:
+        child = Path(entry.path)
+        try:
+            if entry.is_symlink() or _is_reparse_point(child):
+                try:
+                    size = entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    size = 0
+                if entry.is_dir(follow_symlinks=False) and is_windows():
+                    os.rmdir(child)  # Windows directory symlink / junction
+                else:
+                    os.unlink(child)
+                freed += size
+            elif entry.is_dir(follow_symlinks=False):
+                freed += _remove_tree_no_links(child, errors)
+            else:
+                size = entry.stat(follow_symlinks=False).st_size
+                os.unlink(child)
+                freed += size
+        except OSError as exc:
+            errors.append(f"{child.name}: {exc}")
+    try:
+        os.rmdir(path)
+    except OSError as exc:
+        errors.append(f"{path.name}: {exc}")
+    return freed
+
+
+def clear_cache_contents(cfg: dict) -> dict:
+    """Empty the RPC cache folder (not the folder itself). Only touches things inside it."""
+    cache = rpc_cache_dir(cfg)
+    problem = cache_clear_problem(cfg, cache)
+    if problem:
+        return {"ok": False, "freed_bytes": 0, "error": problem, "cache_dir": str(cache)}
+    if not cache.is_dir():
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return {"ok": True, "freed_bytes": 0, "error": "", "cache_dir": str(cache)}
+    root = Path(os.path.realpath(str(cache)))
+    errors: list[str] = []
+    skipped: list[str] = []
+    freed = 0
+    try:
+        entries = list(os.scandir(root))
+    except OSError as exc:
+        return {"ok": False, "freed_bytes": 0, "error": f"Cannot read {cache}: {exc}", "cache_dir": str(cache)}
+    for entry in entries:
+        child = Path(entry.path)
+        name = entry.name.lower()
+        if name in _PROTECTED_CACHE_NAMES or name.startswith(_PROTECTED_CACHE_PREFIXES) or _looks_like_llama_build(child):
+            skipped.append(entry.name)
+            continue
+        try:
+            if entry.is_symlink() or _is_reparse_point(child):
+                if entry.is_dir(follow_symlinks=False) and is_windows():
+                    os.rmdir(child)
+                else:
+                    os.unlink(child)
+                continue
+            if not _path_within(child, root) or _same_path(child, root):
+                skipped.append(entry.name)
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                freed += _remove_tree_no_links(child, errors)
+            else:
+                size = entry.stat(follow_symlinks=False).st_size
+                os.unlink(child)
+                freed += size
+        except OSError as exc:
+            errors.append(f"{entry.name}: {exc}")
+    try:
+        (root / "rpc").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    error = "; ".join(errors[:3])
+    if skipped:
+        note = "kept " + ", ".join(skipped[:5])
+        error = f"{error}; {note}" if error else ""
+    return {"ok": not errors, "freed_bytes": freed, "error": error, "cache_dir": str(cache)}
+
+
+def cache_clear_request_path() -> Path:
+    return home_dir() / CACHE_CLEAR_REQUEST_FILE
+
+
+def cache_clear_result_path() -> Path:
+    return home_dir() / CACHE_CLEAR_RESULT_FILE
+
+
+# ---------------------------------------------------------------------------------------
 # daemon: heartbeats + local status page
 # ---------------------------------------------------------------------------------------
 class Agent:
@@ -1649,6 +1838,12 @@ class Agent:
         self._info_sent = False
         self._stop = threading.Event()
         self.httpd: ThreadingHTTPServer | None = None
+        # v1.5.10i: RPC cache clear
+        self._cache_lock = threading.Lock()
+        self._cache_thread: threading.Thread | None = None
+        self._cache_status: dict = {}
+        self._cache_done_ids: list[str] = []
+        self._cache_sent_done = ""
 
     def payload(self) -> dict:
         self.last_telemetry = telemetry()
@@ -1659,6 +1854,8 @@ class Agent:
             "endpoints": local_endpoints(self.cfg, self.local.state()),
             "host": self.cfg.get("host") or "",
             "rpc_port": self.rpc.port,
+            "agent_version": AGENT_VERSION,
+            **({"cache_clear": dict(self._cache_status)} if self._cache_status else {}),
             **({} if self._info_sent else {"info": host_info()}),
         }
 
@@ -1685,7 +1882,72 @@ class Agent:
         build = str(reply.get("llama_build") or "")
         if build and build != self.cfg.get("master_llama_build"):
             self.cfg["master_llama_build"] = build
+        commands = reply.get("commands")
+        if isinstance(commands, list):
+            for command in commands[:8]:
+                if isinstance(command, dict) and command.get("type") == "clear_cache":
+                    self.request_cache_clear(str(command.get("id") or ""), source="master")
         return True
+
+    # ---- v1.5.10i: RPC cache clear --------------------------------------------------------
+    def request_cache_clear(self, command_id: str, source: str = "master") -> None:
+        command_id = re.sub(r"[^A-Za-z0-9_.\-]", "", str(command_id or ""))[:64] or f"local-{int(time.time())}"
+        with self._cache_lock:
+            if command_id in self._cache_done_ids:
+                return
+            if self._cache_thread and self._cache_thread.is_alive():
+                return  # one clear at a time; the master keeps the command queued
+            self._cache_status = {"id": command_id, "state": "clearing", "freed_bytes": 0, "error": "", "source": source, "ts": time.time()}
+            self._cache_thread = threading.Thread(target=self._run_cache_clear, args=(command_id, source), name="cache-clear", daemon=True)
+            self._cache_thread.start()
+
+    def _run_cache_clear(self, command_id: str, source: str = "master") -> None:
+        print(f"clearing the RPC cache (request {command_id}) …", flush=True)
+        result: dict = {"ok": False, "freed_bytes": 0, "error": "cache clear did not run"}
+        try:
+            self.rpc.pause()
+            time.sleep(0.5)
+            result = clear_cache_contents(self.cfg)
+        except Exception as exc:  # noqa: BLE001
+            result = {"ok": False, "freed_bytes": 0, "error": str(exc)}
+        finally:
+            self.rpc.resume()
+        state = "done" if result.get("ok") else "failed"
+        status = {
+            "id": command_id,
+            "state": state,
+            "freed_bytes": int(result.get("freed_bytes") or 0),
+            "error": str(result.get("error") or "")[:300],
+            "cache_dir": str(result.get("cache_dir") or rpc_cache_dir(self.cfg)),
+            "source": source,
+            "ts": time.time(),
+        }
+        with self._cache_lock:
+            self._cache_status = status
+            self._cache_done_ids.append(command_id)
+            del self._cache_done_ids[:-20]
+        try:
+            tmp = cache_clear_result_path().with_suffix(".tmp")
+            tmp.write_text(json.dumps(status))
+            os.replace(tmp, cache_clear_result_path())
+        except OSError:
+            pass
+        if state == "done":
+            print(f"RPC cache cleared: freed {format_bytes(status['freed_bytes'])} in {status['cache_dir']}. rpc-server is starting again.", flush=True)
+        else:
+            print(f"RPC cache clear failed: {status['error']}", flush=True)
+
+    def check_local_cache_clear(self) -> None:
+        """`anvil-worker cache-clear` drops a request file when the worker runs in the background."""
+        path = cache_clear_request_path()
+        try:
+            if not path.exists():
+                return
+            text = path.read_text(errors="replace").strip()
+            path.unlink()
+        except OSError:
+            return
+        self.request_cache_clear(text or f"local-{int(time.time())}", source="local")
 
     def serve_status(self) -> None:
         agent = self
@@ -1748,6 +2010,7 @@ class Agent:
             self.local.start()
         failures = 0
         while not self._stop.is_set():
+            self.check_local_cache_clear()
             if not joined(self.cfg) or self.removed:
                 self._stop.wait(5)
                 continue
@@ -3168,6 +3431,63 @@ def setup_cache_dir(args, cfg: dict, say=print) -> None:
         change_cache_dir(chosen, say=say)
 
 
+def cmd_cache_clear(args, say=print) -> int:
+    """v1.5.10i: empty the RPC tensor cache locally (same as the Cluster page's Clear cache button)."""
+    cfg = load_config()
+    cache = rpc_cache_dir(cfg)
+    size = dir_size(cache) if cache.is_dir() else 0
+    problem = cache_clear_problem(cfg, cache)
+    if problem:
+        say(problem)
+        return 1
+    say(f"RPC cache: {cache} ({format_bytes(size)})")
+    if not getattr(args, "yes", False):
+        say("Any model that uses this worker will stop, and the next load will re-upload the whole model to it.")
+        if not _stdin_is_tty():
+            say("Add --yes to clear it without asking.")
+            return 1
+        if not _ask_yes("Clear the RPC cache now?"):
+            say("Not cleared.")
+            return 0
+    if _worker_running_now(cfg):
+        request_id = f"local-{int(time.time())}-{secrets.token_hex(3)}"
+        try:
+            cache_clear_result_path().unlink()
+        except OSError:
+            pass
+        try:
+            cache_clear_request_path().write_text(request_id)
+        except OSError as exc:
+            say(f"Could not ask the running worker to clear the cache: {exc}")
+            return 1
+        say("Asked the running worker to clear the cache. It stops rpc-server, empties the folder and starts rpc-server again …")
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            try:
+                result = json.loads(cache_clear_result_path().read_text())
+            except (OSError, ValueError):
+                result = {}
+            if isinstance(result, dict) and result.get("id") == request_id and result.get("state") in {"done", "failed"}:
+                if result.get("state") == "done":
+                    say(f"Done. Freed {format_bytes(int(result.get('freed_bytes') or 0))}.")
+                    return 0
+                say(f"Failed: {result.get('error') or 'unknown error'}")
+                return 1
+            time.sleep(1.0)
+        say("The worker has not reported back yet. Check its log, or the Cluster page on the master.")
+        return 1
+    port = int(cfg.get("rpc_port") or DEFAULT_RPC_PORT)
+    if port_open("127.0.0.1", port, timeout=0.5):
+        say(f"Something is listening on the rpc-server port {port}, but the worker process was not found. Stop it first, then try again.")
+        return 1
+    result = clear_cache_contents(cfg)
+    if result.get("ok"):
+        say(f"Done. Freed {format_bytes(int(result.get('freed_bytes') or 0))}. The worker is not running; it will start with an empty cache.")
+        return 0
+    say(f"Failed: {result.get('error') or 'unknown error'}")
+    return 1
+
+
 def menu(args) -> int:
 
     while True:
@@ -3181,6 +3501,7 @@ def menu(args) -> int:
         print("  5) Configure a local llama-server")
         print("  6) Autostart at logon (on / off)")
         print("  7) Change cache/data drive")
+        print("  8) Clear the RPC cache")
         print("  0) Exit")
         choice = ask("Choose", "4" if joined(cfg) else "1")
         if choice == "1":
@@ -3198,16 +3519,19 @@ def menu(args) -> int:
             autostart_menu(args)
         elif choice == "7":
             cache_dir_menu(args)
+        elif choice == "8":
+            cmd_cache_clear(args)
         elif choice in {"0", "q", "exit"}:
             return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
-    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart", "cache-dir"])
+    parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart", "cache-dir", "cache-clear"])
     parser.add_argument("extra", nargs="?", default="",
                         help="for 'autostart': on, off or status; for 'cache-dir': the new folder")
     parser.add_argument("--cache-dir", dest="cache_dir", default="", help="folder for the RPC tensor cache, e.g. D:\\Anvil-Worker\\rpc-cache")
+    parser.add_argument("--yes", "-y", action="store_true", help="cache-clear: do not ask for confirmation")
     parser.add_argument("--move", action="store_true", help="cache-dir: move the existing cache to the new folder without asking")
     parser.add_argument("--ask", action="store_true", help="cache-dir: show the current folder, then ask for a new one (used by menu option 7)")
     parser.add_argument("--master", default="")
@@ -3261,6 +3585,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_autostart(args)
     if args.command == "cache-dir":
         return cmd_cache_dir(args)
+    if args.command == "cache-clear":
+        return cmd_cache_clear(args)
     if args.command == "status":
         return cmd_status(args)
     return menu(args)

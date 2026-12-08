@@ -1243,6 +1243,7 @@ async function toggleServerCapability(server, name) {
     server.thinking = next;
     const box = settingsOpenServerId === server.id ? document.querySelector("#instance-thinking") : null;
     if (box) box.checked = next;
+    document.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
   }
   persistServers();
   refreshServerRowCapabilities(server.id);
@@ -2192,6 +2193,8 @@ function defaultServer() {
     moeCacheMib: 0,
     moeCacheCpuShare: -1,
     flashAttn: "auto",
+    chatTemplate: "builtin",
+    chatTemplateThinking: "auto",
     rpcWorkers: [],
     rpcPolicy: "skip",
     rpcAutoRejoin: false,
@@ -2327,6 +2330,8 @@ function normalizeServer(raw, index = 0) {
     moeCacheMib: clampNumber(raw?.moeCacheMib ?? raw?.moe_cache_mib, 0, 1048576, 0, true),
     moeCacheCpuShare: clampNumber(raw?.moeCacheCpuShare ?? raw?.moe_cache_cpu_share, -1, 1, -1),
     flashAttn: normalizeFlashAttn(raw?.flashAttn ?? raw?.flash_attn),
+    chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
+    chatTemplateThinking: normalizeTemplateThinking(raw?.chatTemplateThinking ?? raw?.chat_template_thinking),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
     rpcAutoRejoin: Boolean(raw?.rpcAutoRejoin ?? raw?.rpc_auto_rejoin),
@@ -2347,6 +2352,305 @@ function normalizeFlashAttn(value) {
   if (["on", "1", "true", "yes"].includes(text)) return "on";
   if (["off", "0", "false", "no"].includes(text)) return "off";
   return "auto";
+}
+
+/* ---- v1.5.10i: per-server chat template ---- */
+const CHAT_TEMPLATE_FILE_PREFIX = "file:";
+const CHAT_TEMPLATE_BUILTIN_NAMES = [
+  "chatml", "llama2", "llama2-sys", "llama2-sys-bos", "llama2-sys-strip",
+  "llama3", "llama4", "mistral-v1", "mistral-v3", "mistral-v3-tekken", "mistral-v7",
+  "mistral-v7-tekken", "gemma", "phi3", "phi4", "deepseek", "deepseek2", "deepseek3",
+  "deepseek-ocr", "command-r", "granite", "granite-4.0", "granite-4.1", "falcon3", "zephyr",
+  "monarch", "orion", "openchat", "vicuna", "vicuna-orca", "chatglm3", "chatglm4", "glmedge",
+  "minicpm", "exaone3", "exaone4", "exaone-moe", "rwkv-world", "gigachat", "megrez", "yandex",
+  "bailing", "bailing-think", "bailing2", "smolvlm", "hunyuan-moe", "hunyuan-dense",
+  "hunyuan-vl", "gpt-oss", "kimi-k2", "seed_oss", "grok-2", "pangu-embedded", "solar-open",
+];
+let chatTemplateFiles = null; // [{name,size,modified}] from /api/chat-templates
+let chatTemplateFilesPromise = null;
+
+function normalizeChatTemplate(value) {
+  const text = String(value ?? "").trim();
+  const lowered = text.toLowerCase();
+  if (!lowered || ["builtin", "default", "model", "auto", "built-in"].includes(lowered)) return "builtin";
+  if (lowered.startsWith(CHAT_TEMPLATE_FILE_PREFIX)) {
+    const name = text.slice(CHAT_TEMPLATE_FILE_PREFIX.length).trim();
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(name) && /\.(jinja2?|txt)$/i.test(name) ? `${CHAT_TEMPLATE_FILE_PREFIX}${name}` : "builtin";
+  }
+  return CHAT_TEMPLATE_BUILTIN_NAMES.includes(lowered) ? lowered : "builtin";
+}
+
+function normalizeTemplateThinking(value) {
+  const text = String(value ?? "auto").trim().toLowerCase();
+  if (["on", "1", "true", "yes", "enabled"].includes(text)) return "on";
+  if (["off", "0", "false", "no", "disabled"].includes(text)) return "off";
+  return "auto";
+}
+
+function chatTemplateLabel(value) {
+  const choice = normalizeChatTemplate(value);
+  if (choice === "builtin") return "Built-in (from model)";
+  if (choice.startsWith(CHAT_TEMPLATE_FILE_PREFIX)) return choice.slice(CHAT_TEMPLATE_FILE_PREFIX.length);
+  return choice;
+}
+
+function loadChatTemplateFiles({ refresh = false } = {}) {
+  if (!chatTemplateFilesPromise || refresh) {
+    chatTemplateFilesPromise = api("/api/chat-templates")
+      .then((data) => {
+        chatTemplateFiles = Array.isArray(data?.files) ? data.files : [];
+        return chatTemplateFiles;
+      })
+      .catch(() => {
+        chatTemplateFiles = chatTemplateFiles || [];
+        return chatTemplateFiles;
+      });
+  }
+  return chatTemplateFilesPromise;
+}
+
+function extraFlagNames(extra) {
+  const names = new Set();
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match;
+  while ((match = re.exec(String(extra || ""))) !== null) {
+    const token = match[1] ?? match[2] ?? match[3] ?? "";
+    if (token.startsWith("-")) names.add(token.split("=", 1)[0]);
+  }
+  return names;
+}
+
+function extraFlagsChatTemplateOverride(extra) {
+  const names = extraFlagNames(extra);
+  return {
+    template: names.has("--chat-template") || names.has("--chat-template-file"),
+    thinking: names.has("--chat-template-kwargs") || names.has("--reasoning") || names.has("-rea"),
+  };
+}
+
+const CHAT_TEMPLATE_CUSTOM = "__custom__";
+const CHAT_TEMPLATE_MAX_BYTES = 1024 * 1024;
+
+function bindChatTemplateFields(panel, server, creating = false) {
+  const select = panel.querySelector("#instance-chat-template");
+  if (!select) return;
+  const fileWrap = panel.querySelector("#instance-chat-template-file");
+  const fileSelect = panel.querySelector("#instance-chat-template-file-select");
+  const upload = panel.querySelector("#instance-chat-template-upload");
+  const del = panel.querySelector("#instance-chat-template-delete");
+  const fileHint = panel.querySelector("#instance-chat-template-file-hint");
+  const overrideNote = panel.querySelector("#instance-chat-template-override");
+  const thinking = panel.querySelector("#instance-chat-template-thinking");
+  const flags = panel.querySelector("#instance-flags");
+
+  const restartNote = (what) => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status === "running" || status === "loading") {
+      showToast(`Restart ${server.name} to apply ${what}.`, "info", "", { notify: false });
+    }
+  };
+
+  const fillTemplateOptions = () => {
+    const choice = normalizeChatTemplate(server.chatTemplate);
+    select.replaceChildren();
+    const builtin = document.createElement("option");
+    builtin.value = "builtin";
+    builtin.textContent = "Built-in (from model)";
+    select.append(builtin);
+    const group = document.createElement("optgroup");
+    group.label = "llama.cpp built-in templates";
+    CHAT_TEMPLATE_BUILTIN_NAMES.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      group.append(opt);
+    });
+    select.append(group);
+    const custom = document.createElement("option");
+    custom.value = CHAT_TEMPLATE_CUSTOM;
+    custom.textContent = "Custom file…";
+    select.append(custom);
+    select.value = choice.startsWith(CHAT_TEMPLATE_FILE_PREFIX) ? CHAT_TEMPLATE_CUSTOM : choice;
+  };
+
+  const fillFileOptions = () => {
+    if (!fileSelect) return;
+    const choice = normalizeChatTemplate(server.chatTemplate);
+    const selected = choice.startsWith(CHAT_TEMPLATE_FILE_PREFIX) ? choice.slice(CHAT_TEMPLATE_FILE_PREFIX.length) : "";
+    const files = Array.isArray(chatTemplateFiles) ? chatTemplateFiles : [];
+    fileSelect.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = files.length ? "Choose an uploaded file…" : "No uploaded templates yet";
+    fileSelect.append(none);
+    let found = false;
+    files.forEach((file) => {
+      const opt = document.createElement("option");
+      opt.value = file.name;
+      opt.textContent = file.size ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : file.name;
+      if (file.name === selected) found = true;
+      fileSelect.append(opt);
+    });
+    if (selected && !found && chatTemplateFiles !== null) {
+      const missing = document.createElement("option");
+      missing.value = selected;
+      missing.textContent = `${selected} (missing)`;
+      fileSelect.append(missing);
+    }
+    fileSelect.value = selected;
+    if (del) del.disabled = !fileSelect.value;
+    if (fileHint) {
+      fileHint.classList.toggle("chat-template-override", Boolean(selected && !found && chatTemplateFiles !== null));
+      if (selected && !found && chatTemplateFiles !== null) {
+        fileHint.textContent = `${selected} is no longer on this host. Upload it again or pick another template, otherwise the server will not start.`;
+      } else {
+        fileHint.innerHTML = "Custom files are passed with <code>--chat-template-file</code>. They are saved on this host in its data folder (chat-templates).";
+      }
+    }
+  };
+
+  const syncCustomVisibility = () => {
+    if (fileWrap) fileWrap.hidden = select.value !== CHAT_TEMPLATE_CUSTOM;
+  };
+
+  const syncOverrideNote = () => {
+    if (!overrideNote) return;
+    const over = extraFlagsChatTemplateOverride(flags ? flags.value : server.extraFlags);
+    const notes = [];
+    if (over.template) notes.push("Extra flags set --chat-template / --chat-template-file, so the Template choice here is not passed.");
+    if (over.thinking) notes.push("Extra flags set --chat-template-kwargs / --reasoning, so Template thinking here is not passed.");
+    overrideNote.hidden = notes.length === 0;
+    const mode = normalizeTemplateThinking(server.chatTemplateThinking);
+    const reasoningOff = server.thinking === false || enabledCapabilitiesFor(server).Thinking === false;
+    if (mode === "on" && reasoningOff && !over.thinking) {
+      notes.push("Thinking / Reasoning above is off, so --reasoning-budget 0 is also passed and thinking stays limited. Turn it on there to force thinking on.");
+    }
+    overrideNote.hidden = notes.length === 0;
+    overrideNote.textContent = notes.length ? `${notes.join(" ")}${over.template || over.thinking ? " Extra flags win." : ""}` : "";
+    select.disabled = over.template;
+    if (fileSelect) fileSelect.disabled = over.template;
+    if (thinking) thinking.disabled = over.thinking;
+  };
+
+  fillTemplateOptions();
+  fillFileOptions();
+  syncCustomVisibility();
+  syncOverrideNote();
+  if (thinking) thinking.value = normalizeTemplateThinking(server.chatTemplateThinking);
+
+  loadChatTemplateFiles().then(() => {
+    if (select.isConnected) {
+      fillFileOptions();
+      syncOverrideNote();
+    }
+  });
+
+  select.addEventListener("change", () => {
+    if (select.value === CHAT_TEMPLATE_CUSTOM) {
+      syncCustomVisibility();
+      fillFileOptions();
+      const files = Array.isArray(chatTemplateFiles) ? chatTemplateFiles : [];
+      if (files.length === 1 && fileSelect && !fileSelect.value) {
+        fileSelect.value = files[0].name;
+        fileSelect.dispatchEvent(new Event("change"));
+      }
+      return; // otherwise saved when a file is chosen
+    }
+    server.chatTemplate = normalizeChatTemplate(select.value);
+    syncCustomVisibility();
+    persistServers();
+    restartNote(`chat template ${chatTemplateLabel(server.chatTemplate)}`);
+  });
+
+  fileSelect?.addEventListener("change", () => {
+    const name = fileSelect.value;
+    if (!name) {
+      if (del) del.disabled = true;
+      return;
+    }
+    server.chatTemplate = normalizeChatTemplate(`${CHAT_TEMPLATE_FILE_PREFIX}${name}`);
+    fillFileOptions();
+    persistServers();
+    restartNote(`chat template ${name}`);
+  });
+
+  upload?.addEventListener("change", async () => {
+    const file = upload.files && upload.files[0];
+    upload.value = "";
+    if (!file) return;
+    if (!/\.(jinja2?|txt)$/i.test(file.name)) {
+      showToast("Choose a .jinja, .jinja2 or .txt chat template.", "error");
+      return;
+    }
+    if (file.size > CHAT_TEMPLATE_MAX_BYTES) {
+      showToast("The template file is too large (1 MB max).", "error");
+      return;
+    }
+    const send = (overwrite) => fetch(`/api/chat-templates/upload?filename=${encodeURIComponent(file.name)}${overwrite ? "&overwrite=true" : ""}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    try {
+      let response = await send(false);
+      if (response.status === 409 && window.confirm(`${file.name} is already uploaded. Replace it?`)) {
+        response = await send(true);
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data?.detail;
+        throw new Error((detail && typeof detail === "object" ? detail.message : detail) || `Upload failed (${response.status})`);
+      }
+      await loadChatTemplateFiles({ refresh: true });
+      server.chatTemplate = normalizeChatTemplate(data.value || `${CHAT_TEMPLATE_FILE_PREFIX}${data.file?.name || file.name}`);
+      select.value = CHAT_TEMPLATE_CUSTOM;
+      syncCustomVisibility();
+      fillFileOptions();
+      persistServers();
+      showToast(`Uploaded ${data.file?.name || file.name} and selected it for ${server.name || "this server"}.`, "success");
+      restartNote(`chat template ${chatTemplateLabel(server.chatTemplate)}`);
+    } catch (error) {
+      showToast(error.message || "Upload failed.", "error");
+    }
+  });
+
+  del?.addEventListener("click", async () => {
+    const name = fileSelect?.value;
+    if (!name) return;
+    if (!window.confirm(`Delete the uploaded chat template ${name}?`)) return;
+    const run = (force) => api(`/api/chat-templates/${encodeURIComponent(name)}${force ? "?force=true" : ""}`, { method: "DELETE" });
+    try {
+      try {
+        await run(false);
+      } catch (error) {
+        if (error.status === 409 && window.confirm(`${error.message}\n\nDelete it anyway?`)) await run(true);
+        else throw error;
+      }
+      await loadChatTemplateFiles({ refresh: true });
+      if (normalizeChatTemplate(server.chatTemplate) === `${CHAT_TEMPLATE_FILE_PREFIX}${name}`) {
+        server.chatTemplate = "builtin";
+        select.value = "builtin";
+        syncCustomVisibility();
+        persistServers();
+      }
+      fillFileOptions();
+      showToast(`Deleted ${name}.`, "success");
+    } catch (error) {
+      if (error.status !== 409) showToast(error.message || "Could not delete the template.", "error");
+    }
+  });
+
+  thinking?.addEventListener("change", () => {
+    server.chatTemplateThinking = normalizeTemplateThinking(thinking.value);
+    thinking.value = server.chatTemplateThinking;
+    persistServers();
+    syncOverrideNote();
+    restartNote(`template thinking ${server.chatTemplateThinking}`);
+  });
+
+  flags?.addEventListener("input", syncOverrideNote);
+  thinking?.addEventListener("refresh-note", syncOverrideNote);
 }
 
 function normalizeTensorSplit(value) {
@@ -3920,6 +4224,16 @@ function renderInstances() {
       kindPill.textContent = "DIFFUSION";
       title.append(" ", kindPill);
     }
+    const templateChoice = normalizeChatTemplate(server.chatTemplate);
+    if (serverKind(server) !== "diffusion" && templateChoice !== "builtin") {
+      const templatePill = document.createElement("span");
+      templatePill.className = "pill chat-template-pill";
+      templatePill.textContent = `Template: ${chatTemplateLabel(templateChoice)}`;
+      templatePill.title = templateChoice.startsWith(CHAT_TEMPLATE_FILE_PREFIX)
+        ? "Custom chat template file (--chat-template-file)"
+        : `llama.cpp chat template (--chat-template ${templateChoice})`;
+      title.append(" ", templatePill);
+    }
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarRecord = modelRecordFor(server)?.radar;
     if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
@@ -4366,6 +4680,40 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </select>
           <small class="hint">Auto does not pass a flag, so current behaviour is unchanged. On or Off is mapped to <code>-fa</code> / <code>--flash-attn</code> in the form your llama.cpp build supports. Applies on next start.</small>
         </label>
+        <fieldset class="field-full chat-template-fieldset" id="instance-chat-template-fieldset">
+          <legend>Chat template</legend>
+          <label class="field field-full">
+            <span>Template</span>
+            <select id="instance-chat-template" aria-label="Chat template" aria-describedby="instance-chat-template-hint">
+              <option value="builtin">Built-in (from model)</option>
+            </select>
+            <small class="hint" id="instance-chat-template-hint">Built-in uses the template stored in the GGUF (llama.cpp's default). A named template passes <code>--chat-template NAME</code>. Applies on next start.</small>
+          </label>
+          <div class="chat-template-file field-full" id="instance-chat-template-file" hidden>
+            <label class="field field-full">
+              <span>Uploaded template file</span>
+              <select id="instance-chat-template-file-select" aria-label="Uploaded chat template file"></select>
+            </label>
+            <div class="btn-row field-full chat-template-actions">
+              <label class="btn btn-ghost btn-compact chat-template-upload-btn">
+                <span>Upload .jinja / .txt</span>
+                <input type="file" id="instance-chat-template-upload" accept=".jinja,.jinja2,.txt,text/plain" class="visually-hidden" />
+              </label>
+              <button type="button" class="btn btn-ghost btn-compact" id="instance-chat-template-delete">Delete file</button>
+            </div>
+            <small class="hint field-full" id="instance-chat-template-file-hint" aria-live="polite">Custom files are passed with <code>--chat-template-file</code>. They are saved on this host in its data folder (chat-templates).</small>
+          </div>
+          <label class="field field-full">
+            <span>Template thinking</span>
+            <select id="instance-chat-template-thinking" aria-label="Template thinking" aria-describedby="instance-chat-template-thinking-hint">
+              <option value="auto">Auto (model / template default)</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+            <small class="hint" id="instance-chat-template-thinking-hint">Auto passes no flag. On / Off pass <code>--chat-template-kwargs '{"enable_thinking":true|false}'</code> to the template. The Thinking / Reasoning checkbox above still controls <code>--reasoning-budget 0</code>. Applies on next start.</small>
+          </label>
+          <small class="hint field-full chat-template-override" id="instance-chat-template-override" hidden></small>
+        </fieldset>
         <label class="field field-full">
           <span class="label-slot" data-label="flags"></span>
           <input type="text" id="instance-flags" placeholder="--no-mmap" />
@@ -4478,6 +4826,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
       server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
       persistServers();
       refreshServerRowCapabilities(server.id);
+      panel.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
       const status = runtimeFor(server.id).status;
       if (status === "running" || status === "loading") {
         showToast(`Restart ${server.name} to apply Thinking ${server.thinking ? "on" : "off"}.`, "info", "", { notify: false });
@@ -4610,6 +4959,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
       }
     });
   }
+  bindChatTemplateFields(panel, server, creating);
   threads?.addEventListener("change", () => {
     server.threads = Math.max(0, Math.min(256, Math.round(Number(threads.value) || 0)));
     threads.value = String(server.threads);
@@ -4709,7 +5059,7 @@ const LLAMA_ONLY_SELECTORS = [
   ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
   "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
   "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
-  "#instance-standby-wrap", ".moe-fieldset", "#instance-flash-attn-field",
+  "#instance-standby-wrap", ".moe-fieldset", "#instance-flash-attn-field", "#instance-chat-template-fieldset",
 ];
 
 function applyServerKindLayout(panel, server, { creating = false } = {}) {
@@ -6067,6 +6417,8 @@ function serverStartPayload(server) {
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
     flash_attn: normalizeFlashAttn(server.flashAttn),
+    chat_template: normalizeChatTemplate(server.chatTemplate),
+    chat_template_thinking: normalizeTemplateThinking(server.chatTemplateThinking),
     ...moeStartFields(server),
     ...clusterStartFields(server),
     kind: serverKind(server),

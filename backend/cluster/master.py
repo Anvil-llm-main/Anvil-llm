@@ -336,6 +336,91 @@ def _runtime_model_label(rt: Any) -> str:
     return file
 
 
+# ---------------------------------------------------------------------------------------
+# v1.5.10i: "Clear cache" per worker, delivered in the heartbeat reply
+# ---------------------------------------------------------------------------------------
+CACHE_CLEAR_MIN_AGENT = (1, 2, 0)
+CACHE_CLEAR_UNSUPPORTED = "Update the worker to use this (re-run worker setup, option 1)."
+CACHE_CLEAR_PICKUP_TIMEOUT = 120.0
+CACHE_CLEAR_RUN_TIMEOUT = 1800.0
+
+
+def _agent_version_tuple(text: Any) -> tuple[int, ...]:
+    parts = re.findall(r"\d+", str(text or ""))
+    return tuple(int(p) for p in parts[:3]) if parts else ()
+
+
+def worker_agent_version(item: dict[str, Any]) -> str:
+    return str(item.get("agent_version") or (item.get("info") or {}).get("agent_version") or "")
+
+
+def worker_supports_cache_clear(item: dict[str, Any]) -> bool:
+    version = _agent_version_tuple(worker_agent_version(item))
+    return bool(version) and version >= CACHE_CLEAR_MIN_AGENT
+
+
+def _local_cache_clear_report(item: dict[str, Any], command: dict[str, Any]) -> dict[str, Any] | None:
+    report = item.get("cache_clear_report") if isinstance(item.get("cache_clear_report"), dict) else {}
+    if not report or report.get("source") != "local":
+        return None
+    if command and report.get("id") == command.get("id"):
+        return None
+    if command and float(report.get("ts") or 0) <= float(command.get("requested_at") or 0):
+        return None
+    return report
+
+
+def cache_clear_view(item: dict[str, Any], now: float) -> dict[str, Any]:
+    """State of the last/queued cache clear for the Cluster page."""
+    supported = worker_supports_cache_clear(item)
+    command = item.get("cache_clear") if isinstance(item.get("cache_clear"), dict) else {}
+    view: dict[str, Any] = {
+        "supported": supported,
+        "agent_version": worker_agent_version(item),
+        "state": "",
+        "message": "",
+        "freed_bytes": 0,
+        "requested_at": None,
+        "finished_at": None,
+    }
+    state = str(command.get("state") or "")
+    requested = float(command.get("requested_at") or 0)
+    delivered = float(command.get("delivered_at") or 0)
+    report = item.get("cache_clear_report") if isinstance(item.get("cache_clear_report"), dict) else {}
+    same = bool(report) and bool(command) and report.get("id") == command.get("id")
+    local = _local_cache_clear_report(item, command)
+    if not command and not local:
+        if not supported:
+            view["message"] = CACHE_CLEAR_UNSUPPORTED
+        return view
+    if local:
+        # A newer clear started on the worker itself (`anvil-worker cache-clear`).
+        report, same, command = local, True, {}
+        state = str(local.get("state") or "")
+    if state in {"pending", "clearing"}:
+        if same and report.get("state") in {"clearing", "done", "failed"}:
+            state = report["state"]
+        if state in {"pending", "clearing"}:
+            if state == "pending" and now - requested > CACHE_CLEAR_PICKUP_TIMEOUT:
+                if store.status_of(item, now) in {"offline", "stale"}:
+                    view["message"] = "Waiting for the worker to come back online."
+                elif not supported:
+                    state = "unsupported"
+            if state == "clearing" and now - max(requested, delivered) > CACHE_CLEAR_RUN_TIMEOUT:
+                state = "failed"
+                view["message"] = "The worker did not report back. Check the worker log."
+    view["state"] = state
+    view["requested_at"] = requested or None
+    if state in {"done", "failed"}:
+        view["freed_bytes"] = int((report.get("freed_bytes") if same else command.get("freed_bytes")) or 0)
+        view["finished_at"] = float(command.get("finished_at") or 0) or (report.get("ts") if same else None) or None
+        if state == "failed" and not view["message"]:
+            view["message"] = str((report.get("error") if same else command.get("error")) or "Cache clear failed.")
+    if state == "unsupported":
+        view["message"] = CACHE_CLEAR_UNSUPPORTED
+    return view
+
+
 def _servers_using(worker_id: str) -> list[Any]:
     from backend.runner.manager import running_servers
 
@@ -350,10 +435,22 @@ def _worker_view(item: dict[str, Any], now: float, master_build: str) -> dict[st
             "name": rt.name or rt.id,
             "status": rt.status,
             "model": _runtime_model_label(rt),
+            "load_stage": str((getattr(rt, "load", None) or {}).get("stage_text") or "") if rt.status == "loading" else "",
         }
         for rt in _servers_using(item["id"])
     ]
     worker_build = str((item.get("rpc") or {}).get("build") or "")
+    view["agent_version"] = worker_agent_version(item)
+    view["cache_clear"] = cache_clear_view(item, now)
+    try:
+        from backend import throughput
+
+        live = throughput.live_stats()
+    except Exception:  # noqa: BLE001
+        live = {}
+    for server in view["servers"]:
+        stats = live.get(server["id"])
+        server["live"] = stats if isinstance(stats, dict) else None
     view["build_mismatch"] = bool(master_build and worker_build and worker_build != master_build)
     # A version mismatch must not show as "online" / up — the RPC handshake will fail.
     if view["build_mismatch"] and view["status"] == "online":
@@ -859,7 +956,10 @@ def cluster_state() -> dict[str, Any]:
     require_cluster()
     now = time.time()
     build = master_llama_build()
-    workers = [_worker_view(item, now, build) for item in store.all_workers()]
+    workers = []
+    for item in store.all_workers():
+        sync_cache_clear(item["id"])  # v1.5.10i: apply timeouts even when the worker is silent
+        workers.append(_worker_view(store.get_worker(item["id"]) or item, now, build))
     workers.sort(key=lambda w: (str(w.get("name") or "").lower(), w["id"]))
     counts: dict[str, int] = {}
     for item in workers:
@@ -1064,13 +1164,95 @@ async def worker_heartbeat(
     rpc = payload.get("rpc")
     if isinstance(rpc, dict):
         payload = {**payload, "rpc": annotate_rpc_in_use(item["id"], rpc)}
-    store.heartbeat(item["id"], payload, host=_client_host(request))
-    return {
+    if not payload.get("agent_version"):
+        match = re.search(r"anvil-worker/([0-9][0-9A-Za-z.\-]*)", request.headers.get("user-agent") or "")
+        if match:
+            payload = {**payload, "agent_version": match.group(1)}
+    stored = store.heartbeat(item["id"], payload, host=_client_host(request)) or item
+    reply: dict[str, Any] = {
         "ok": True,
         "enabled": bool(item.get("enabled", True)),
         "heartbeat_interval": store.heartbeat_interval(),
         "llama_build": master_llama_build(),
     }
+    commands = sync_cache_clear(item["id"], delivering=True)
+    if commands:
+        reply["commands"] = commands
+    return reply
+
+
+def sync_cache_clear(worker_id: str, *, delivering: bool = False) -> list[dict[str, Any]]:
+    """Update the stored cache-clear command from the worker's report; return commands to send."""
+    now = time.time()
+    with store._LOCK:  # noqa: SLF001 - one atomic read/modify/write of the worker record
+        item = store.get_worker(worker_id)
+        if not item:
+            return []
+        command = item.get("cache_clear") if isinstance(item.get("cache_clear"), dict) else None
+        if not command or command.get("state") not in {"pending", "clearing"}:
+            return []
+        command = dict(command)
+        report = item.get("cache_clear_report") if isinstance(item.get("cache_clear_report"), dict) else {}
+        changed = False
+        if report and report.get("id") == command.get("id") and report.get("state") in {"clearing", "done", "failed"}:
+            if command.get("state") != report["state"]:
+                command["state"] = report["state"]
+                changed = True
+            if report["state"] in {"done", "failed"}:
+                command["finished_at"] = now
+                command["freed_bytes"] = int(report.get("freed_bytes") or 0)
+                command["error"] = str(report.get("error") or "")
+        if command["state"] in {"pending", "clearing"}:
+            if delivering and not command.get("delivered_at"):
+                command["delivered_at"] = now
+                changed = True
+            started = float(command.get("delivered_at") or command.get("requested_at") or now)
+            if command["state"] == "clearing" and now - started > CACHE_CLEAR_RUN_TIMEOUT:
+                command.update(state="failed", finished_at=now, error="The worker did not report back.")
+                changed = True
+        if changed:
+            store.update(worker_id, {"cache_clear": command})
+        if command["state"] in {"done", "failed"} and not command.get("logged"):
+            freed = format_gb(int(command.get("freed_bytes") or 0))
+            message = f"RPC cache cleared (freed {freed})" if command["state"] == "done" else f"RPC cache clear failed: {command.get('error') or 'unknown error'}"
+            command["logged"] = True
+            store.update(worker_id, {"cache_clear": command})
+            _event("cache-clear", item, message)
+            _log("INFO" if command["state"] == "done" else "WARN", item.get("name") or worker_id, message)
+        if command["state"] in {"pending", "clearing"} and worker_supports_cache_clear(item):
+            return [{"id": command.get("id"), "type": "clear_cache"}]
+    return []
+
+
+def format_gb(value: int) -> str:
+    number = float(value or 0)
+    if number < 1024 ** 2:
+        return f"{number / 1024:.0f} KB" if number else "0 B"
+    if number < 1024 ** 3:
+        return f"{number / 1024 ** 2:.0f} MB"
+    return f"{number / 1024 ** 3:.2f} GB"
+
+
+@router.post("/api/cluster/workers/{worker_id}/cache-clear")
+def request_cache_clear(worker_id: str) -> dict[str, Any]:
+    """v1.5.10i: queue "clear the RPC tensor cache" for a worker (sent in its next heartbeat reply)."""
+    require_cluster()
+    item = store.get_worker(worker_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Worker not found.")
+    now = time.time()
+    current = cache_clear_view(item, now)
+    if current["state"] in {"pending", "clearing"}:
+        return {"ok": True, "already": True, "cache_clear": current}
+    if not worker_supports_cache_clear(item):
+        raise HTTPException(status_code=409, detail=CACHE_CLEAR_UNSUPPORTED)
+    import uuid
+
+    command = {"id": "cc-" + uuid.uuid4().hex[:12], "state": "pending", "requested_at": now, "delivered_at": 0.0}
+    item = store.update(worker_id, {"cache_clear": command}) or item
+    _event("cache-clear", item, "cache clear requested")
+    _log("INFO", item.get("name") or worker_id, "RPC cache clear requested from the Cluster page")
+    return {"ok": True, "cache_clear": cache_clear_view(item, now)}
 
 
 @router.post("/api/cluster/leave")

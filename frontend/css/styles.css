@@ -7819,3 +7819,52 @@ a.btn[hidden] {
   color: #000000;
   border-color: #ffd400;
 }
+
+/* v1.5.10i: per-server chat template (Advanced & GPU Settings) */
+.chat-template-fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.chat-template-fieldset legend { padding: 0 4px; font-weight: 600; }
+.chat-template-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.chat-template-file[hidden],
+.chat-template-override[hidden] { display: none !important; }
+.chat-template-fieldset select { max-width: 100%; min-width: 0; }
+.chat-template-actions { gap: 8px; }
+.chat-template-upload-btn { cursor: pointer; }
+.chat-template-override { color: var(--warning, #d9a441); }
+.chat-template-pill { font-size: 11px; }
+
+/* v1.5.10i: Cluster page "Used by" model + live stats, per-worker Clear cache state */
+.cluster-usedby { display: grid; gap: 3px; min-width: 9rem; }
+.cluster-server-state { margin-left: 6px; font-size: 10px; padding: 1px 6px; vertical-align: middle; }
+.cluster-server-state.is-loading { color: var(--accent); }
+.cluster-server-state.is-running { color: var(--ok); }
+.cluster-usedby-model { overflow-wrap: anywhere; }
+.cluster-live { margin-top: 4px; padding: 5px 7px; border: var(--border-width) solid var(--border); border-radius: var(--radius-sm); background: var(--card-muted); }
+.cluster-live-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; margin: 0; }
+.cluster-live-stat { min-width: 0; }
+.cluster-live-stat dt { font-size: 9px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.cluster-live-stat dd { margin: 0; font-size: 12px; font-weight: 560; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cluster-live-unit { font-size: 10px; font-weight: 450; color: var(--text-muted); }
+.cluster-live.is-busy .cluster-live-value { color: var(--accent); }
+.cluster-live-line { font-size: 11px; font-variant-numeric: tabular-nums; margin-top: 3px; }
+.cluster-live-bar { width: 100%; height: 4px; margin-top: 2px; border-radius: 999px; background: var(--bg); border: var(--border-width) solid var(--border); overflow: hidden; }
+.cluster-live-bar-fill { height: 100%; width: var(--progress, 0%); background: var(--accent); }
+.cluster-cache-state { margin-top: 3px; }
+.cluster-cache-state.is-done { color: var(--ok); }
+@media (max-width: 720px) {
+  .cluster-live-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cluster-actions .btn { min-height: 32px; }
+}

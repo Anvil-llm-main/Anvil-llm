@@ -138,14 +138,98 @@ function hostedModelCells(worker) {
   );
 }
 
+function fmtCount(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return n.toLocaleString();
+}
+
+function fmtTps(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  return n >= 100 ? String(Math.round(n)) : n.toFixed(1);
+}
+
+const SERVER_STATE_LABEL = { loading: "Loading", running: "Running" };
+
+/* v1.5.10i: live request stats of the server using this worker (same numbers as the Servers card). */
+function liveStatsBlock(item) {
+  const live = item.live;
+  if (item.status !== "running" || !live || !live.available) return null;
+  const stat = (key, label, value, unit) =>
+    el("div", { class: "cluster-live-stat", "data-stat": key },
+      el("dt", { text: label }),
+      el("dd", {}, el("span", { class: "cluster-live-value", text: value }), unit ? el("span", { class: "cluster-live-unit", text: ` ${unit}` }) : null));
+  const grid = el("dl", { class: "cluster-live-grid" },
+    stat("pp", "Prompt", fmtTps(live.prompt_tokens_per_sec), "tok/s"),
+    stat("tg", "Generate", fmtTps(live.tokens_per_sec), "tok/s"),
+    stat("reply", "Reply", fmtCount(live.tokens_generated), "tokens"));
+  const nodes = [grid];
+  const progress = live.prompt_progress_percent;
+  if (progress != null && Number.isFinite(Number(progress))) {
+    const pct = Math.max(0, Math.min(100, Number(progress)));
+    nodes.push(el("div", { class: "cluster-live-line hint", text: `Prompt read ${Math.round(pct)}%` }));
+  }
+  if (live.context_total != null && Number(live.context_total) > 0) {
+    const used = Math.max(0, Number(live.context_used) || 0);
+    const total = Number(live.context_total);
+    const track = el("div", { class: "cluster-live-bar", "aria-hidden": "true" }, el("div", { class: "cluster-live-bar-fill" }));
+    track.firstChild.style.setProperty("--progress", `${Math.max(0, Math.min(100, (used / total) * 100))}%`);
+    nodes.push(el("div", { class: "cluster-live-line" }, el("span", { class: "hint", text: "Context " }), `${fmtCount(used)} / ${fmtCount(total)}`), track);
+  } else {
+    nodes.push(el("div", { class: "cluster-live-line hint", text: "Context: not reported (/slots off)" }));
+  }
+  return el("div", { class: `cluster-live${live.busy ? " is-busy" : ""}`, "aria-label": "Live server stats" }, ...nodes);
+}
+
 function usedByCells(worker) {
   const servers = (worker.servers || []).filter((item) => item && (item.name || item.id));
   if (!servers.length) return [el("span", { class: "hint", text: "—" })];
   return servers.map((item) => {
     const name = item.name || item.id;
     const model = String(item.model || "").trim();
-    if (!model) return el("div", { class: "cluster-hosted" }, name);
-    return el("div", { class: "cluster-hosted" }, name, el("br"), el("strong", { text: model }));
+    const state = String(item.status || "").toLowerCase();
+    const stateLabel = SERVER_STATE_LABEL[state] || (state ? state[0].toUpperCase() + state.slice(1) : "");
+    const box = el("div", { class: "cluster-hosted cluster-usedby" },
+      el("div", {}, el("span", { text: name }), stateLabel ? el("span", { class: `pill cluster-server-state is-${state}`, text: stateLabel }) : null),
+      model ? el("strong", { class: "cluster-usedby-model", text: model, title: model }) : null,
+      state === "loading" && item.load_stage ? el("small", { class: "hint", text: item.load_stage }) : null,
+      liveStatsBlock(item));
+    return box;
+  });
+}
+
+/* v1.5.10i: per-worker "Clear cache" (RPC tensor cache on the worker). */
+function cacheClearStatus(worker) {
+  const cc = worker.cache_clear || {};
+  const state = cc.state || "";
+  if (!state) {
+    if (cc.supported === false) return el("div", { class: "hint cluster-cache-state", text: "Clear cache: update the worker to use this" });
+    return null;
+  }
+  let text = "";
+  let cls = "";
+  if (state === "pending") text = cc.message || "Cache clear: pending (sent on the next heartbeat)";
+  else if (state === "clearing") text = "Cache clear: clearing…";
+  else if (state === "done") text = `Cache cleared · freed ${cacheSize(cc.freed_bytes)}`;
+  else if (state === "failed") { text = `Cache clear failed${cc.message ? `: ${cc.message}` : ""}`; cls = " cluster-warn"; }
+  else if (state === "unsupported") { text = "Clear cache: update the worker to use this"; cls = " cluster-warn"; }
+  if (!text) return null;
+  if (state === "pending" && cc.message) text = `Cache clear: pending — ${cc.message}`;
+  return el("div", { class: `hint cluster-cache-state is-${state}${cls}`, text });
+}
+
+function cacheClearButton(worker) {
+  const cc = worker.cache_clear || {};
+  const busy = cc.state === "pending" || cc.state === "clearing";
+  const unsupported = cc.supported === false;
+  return el("button", {
+    type: "button",
+    class: "btn btn-ghost btn-compact",
+    "data-cluster-action": "clear-cache",
+    "data-worker": worker.id,
+    disabled: busy || unsupported,
+    title: unsupported ? "Update the worker to use this (re-run worker setup, option 1)." : "Stop rpc-server on this worker, empty its RPC tensor cache and start rpc-server again.",
+    text: busy ? "Clearing…" : "Clear cache",
   });
 }
 
@@ -173,6 +257,7 @@ function workerRow(worker) {
     el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "probe", "data-worker": worker.id, text: "Test" }),
     el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": worker.enabled ? "disable" : "enable", "data-worker": worker.id, text: worker.enabled ? "Disable" : "Enable" }),
     el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "rename", "data-worker": worker.id, text: "Rename" }),
+    cacheClearButton(worker),
     el("button", { type: "button", class: "btn btn-ghost btn-compact btn-danger", "data-cluster-action": "remove", "data-worker": worker.id, text: "Remove" }),
   );
   return el(
@@ -190,6 +275,7 @@ function workerRow(worker) {
       rpc.cache_dir
         ? el("div", { class: "hint", text: `cache ${rpc.cache_dir} · ${cacheSize(rpc.cache_bytes)}`, title: `RPC tensor cache on the worker: ${rpc.cache_dir}` })
         : null,
+      cacheClearStatus(worker),
       worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: mismatchLabel(worker) }) : null,
       !rpcUp ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
@@ -260,6 +346,18 @@ async function onAction(event) {
       const name = window.prompt("Worker name", worker?.name || "");
       if (!name) return;
       await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+    } else if (action === "clear-cache") {
+      const name = worker?.name || id;
+      const using = (worker?.servers || []).map((item) => item.name || item.id).filter(Boolean);
+      const warn = `Clear the RPC tensor cache on ${name}?\n\nAny model using this worker will stop, and the next load will re-upload the whole model to it.${using.length ? `\n\nCurrently used by: ${using.join(", ")}` : ""}`;
+      if (!window.confirm(warn)) return;
+      button.disabled = true;
+      try {
+        await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}/cache-clear`, { method: "POST" });
+        ctx.showToast(`${name}: cache clear requested.`, "info");
+      } catch (error) {
+        ctx.showToast(error.status === 409 ? `${name}: update the worker to use this.` : error.message, "error");
+      }
     } else if (action === "remove") {
       if (!window.confirm(`Remove ${worker?.name || id} from the cluster? Its rpc-server stops being used; run 'anvil-worker' on it to rejoin.`)) return;
       try {

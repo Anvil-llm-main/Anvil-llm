@@ -302,6 +302,9 @@ app.include_router(runner_router)
 from backend.runner.moe import router as moe_router
 
 app.include_router(moe_router)
+from backend.chat_templates import router as chat_templates_router
+
+app.include_router(chat_templates_router)
 from backend.models.diffusion_components import router as diffusion_components_router
 
 app.include_router(diffusion_components_router)

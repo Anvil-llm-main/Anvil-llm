@@ -225,6 +225,11 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     command.extend(context_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
+    # v1.5.10i: per-server chat template (--chat-template / --chat-template-file) and template
+    # thinking (--chat-template-kwargs '{"enable_thinking":...}'). Extra flags win.
+    from backend.chat_templates import chat_template_args
+
+    command.extend(chat_template_args(runtime))
     if rpc_endpoints:
         from backend.cluster.master import rpc_command_args
 

@@ -14,10 +14,11 @@
 #   -Command "cache-dir"                 show where the RPC cache is and how big it is
 #   -Command "cache-dir D:\Anvil-Worker\rpc-cache --move"
 #                                        change the RPC cache folder and move the existing cache there
+#   -Command "cache-clear"               empty the RPC tensor cache (asks first; add --yes to skip)
 #
 # Menu afterwards:
 #   1) Add worker to master  2) Remove this worker from master  3) Uninstall  4) Status  5) Local llama-server
-#   6) Autostart at logon  7) Change cache/data drive
+#   6) Autostart at logon  7) Change cache/data drive  8) Clear the RPC cache
 #
 # Windows Firewall must allow inbound TCP 50052 (rpc-server) and 50070 (status
 # page) from the master. This script will ask for permission to add those rules.
@@ -385,6 +386,12 @@ if ($action -in @("server", "5")) {
 if ($action -in @("run")) {
     exit (Invoke-Agent -Subcommand "run" -Python $python)
 }
+if ($action -in @("cache-clear", "cache-clear --yes")) {
+    if (-not (Test-Path $AgentPath)) { Write-Info "The worker agent is not installed yet. Choose option 1 first."; exit 1 }
+    $clearArgs = @($AgentPath) + @($action -split "\s+")
+    & $python @clearArgs
+    exit $LASTEXITCODE
+}
 $cacheVerbs = @("cache-dir", "cachedir", "cache")
 $firstWord = ""
 $commandParts = @(Split-CommandText $Command.Trim())
@@ -411,6 +418,7 @@ while ($true) {
     Write-Info "  5) Configure a local llama-server"
     Write-Info "  6) Autostart at logon (on / off)"
     Write-Info "  7) Change cache/data drive"
+    Write-Info "  8) Clear the RPC cache"
     Write-Info "  0) Exit"
     $choice = Ask "Choose" $(if ($joined) { "4" } else { "1" })
     switch ($choice) {
@@ -444,6 +452,13 @@ while ($true) {
                 Write-Info "The worker agent is not installed yet. Choose option 1 first."
             }
         }
-        default { Write-Info "Please choose 1, 2, 3, 4, 5, 6, 7 or 0." }
+        "8" {
+            if (Test-Path $AgentPath) {
+                & $python $AgentPath cache-clear
+            } else {
+                Write-Info "The worker agent is not installed yet. Choose option 1 first."
+            }
+        }
+        default { Write-Info "Please choose 1, 2, 3, 4, 5, 6, 7, 8 or 0." }
     }
 }
