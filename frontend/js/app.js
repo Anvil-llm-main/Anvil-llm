@@ -307,7 +307,8 @@ function applyGpuGates() {
   if (addBadge) addBadge.hidden = true;
   const inst = document.getElementById("instance-gpu");
   const instField = document.getElementById("instance-gpu-field");
-  if (instField) instField.hidden = !featureAllowed("multi_gpu");
+  /* v1.5.10j: GPU Assignment stays visible on Free, greyed out with a PRO badge, like Main GPU / Tensor split. */
+  if (instField) instField.hidden = false;
   if (inst) {
     const server = inst.closest("#add-server-drawer") ? newServerDraft : selectedServer();
     fillGpuAssignmentSelect(inst, featureAllowed("multi_gpu") ? server?.gpuAssignment || "auto" : String(primaryGpuIndex()));
@@ -315,7 +316,7 @@ function applyGpuGates() {
     if (!featureAllowed("multi_gpu")) inst.value = String(primaryGpuIndex());
   }
   const instBadge = document.getElementById("instance-gpu-pro-badge");
-  if (instBadge) instBadge.hidden = true;
+  if (instBadge) instBadge.hidden = featureAllowed("multi_gpu");
 }
 
 function fillPrimaryGpuSelect() {
@@ -2505,7 +2506,7 @@ function bindChatTemplateFields(panel, server, creating = false) {
       if (selected && !found && chatTemplateFiles !== null) {
         fileHint.textContent = `${selected} is no longer on this host. Upload it again or pick another template, otherwise the server will not start.`;
       } else {
-        fileHint.innerHTML = "Custom files are passed with <code>--chat-template-file</code>. They are saved on this host in its data folder (chat-templates).";
+        fileHint.innerHTML = "Custom files are saved on this host in its data folder (chat-templates).";
       }
     }
   };
@@ -4442,8 +4443,8 @@ function fillMmprojSelect(select, hint, server) {
   if (hint) {
     if (!model) hint.textContent = "Pick a model first; Auto pairs a matching mmproj*.gguf from its folder.";
     else if (choice === "none") hint.textContent = "Vision off — the model loads text-only.";
-    else if (choice === "auto") hint.textContent = model.mmproj ? "Vision on — the paired projector is passed with --mmproj." : "No projector in this model's folder; the model loads text-only.";
-    else hint.textContent = "Vision on — this projector is passed with --mmproj.";
+    else if (choice === "auto") hint.textContent = model.mmproj ? "Vision on — the paired projector is used." : "No projector in this model's folder; the model loads text-only.";
+    else hint.textContent = "Vision on — this projector is used.";
   }
 }
 
@@ -4455,286 +4456,322 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   panel.className = `instance instance-panel${creating ? " is-create" : ""}`;
   panel.dataset.mode = creating ? "create" : "edit";
   panel.innerHTML = `
-    <form class="settings-form" action="#" method="get" autocomplete="off">
-      <label class="field field-full server-kind-field">
-        <span>Server type</span>
-        <select id="instance-kind" aria-label="Server type" aria-describedby="instance-kind-hint">
-          <option value="llama">LLM · llama-server</option>
-          <option value="diffusion">Image · Stable Diffusion</option>
-        </select>
-        <small class="hint" id="instance-kind-hint"></small>
-      </label>
-      <label class="field field-full">
-        <span class="label-slot" data-label="model"></span>
-        <div class="select-with-location">
-          <select id="instance-model">
-            <option value="">Select a .gguf model…</option>
+    <form class="settings-form ss-form" action="#" method="get" autocomplete="off">
+      <fieldset class="field-full ss-section ss-model">
+        <legend>Model</legend>
+        <label class="field field-full server-kind-field">
+          <span>Server type</span>
+          <select id="instance-kind" aria-label="Server type" aria-describedby="instance-kind-hint">
+            <option value="llama">LLM · llama-server</option>
+            <option value="diffusion">Image · Stable Diffusion</option>
           </select>
-          <span class="location-pill model-storage-pill" hidden></span>
-        </div>
-      </label>
-      <fieldset class="field-full diffusion-fieldset diffusion-only">
-        <legend>Image generation defaults</legend>
-        <div class="sd-requirements field-full" id="sd-requirements" role="status" aria-live="polite"></div>
-        <label class="field">
-          <span>Steps</span>
-          <input type="number" id="sd-steps" min="1" max="150" step="1" inputmode="numeric" />
-        </label>
-        <label class="field">
-          <span>CFG scale</span>
-          <input type="number" id="sd-cfg" min="0" max="30" step="0.5" inputmode="decimal" />
-        </label>
-        <label class="field">
-          <span>Width</span>
-          <input type="number" id="sd-width" min="64" max="2048" step="64" inputmode="numeric" />
-        </label>
-        <label class="field">
-          <span>Height</span>
-          <input type="number" id="sd-height" min="64" max="2048" step="64" inputmode="numeric" />
-        </label>
-        <label class="field">
-          <span>Sampler</span>
-          <select id="sd-sampler" aria-label="Sampling method">
-            <option value="">Model default</option>
-            ${SD_SAMPLERS.map((name) => `<option value="${name}">${name}</option>`).join("")}
-          </select>
-        </label>
-        <label class="field">
-          <span>Seed</span>
-          <input type="number" id="sd-seed" min="-1" step="1" inputmode="numeric" placeholder="-1 = random" />
+          <small class="hint" id="instance-kind-hint"></small>
         </label>
         <label class="field field-full">
-          <span>Negative prompt</span>
-          <input type="text" id="sd-negative" maxlength="2000" placeholder="blurry, low quality" />
-        </label>
-        <label class="field field-full">
-          <span>Weights type</span>
-          <select id="sd-model-mode" aria-label="Weights type">
-            <option value="auto">Auto (split weights when text encoders are set)</option>
-            <option value="full">Full checkpoint (-m)</option>
-            <option value="diffusion">Diffusion weights only (--diffusion-model)</option>
-          </select>
-        </label>
-        ${SD_COMPANIONS.map(([key, , label, flag]) => `
-        <label class="field field-full">
-          <span>${label} <code>${flag}</code></span>
-          <select data-sd-companion="${key}" id="sd-${key.slice(2).toLowerCase()}" aria-label="${label}"></select>
-        </label>`).join("")}
-        <small class="hint field-full">These defaults apply when an image request leaves them out. stable-diffusion.cpp runs once per request, so Start checks the files and marks this server Ready for <code>/v1/images/generations</code>.</small>
-      </fieldset>
-      <div class="field field-full preset-field">
-        <span>Model Preset</span>
-        <div class="preset-chips" role="group" aria-label="Built-in model presets">
-          <button type="button" class="chip preset-chip" data-preset="coding" aria-pressed="false">Coding</button>
-          <button type="button" class="chip preset-chip" data-preset="creative" aria-pressed="false">Creative</button>
-          <button type="button" class="chip preset-chip" data-preset="low-vram" aria-pressed="false">Low VRAM / Fast</button>
-          <span class="custom-preset-chips" id="custom-preset-chips"></span>
-          <button type="button" class="chip preset-chip preset-chip--save" id="preset-save-btn" title="Save the current settings as a custom preset">+ Save as preset</button>
-        </div>
-        <small class="hint" id="instance-preset-hint">One click sets temperature and context; saved on this host.</small>
-      </div>
-      <label class="field">
-        <span class="label-slot" data-label="port"></span>
-        <input type="number" id="instance-port" min="1" max="65535" />
-      </label>
-      <label class="field field-full" id="instance-gpu-field">
-        <span class="label-slot" data-label="gpu"></span>
-        <span class="select-with-badge">
-          <select id="instance-gpu" aria-label="GPU assignment"></select>
-          <span class="pro-badge" id="instance-gpu-pro-badge" hidden>PRO</span>
-        </span>
-      </label>
-      <label class="field" id="instance-main-gpu-field">
-        <span>Main GPU <span class="pro-badge" data-pro-only hidden>PRO</span></span>
-        <input type="number" id="instance-main-gpu" min="-1" max="63" step="1" aria-label="Main GPU index (-1 = auto)" />
-      </label>
-      <label class="field" id="instance-tensor-split-field">
-        <span>Tensor split <span class="pro-badge" data-pro-only hidden>PRO</span></span>
-        <input type="text" id="instance-tensor-split" maxlength="128" placeholder="e.g. 3,1" aria-label="Tensor split ratios" />
-      </label>
-      <small class="hint field-full multi-gpu-hint">Main GPU sets <code>--main-gpu</code>; Tensor split (e.g. <code>3,1</code>) spreads layers across the pinned GPUs (<code>--tensor-split</code>, <code>CUDA_VISIBLE_DEVICES</code>).</small>
-      <label class="check-field field-full failover-toggle">
-        <input type="checkbox" id="instance-failover" />
-        <span>Auto-failover if this instance fails <span class="pro-badge" data-pro-only hidden>PRO</span></span>
-      </label>
-      <label class="field field-full" id="instance-fallback-field">
-        <span>Fail over to</span>
-        <select id="instance-fallback" aria-label="Failover target"></select>
-      </label>
-      <label class="field field-full field-slider context-field">
-        <span class="slider-label">
-          <span class="context-label-wrap"><span class="label-slot" data-label="context"></span><span class="pill ctx-max-pill" id="ctx-max-pill" hidden></span></span>
-          <output id="context-readout" for="context-length">4,096</output>
-        </span>
-        <input type="range" id="context-length" min="512" max="32768" step="512" data-slider="context" data-readout="context-readout" />
-        <small class="hint ctx-warning" id="ctx-warning" role="status" hidden></small>
-      </label>
-      <label class="field field-full field-slider">
-        <span class="slider-label">
-          <span class="label-slot" data-label="layers"></span>
-          <output id="layers-readout" for="gpu-layers">33</output>
-        </span>
-        <input type="range" id="gpu-layers" min="0" max="99" step="1" data-slider="layers" data-readout="layers-readout" />
-      </label>
-      <label class="field">
-        <span>CPU Threads</span>
-        <input type="number" id="instance-threads" min="0" max="256" step="1" />
-        <small class="hint">0 = auto (host cores, capped at 8)</small>
-      </label>
-      <label class="field field-full field-slider">
-        <span class="slider-label">
-          <span class="label-slot" data-label="temperature"></span>
-          <output id="temp-readout" for="temperature">0.70</output>
-        </span>
-        <input type="range" id="temperature" min="0" max="2" step="0.05" data-slider="temp" data-readout="temp-readout" />
-      </label>
-      <label class="field field-full" id="instance-mmproj-field">
-        <span class="label-slot" data-label="mmproj"></span>
-        <select id="instance-mmproj" aria-label="Vision projector (mmproj)"></select>
-        <small class="hint" id="instance-mmproj-hint">Auto pairs a matching mmproj*.gguf from the model's folder.</small>
-      </label>
-      <label class="check-field field-full thinking-toggle">
-        <input type="checkbox" id="instance-thinking" />
-        <span>Thinking / Reasoning</span>
-      </label>
-      <p class="hint thinking-hint">On = model default. Off passes <code>--reasoning-budget 0</code> (Qwen 3, Gemma 4, R1-style). Applies on next start.</p>
-    </form>
-    <details class="drawer">
-      <summary>Advanced &amp; GPU Settings</summary>
-      <div class="drawer-body">
-        <fieldset class="field-full ctx-rope-fieldset">
-          <legend>Context, RoPE &amp; Parallel Slots</legend>
-          <label class="field">
-            <span>Parallel Slots</span>
-            <input type="number" id="instance-parallel" min="0" max="64" step="1" inputmode="numeric" aria-describedby="instance-parallel-hint" />
-          </label>
-          <small class="hint field-full" id="instance-parallel-hint">0 = llama-server default. Passes <code>--parallel N</code>.</small>
-          <label class="field">
-            <span>RoPE scaling</span>
-            <select id="instance-rope-scaling" aria-label="RoPE scaling type">
-              <option value="">Model default</option>
-              <option value="none">None</option>
-              <option value="linear">Linear</option>
-              <option value="yarn">YaRN</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>RoPE scale factor</span>
-            <input type="number" id="instance-rope-scale" min="0" max="64" step="0.25" inputmode="decimal" placeholder="e.g. 4" />
-          </label>
-          <label class="field">
-            <span>YaRN original context</span>
-            <input type="number" id="instance-yarn-orig-ctx" min="0" max="1048576" step="256" inputmode="numeric" placeholder="from model" />
-          </label>
-          <label class="field">
-            <span>RoPE freq base</span>
-            <input type="number" id="instance-rope-freq-base" min="0" step="1" inputmode="decimal" placeholder="model default" />
-          </label>
-          <small class="hint field-full" id="instance-rope-hint">YaRN extends a model past its trained context (<code>--rope-scaling yarn --rope-scale --yarn-orig-ctx</code>); picking it fills these in from the GGUF metadata.</small>
-        </fieldset>
-        <fieldset class="field-full moe-fieldset" id="instance-moe-fieldset" hidden>
-          <legend>MoE options <span class="pill moe-pill" title="Mixture of Experts model">[M] MoE</span></legend>
-          <label class="check-field field-full" data-moe-flag="cpu_moe">
-            <input type="checkbox" id="instance-cpu-moe" />
-            <span>Keep all experts in RAM <code>--cpu-moe</code></span>
-          </label>
-          <label class="field" data-moe-flag="n_cpu_moe">
-            <span>Experts in RAM, first N layers <code>--n-cpu-moe</code></span>
-            <input type="number" id="instance-n-cpu-moe" min="0" max="4096" step="1" inputmode="numeric" placeholder="0 = off" />
-          </label>
-          <label class="field" data-moe-flag="moe_cache_mib">
-            <span>GPU expert cache (MiB) <code>--moe-cache-mib</code></span>
-            <input type="number" id="instance-moe-cache-mib" min="0" max="1048576" step="256" inputmode="numeric" placeholder="0 = off" />
-          </label>
-          <label class="field" data-moe-flag="moe_cache_cpu_share">
-            <span>CPU share of cache misses <code>--moe-cache-cpu-share</code></span>
-            <input type="number" id="instance-moe-cache-share" min="0" max="1" step="0.05" inputmode="decimal" placeholder="default (0)" />
-          </label>
-          <small class="hint field-full" id="instance-moe-hint">Keeps the big expert weights in system RAM so the rest fits on the GPU; the cache keeps the most used experts in VRAM. Applies on next start.</small>
-          <div class="btn-row field-full moe-tune-row">
-            <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-btn">Tune MoE cache</button>
-            <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-cancel" hidden>Cancel</button>
-            <button type="button" class="btn btn-accent btn-compact" id="moe-tune-apply" hidden>Apply recommended</button>
-          </div>
-          <small class="hint field-full" id="moe-tune-status" aria-live="polite"></small>
-          <pre class="moe-tune-log field-full" id="moe-tune-log" hidden></pre>
-        </fieldset>${clusterFieldset()}
-        <label class="check-field field-full">
-          <input type="checkbox" id="instance-power-enabled" />
-          <span>Enable Custom Power Limit</span>
-        </label>
-        <p class="hint" id="instance-power-hint">Using card stock default</p>
-        <label class="field" id="instance-power-wrap">
-          <span class="label-slot" data-label="power"></span>
-          <div class="input-suffix">
-            <input type="number" id="instance-power" min="0" step="1" />
-            <span>W</span>
-          </div>
-        </label>
-        <label class="field field-full" id="instance-flash-attn-field">
-          <span>Flash Attention</span>
-          <select id="instance-flash-attn" aria-label="Flash Attention">
-            <option value="auto">Auto (llama.cpp default)</option>
-            <option value="on">On</option>
-            <option value="off">Off</option>
-          </select>
-          <small class="hint">Auto does not pass a flag, so current behaviour is unchanged. On or Off is mapped to <code>-fa</code> / <code>--flash-attn</code> in the form your llama.cpp build supports. Applies on next start.</small>
-        </label>
-        <fieldset class="field-full chat-template-fieldset" id="instance-chat-template-fieldset">
-          <legend>Chat template</legend>
-          <label class="field field-full">
-            <span>Template</span>
-            <select id="instance-chat-template" aria-label="Chat template" aria-describedby="instance-chat-template-hint">
-              <option value="builtin">Built-in (from model)</option>
-            </select>
-            <small class="hint" id="instance-chat-template-hint">Built-in uses the template stored in the GGUF (llama.cpp's default). A named template passes <code>--chat-template NAME</code>. Applies on next start.</small>
-          </label>
-          <div class="chat-template-file field-full" id="instance-chat-template-file" hidden>
-            <label class="field field-full">
-              <span>Uploaded template file</span>
-              <select id="instance-chat-template-file-select" aria-label="Uploaded chat template file"></select>
-            </label>
-            <div class="btn-row field-full chat-template-actions">
-              <label class="btn btn-ghost btn-compact chat-template-upload-btn">
-                <span>Upload .jinja / .txt</span>
-                <input type="file" id="instance-chat-template-upload" accept=".jinja,.jinja2,.txt,text/plain" class="visually-hidden" />
-              </label>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-chat-template-delete">Delete file</button>
-            </div>
-            <small class="hint field-full" id="instance-chat-template-file-hint" aria-live="polite">Custom files are passed with <code>--chat-template-file</code>. They are saved on this host in its data folder (chat-templates).</small>
-          </div>
-          <label class="field field-full">
-            <span>Template thinking</span>
-            <select id="instance-chat-template-thinking" aria-label="Template thinking" aria-describedby="instance-chat-template-thinking-hint">
-              <option value="auto">Auto (model / template default)</option>
-              <option value="on">On</option>
-              <option value="off">Off</option>
-            </select>
-            <small class="hint" id="instance-chat-template-thinking-hint">Auto passes no flag. On / Off pass <code>--chat-template-kwargs '{"enable_thinking":true|false}'</code> to the template. The Thinking / Reasoning checkbox above still controls <code>--reasoning-budget 0</code>. Applies on next start.</small>
-          </label>
-          <small class="hint field-full chat-template-override" id="instance-chat-template-override" hidden></small>
-        </fieldset>
-        <label class="field field-full">
-          <span class="label-slot" data-label="flags"></span>
-          <input type="text" id="instance-flags" placeholder="--no-mmap" />
-        </label>
-        <label class="check-field field-full">
-          <input type="checkbox" id="instance-lan-bind" />
-          <span>LAN Bind (0.0.0.0)</span>
-        </label>
-        <p class="hint lan-bind-hint">Off = 127.0.0.1 only. Turn on for direct LAN access to this port; the shared /v1 endpoint via Anvil-LLM already works over your LAN. Applies on next start.</p>
-        <label class="check-field field-full">
-          <input type="checkbox" id="instance-standby" />
-          <span>Enable Standby Model</span>
-        </label>
-        <label class="field field-full" id="instance-standby-wrap">
-          <span>Standby Model</span>
+          <span class="label-slot" data-label="model"></span>
           <div class="select-with-location">
-            <select id="instance-standby-model"></select>
+            <select id="instance-model">
+              <option value="">Select a .gguf model…</option>
+            </select>
             <span class="location-pill model-storage-pill" hidden></span>
           </div>
         </label>
-        <p class="hint">Server settings are saved on this host and shared with every device.</p>
+        <fieldset class="field-full diffusion-fieldset diffusion-only">
+          <legend>Image generation defaults</legend>
+          <div class="sd-requirements field-full" id="sd-requirements" role="status" aria-live="polite"></div>
+          <label class="field">
+            <span>Steps</span>
+            <input type="number" id="sd-steps" min="1" max="150" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span>CFG scale</span>
+            <input type="number" id="sd-cfg" min="0" max="30" step="0.5" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Width</span>
+            <input type="number" id="sd-width" min="64" max="2048" step="64" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span>Height</span>
+            <input type="number" id="sd-height" min="64" max="2048" step="64" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span>Sampler</span>
+            <select id="sd-sampler" aria-label="Sampling method">
+              <option value="">Model default</option>
+              ${SD_SAMPLERS.map((name) => `<option value="${name}">${name}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field">
+            <span>Seed</span>
+            <input type="number" id="sd-seed" min="-1" step="1" inputmode="numeric" placeholder="-1 = random" />
+          </label>
+          <label class="field field-full">
+            <span>Negative prompt</span>
+            <input type="text" id="sd-negative" maxlength="2000" placeholder="blurry, low quality" />
+          </label>
+          <label class="field field-full">
+            <span>Weights type</span>
+            <select id="sd-model-mode" aria-label="Weights type">
+              <option value="auto">Auto (split weights when text encoders are set)</option>
+              <option value="full">Full checkpoint (-m)</option>
+              <option value="diffusion">Diffusion weights only (--diffusion-model)</option>
+            </select>
+          </label>
+          ${SD_COMPANIONS.map(([key, , label, flag]) => `
+          <label class="field field-full">
+            <span>${label} <code>${flag}</code></span>
+            <select data-sd-companion="${key}" id="sd-${key.slice(2).toLowerCase()}" aria-label="${label}"></select>
+          </label>`).join("")}
+          <small class="hint field-full">These defaults apply when an image request leaves them out. stable-diffusion.cpp runs once per request, so Start checks the files and marks this server Ready for <code>/v1/images/generations</code>.</small>
+        </fieldset>
+        <label class="field field-full" id="instance-mmproj-field">
+          <span class="label-slot" data-label="mmproj"></span>
+          <select id="instance-mmproj" aria-label="Vision projector (mmproj)"></select>
+          <small class="hint" id="instance-mmproj-hint">Auto pairs a matching mmproj*.gguf from the model's folder.</small>
+        </label>
+        <div class="field field-full preset-field">
+          <span>Model Preset</span>
+          <div class="preset-chips" role="group" aria-label="Built-in model presets">
+            <button type="button" class="chip preset-chip" data-preset="coding" aria-pressed="false">Coding</button>
+            <button type="button" class="chip preset-chip" data-preset="creative" aria-pressed="false">Creative</button>
+            <button type="button" class="chip preset-chip" data-preset="low-vram" aria-pressed="false">Low VRAM / Fast</button>
+            <span class="custom-preset-chips" id="custom-preset-chips"></span>
+            <button type="button" class="chip preset-chip preset-chip--save" id="preset-save-btn" title="Save the current settings as a custom preset">+ Save as preset</button>
+          </div>
+          <small class="hint" id="instance-preset-hint">One click sets temperature and context; saved on this host.</small>
+        </div>
+      </fieldset>
+      <fieldset class="field-full ss-section ss-perf">
+        <legend>Performance &amp; GPU</legend>
+        <label class="field field-full field-slider">
+          <span class="slider-label">
+            <span class="label-slot" data-label="layers"></span>
+            <output id="layers-readout" for="gpu-layers">33</output>
+          </span>
+          <input type="range" id="gpu-layers" min="0" max="99" step="1" data-slider="layers" data-readout="layers-readout" />
+        </label>
+        <label class="field field-full">
+          <span>CPU Threads</span>
+          <input type="number" id="instance-threads" min="0" max="256" step="1" />
+          <small class="hint">0 = auto (host cores, capped at 8)</small>
+        </label>
+        <label class="field field-full" id="instance-gpu-field">
+          <span class="label-slot" data-label="gpu"></span> <span class="pro-badge" id="instance-gpu-pro-badge" hidden>PRO</span>
+          <span class="select-with-badge">
+            <select id="instance-gpu" aria-label="GPU assignment"></select>
+          </span>
+        </label>
+        <label class="field" id="instance-main-gpu-field">
+          <span>Main GPU <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+          <input type="number" id="instance-main-gpu" min="-1" max="63" step="1" aria-label="Main GPU index (-1 = auto)" />
+        </label>
+        <label class="field" id="instance-tensor-split-field">
+          <span>Tensor split <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+          <input type="text" id="instance-tensor-split" maxlength="128" placeholder="e.g. 3,1" aria-label="Tensor split ratios" />
+        </label>
+        <small class="hint field-full multi-gpu-hint">Main GPU picks which card holds the shared parts of the model. Tensor split (e.g. 3,1) spreads layers across the pinned GPUs. <button type="button" class="help-tip" data-tip="Main GPU sets --main-gpu. Tensor split uses --tensor-split and CUDA_VISIBLE_DEVICES." aria-label="About multi-GPU settings" aria-expanded="false">?</button></small>
+      </fieldset>
+      ${clusterFieldset()}
+      <fieldset class="field-full ss-section ss-context llama-only">
+        <legend>Context &amp; chat defaults</legend>
+        <label class="field field-full field-slider context-field">
+          <span class="slider-label">
+            <span class="context-label-wrap"><span class="label-slot" data-label="context"></span><span class="pill ctx-max-pill" id="ctx-max-pill" hidden></span></span>
+            <output id="context-readout" for="context-length">4,096</output>
+          </span>
+          <input type="range" id="context-length" min="512" max="32768" step="512" data-slider="context" data-readout="context-readout" />
+          <small class="hint ctx-warning" id="ctx-warning" role="status" hidden></small>
+        </label>
+        <label class="field field-full field-slider">
+          <span class="slider-label">
+            <span class="label-slot" data-label="temperature"></span>
+            <output id="temp-readout" for="temperature">0.70</output>
+          </span>
+          <input type="range" id="temperature" min="0" max="2" step="0.05" data-slider="temp" data-readout="temp-readout" />
+        </label>
+        <label class="check-field field-full thinking-toggle">
+          <input type="checkbox" id="instance-thinking" />
+          <span>Thinking / Reasoning</span>
+        </label>
+        <p class="hint thinking-hint">On = model default. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+      </fieldset>
+      <fieldset class="field-full ss-section ss-network llama-only">
+        <legend>Network</legend>
+        <label class="field field-full">
+          <span class="label-slot" data-label="port"></span>
+          <input type="number" id="instance-port" min="1" max="65535" />
+        </label>
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-lan-bind" />
+            <span>LAN Bind (0.0.0.0)</span>
+          </label>
+          <p class="hint lan-bind-hint">Off = 127.0.0.1 only. Turn on for direct LAN access to this port; the shared /v1 endpoint via Anvil-LLM already works over your LAN. Applies on next start.</p>
+      </fieldset>
+    </form>
+    <details class="drawer ss-advanced">
+      <summary>Advanced</summary>
+      <div class="drawer-body ss-advanced-body">
+        <details class="field-full ss-sub ss-sub-rope llama-only">
+          <summary>Long context &amp; parallel slots</summary>
+          <div class="ss-sub-body">
+            <fieldset class="field-full ctx-rope-fieldset">
+              <legend>Context, RoPE &amp; Parallel Slots</legend>
+              <label class="field field-full">
+                <span>Parallel Slots <button type="button" class="help-tip" data-tip="Passes --parallel N." aria-label="About Parallel Slots" aria-expanded="false">?</button></span>
+                <input type="number" id="instance-parallel" min="0" max="64" step="1" inputmode="numeric" aria-describedby="instance-parallel-hint" />
+              </label>
+              <small class="hint field-full" id="instance-parallel-hint">0 = llama-server default. The context is shared between slots.</small>
+              <label class="field">
+                <span>RoPE scaling</span>
+                <select id="instance-rope-scaling" aria-label="RoPE scaling type">
+                  <option value="">Model default</option>
+                  <option value="none">None</option>
+                  <option value="linear">Linear</option>
+                  <option value="yarn">YaRN</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>RoPE scale factor</span>
+                <input type="number" id="instance-rope-scale" min="0" max="64" step="0.25" inputmode="decimal" placeholder="e.g. 4" />
+              </label>
+              <label class="field">
+                <span>YaRN original context</span>
+                <input type="number" id="instance-yarn-orig-ctx" min="0" max="1048576" step="256" inputmode="numeric" placeholder="from model" />
+              </label>
+              <label class="field">
+                <span>RoPE freq base</span>
+                <input type="number" id="instance-rope-freq-base" min="0" step="1" inputmode="decimal" placeholder="model default" />
+              </label>
+              <small class="hint field-full" id="instance-rope-hint">YaRN extends a model past its trained context; picking it fills these in from the GGUF metadata. <button type="button" class="help-tip" data-tip="YaRN passes --rope-scaling yarn --rope-scale --yarn-orig-ctx." aria-label="About RoPE and YaRN" aria-expanded="false">?</button></small>
+            </fieldset>
+          </div>
+        </details>
+        <details class="field-full ss-sub ss-sub-gpu llama-only">
+          <summary>GPU tuning</summary>
+          <div class="ss-sub-body">
+            <label class="field field-full" id="instance-flash-attn-field">
+              <span>Flash Attention <button type="button" class="help-tip" data-tip="On or Off is mapped to -fa / --flash-attn in the form your llama.cpp build supports." aria-label="About Flash Attention" aria-expanded="false">?</button></span>
+              <select id="instance-flash-attn" aria-label="Flash Attention">
+                <option value="auto">Auto (llama.cpp default)</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
+              </select>
+              <small class="hint">Auto leaves the llama.cpp default unchanged. Applies on next start.</small>
+            </label>
+            <label class="check-field field-full">
+              <input type="checkbox" id="instance-power-enabled" />
+              <span>Enable Custom Power Limit</span>
+            </label>
+            <p class="hint" id="instance-power-hint">Using card stock default</p>
+            <label class="field field-full" id="instance-power-wrap">
+              <span class="label-slot" data-label="power"></span>
+              <div class="input-suffix">
+                <input type="number" id="instance-power" min="0" step="1" />
+                <span>W</span>
+              </div>
+            </label>
+            <fieldset class="field-full moe-fieldset" id="instance-moe-fieldset" hidden>
+              <legend>MoE options <span class="pill moe-pill" title="Mixture of Experts model">[M] MoE</span></legend>
+              <label class="check-field field-full" data-moe-flag="cpu_moe">
+                <input type="checkbox" id="instance-cpu-moe" />
+                <span>Keep all experts in RAM <button type="button" class="help-tip" data-tip="Passes --cpu-moe." aria-label="About Keep all experts in RAM" aria-expanded="false">?</button></span>
+              </label>
+              <label class="field" data-moe-flag="n_cpu_moe">
+                <span>Experts in RAM, first N layers <button type="button" class="help-tip" data-tip="Passes --n-cpu-moe N." aria-label="About Experts in RAM" aria-expanded="false">?</button></span>
+                <input type="number" id="instance-n-cpu-moe" min="0" max="4096" step="1" inputmode="numeric" placeholder="0 = off" />
+              </label>
+              <label class="field" data-moe-flag="moe_cache_mib">
+                <span>GPU expert cache (MiB) <button type="button" class="help-tip" data-tip="Passes --moe-cache-mib." aria-label="About GPU expert cache" aria-expanded="false">?</button></span>
+                <input type="number" id="instance-moe-cache-mib" min="0" max="1048576" step="256" inputmode="numeric" placeholder="0 = off" />
+              </label>
+              <label class="field" data-moe-flag="moe_cache_cpu_share">
+                <span>CPU share of cache misses <button type="button" class="help-tip" data-tip="Passes --moe-cache-cpu-share." aria-label="About CPU share of cache misses" aria-expanded="false">?</button></span>
+                <input type="number" id="instance-moe-cache-share" min="0" max="1" step="0.05" inputmode="decimal" placeholder="default (0)" />
+              </label>
+              <small class="hint field-full" id="instance-moe-hint">Keeps the big expert weights in system RAM so the rest fits on the GPU; the cache keeps the most used experts in VRAM. Applies on next start.</small>
+              <div class="btn-row field-full moe-tune-row">
+                <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-btn">Tune MoE cache</button>
+                <button type="button" class="btn btn-ghost btn-compact" id="moe-tune-cancel" hidden>Cancel</button>
+                <button type="button" class="btn btn-accent btn-compact" id="moe-tune-apply" hidden>Apply recommended</button>
+              </div>
+              <small class="hint field-full" id="moe-tune-status" aria-live="polite"></small>
+              <pre class="moe-tune-log field-full" id="moe-tune-log" hidden></pre>
+          </div>
+        </details>
+        <details class="field-full ss-sub ss-sub-template llama-only">
+          <summary>Chat template</summary>
+          <div class="ss-sub-body">
+            <fieldset class="field-full chat-template-fieldset" id="instance-chat-template-fieldset">
+              <legend>Chat template</legend>
+              <label class="field field-full">
+                <span>Template</span>
+                <select id="instance-chat-template" aria-label="Chat template" aria-describedby="instance-chat-template-hint">
+                  <option value="builtin">Built-in (from model)</option>
+                </select>
+                <small class="hint" id="instance-chat-template-hint">Built-in uses the template stored in the GGUF (llama.cpp's default). Applies on next start. <button type="button" class="help-tip" data-tip="A named template passes --chat-template NAME. Custom file uses --chat-template-file." aria-label="About Chat template" aria-expanded="false">?</button></small>
+              </label>
+              <div class="chat-template-file field-full" id="instance-chat-template-file" hidden>
+                <label class="field field-full">
+                  <span>Uploaded template file</span>
+                  <select id="instance-chat-template-file-select" aria-label="Uploaded chat template file"></select>
+                </label>
+                <div class="btn-row field-full chat-template-actions">
+                  <label class="btn btn-ghost btn-compact chat-template-upload-btn">
+                    <span>Upload .jinja / .txt</span>
+                    <input type="file" id="instance-chat-template-upload" accept=".jinja,.jinja2,.txt,text/plain" class="visually-hidden" />
+                  </label>
+                  <button type="button" class="btn btn-ghost btn-compact" id="instance-chat-template-delete">Delete file</button>
+                </div>
+                <small class="hint field-full" id="instance-chat-template-file-hint" aria-live="polite">Custom files are saved on this host in its data folder (chat-templates).</small>
+              </div>
+              <label class="field field-full">
+                <span>Template thinking <button type="button" class="help-tip" data-tip="Auto passes no flag. On / Off pass --chat-template-kwargs '{&quot;enable_thinking&quot;:true|false}' to the template. The Thinking / Reasoning checkbox (Context & chat defaults) controls --reasoning-budget 0." aria-label="About Template thinking" aria-expanded="false">?</button></span>
+                <select id="instance-chat-template-thinking" aria-label="Template thinking" aria-describedby="instance-chat-template-thinking-hint">
+                  <option value="auto">Auto (model / template default)</option>
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                </select>
+                <small class="hint" id="instance-chat-template-thinking-hint">Auto uses the model / template default. On / Off asks the template to turn thinking on or off. The Thinking / Reasoning checkbox in Context &amp; chat defaults above still controls whether thinking is allowed. Applies on next start.</small>
+              </label>
+              <small class="hint field-full chat-template-override" id="instance-chat-template-override" hidden></small>
+            </fieldset>
+          </div>
+        </details>
+        <details class="field-full ss-sub ss-sub-failover llama-only">
+          <summary>Failover &amp; standby</summary>
+          <div class="ss-sub-body">
+          <label class="check-field field-full failover-toggle">
+            <input type="checkbox" id="instance-failover" />
+            <span>Auto-failover if this server fails <span class="pro-badge" data-pro-only hidden>PRO</span></span>
+          </label>
+          <label class="field field-full" id="instance-fallback-field">
+            <span>Fail over to</span>
+            <select id="instance-fallback" aria-label="Failover target"></select>
+          </label>
+            <label class="check-field field-full">
+              <input type="checkbox" id="instance-standby" />
+              <span>Enable Standby Model</span>
+            </label>
+            <label class="field field-full" id="instance-standby-wrap">
+              <span>Standby Model</span>
+              <div class="select-with-location">
+                <select id="instance-standby-model"></select>
+                <span class="location-pill model-storage-pill" hidden></span>
+              </div>
+            </label>
+          </div>
+        </details>
+        <details class="field-full ss-sub ss-sub-flags">
+          <summary>Extra flags</summary>
+          <div class="ss-sub-body">
+            <label class="field field-full">
+              <span class="label-slot" data-label="flags"></span>
+              <input type="text" id="instance-flags" placeholder="--no-mmap" />
+            </label>
+          </div>
+        </details>
+          <p class="hint">Server settings are saved on this host and shared with every device.</p>
       </div>
     </details>
     <div class="output-log"${creating ? " hidden" : ""}>
@@ -5553,7 +5590,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
       const slots = Number(server.parallelSlots) || 0;
       parallelHint.textContent = slots > 1
         ? `Context is split across slots: each of the ${slots} slots gets ${formatTokens(Math.floor((Number(server.context) || 0) / slots))} tokens. Raise Context Length to ${slots} × the per-request context you need.`
-        : "0 = llama-server default. Passes --parallel N; the context is shared between slots.";
+        : "0 = llama-server default. The context is shared between slots.";
     }
     const yarn = server.ropeScaling === "yarn";
     const scaled = yarn || server.ropeScaling === "linear";

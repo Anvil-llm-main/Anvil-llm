@@ -527,9 +527,9 @@ export function setClusterVisible(isVisible) {
 export function clusterFieldset() {
   return `
         <fieldset class="field-full cluster-fieldset" id="instance-cluster-fieldset" hidden>
-          <legend>Cluster · split across workers <span class="pill" title="Pro feature">PRO</span></legend>
+          <legend>Cluster workers <span class="pill" title="Pro feature">PRO</span></legend>
           <div class="cluster-pick field-full" id="instance-cluster-workers"></div>
-          <label class="field">
+          <label class="field field-full">
             <span>If a worker is unreachable</span>
             <select id="instance-rpc-policy">
               <option value="skip">Leave it out and start anyway</option>
@@ -540,7 +540,7 @@ export function clusterFieldset() {
             <input type="checkbox" id="instance-rpc-auto-rejoin" />
             <span>Auto-rejoin workers when idle</span>
           </label>
-          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC (<code>--rpc</code>). If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
+          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC. <button type="button" class="help-tip" data-tip="Passes --rpc with the ticked workers' addresses." aria-label="About Cluster workers" aria-expanded="false">?</button> If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
         </fieldset>`;
 }
 

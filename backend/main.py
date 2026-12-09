@@ -324,6 +324,7 @@ class SettingsUpdate(BaseModel):
     gpu_backend: str | None = None
     primary_gpu_index: int | None = None
     login_required: bool | None = None
+    session_length: str | None = None
     unified_router_enabled: bool | None = None
     auto_restore_enabled: bool | None = None
     auto_restart_enabled: bool | None = None

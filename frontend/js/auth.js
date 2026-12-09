@@ -338,9 +338,43 @@ function bindCloser(selector, closer) {
   });
 }
 
+/* v1.5.10j: "Stay signed in for" (Settings → Access & Security). */
+const SESSION_LENGTH_LABELS = { "1": "1 day", "7": "7 days", "30": "30 days", "90": "90 days", never: "never expire" };
+
+async function loadSessionLength() {
+  const select = $("session-length");
+  if (!select) return;
+  try {
+    const settings = await api("/api/settings");
+    const value = String(settings.session_length || "7");
+    select.value = SESSION_LENGTH_LABELS[value] ? value : "7";
+  } catch {
+    /* keep the HTML default (7 days) */
+  }
+}
+
+async function onSessionLengthChange(event) {
+  const select = event.currentTarget;
+  const value = select.value;
+  try {
+    const settings = await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ session_length: value }),
+    });
+    const saved = String(settings.session_length || value);
+    select.value = SESSION_LENGTH_LABELS[saved] ? saved : "7";
+    hooks.showToast?.(`Stay signed in for: ${SESSION_LENGTH_LABELS[saved] || saved}. Applies to new sign-ins and renewals.`);
+  } catch (error) {
+    hooks.showToast?.(error.message || "Could not save Stay signed in for.", "error");
+    loadSessionLength();
+  }
+}
+
 function bindAuth() {
   if (bound) return;
   bound = true;
+  $("session-length")?.addEventListener("change", onSessionLengthChange);
+  loadSessionLength();
   $("auth-login-form")?.addEventListener("submit", onLogin);
   $("auth-setup-form")?.addEventListener("submit", onSetup);
   $("auth-password-form")?.addEventListener("submit", onChangePassword);

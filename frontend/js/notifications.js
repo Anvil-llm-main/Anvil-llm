@@ -35,6 +35,210 @@ const MAX_CLEARED_KEYS = 200;
 const MAX_DISMISSED_KEYS = 50;
 let updateNotices = [];
 
+/* v1.5.10j: per-component snooze for update notices. A snoozed component's update notice stays
+   hidden whatever newer version appears, until the snooze ends. Stored in localStorage next to the
+   per-version dismissals (DISMISSED_UPDATES_KEY): { "<component slug>": <snooze-until epoch ms> }.
+   Only llama.cpp uses it for now (SNOOZE_COMPONENTS); other components can be added to that set. */
+const UPDATE_SNOOZE_KEY = "llm-dash-update-snooze";
+const UPDATE_SNOOZE_DEFAULT_KEY = "llm-dash-update-snooze-default-hours";
+const SNOOZE_COMPONENTS = new Set(["llama"]);
+const SNOOZE_PRESETS = [
+  { hours: 1, label: "1 hour" },
+  { hours: 24, label: "24 hours" },
+  { hours: 72, label: "3 days" },
+  { hours: 168, label: "7 days" },
+];
+const SNOOZE_DEFAULT_HOURS = 24;
+const SNOOZE_MAX_HOURS = 24 * 365;
+let lastUpdateNoticeList = [];
+let snoozeTimer = null;
+
+export function snoozeSupported(notice) {
+  return SNOOZE_COMPONENTS.has(componentSlug(notice?.component));
+}
+
+export function readUpdateSnoozes() {
+  const raw = readJson(UPDATE_SNOOZE_KEY, {});
+  const out = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    Object.entries(raw).forEach(([slug, until]) => {
+      const n = Number(until);
+      if (slug && Number.isFinite(n) && n > 0) out[componentSlug(slug)] = n;
+    });
+  }
+  return out;
+}
+
+function writeUpdateSnoozes(map) {
+  const now = Date.now();
+  const clean = {};
+  Object.entries(map || {}).forEach(([slug, until]) => {
+    if (Number(until) > now) clean[slug] = Number(until);
+  });
+  writeJson(UPDATE_SNOOZE_KEY, clean);
+  return clean;
+}
+
+export function isComponentSnoozed(slug, now = Date.now()) {
+  const until = readUpdateSnoozes()[componentSlug(slug)];
+  return Boolean(until && until > now);
+}
+
+export function snoozeComponent(slug, hours) {
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0) return 0;
+  const until = Date.now() + Math.min(h, SNOOZE_MAX_HOURS) * 3600 * 1000;
+  const map = readUpdateSnoozes();
+  map[componentSlug(slug)] = until;
+  writeUpdateSnoozes(map);
+  return until;
+}
+
+export function clearComponentSnooze(slug) {
+  const map = readUpdateSnoozes();
+  delete map[componentSlug(slug)];
+  writeUpdateSnoozes(map);
+}
+
+export function readDefaultSnoozeHours() {
+  const n = Number(readJson(UPDATE_SNOOZE_DEFAULT_KEY, SNOOZE_DEFAULT_HOURS));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, SNOOZE_MAX_HOURS) : SNOOZE_DEFAULT_HOURS;
+}
+
+export function writeDefaultSnoozeHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return readDefaultSnoozeHours();
+  const clean = Math.min(n, SNOOZE_MAX_HOURS);
+  writeJson(UPDATE_SNOOZE_DEFAULT_KEY, clean);
+  return clean;
+}
+
+function scheduleSnoozeRefresh() {
+  if (snoozeTimer) {
+    clearTimeout(snoozeTimer);
+    snoozeTimer = null;
+  }
+  const now = Date.now();
+  const upcoming = Object.values(readUpdateSnoozes()).filter((until) => until > now);
+  if (!upcoming.length) return;
+  const wait = Math.max(1000, Math.min(...upcoming) - now + 500);
+  snoozeTimer = setTimeout(() => {
+    snoozeTimer = null;
+    updateNotices = filterVisibleUpdateNotices(lastUpdateNoticeList);
+    renderNotifications();
+    scheduleSnoozeRefresh();
+  }, Math.min(wait, 2 ** 31 - 1));
+}
+
+function formatSnoozeHours(hours) {
+  const h = Number(hours);
+  if (h % 24 === 0 && h >= 24) {
+    const d = h / 24;
+    return `${d} day${d === 1 ? "" : "s"}`;
+  }
+  return `${h} hour${h === 1 ? "" : "s"}`;
+}
+
+function buildSnoozeControl(notice) {
+  const slug = componentSlug(notice.component);
+  const wrap = document.createElement("span");
+  wrap.className = "notify-snooze";
+  const select = document.createElement("select");
+  select.className = "notify-snooze-select";
+  select.setAttribute("aria-label", `Hide ${notice.component || "update"} update notices for…`);
+  select.title = "Hide these update notices for a while, even if a newer version comes out";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Hide for…";
+  select.append(placeholder);
+  const def = readDefaultSnoozeHours();
+  const presets = SNOOZE_PRESETS.map((p) => p.hours);
+  const options = [...SNOOZE_PRESETS];
+  if (!presets.includes(def)) options.push({ hours: def, label: `${formatSnoozeHours(def)} (default)` });
+  options.sort((a, b) => a.hours - b.hours);
+  options.forEach((p) => {
+    const o = document.createElement("option");
+    o.value = String(p.hours);
+    o.textContent = p.hours === def && !p.label.includes("default") ? `${p.label} (default)` : p.label;
+    select.append(o);
+  });
+  const custom = document.createElement("option");
+  custom.value = "custom";
+  custom.textContent = "Custom…";
+  select.append(custom);
+
+  const customWrap = document.createElement("span");
+  customWrap.className = "notify-snooze-custom";
+  customWrap.hidden = true;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.step = "1";
+  input.inputMode = "numeric";
+  input.placeholder = "hours";
+  input.setAttribute("aria-label", "Custom snooze length in hours");
+  const unit = document.createElement("span");
+  unit.className = "notify-snooze-unit";
+  unit.textContent = "h";
+  const applyBtn = document.createElement("button");
+  applyBtn.type = "button";
+  applyBtn.className = "btn btn-accent-outline btn-compact";
+  applyBtn.textContent = "Hide";
+  customWrap.append(input, unit, applyBtn);
+  wrap.append(select, customWrap);
+
+  const stop = (event) => {
+    event.stopPropagation();
+  };
+  wrap.addEventListener("click", stop);
+  wrap.addEventListener("mousedown", stop);
+
+  const doSnooze = (hours) => {
+    const until = snoozeComponent(slug, hours);
+    if (!until) return;
+    updateNotices = filterVisibleUpdateNotices(lastUpdateNoticeList);
+    renderNotifications();
+    scheduleSnoozeRefresh();
+    const when = new Date(until);
+    pushNotification({
+      title: `${notice.component || "Update"} update notices hidden for ${formatSnoozeHours(hours)}`,
+      detail: `They come back automatically at ${when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`,
+      kind: "info",
+    });
+  };
+
+  select.addEventListener("change", () => {
+    if (select.value === "custom") {
+      customWrap.hidden = false;
+      input.value = String(def);
+      input.focus();
+      input.select();
+      return;
+    }
+    customWrap.hidden = true;
+    if (select.value) doSnooze(Number(select.value));
+  });
+  const applyCustom = () => {
+    const h = Number(input.value);
+    if (!Number.isFinite(h) || h <= 0) {
+      input.focus();
+      return;
+    }
+    doSnooze(h);
+  };
+  applyBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    applyCustom();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyCustom();
+    }
+  });
+  return wrap;
+}
+
 export function componentSlug(component) {
   const raw = String(component || "").trim().toLowerCase();
   if (!raw) return "update";
@@ -102,7 +306,15 @@ function rememberDismissedKey(key, dismissed = readDismissedUpdateKeys()) {
 
 export function filterVisibleUpdateNotices(list, dismissed = readDismissedUpdateKeys()) {
   const incoming = Array.isArray(list) ? list : [];
-  return incoming.filter((notice) => !isUpdateNoticeDismissed(notice, dismissed)).slice(0, 4);
+  const snoozes = readUpdateSnoozes();
+  const now = Date.now();
+  return incoming
+    .filter((notice) => !isUpdateNoticeDismissed(notice, dismissed))
+    .filter((notice) => {
+      const until = snoozes[componentSlug(notice?.component)];
+      return !(until && until > now);
+    })
+    .slice(0, 4);
 }
 
 function readJson(key, fallback) {
@@ -476,13 +688,16 @@ function renderUpdatesList() {
     meta.className = "notify-meta";
     meta.textContent = notice.detail || "";
     row.append(head, meta);
+    if (snoozeSupported(notice)) row.append(buildSnoozeControl(notice));
     list.append(row);
   });
 }
 
 export function setUpdateNotices(list) {
-  updateNotices = filterVisibleUpdateNotices(list);
+  lastUpdateNoticeList = Array.isArray(list) ? list.slice() : [];
+  updateNotices = filterVisibleUpdateNotices(lastUpdateNoticeList);
   renderNotifications();
+  scheduleSnoozeRefresh();
 }
 
 export function dismissUpdateNotice(notice) {
@@ -626,8 +841,56 @@ function bindNotifications() {
   });
 }
 
+/* v1.5.10j: Settings → Updates & Core Sync → "Update notice snooze" (default Hide for… length). */
+function bindSnoozeSettings() {
+  const select = document.getElementById("update-snooze-default");
+  const customWrap = document.getElementById("update-snooze-custom-wrap");
+  const custom = document.getElementById("update-snooze-custom");
+  const status = document.getElementById("update-snooze-status");
+  if (!select) return;
+  const presets = SNOOZE_PRESETS.map((p) => String(p.hours));
+  const paint = () => {
+    const def = readDefaultSnoozeHours();
+    if (presets.includes(String(def))) {
+      select.value = String(def);
+      if (customWrap) customWrap.hidden = true;
+    } else {
+      select.value = "custom";
+      if (customWrap) customWrap.hidden = false;
+      if (custom) custom.value = String(def);
+    }
+    const until = readUpdateSnoozes().llama;
+    if (status) {
+      const parts = [`Default: ${formatSnoozeHours(def)}.`];
+      if (until && until > Date.now()) {
+        parts.push(`llama.cpp update notices are hidden until ${new Date(until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`);
+      }
+      status.textContent = parts.join(" ");
+    }
+  };
+  select.addEventListener("change", () => {
+    if (select.value === "custom") {
+      if (customWrap) customWrap.hidden = false;
+      if (custom) {
+        custom.value = String(readDefaultSnoozeHours());
+        custom.focus();
+      }
+      return;
+    }
+    writeDefaultSnoozeHours(Number(select.value));
+    paint();
+  });
+  custom?.addEventListener("change", () => {
+    const h = Number(custom.value);
+    if (Number.isFinite(h) && h > 0) writeDefaultSnoozeHours(h);
+    paint();
+  });
+  paint();
+}
+
 export function initNotifications(nextHooks) {
   hooks = nextHooks || {};
+  bindSnoozeSettings();
   loadActivity();
   mountPopover();
   bindNotifications();

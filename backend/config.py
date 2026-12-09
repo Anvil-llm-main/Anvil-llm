@@ -225,6 +225,14 @@ def ensure_layout() -> list[dict]:
     return _rows_to_folders(rows)
 
 
+SESSION_LENGTH_CHOICES = ("1", "7", "30", "90", "never")
+
+
+def _session_length_setting() -> str:
+    value = str(get_setting("session_length", "7") or "7").strip().lower()
+    return value if value in SESSION_LENGTH_CHOICES else "7"
+
+
 def get_setting(key: str, default: str | None = None) -> str | None:
     with connect() as conn:
         _init_schema(conn)
@@ -345,6 +353,8 @@ def get_app_settings() -> dict:
         "gpu_backend": backend,
         "primary_gpu_index": primary,
         "login_required": _as_bool(get_setting("login_required", "false"), False),
+        # v1.5.10j: "Stay signed in for" — 1, 7 (default), 30, 90 or never (10 years).
+        "session_length": _session_length_setting(),
         "unified_router_enabled": _as_bool(get_setting("unified_router_enabled", "false"), False),
         "inference_api_key_enabled": _as_bool(get_setting("inference_api_key_enabled", "false"), False),
         "status_api_key_enabled": _as_bool(get_setting("status_api_key_enabled", "false"), False),
@@ -382,6 +392,11 @@ def update_app_settings(patch: dict) -> dict:
         set_setting("primary_gpu_index", str(index))
     if "login_required" in patch:
         set_setting("login_required", "true" if _as_bool(patch["login_required"]) else "false")
+    if "session_length" in patch:
+        choice = str(patch["session_length"] or "").strip().lower()
+        if choice not in SESSION_LENGTH_CHOICES:
+            raise ValueError("session_length must be 1, 7, 30, 90 or never.")
+        set_setting("session_length", choice)
     if "unified_router_enabled" in patch:
         set_setting("unified_router_enabled", "true" if _as_bool(patch["unified_router_enabled"]) else "false")
     for key in ("auto_restore_enabled", "auto_restart_enabled", "radar_predownload_enabled"):

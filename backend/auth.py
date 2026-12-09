@@ -21,7 +21,12 @@ from backend.inference_key import inference_key_allows
 from backend.status_key import status_key_allows
 
 COOKIE_NAME = "anvilllm_session"
-SESSION_DAYS = 14
+# v1.5.10j: "Stay signed in for" (Settings → Access & Security). Default 7 days.
+SESSION_LENGTH_SETTING = "session_length"
+SESSION_LENGTH_DAYS = {"1": 1, "7": 7, "30": 30, "90": 90, "never": 3650}  # never = 10 years
+DEFAULT_SESSION_LENGTH = "7"
+# Browsers cap cookie lifetime (Chrome: 400 days); sliding renewal keeps refreshing it.
+COOKIE_MAX_AGE_CAP = 400 * 24 * 60 * 60
 PBKDF2_ROUNDS = 200_000
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,32}$")
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -252,9 +257,30 @@ def rotate_recovery_key(user_id: int) -> str:
     return recovery
 
 
+def session_length_choice() -> str:
+    raw = str(get_setting(SESSION_LENGTH_SETTING, DEFAULT_SESSION_LENGTH) or DEFAULT_SESSION_LENGTH).strip().lower()
+    return raw if raw in SESSION_LENGTH_DAYS else DEFAULT_SESSION_LENGTH
+
+
+def set_session_length_choice(choice: str) -> str:
+    clean = str(choice or "").strip().lower()
+    if clean not in SESSION_LENGTH_DAYS:
+        raise ValueError("Stay signed in for must be 1, 7, 30, 90 or never.")
+    set_setting(SESSION_LENGTH_SETTING, clean)
+    return clean
+
+
+def session_lifetime() -> timedelta:
+    return timedelta(days=SESSION_LENGTH_DAYS[session_length_choice()])
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
-    expires = (_now() + timedelta(days=SESSION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires = _iso(_now() + session_lifetime())
     with connect() as conn:
         init_auth_schema(conn)
         conn.execute(
@@ -306,6 +332,43 @@ def user_from_token(token: str | None) -> dict[str, Any] | None:
     return {"id": row["id"], "username": row["username"]}
 
 
+def renew_session_if_due(token: str | None) -> int | None:
+    """v1.5.10j: sliding sessions. When a valid session has less than (lifetime - renewal gap) left,
+    push expires_at to now + lifetime (the current "Stay signed in for" setting). The gap is one day,
+    or half the lifetime for short sessions, so the database is written at most about once a day per
+    session (once per half day for 1-day sessions), never on every request. Existing sessions are never
+    shortened. Returns the new remaining lifetime in seconds when the session was renewed (so the
+    cookie can be refreshed), else None."""
+    if not token:
+        return None
+    # Read the setting before opening the DB connection: the DB connection holds a non-reentrant lock.
+    lifetime = session_lifetime()
+    gap = min(timedelta(days=1), lifetime / 2)
+    token_hash = _hash_token(token)
+    now = _now()
+    with connect() as conn:
+        init_auth_schema(conn)
+        row = conn.execute("SELECT expires_at FROM sessions WHERE token_hash = ?", (token_hash,)).fetchone()
+        if not row:
+            return None
+        try:
+            expires = _parse_iso(row["expires_at"])
+        except ValueError:
+            return None
+        if expires <= now:
+            return None
+        if expires - now >= lifetime - gap:
+            return None
+        new_expires = now + lifetime
+        if new_expires <= expires:
+            return None
+        conn.execute(
+            "UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at = ?",
+            (_iso(new_expires), token_hash, row["expires_at"]),
+        )
+    return int((new_expires - now).total_seconds())
+
+
 def token_from_request(request: Request) -> str | None:
     return request.cookies.get(COOKIE_NAME)
 
@@ -319,11 +382,17 @@ def request_is_https(request: Request) -> bool:
     return proto.split(",")[0].strip().lower() == "https"
 
 
-def set_session_cookie(response: Response, request: Request, token: str) -> None:
+def cookie_max_age(seconds: float | None = None) -> int:
+    if seconds is None:
+        seconds = session_lifetime().total_seconds()
+    return max(1, min(int(seconds), COOKIE_MAX_AGE_CAP))
+
+
+def set_session_cookie(response: Response, request: Request, token: str, max_age: int | None = None) -> None:
     response.set_cookie(
         COOKIE_NAME,
         token,
-        max_age=SESSION_DAYS * 24 * 60 * 60,
+        max_age=cookie_max_age(max_age),
         httponly=True,
         samesite="lax",
         secure=request_is_https(request),
@@ -519,6 +588,12 @@ def reset_password(body: ResetPasswordBody, request: Request, response: Response
     return {**auth_status(user=user), "ok": True, "recovery_key": recovery}
 
 
+def _renewed_cookie_header(request: Request, token: str, remaining_seconds: int) -> str:
+    tmp = Response()
+    set_session_cookie(tmp, request, token, max_age=remaining_seconds)
+    return tmp.headers["set-cookie"]
+
+
 class AuthGuardMiddleware:
     """Gate the dashboard and APIs when login is required; serve /login instead."""
 
@@ -547,4 +622,26 @@ class AuthGuardMiddleware:
                 response = _secure_response(JSONResponse({"detail": "Authentication required."}, status_code=401))
             await response(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        # v1.5.10j: sliding sessions — renew at most about once a day and refresh the cookie.
+        renewed = None
+        token = token_from_request(request)
+        if user and token and path != "/api/auth/logout":
+            try:
+                renewed = renew_session_if_due(token)
+            except Exception:  # never block a request because a renewal write failed
+                renewed = None
+        if renewed is None:
+            await self.app(scope, receive, send)
+            return
+        cookie = _renewed_cookie_header(request, token, renewed)
+
+        async def send_with_cookie(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                already = any(k.lower() == b"set-cookie" and v.startswith(COOKIE_NAME.encode() + b"=") for k, v in headers)
+                if not already:
+                    headers.append((b"set-cookie", cookie.encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cookie)
