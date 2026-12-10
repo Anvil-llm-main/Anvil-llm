@@ -334,7 +334,8 @@ def tts_voices() -> list[dict]:
         raise PluginUnavailable("Text-to-speech needs the Piper or Kokoro engine; install and set it up in Multi-Modal Engines.")
     payload = voices.voices_payload()
     return [{"id": v.get("id"), "name": v.get("label") or v.get("name") or v.get("id"), "active": bool(v.get("active")),
-             "installed": v.get("installed"), "backend": payload.get("backend")} for v in payload.get("voices") or []]
+             "installed": v.get("installed"), "backend": payload.get("backend"),
+             "language": v.get("language") or v.get("locale") or v.get("lang") or ""} for v in payload.get("voices") or []]
 
 
 def servers_status() -> list[dict]:
