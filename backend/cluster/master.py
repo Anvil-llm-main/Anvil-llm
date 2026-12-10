@@ -442,6 +442,9 @@ def _worker_view(item: dict[str, Any], now: float, master_build: str) -> dict[st
     worker_build = str((item.get("rpc") or {}).get("build") or "")
     view["agent_version"] = worker_agent_version(item)
     view["cache_clear"] = cache_clear_view(item, now)
+    view["model_copy"] = model_copy_view(item)
+    view["rpc_update"] = item.get("rpc_update_report") if isinstance(item.get("rpc_update_report"), dict) else {}
+    view["can_copy_model"] = _agent_version_tuple(view["agent_version"]) >= (1, 3, 0)
     try:
         from backend import throughput
 
@@ -1176,9 +1179,147 @@ async def worker_heartbeat(
         "llama_build": master_llama_build(),
     }
     commands = sync_cache_clear(item["id"], delivering=True)
+    commands.extend(model_copy_commands(item["id"]))
     if commands:
         reply["commands"] = commands
     return reply
+
+
+# --- v1.6.1: copy a model from the master to a worker ---------------------------------------
+
+def _copy_files(path: Path) -> list[Path]:
+    from backend.models.shards import local_parts_to_copy
+
+    return [p for p in local_parts_to_copy(path) if p.is_file()]
+
+
+def _known_model(path_text: str) -> Path:
+    from backend.models.scanner import scan_all_models
+
+    wanted = str(path_text or "").strip()
+    for model in scan_all_models():
+        if str(model.get("path") or "") == wanted and str(model.get("filename") or "").lower().endswith(".gguf"):
+            return Path(wanted)
+    raise HTTPException(status_code=404, detail="That model is not in this master's Library.")
+
+
+def model_copy_view(item: dict[str, Any]) -> dict[str, Any]:
+    command = item.get("model_copy") if isinstance(item.get("model_copy"), dict) else {}
+    if not command:
+        return {}
+    report = item.get("model_copy_report") if isinstance(item.get("model_copy_report"), dict) else {}
+    view = {
+        "id": command.get("id"),
+        "name": command.get("name"),
+        "total": int(command.get("total") or 0),
+        "state": command.get("state") or "pending",
+        "bytes": 0,
+        "path": "",
+        "error": "",
+    }
+    if report.get("id") == command.get("id"):
+        view["state"] = report.get("state") or view["state"]
+        view["bytes"] = int(report.get("bytes") or 0)
+        view["path"] = report.get("path") or ""
+        view["error"] = report.get("error") or ""
+        if report.get("total"):
+            view["total"] = int(report["total"])
+    if command.get("state") == "cancelling" and view["state"] == "copying":
+        view["state"] = "cancelling"
+    view["percent"] = int(view["bytes"] * 100 / view["total"]) if view["total"] else 0
+    return view
+
+
+def model_copy_commands(worker_id: str) -> list[dict[str, Any]]:
+    item = store.get_worker(worker_id) or {}
+    command = item.get("model_copy") if isinstance(item.get("model_copy"), dict) else None
+    if not command:
+        return []
+    view = model_copy_view(item)
+    if view["state"] in {"done", "failed", "cancelled"}:
+        if command.get("state") != view["state"]:
+            store.update(worker_id, {"model_copy": {**command, "state": view["state"]}})
+            if view["state"] == "done":
+                _event("model_copied", item, f"copied {command.get('name')} to {view['path'] or 'the worker'}")
+        return []
+    if command.get("state") == "cancelling":
+        return [{"type": "cancel_copy", "id": command.get("id")}]
+    return [{
+        "type": "copy_model",
+        "id": command.get("id"),
+        "files": [{"name": Path(f).name, "size": int(size)} for f, size in zip(command.get("files") or [], command.get("sizes") or [])],
+    }]
+
+
+class ModelCopyBody(BaseModel):
+    model: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/api/cluster/workers/{worker_id}/copy-model")
+def start_model_copy(worker_id: str, body: ModelCopyBody) -> dict[str, Any]:
+    require_cluster()
+    item = store.get_worker(worker_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Worker not found.")
+    if _agent_version_tuple(worker_agent_version(item)) < (1, 3, 0):
+        raise HTTPException(status_code=409, detail="Update the worker to copy models to it (re-run worker setup, option 1).")
+    current = model_copy_view(item)
+    if current and current["state"] in {"pending", "copying", "cancelling"}:
+        raise HTTPException(status_code=409, detail="A model copy to this worker is already running.")
+    path = _known_model(body.model)
+    files = _copy_files(path)
+    sizes = [f.stat().st_size for f in files]
+    command = {
+        "id": f"mc{int(time.time() * 1000):x}",
+        "name": path.name,
+        "files": [str(f) for f in files],
+        "sizes": sizes,
+        "total": sum(sizes),
+        "state": "pending",
+        "created": time.time(),
+    }
+    item = store.update(worker_id, {"model_copy": command}) or item
+    _log("INFO", item.get("name") or worker_id, f"model copy requested: {path.name} ({format_gb(command['total'])})")
+    return {"ok": True, "model_copy": model_copy_view(item)}
+
+
+@router.delete("/api/cluster/workers/{worker_id}/copy-model")
+def cancel_model_copy(worker_id: str) -> dict[str, Any]:
+    require_cluster()
+    item = store.get_worker(worker_id)
+    command = (item or {}).get("model_copy")
+    if not item or not isinstance(command, dict):
+        raise HTTPException(status_code=404, detail="No model copy for this worker.")
+    view = model_copy_view(item)
+    if view["state"] in {"done", "failed", "cancelled"}:
+        item = store.update(worker_id, {"model_copy": None, "model_copy_report": None}) or item
+        return {"ok": True, "model_copy": {}}
+    new_state = "cancelled" if view["state"] == "pending" else "cancelling"
+    item = store.update(worker_id, {"model_copy": {**command, "state": new_state}}) or item
+    return {"ok": True, "model_copy": model_copy_view(item)}
+
+
+@router.get("/api/cluster/model-copy/{copy_id}/{index}")
+def serve_model_copy(
+    copy_id: str,
+    index: int,
+    x_anvil_worker: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
+    """Stream one file of a requested copy to the worker that asked for it (Range supported)."""
+    item = _worker_auth(x_anvil_worker, authorization)
+    command = item.get("model_copy") if isinstance(item.get("model_copy"), dict) else {}
+    if not command or command.get("id") != copy_id or command.get("state") in {"cancelled", "cancelling"}:
+        raise HTTPException(status_code=404, detail="No such model copy.")
+    files = command.get("files") or []
+    if not 0 <= index < len(files):
+        raise HTTPException(status_code=404, detail="No such file.")
+    path = Path(files[index])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="The model file is gone from the master.")
+    from fastapi.responses import FileResponse
+
+    return FileResponse(str(path), media_type="application/octet-stream", filename=path.name)
 
 
 def sync_cache_clear(worker_id: str, *, delivering: bool = False) -> list[dict[str, Any]]:

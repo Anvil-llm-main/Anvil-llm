@@ -25,6 +25,7 @@ FEATURES: dict[str, dict] = {
     "multi_gpu":           {"needs": "pro", "label": "Multi-GPU pinning and tensor split"},
     "dynamic_switching":   {"needs": "pro", "label": "Dynamic model switching"},
     "cluster_control":     {"needs": "pro", "label": "Cluster Control"},
+    "token_tracking":      {"needs": "pro", "label": "Token usage tracking"},
 }
 
 

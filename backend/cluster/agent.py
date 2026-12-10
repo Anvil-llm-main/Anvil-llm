@@ -69,7 +69,7 @@ if os.name == "nt":
 
     subprocess.Popen = _HiddenPopen  # type: ignore[misc]
 
-AGENT_VERSION = "1.2.0"  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
+AGENT_VERSION = "1.3.0"  # 1.3.0: rpc-server auto-update to the master build, "copy_model" (v1.6.1)  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
@@ -1844,6 +1844,16 @@ class Agent:
         self._cache_status: dict = {}
         self._cache_done_ids: list[str] = []
         self._cache_sent_done = ""
+        # v1.6.1: rpc-server auto-update and master → worker model copies
+        self._update_lock = threading.Lock()
+        self._update_thread: threading.Thread | None = None
+        self._update_status: dict = {}
+        self._update_failed: dict[str, float] = {}
+        self._copy_lock = threading.Lock()
+        self._copy_thread: threading.Thread | None = None
+        self._copy_status: dict = {}
+        self._copy_cancel = threading.Event()
+        self._copy_done_ids: list[str] = []
 
     def payload(self) -> dict:
         self.last_telemetry = telemetry()
@@ -1856,6 +1866,8 @@ class Agent:
             "rpc_port": self.rpc.port,
             "agent_version": AGENT_VERSION,
             **({"cache_clear": dict(self._cache_status)} if self._cache_status else {}),
+            **({"rpc_update": dict(self._update_status)} if self._update_status else {}),
+            **({"model_copy": dict(self._copy_status)} if self._copy_status else {}),
             **({} if self._info_sent else {"info": host_info()}),
         }
 
@@ -1882,12 +1894,158 @@ class Agent:
         build = str(reply.get("llama_build") or "")
         if build and build != self.cfg.get("master_llama_build"):
             self.cfg["master_llama_build"] = build
+        if build:
+            self.maybe_update_rpc(build)
         commands = reply.get("commands")
         if isinstance(commands, list):
             for command in commands[:8]:
                 if isinstance(command, dict) and command.get("type") == "clear_cache":
                     self.request_cache_clear(str(command.get("id") or ""), source="master")
+                elif isinstance(command, dict) and command.get("type") == "copy_model":
+                    self.request_model_copy(command)
+                elif isinstance(command, dict) and command.get("type") == "cancel_copy":
+                    if str(command.get("id") or "") == str(self._copy_status.get("id") or ""):
+                        self._copy_cancel.set()
         return True
+
+    # ---- v1.6.1: rpc-server follows the master's llama.cpp build ---------------------------
+    def maybe_update_rpc(self, master_build: str) -> None:
+        """Download the master's llama.cpp build and restart rpc-server on it when they differ.
+
+        Skipped when auto-update is off (``rpc_auto_update: false`` in the worker config), while
+        rpc-server is in use by a running model, or for an hour after a failed attempt.
+        """
+        want = _valid_build_tag(master_build)
+        have = _valid_build_tag(str(self.cfg.get("llama_build") or ""))
+        if not want or want == have:
+            return
+        value = self.cfg.get("rpc_auto_update", True)
+        if value is False or str(value).strip().lower() in {"0", "false", "no", "off"}:
+            return
+        if time.time() - self._update_failed.get(want, 0.0) < 3600:
+            return
+        with self._update_lock:
+            if self._update_thread and self._update_thread.is_alive():
+                return
+            try:
+                if self.rpc.state().get("in_use"):
+                    self._update_status = {"state": "waiting", "build": want, "from": have, "message": "waiting until rpc-server is not in use", "ts": time.time()}
+                    return
+            except Exception:  # noqa: BLE001
+                pass
+            self._update_status = {"state": "updating", "build": want, "from": have, "message": "", "ts": time.time()}
+            self._update_thread = threading.Thread(target=self._run_rpc_update, args=(want,), name="rpc-update", daemon=True)
+            self._update_thread.start()
+
+    def _run_rpc_update(self, build: str) -> None:
+        print(f"master llama.cpp build is {build}; updating rpc-server …", flush=True)
+        try:
+            backend = str(self.cfg.get("backend") or default_backend())
+            path = download_llama(build, backend, lambda msg: print(msg, flush=True), self.cfg)
+            self.rpc.pause()
+            time.sleep(0.5)
+            remember_rpc_server(self.cfg, path, backend=backend)
+            self.rpc.resume()
+            got = _valid_build_tag(str(self.cfg.get("llama_build") or ""))
+            if got != build:
+                # No binaries for that exact tag: keep the nearest release, do not loop on it.
+                self._update_failed[build] = time.time() + 10 * 365 * 86400
+            self._update_status = {"state": "done", "build": got or build, "message": f"rpc-server updated to {got or build}", "ts": time.time()}
+            print(f"rpc-server updated to {build}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            self.rpc.resume()
+            self._update_failed[build] = time.time()
+            self._update_status = {"state": "failed", "build": build, "message": str(exc)[:300], "ts": time.time()}
+            print(f"rpc-server update to {build} failed: {exc}", flush=True)
+
+    # ---- v1.6.1: copy a model file from the master ----------------------------------------
+    def models_dir(self) -> Path:
+        custom = str(self.cfg.get("models_dir") or "").strip()
+        return Path(custom).expanduser() if custom else data_dir(self.cfg) / "models"
+
+    def request_model_copy(self, command: dict) -> None:
+        copy_id = re.sub(r"[^A-Za-z0-9_.\-]", "", str(command.get("id") or ""))[:64]
+        files = command.get("files") if isinstance(command.get("files"), list) else []
+        if not copy_id or not files or copy_id in self._copy_done_ids:
+            return
+        with self._copy_lock:
+            if self._copy_thread and self._copy_thread.is_alive():
+                return
+            self._copy_cancel.clear()
+            self._copy_status = {"id": copy_id, "state": "copying", "bytes": 0, "total": 0, "path": "", "error": "", "ts": time.time()}
+            self._copy_thread = threading.Thread(target=self._run_model_copy, args=(copy_id, files[:64]), name="model-copy", daemon=True)
+            self._copy_thread.start()
+
+    def _run_model_copy(self, copy_id: str, files: list) -> None:
+        dest_dir = self.models_dir()
+        status = self._copy_status
+        try:
+            clean = []
+            for index, item in enumerate(files):
+                name = Path(str((item or {}).get("name") or "")).name
+                size = int((item or {}).get("size") or 0)
+                if not name or name.startswith(".") or not name.lower().endswith(".gguf"):
+                    raise RuntimeError(f"refused file name {name!r}")
+                clean.append((index, name, max(0, size)))
+            total = sum(size for _, _, size in clean)
+            status["total"] = total
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            free = free_space(dest_dir)
+            need = sum(size for _, name, size in clean if not ((dest_dir / name).is_file() and (dest_dir / name).stat().st_size == size))
+            if free is not None and need > free:
+                raise RuntimeError(f"not enough free space in {dest_dir}: need {format_bytes(need)}, have {format_bytes(free)}")
+            done_bytes = 0
+            for index, name, size in clean:
+                target = dest_dir / name
+                if target.is_file() and target.stat().st_size == size:
+                    done_bytes += size
+                    status["bytes"] = done_bytes
+                    continue
+                part = dest_dir / f".{name}.anvil-part"
+                offset = part.stat().st_size if part.is_file() else 0
+                if offset > size:
+                    part.unlink()
+                    offset = 0
+                url = str(self.cfg.get("master") or "").rstrip("/") + f"/api/cluster/model-copy/{copy_id}/{index}"
+                headers = {
+                    "User-Agent": f"anvil-worker/{AGENT_VERSION}",
+                    "X-Anvil-Worker": str(self.cfg.get("worker_id") or ""),
+                    "Authorization": f"Bearer {self.cfg.get('secret') or ''}",
+                }
+                if offset:
+                    headers["Range"] = f"bytes={offset}-"
+                request = urllib.request.Request(url, headers=headers)
+                kwargs = {"timeout": 60}
+                if url.startswith("https://"):
+                    kwargs["context"] = _ssl_context(self.cfg)
+                with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (the master's URL)
+                    if offset and getattr(response, "status", 200) != 206:
+                        offset = 0
+                    with open(part, "ab" if offset else "wb") as out:
+                        written = offset
+                        while True:
+                            if self._copy_cancel.is_set():
+                                raise RuntimeError("cancelled")
+                            chunk = response.read(4 * 1024 * 1024)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            written += len(chunk)
+                            status["bytes"] = done_bytes + written
+                if part.stat().st_size != size:
+                    raise RuntimeError(f"{name}: got {format_bytes(part.stat().st_size)} of {format_bytes(size)}")
+                os.replace(part, target)
+                done_bytes += size
+                status["bytes"] = done_bytes
+            status.update(state="done", path=str(dest_dir / clean[0][1]), ts=time.time())
+            print(f"model copied from the master: {dest_dir / clean[0][1]}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            cancelled = self._copy_cancel.is_set()
+            status.update(state="cancelled" if cancelled else "failed", error="" if cancelled else str(exc)[:300], ts=time.time())
+            print(f"model copy {copy_id} {'cancelled' if cancelled else 'failed'}: {exc}", flush=True)
+        finally:
+            self._copy_done_ids.append(copy_id)
+            del self._copy_done_ids[:-20]
 
     # ---- v1.5.10i: RPC cache clear --------------------------------------------------------
     def request_cache_clear(self, command_id: str, source: str = "master") -> None:

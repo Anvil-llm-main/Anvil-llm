@@ -385,6 +385,9 @@ app.include_router(loras_router)
 from backend.runner.basalt import router as basalt_router  # noqa: E402
 
 app.include_router(basalt_router)
+from backend.token_usage import router as token_usage_router  # noqa: E402
+
+app.include_router(token_usage_router)
 
 
 class SettingsUpdate(BaseModel):

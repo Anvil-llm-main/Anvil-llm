@@ -245,10 +245,19 @@ def record_from_response(instance_id: str, payload: Any, elapsed: float, emulate
     predicted, prompt = timings_from_response(payload)
     usage = payload.get("usage") if isinstance(payload, dict) else None
     tokens = 0
+    prompt_tokens = 0
     if isinstance(usage, dict):
         tokens = int(_num(usage.get("completion_tokens")))
-    if tokens == 0 and isinstance(payload, dict) and isinstance(payload.get("timings"), dict):
-        tokens = int(_num(payload["timings"].get("predicted_n")))
+        prompt_tokens = int(_num(usage.get("prompt_tokens")))
+    if isinstance(payload, dict) and isinstance(payload.get("timings"), dict):
+        if tokens == 0:
+            tokens = int(_num(payload["timings"].get("predicted_n")))
+        if prompt_tokens == 0:
+            prompt_tokens = int(_num(payload["timings"].get("prompt_n")))
+    if not emulated and (tokens or prompt_tokens):
+        from backend import token_usage
+
+        token_usage.record(instance_id, prompt_tokens, tokens)
     return record_generation(
         instance_id,
         completion_tokens=tokens,
@@ -272,6 +281,7 @@ class StreamTracker:
         self._predicted = 0.0
         self._prompt = 0.0
         self._usage_tokens = 0
+        self._prompt_tokens = 0
         self._done = False
         _inst(instance_id, emulated).active += 1
 
@@ -303,6 +313,11 @@ class StreamTracker:
         usage = payload.get("usage")
         if isinstance(usage, dict) and usage.get("completion_tokens"):
             self._usage_tokens = int(_num(usage.get("completion_tokens")))
+        if isinstance(usage, dict) and usage.get("prompt_tokens"):
+            self._prompt_tokens = int(_num(usage.get("prompt_tokens")))
+        timings = payload.get("timings")
+        if isinstance(timings, dict) and timings.get("prompt_n") and not self._prompt_tokens:
+            self._prompt_tokens = int(_num(timings.get("prompt_n")))
         choices = payload.get("choices")
         if isinstance(choices, list) and choices and isinstance(choices[0], dict):
             choice = choices[0]
@@ -325,6 +340,10 @@ class StreamTracker:
         item = _inst(self.instance_id)
         item.active = max(0, item.active - 1)
         tokens = self._usage_tokens or self._tokens
+        if not self.emulated and (tokens or self._prompt_tokens):
+            from backend import token_usage
+
+            token_usage.record(self.instance_id, self._prompt_tokens, tokens)
         elapsed = 0.0
         if self._first_at is not None:
             elapsed = max(time.perf_counter() - self._first_at, 0.001)

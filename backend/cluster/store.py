@@ -261,6 +261,16 @@ def heartbeat(worker_id: str, payload: dict[str, Any], *, host: str = "") -> dic
                 "source": str(reported.get("source") or "")[:20],
                 "ts": float(reported.get("ts") or 0) if isinstance(reported.get("ts"), (int, float)) else 0.0,
             }
+        # v1.6.1: rpc-server auto-update and master → worker model copy reports.
+        for key, fields in (("rpc_update", ("state", "build", "from", "message")), ("model_copy", ("id", "state", "path", "error"))):
+            reported = payload.get(key)
+            if isinstance(reported, dict):
+                clean = {name: str(reported.get(name) or "")[:300] for name in fields}
+                for num in ("bytes", "total", "ts"):
+                    value = reported.get(num)
+                    if isinstance(value, (int, float)) and value >= 0:
+                        clean[num] = value
+                item[f"{key}_report"] = clean
         item["heartbeats"] = int(item.get("heartbeats") or 0) + 1
         _save(force=False)
         return dict(item)

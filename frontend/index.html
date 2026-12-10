@@ -116,6 +116,12 @@
                     <p class="card-kicker" id="telemetry-kicker">Live host CPU, memory, and GPU</p>
                   </div>
                   <div class="telemetry-tools">
+                    <label class="field field-compact" id="telemetry-source-field" hidden>
+                      <span>Source</span>
+                      <select id="telemetry-source" aria-label="Telemetry source">
+                        <option value="host">This host</option>
+                      </select>
+                    </label>
                     <label class="field field-compact" id="telemetry-gpu-field" hidden>
                       <span>GPU</span>
                       <span class="select-with-badge">
@@ -235,6 +241,7 @@
                     </div>
                   </article>
                 </div>
+                <div class="worker-telemetry" id="worker-telemetry" aria-live="polite" hidden></div>
 
                 <section class="throughput-strip throughput-strip--net" id="net-strip" data-throughput-net aria-label="Network throughput">
                   <div class="throughput-main">
@@ -1219,6 +1226,29 @@
               </article>
             </div>
             <div class="settings-grid" id="settings-panel-servers" role="tabpanel" aria-labelledby="settings-tab-servers" data-settings-panel="servers" hidden>
+              <article class="card settings-collapsible is-collapsed" id="token-usage-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Token usage <span class="pill" id="token-usage-pro" title="Per-day and per-model detail is a Pro feature" hidden>PRO</span></h2>
+                    <p class="card-kicker">Prompt and completion tokens through Anvil-LLM, kept on this machine</p>
+                  </div>
+                </header>
+                <div class="token-usage-totals" id="token-usage-totals"></div>
+                <div class="token-usage-detail" id="token-usage-detail"></div>
+                <p class="hint" id="token-usage-hint"></p>
+                <div class="btn-row">
+                  <label class="field field-compact"><span>Period</span>
+                    <select id="token-usage-days" aria-label="Period">
+                      <option value="7">7 days</option>
+                      <option value="30" selected>30 days</option>
+                      <option value="90">90 days</option>
+                      <option value="365">365 days</option>
+                    </select>
+                  </label>
+                  <button type="button" class="btn btn-ghost btn-compact" id="token-usage-refresh">Refresh</button>
+                  <button type="button" class="btn btn-ghost btn-compact btn-danger" id="token-usage-clear">Reset counts</button>
+                </div>
+              </article>
               <article class="card settings-collapsible is-collapsed" id="unified-router-card">
                 <header class="card-head">
                   <div>

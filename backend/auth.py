@@ -435,6 +435,9 @@ def is_public_path(path: str) -> bool:
         return True
     if path.startswith("/favicon"):
         return True
+    if re.fullmatch(r"/api/cluster/model-copy/[A-Za-z0-9]{1,40}/\d{1,3}", path):
+        # v1.6.1: model file stream for a worker; the route checks the worker secret itself.
+        return True
     if path.startswith("/api/plugins/") and "/public" in path:
         # v1.6.0: a running plugin's ctx.public_route() routes (permission routes.public).
         try:

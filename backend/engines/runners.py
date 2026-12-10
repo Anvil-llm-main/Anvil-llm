@@ -720,6 +720,10 @@ async def _generate_images_impl(
         result["strength"] = strength
     if server is not None:
         result["server"] = server.id
+    # v1.6.1: token usage tracking — image requests are counted (sd.cpp reports no token counts).
+    from backend import token_usage
+
+    token_usage.record(server.id if server is not None else "image-engine", 0, 0, kind="image", model=str(result["model"]))
     return result
 
 

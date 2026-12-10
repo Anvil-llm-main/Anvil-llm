@@ -8307,3 +8307,26 @@ a.btn[hidden] {
 .lora-settings > summary { cursor: pointer; color: var(--text-muted); }
 .lora-settings { display: grid; gap: 6px; }
 @media (max-width: 720px) { .lora-info-form { grid-template-columns: 1fr; } .lora-name { max-width: 60vw; } }
+
+/* v1.6.1 — cluster tools: worker telemetry source, model copy */
+.worker-telemetry { padding: 4px 0 8px; }
+.worker-tele-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.worker-tele-tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; min-width: 0; }
+.worker-tele-label { font-size: .8rem; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-tele-value { font-size: 1.25rem; }
+.worker-tele-tile progress, .cluster-copy-bar { width: 100%; height: 6px; }
+.cluster-copy-bar { display: block; margin-top: 4px; max-width: 220px; }
+.cluster-copy-dialog { max-width: min(520px, 92vw); border-radius: 12px; }
+.cluster-copy-dialog select { width: 100%; max-width: 100%; }
+#telemetry-source { max-width: 100%; min-width: 0; }
+
+/* v1.6.1 — token usage card */
+.token-usage-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 8px 0; }
+.token-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; min-width: 0; }
+.token-tile strong { font-size: 1.3rem; }
+.token-tile-label { font-size: .8rem; opacity: .75; }
+.token-usage-detail h3 { font-size: .95rem; margin: 12px 0 6px; }
+.token-usage-detail .table-scroll { overflow-x: auto; max-height: 320px; }
+.token-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.token-table th, .token-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); white-space: nowrap; }
+.token-table td:not(:first-child), .token-table th:not(:first-child) { text-align: right; }

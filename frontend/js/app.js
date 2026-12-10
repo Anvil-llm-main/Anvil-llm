@@ -6,6 +6,7 @@ import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
+import { initTokenUsage } from "./token_usage.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { initPlugins } from "./plugins.js";
@@ -8381,6 +8382,7 @@ function loadDashboardData() {
     reloadAll: () => window.location.reload(),
   });
   initCluster({ api, showToast, featureAllowed: (name) => featureAllowed(name) });
+  initTokenUsage({ api, showToast });
   initStage4({
     api,
     showToast,

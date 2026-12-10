@@ -233,6 +233,179 @@ function cacheClearButton(worker) {
   });
 }
 
+/* v1.6.1: master → worker model copy and rpc-server auto-update status. */
+function modelCopyStatus(worker) {
+  const mc = worker.model_copy || {};
+  if (!mc.state) return null;
+  const name = mc.name || "model";
+  if (mc.state === "pending") return el("div", { class: "hint cluster-copy-state", text: `Copy ${name}: waiting for the worker…` });
+  if (mc.state === "copying" || mc.state === "cancelling") {
+    const bar = el("progress", { class: "cluster-copy-bar", max: "100", value: String(mc.percent || 0) });
+    return el("div", { class: "hint cluster-copy-state" },
+      `${mc.state === "cancelling" ? "Cancelling" : "Copying"} ${name}: ${cacheSize(mc.bytes)} / ${cacheSize(mc.total)} (${mc.percent || 0}%) `, bar);
+  }
+  if (mc.state === "done") return el("div", { class: "hint cluster-copy-state", text: `Copied ${name}${mc.path ? ` to ${mc.path}` : ""}` });
+  if (mc.state === "cancelled") return el("div", { class: "hint cluster-copy-state", text: `Copy of ${name} cancelled` });
+  return el("div", { class: "hint cluster-copy-state cluster-warn", text: `Copy of ${name} failed${mc.error ? `: ${mc.error}` : ""}` });
+}
+
+function rpcUpdateStatus(worker) {
+  const up = worker.rpc_update || {};
+  if (!up.state || (up.state === "done" && Date.now() / 1000 - Number(up.ts || 0) > 600)) return null;
+  const text = {
+    updating: `Updating rpc-server to ${up.build}…`,
+    waiting: `rpc-server update to ${up.build} waits until it is not in use`,
+    done: up.message || `rpc-server updated to ${up.build}`,
+    failed: `rpc-server update to ${up.build} failed${up.message ? `: ${up.message}` : ""}`,
+  }[up.state];
+  return text ? el("div", { class: `hint${up.state === "failed" ? " cluster-warn" : ""}`, text }) : null;
+}
+
+function modelCopyButton(worker) {
+  const mc = worker.model_copy || {};
+  const busy = ["pending", "copying", "cancelling"].includes(mc.state);
+  if (busy) {
+    return el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "cancel-copy", "data-worker": worker.id, text: "Cancel copy" });
+  }
+  return el("button", {
+    type: "button",
+    class: "btn btn-ghost btn-compact",
+    "data-cluster-action": "copy-model",
+    "data-worker": worker.id,
+    disabled: worker.can_copy_model === false,
+    title: worker.can_copy_model === false ? "Update the worker to use this (re-run worker setup, option 1)." : "Copy a GGUF model from this master to the worker's models folder.",
+    text: "Copy model",
+  });
+}
+
+let copyDialog = null;
+
+async function openCopyDialog(worker) {
+  if (!copyDialog) {
+    copyDialog = el("dialog", { class: "cluster-copy-dialog", "aria-label": "Copy a model to a worker" });
+    document.body.append(copyDialog);
+  }
+  let models = [];
+  try {
+    const payload = await ctx.api("/api/models");
+    models = (payload.models || []).filter((m) => String(m.filename || "").toLowerCase().endsWith(".gguf") && !m.is_projector && !m.diffusion_role && !m.split_missing);
+  } catch (error) {
+    ctx.showToast(error.message, "error");
+    return;
+  }
+  const select = el("select", { "aria-label": "Model" }, ...models.map((m) => el("option", { value: m.path, text: `${m.name} · ${m.size_human || ""}` })));
+  const note = el("p", { class: "hint", text: `The file goes to the worker's models folder (data folder / models). Copies resume if interrupted.` });
+  const go = el("button", { type: "button", class: "btn btn-accent btn-compact", text: "Copy", disabled: !models.length });
+  const cancel = el("button", { type: "button", class: "btn btn-ghost btn-compact", text: "Close" });
+  copyDialog.replaceChildren(
+    el("h3", { text: `Copy a model to ${worker.name || worker.id}` }),
+    models.length ? el("label", { class: "field" }, el("span", { text: "Model" }), select) : el("p", { class: "hint", text: "No GGUF models in the Library." }),
+    note,
+    el("div", { class: "btn-row" }, cancel, go),
+  );
+  cancel.addEventListener("click", () => copyDialog.close());
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    try {
+      await ctx.api(`/api/cluster/workers/${encodeURIComponent(worker.id)}/copy-model`, { method: "POST", body: JSON.stringify({ model: select.value }) });
+      ctx.showToast(`Copying to ${worker.name || worker.id}…`, "info");
+      copyDialog.close();
+      loadCluster();
+    } catch (error) {
+      ctx.showToast(error.message, "error");
+      go.disabled = false;
+    }
+  });
+  copyDialog.showModal();
+}
+
+/* v1.6.1: Telemetry card "Source" dropdown — this host or one cluster worker. */
+let telemetrySource = "host";
+let telemetryTimer = null;
+
+function fillTelemetrySources(state) {
+  const field = document.getElementById("telemetry-source-field");
+  const select = document.getElementById("telemetry-source");
+  if (!field || !select) return;
+  const workers = clusterAllowed() ? state?.workers || [] : [];
+  field.hidden = workers.length === 0;
+  if (select.matches(":focus")) return;
+  const options = [el("option", { value: "host", text: "This host" }), ...workers.map((w) => el("option", { value: w.id, text: `Worker: ${w.name || w.id}` }))];
+  select.replaceChildren(...options);
+  if (!workers.some((w) => w.id === telemetrySource)) telemetrySource = "host";
+  select.value = telemetrySource;
+  applyTelemetrySource(state);
+}
+
+function workerTelemetryPanel(worker) {
+  const tele = worker.telemetry || {};
+  const info = worker.info || {};
+  const tile = (label, value, sub, pct) => el("div", { class: "worker-tele-tile" },
+    el("span", { class: "worker-tele-label", text: label }),
+    el("strong", { class: "worker-tele-value", text: value }),
+    sub ? el("small", { class: "hint", text: sub }) : null,
+    Number.isFinite(pct) ? el("progress", { max: "100", value: String(Math.max(0, Math.min(100, pct))) }) : null);
+  const ramPct = tele.ram_total ? (Number(tele.ram_used) / Number(tele.ram_total)) * 100 : NaN;
+  const tiles = [
+    tile("CPU", `${tele.cpu_percent ?? "–"}%`, `${info.cpu_count || "?"} threads${(tele.load || []).length ? ` · load ${tele.load.map((n) => Number(n).toFixed(2)).join(" ")}` : ""}`, Number(tele.cpu_percent)),
+    tile("RAM", `${gb(tele.ram_used)} / ${gb(tele.ram_total || info.ram_total)}`, "", ramPct),
+    ...(tele.gpus || []).map((gpu) => tile(
+      `GPU ${gpu.index ?? ""} · ${gpu.name || "GPU"}`,
+      `${gpu.util ?? "–"}%`,
+      `VRAM ${gb(gpu.vram_used)} / ${gb(gpu.vram_total)}${gpu.temp !== null && gpu.temp !== undefined ? ` · ${gpu.temp}°C` : ""}`,
+      Number(gpu.util),
+    )),
+  ];
+  if (!(tele.gpus || []).length) tiles.push(tile("GPU", "CPU only", ""));
+  const rpc = worker.rpc || {};
+  return [
+    el("p", { class: "hint", text: `${worker.name || worker.id} · ${STATUS_LABEL[worker.status] || worker.status} · seen ${ago(worker.last_seen_ago)} · rpc ${rpc.label || rpc.state || "?"}` }),
+    el("div", { class: "worker-tele-grid" }, ...tiles),
+  ];
+}
+
+function applyTelemetrySource(state = lastState) {
+  const panel = document.getElementById("worker-telemetry");
+  const card = panel?.closest(".telemetry-card");
+  const metrics = card?.querySelector(".metrics");
+  if (!panel || !metrics) return;
+  const worker = telemetrySource === "host" ? null : (state?.workers || []).find((w) => w.id === telemetrySource);
+  const kicker = document.getElementById("telemetry-kicker");
+  if (!worker) {
+    panel.hidden = true;
+    metrics.hidden = false;
+    card.classList.remove("is-worker-source");
+    if (kicker && kicker.dataset.hostText) kicker.textContent = kicker.dataset.hostText;
+    return;
+  }
+  if (kicker) {
+    if (!kicker.dataset.hostText) kicker.dataset.hostText = kicker.textContent;
+    kicker.textContent = `Cluster worker ${worker.name || worker.id}`;
+  }
+  card.classList.add("is-worker-source");
+  metrics.hidden = true;
+  panel.hidden = false;
+  panel.replaceChildren(...workerTelemetryPanel(worker));
+}
+
+function bindTelemetrySource() {
+  const select = document.getElementById("telemetry-source");
+  if (!select) return;
+  select.addEventListener("change", () => {
+    telemetrySource = select.value || "host";
+    applyTelemetrySource();
+    if (telemetryTimer) clearInterval(telemetryTimer);
+    telemetryTimer = null;
+    if (telemetrySource !== "host") {
+      loadCluster();
+      telemetryTimer = setInterval(() => {
+        if (!document.hidden && !visible) loadCluster();
+      }, TELEMETRY_CLUSTER_POLL_MS);
+    }
+  });
+  window.addEventListener("anvil:cluster", (event) => fillTelemetrySources(event.detail));
+}
+
 function workerRow(worker) {
   const tele = worker.telemetry || {};
   const info = worker.info || {};
@@ -258,6 +431,7 @@ function workerRow(worker) {
     el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": worker.enabled ? "disable" : "enable", "data-worker": worker.id, text: worker.enabled ? "Disable" : "Enable" }),
     el("button", { type: "button", class: "btn btn-ghost btn-compact", "data-cluster-action": "rename", "data-worker": worker.id, text: "Rename" }),
     cacheClearButton(worker),
+    modelCopyButton(worker),
     el("button", { type: "button", class: "btn btn-ghost btn-compact btn-danger", "data-cluster-action": "remove", "data-worker": worker.id, text: "Remove" }),
   );
   return el(
@@ -276,6 +450,8 @@ function workerRow(worker) {
         ? el("div", { class: "hint", text: `cache ${rpc.cache_dir} · ${cacheSize(rpc.cache_bytes)}`, title: `RPC tensor cache on the worker: ${rpc.cache_dir}` })
         : null,
       cacheClearStatus(worker),
+      rpcUpdateStatus(worker),
+      modelCopyStatus(worker),
       worker.build_mismatch ? el("div", { class: "hint cluster-warn", text: mismatchLabel(worker) }) : null,
       !rpcUp ? null : el("div", {}, el("a", { href: worker.status_page, target: "_blank", rel: "noopener", text: "Status page" })),
     ),
@@ -358,6 +534,10 @@ async function onAction(event) {
       } catch (error) {
         ctx.showToast(error.status === 409 ? `${name}: update the worker to use this.` : error.message, "error");
       }
+    } else if (action === "copy-model") {
+      if (worker) await openCopyDialog(worker);
+    } else if (action === "cancel-copy") {
+      await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}/copy-model`, { method: "DELETE" });
     } else if (action === "remove") {
       if (!window.confirm(`Remove ${worker?.name || id} from the cluster? Its rpc-server stops being used; run 'anvil-worker' on it to rejoin.`)) return;
       try {
@@ -504,6 +684,7 @@ export function initCluster(nextCtx) {
   if (!bound) {
     bound = true;
     bind();
+    bindTelemetrySource();
   }
   applyClusterGate();
 }
