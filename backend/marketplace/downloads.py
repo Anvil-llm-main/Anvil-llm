@@ -77,6 +77,17 @@ def _proxy_kwargs() -> dict:
     return client_kwargs()
 
 
+def _note_proxy_failure(exc: BaseException) -> None:
+    """v1.6.2: flag the download proxy in the UI when it is the likely cause of a failed download."""
+    try:
+        from backend.net_proxy import looks_like_proxy_failure, mark_failed
+
+        if looks_like_proxy_failure(exc):
+            mark_failed(f"{exc.__class__.__name__}: {exc}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _clamp_connections(value: Any, default: int = DEFAULT_CONNECTIONS) -> int:
     try:
         number = int(value)
@@ -801,6 +812,7 @@ async def _run_split_download(download_id: str) -> None:
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         _set_job(download_id, status="error", error=detail or INVALID_GGUF_MESSAGE, speed_bps=0, completed_at=time.time())
     except Exception as exc:  # noqa: BLE001
+        _note_proxy_failure(exc)
         if keep_part:
             message = f"{exc.__class__.__name__}: {exc}".strip(": ") or "Connection lost."
             _set_job(
@@ -896,6 +908,7 @@ async def _run_single_download(download_id: str) -> None:
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         _set_job(download_id, status="error", error=detail or INVALID_GGUF_MESSAGE, speed_bps=0, completed_at=time.time())
     except Exception as exc:  # noqa: BLE001
+        _note_proxy_failure(exc)
         if keep_part:
             message = f"{exc.__class__.__name__}: {exc}".strip(": ") or "Connection lost."
             _set_job(download_id, status="error", error=f"{message} — start the download again to resume.", speed_bps=0,

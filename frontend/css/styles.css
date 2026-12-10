@@ -8370,3 +8370,19 @@ a.btn[hidden] {
 #engines-card-body > .engine-panel[data-engine-panel="embeddings"] .engine-head { margin: 0; }
 #engines-card-body > .engine-panel[data-engine-panel="embeddings"] .hint { margin: 0; }
 #engines-card-body > .engine-panel[data-engine-panel="embeddings"] .inline-form { max-width: 640px; }
+
+/* v1.6.2: Marketplace LoRA search, NSFW switch, download proxy picker */
+.market-nsfw-row { display: inline-flex; align-items: center; gap: 8px; justify-self: start; font-size: .85rem; }
+.market-lora-panel { display: grid; gap: 8px; }
+.market-lora-panel[hidden] { display: none; }
+.market-lora-tools { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.market-lora-card { display: grid; gap: 6px; }
+.market-lora-body { display: grid; gap: 4px; min-width: 0; }
+.market-lora-title { overflow-wrap: anywhere; }
+.market-nsfw-pill { justify-self: start; color: var(--danger); }
+.proxy-picker { display: grid; gap: 6px; }
+.proxy-find-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.proxy-find-row select { width: auto; }
+#lora-proxy-select.is-failed { border-color: var(--danger); }
+#lora-proxy-custom[hidden] { display: none; }
+.proxy-note { font-style: italic; }

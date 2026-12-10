@@ -54,9 +54,10 @@ async def marketplace_search(
     max_vram_gb: float | None = None,
     fit_hardware: bool = False,
     format: str = "gguf",
+    nsfw: bool = False,
 ) -> dict:
     try:
-        return await combined_search(
+        result = await combined_search(
             q=q,
             sort=sort,
             limit=limit,
@@ -71,6 +72,18 @@ async def marketplace_search(
         raise _http_error(400, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise _http_error(502, f"Could not reach the marketplace: {exc}") from exc
+    if not nsfw:
+        # v1.6.2: Marketplace NSFW switch (default off) hides repos tagged not-for-all-audiences.
+        models = result.get("models") or []
+        kept = [m for m in models if not _is_nsfw_card(m)]
+        if len(kept) != len(models):
+            result = {**result, "models": kept, "count": len(kept), "nsfw_hidden": len(models) - len(kept)}
+    return result
+
+
+def _is_nsfw_card(card: dict) -> bool:
+    tags = {str(t).strip().lower() for t in (card.get("tags") or [])}
+    return "not-for-all-audiences" in tags or "nsfw" in tags or bool(card.get("nsfw"))
 
 
 @router.get("/files")

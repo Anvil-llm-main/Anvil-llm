@@ -626,8 +626,13 @@
                         <input type="radio" name="market-format" value="safetensors" />
                         <span>Image models (safetensors)</span>
                       </label>
+                      <label class="segmented-option">
+                        <input type="radio" name="market-format" value="lora" />
+                        <span>LoRAs</span>
+                      </label>
                     </div>
                   </div>
+                  <label class="switch-row market-nsfw-row" title="Off: NSFW models and LoRAs are hidden from results"><span>Show NSFW</span><input type="checkbox" class="switch-input" role="switch" id="market-nsfw" aria-label="Show NSFW models and LoRAs"></label>
                   <div class="chip-row" id="market-chips" role="group" aria-label="Marketplace filters">
                     <button type="button" class="chip is-active" data-market-category="all" aria-pressed="true">All</button>
                     <button type="button" class="chip" data-market-category="coding" aria-pressed="false">Coding</button>
@@ -678,6 +683,19 @@
                     </details>
                   </div>
                 </details>
+                <section class="market-lora-panel" id="market-lora-panel" hidden aria-label="LoRA search">
+                  <div class="market-lora-tools">
+                    <label class="field field-compact"><span>LoRA source</span>
+                      <select id="market-lora-source" aria-label="LoRA source">
+                        <option value="huggingface">Hugging Face</option>
+                        <option value="civitai">Civitai (uses the download proxy)</option>
+                      </select>
+                    </label>
+                    <p class="hint" id="market-lora-dest">Downloads go to the LoRA folder of Image Generation.</p>
+                  </div>
+                  <p class="hint" id="market-lora-status" aria-live="polite">Search for LoRAs above.</p>
+                  <div class="market-grid market-lora-grid" id="market-lora-grid"></div>
+                </section>
                 <p class="hint" id="market-status">Loading GGUF models…</p>
                 <div class="market-grid" id="market-grid"></div>
                 <div class="market-more" id="market-more" hidden>
@@ -1606,7 +1624,23 @@
                             <summary>Civitai key and download proxy</summary>
                             <p class="hint">Both are kept on the Anvil server and never shown again. The proxy (HTTP or SOCKS5) is used only for marketplace, LoRA and Civitai downloads.</p>
                             <label class="field field-full"><span>Civitai API key</span><input type="password" id="lora-civitai-key" autocomplete="new-password" maxlength="200" placeholder="Not set" /></label>
-                            <label class="field field-full"><span>Download proxy</span><input type="password" id="lora-proxy" autocomplete="new-password" maxlength="500" placeholder="Not set (e.g. socks5://user:pass@host:1080)" /></label>
+                            <div class="proxy-picker">
+                              <label class="field field-full"><span>Download proxy</span>
+                                <select id="lora-proxy-select" aria-label="Download proxy">
+                                  <option value="">No proxy</option>
+                                  <option value="__custom">Custom…</option>
+                                </select>
+                              </label>
+                              <div class="inline-form proxy-find-row">
+                                <select id="lora-proxy-country" aria-label="Proxy country">
+                                  <option value="US" selected>United States</option><option value="CA">Canada</option><option value="DE">Germany</option><option value="NL">Netherlands</option><option value="FR">France</option><option value="SE">Sweden</option><option value="CH">Switzerland</option><option value="JP">Japan</option><option value="SG">Singapore</option>
+                                </select>
+                                <button type="button" class="btn btn-ghost btn-compact" id="lora-proxy-find">Find working proxies</button>
+                              </div>
+                              <p class="hint" id="lora-proxy-status" aria-live="polite"></p>
+                              <p class="hint proxy-note">Free proxies are run by strangers; a VPN is more reliable.</p>
+                            </div>
+                            <label class="field field-full" id="lora-proxy-custom"><span>Custom proxy</span><input type="password" id="lora-proxy" autocomplete="new-password" maxlength="500" placeholder="Not set (e.g. socks5://user:pass@host:1080)" /></label>
                             <div class="btn-row">
                               <button type="button" class="btn btn-ghost btn-compact" id="lora-settings-save">Save</button>
                               <button type="button" class="btn btn-ghost btn-compact" id="lora-civitai-clear">Clear key</button>

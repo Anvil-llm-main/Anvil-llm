@@ -377,6 +377,151 @@ def api_write_settings(body: SettingsBody) -> dict:
     return _settings_state()
 
 
+# ------------------------------------------------------------------ v1.6.2: proxy finder + LoRA search
+NSFW_TAG = "not-for-all-audiences"
+
+
+class ProxyFindBody(BaseModel):
+    country: str = Field(default="US", max_length=2)
+
+
+@router.get("/proxies")
+def api_proxies() -> dict:
+    from backend.net_proxy import public_state
+
+    return public_state()
+
+
+@router.post("/proxies/find")
+async def api_find_proxies(body: ProxyFindBody) -> dict:
+    from backend.net_proxy import find_working, public_state
+
+    try:
+        result = await find_working(body.country or "US")
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not fetch the free proxy list: {exc.__class__.__name__}") from None
+    return {**result, "state": public_state()}
+
+
+def _hf_base_model(tags: list[str]) -> str:
+    for prefix in ("base_model:adapter:", "base_model:"):
+        for tag in tags:
+            if tag.startswith(prefix) and ":" not in tag[len(prefix):].split("/", 1)[0]:
+                return tag[len(prefix):]
+    return ""
+
+
+def _hf_pick_file(siblings: list) -> str:
+    names = [str(s.get("rfilename") or "") for s in siblings if isinstance(s, dict)]
+    names = [n for n in names if n.lower().endswith(SUFFIX)]
+    if not names:
+        return ""
+    names.sort(key=lambda n: ("/" in n, "lora" not in n.lower(), len(n)))
+    return names[0]
+
+
+async def _search_hf(q: str, nsfw: bool, limit: int) -> list[dict]:
+    from urllib.parse import quote
+
+    params = {"filter": "lora", "limit": str(limit * 2), "full": "true", "sort": "downloads", "direction": "-1"}
+    if q:
+        params["search"] = q
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as client:
+        resp = await client.get("https://huggingface.co/api/models", params=params)
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data if isinstance(data, list) else []
+    out = []
+    for row in rows:
+        tags = [str(t) for t in (row.get("tags") or [])]
+        repo = str(row.get("id") or row.get("modelId") or "")
+        is_nsfw = NSFW_TAG in tags
+        if not repo or (is_nsfw and not nsfw):
+            continue
+        if "lora" not in tags and not any(t.startswith("base_model:adapter:") for t in tags):
+            continue
+        file = _hf_pick_file(row.get("siblings") or [])
+        if not file:
+            continue
+        out.append({
+            "id": f"hf:{repo}", "source": "huggingface", "title": repo, "nsfw": is_nsfw,
+            "base_model": _hf_base_model(tags), "downloads": int(row.get("downloads") or 0),
+            "likes": int(row.get("likes") or 0), "file": file, "page_url": f"https://huggingface.co/{repo}",
+            "download_url": f"https://huggingface.co/{repo}/resolve/main/{quote(file)}", "preview": "",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _search_civitai(q: str, nsfw: bool, limit: int) -> list[dict]:
+    from backend.net_proxy import client_kwargs, redact
+
+    params = {"types": "LORA", "limit": str(limit), "nsfw": "true" if nsfw else "false", "sort": "Most Downloaded"}
+    if q:
+        params["query"] = q
+    headers = {"User-Agent": USER_AGENT}
+    key = civitai_key()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers=headers, **client_kwargs()) as client:
+            resp = await client.get("https://civitai.com/api/v1/models", params=params)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=redact(
+            f"Could not reach Civitai ({exc.__class__.__name__}). Civitai is blocked in the UK: pick a download proxy in "
+            "Image Generation → LoRAs → Civitai key and download proxy.")) from None
+    if resp.status_code == 451 or resp.status_code == 403:
+        raise HTTPException(status_code=502, detail="Civitai refused the request from this network (UK block?). Pick a download proxy.")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"Civitai search returned HTTP {resp.status_code}.")
+    try:
+        items = (resp.json() or {}).get("items") or []
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Civitai returned a page that is not JSON (a proxy or block page?).") from None
+    out = []
+    for item in items:
+        is_nsfw = bool(item.get("nsfw")) or int(item.get("nsfwLevel") or 0) > 1
+        if is_nsfw and not nsfw:
+            continue
+        versions = item.get("modelVersions") or []
+        version = versions[0] if versions else {}
+        if not item.get("id") or not version.get("id"):
+            continue
+        preview = ""
+        for image in version.get("images") or []:
+            if image.get("type", "image") == "image" and (nsfw or int(image.get("nsfwLevel") or 1) <= 1):
+                preview = str(image.get("url") or "")
+                break
+        out.append({
+            "id": f"civitai:{item['id']}", "source": "civitai", "title": str(item.get("name") or "")[:160], "nsfw": is_nsfw,
+            "base_model": str(version.get("baseModel") or ""), "downloads": int((item.get("stats") or {}).get("downloadCount") or 0),
+            "likes": int((item.get("stats") or {}).get("thumbsUpCount") or 0), "file": str(version.get("name") or ""),
+            "trained_words": [str(w) for w in (version.get("trainedWords") or [])][:8],
+            "page_url": f"https://civitai.com/models/{item['id']}?modelVersionId={version['id']}",
+            "download_url": f"https://civitai.com/models/{item['id']}?modelVersionId={version['id']}", "preview": preview,
+        })
+    return out
+
+
+@router.get("/search")
+async def api_search(q: str = Query(default="", max_length=200), source: str = Query(default="huggingface", max_length=20),
+                     nsfw: bool = False, limit: int = Query(default=24, ge=1, le=50)) -> dict:
+    """v1.6.2: LoRA search for the Marketplace. Results download with POST /api/loras/download."""
+    src = source.lower().strip()
+    if src in {"hf", "huggingface"}:
+        try:
+            results = await _search_hf(q.strip(), nsfw, limit)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Could not reach Hugging Face ({exc.__class__.__name__}).") from None
+        src = "huggingface"
+    elif src == "civitai":
+        results = await _search_civitai(q.strip(), nsfw, limit)
+    else:
+        raise HTTPException(status_code=400, detail="source must be huggingface or civitai.")
+    return {"source": src, "q": q, "nsfw": nsfw, "results": results, "count": len(results)}
+
+
 # ------------------------------------------------------------------ API: chunked upload
 _UPLOADS: dict[str, dict] = {}
 
@@ -592,10 +737,20 @@ async def _run_download(job: dict, folder: Path) -> None:
                 info.pop("base_model", None)
             write_info(folder, final.stem, info)
             job.update(status="done", name=final.stem)
+            from backend.net_proxy import clear_failed
+
+            clear_failed()
     except asyncio.CancelledError:
         job.update(status="cancelled")
     except Exception as exc:  # noqa: BLE001
-        job.update(status="error", error=redact(str(exc))[:300])
+        from backend.net_proxy import looks_like_proxy_failure, mark_failed
+
+        message = redact(str(exc) or exc.__class__.__name__)[:300]
+        if looks_like_proxy_failure(exc):
+            mark_failed(f"{exc.__class__.__name__}: {exc}")
+            message = f"The download proxy failed ({message}). Pick another proxy or turn it off."[:300]
+            job["proxy_failed"] = True
+        job.update(status="error", error=message)
     finally:
         if part is not None:
             with contextlib.suppress(OSError):

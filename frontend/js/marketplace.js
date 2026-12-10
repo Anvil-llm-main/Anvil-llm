@@ -202,6 +202,15 @@ function currentFormat() {
   return value === "safetensors" ? "safetensors" : "gguf";
 }
 
+/* v1.6.2: "LoRAs" file type is handled by lora_market.js (its own panel and API). */
+export function isLoraMode() {
+  return document.querySelector("#market-format input[name='market-format']:checked")?.value === "lora";
+}
+
+export function marketNsfwOn() {
+  return document.getElementById("market-nsfw")?.checked === true;
+}
+
 function isSafetensorsMode() {
   return currentFormat() === "safetensors";
 }
@@ -218,14 +227,27 @@ function filesCacheKey(sourceId, repoId) {
 function syncFormatUi() {
   const fmt = currentFormat();
   marketState.format = fmt;
+  const lora = isLoraMode();
   const search = document.getElementById("market-search");
   if (search) {
-    search.placeholder = fmt === "safetensors"
-      ? "Search image models (LUSTIFY, Pony, Z-Image…)"
-      : "Search GGUF models…";
+    search.placeholder = lora
+      ? "Search LoRAs (style, character, Pony, SDXL…)"
+      : fmt === "safetensors"
+        ? "Search image models (LUSTIFY, Pony, Z-Image…)"
+        : "Search GGUF models…";
   }
   const chips = document.getElementById("market-chips");
-  if (chips) chips.hidden = fmt === "safetensors";
+  if (chips) chips.hidden = fmt === "safetensors" || lora;
+  const loraPanel = document.getElementById("market-lora-panel");
+  if (loraPanel) loraPanel.hidden = !lora;
+  ["market-grid", "market-status"].forEach((id) => {
+    const node = document.getElementById(id);
+    if (node) node.hidden = lora;
+  });
+  if (lora) {
+    const more = document.getElementById("market-more");
+    if (more) more.hidden = true;
+  }
   const select = document.getElementById("market-source");
   if (select) {
     [...select.options].forEach((option) => {
@@ -782,7 +804,7 @@ function currentSource() {
 
 function updateLoadMore() {
   const wrap = document.getElementById("market-more");
-  if (wrap) wrap.hidden = !marketState.hasMore;
+  if (wrap) wrap.hidden = !marketState.hasMore || isLoraMode();
 }
 
 function searchErrorMessage(error) {
@@ -792,6 +814,10 @@ function searchErrorMessage(error) {
 }
 
 async function searchMarketplace({ silent = false, append = false, typing = false } = {}) {
+  if (isLoraMode()) {
+    window.dispatchEvent(new CustomEvent("anvil:lora-search", { detail: { typing } }));
+    return;
+  }
   const q = document.getElementById("market-search")?.value.trim() ?? marketState.q;
   marketState.q = q;
   const sort = marketState.sort;
@@ -814,6 +840,7 @@ async function searchMarketplace({ silent = false, append = false, typing = fals
     format,
   });
   if (category && category !== "all") params.set("category", category);
+  if (marketNsfwOn()) params.set("nsfw", "true");
   if (marketState.vram === "hardware") params.set("fit_hardware", "true");
   else if (activeVramGb() != null) params.set("max_vram_gb", String(activeVramGb()));
   const signature = params.toString();
@@ -1246,6 +1273,15 @@ function bindMarketplace() {
     syncFormatUi();
     searchMarketplace();
   });
+  const nsfw = document.getElementById("market-nsfw");
+  if (nsfw) {
+    nsfw.checked = localStorage.getItem("anvil-market-nsfw") === "1"; // default: hidden
+    nsfw.addEventListener("change", () => {
+      localStorage.setItem("anvil-market-nsfw", nsfw.checked ? "1" : "0");
+      marketState.lastSignature = "";
+      searchMarketplace();
+    });
+  }
   document.getElementById("market-load-more")?.addEventListener("click", (event) => {
     event.preventDefault();
     searchMarketplace({ append: true });

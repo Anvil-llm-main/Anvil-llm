@@ -1,4 +1,5 @@
 import { initMarketplace, refreshMarketplace } from "./marketplace.js";
+import { initLoraMarket } from "./lora_market.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.js";
 import { handleUnauthorized, initAuth } from "./auth.js";
@@ -8338,6 +8339,7 @@ function init() {
     notify: notifyOnly,
     isMarketplaceVisible: () => document.getElementById("view-marketplace")?.hidden === false,
   });
+  initLoraMarket({ api, toast: (msg, kind = "info") => showToast(msg, kind) });
   initNotifications({
     formatDataSize,
     getUploadJob: () => uploadJob,
