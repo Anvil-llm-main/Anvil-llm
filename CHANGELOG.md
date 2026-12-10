@@ -2,6 +2,14 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2b
+
+- Marketplace: the **File type** switch (GGUF / Image models / LoRAs) now has three equal-width segments with centred labels, and the orange pill fills its segment evenly. The middle label is just **Image models** (a tooltip says they are .safetensors files).
+- Marketplace → Image models: new **Image model source** dropdown (Hugging Face / Civitai). Civitai lists Checkpoints through the download proxy, using the NSFW switch and your saved Civitai key. Each result shows the base model, size and a small preview picture (fetched by the server, because the page only allows same-origin images). **Download to image models** saves into the folder chosen in **Download to**.
+- Download proxy: if a Civitai search or download fails because the proxy dropped out, Anvil retries with the next working proxy from the last **Find working proxies** list (3 tries in all), keeps the one that worked as the active proxy and says so (host and port only).
+- Civitai mature content: with **Show NSFW** on, searches (LoRAs and image models) go to `civitai.red` with every content level; with it off they use `civitai.com` (PG and PG-13). civitai.red links work anywhere civitai.com links do (LoRA link box, model links, the preview picture, the proxy's Civitai-only checks).
+- LoRA and image model downloads (search results, link box, Civitai and Hugging Face) are now normal marketplace downloads: a progress bar with %, MB done / total, speed, time left and **Cancel**, shown at the top of the Marketplace, in Notifications and in Image Generation → LoRAs. They keep going and keep showing after a page refresh, and failures say what happened (for example "The download proxy dropped out").
+
 ## v1.6.2a
 
 - Plugins: a number setting in `plugin.json` with `"widget": "slider"` is now shown as an Anvil slider (label, current value and range) in the plugin's Settings form, using its `min`, `max` and `step` (defaults 0 / 100 / 1). The value shown updates as the slider moves, and the saved value is still a number. Without `widget`, number settings stay number boxes.
