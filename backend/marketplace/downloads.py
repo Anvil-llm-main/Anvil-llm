@@ -70,11 +70,14 @@ _PENDING: dict[tuple[str, ...], asyncio.Future] = {}
 
 
 
-def _proxy_kwargs() -> dict:
-    """v1.6.1: optional download proxy (Settings -> Image Generation -> LoRAs). Downloads only."""
+def _proxy_kwargs(proxy: str | None = None) -> dict:
+    """v1.6.1: optional download proxy (Settings -> Image Generation -> LoRAs). Downloads only.
+
+    v1.6.2b: ``proxy`` overrides the saved proxy for one attempt (automatic fallback).
+    """
     from backend.net_proxy import client_kwargs
 
-    return client_kwargs()
+    return client_kwargs(proxy)
 
 
 def _note_proxy_failure(exc: BaseException) -> None:
@@ -247,6 +250,11 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "part_count": int(job.get("part_count") or 0),
         "current_part": int(job.get("current_part") or 0),
         "parts_label": job.get("parts_label") or "",
+        # v1.6.2b: LoRA / Civitai downloads share this list. kind is "" (GGUF / image model from the
+        # marketplace), "lora" or "checkpoint"; note says when the proxy was switched.
+        "kind": job.get("kind") or "",
+        "note": job.get("note") or "",
+        "title": job.get("title") or "",
     }
 
 
@@ -851,13 +859,18 @@ async def _run_single_download(download_id: str) -> None:
     cancel: asyncio.Event = job["cancel"]
     url = job["url"]
     keep_part = False
-    try:
-        part.parent.mkdir(parents=True, exist_ok=True)
+
+    async def transfer(proxy: str | None = None) -> None:
+        # One attempt. v1.6.2b: ``proxy`` is set only when the automatic proxy fallback retries.
+        nonlocal keep_part
+        keep_part = False
+        _set_job(download_id, downloaded_bytes=0, resumed_bytes=0)
         headers = {"User-Agent": USER_AGENT}
         timeout = httpx.Timeout(connect=30.0, read=120.0, write=60.0, pool=None)
         connections = _clamp_connections(job.get("requested_connections") or download_connections())
         limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits, **_proxy_kwargs()) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits,
+                                     **_proxy_kwargs(proxy)) as client:
             probe = await probe_download(client, url)
             header = probe.get("header") or b""
             safetensors = job.get("format") == "safetensors"
@@ -868,6 +881,8 @@ async def _run_single_download(download_id: str) -> None:
                     raise _http_error(400, INVALID_GGUF_MESSAGE)
                 inspect_gguf_header(header, require_full_header=len(header) >= HEADER_PROBE_BYTES)
             total = int(probe.get("total") or 0)
+            if job.get("max_bytes") and total > int(job["max_bytes"]):
+                raise _http_error(400, f"That file is too large ({formatted_gb(total)}); the limit here is {formatted_gb(int(job['max_bytes']))}.")
             if probe.get("ranges") and connections > 1 and total > piece_bytes():
                 try:
                     await _download_parallel(download_id, client, url, probe, part, connections, cancel)
@@ -881,6 +896,17 @@ async def _run_single_download(download_id: str) -> None:
                     raise
             else:
                 await _download_single(download_id, client, url, probe, part, cancel)
+
+    try:
+        part.parent.mkdir(parents=True, exist_ok=True)
+        if job.get("proxy_fallback"):
+            from backend.net_proxy import run_with_fallback
+
+            _, switched = await run_with_fallback(transfer)
+            if switched:
+                _set_job(download_id, note=switched)
+        else:
+            await transfer()
         _begin_finishing(download_id)
         with open(part, "rb") as handle:
             if job.get("format") == "safetensors":
@@ -891,15 +917,23 @@ async def _run_single_download(download_id: str) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(_move_into_place, part, dest)
         _cleanup_part(part)
-        ensure_folder_registered(Path(job["target_folder"]))
+        on_done = job.get("on_done")
+        if on_done:
+            try:
+                await asyncio.to_thread(on_done, dest)
+            except Exception:  # noqa: BLE001 - the file is in place; the info card is best-effort
+                pass
+        if job.get("kind") != "lora":  # LoRAs live in their own folder, which must not become a model folder
+            ensure_folder_registered(Path(job["target_folder"]))
         # v1.5.9a: done as soon as the file is in place; the library rescan runs afterwards in a
         # thread so it neither delays "completed" nor blocks status polling.
         _set_job(download_id, status="completed", dest_path=str(dest), speed_bps=0, avg_bps=0, message="",
                  downloaded_bytes=dest.stat().st_size, completed_at=time.time())
-        try:
-            await asyncio.to_thread(scan_all_models)
-        except Exception:
-            pass
+        if job.get("kind") != "lora":
+            try:
+                await asyncio.to_thread(scan_all_models)
+            except Exception:
+                pass
     except asyncio.CancelledError:
         _cleanup_part(part)
         _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
@@ -909,15 +943,29 @@ async def _run_single_download(download_id: str) -> None:
         _set_job(download_id, status="error", error=detail or INVALID_GGUF_MESSAGE, speed_bps=0, completed_at=time.time())
     except Exception as exc:  # noqa: BLE001
         _note_proxy_failure(exc)
+        message = _error_text(exc)
         if keep_part:
-            message = f"{exc.__class__.__name__}: {exc}".strip(": ") or "Connection lost."
             _set_job(download_id, status="error", error=f"{message} — start the download again to resume.", speed_bps=0,
                      resumable=True, completed_at=time.time())
         else:
             _cleanup_part(part)
-            _set_job(download_id, status="error", error=str(exc) or "Download failed.", speed_bps=0, completed_at=time.time())
+            _set_job(download_id, status="error", error=message, speed_bps=0, completed_at=time.time())
     finally:
         _TASKS.pop(download_id, None)
+
+
+def formatted_gb(size: int) -> str:
+    return f"{size / 1024 ** 3:.1f} GB"
+
+
+def _error_text(exc: BaseException) -> str:
+    """v1.6.2b: a plain-English error for a failed download. Proxy credentials are never included."""
+    from backend.net_proxy import looks_like_proxy_failure, redact
+
+    if looks_like_proxy_failure(exc):
+        return f"The download proxy dropped out ({exc.__class__.__name__}). Pick another proxy in Image Generation → LoRAs, or turn it off."
+    text = redact(str(exc).strip())
+    return text or (f"{exc.__class__.__name__}: connection lost." if isinstance(exc, httpx.TransportError) else "Download failed.")
 
 
 def _move_into_place(part: Path, dest: Path) -> None:
@@ -1249,6 +1297,56 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
         "current_part": 1 if specs else 0,
         "parts_label": f"{len(specs)} parts" if specs else "",
         "split_parts": specs,
+    }
+    with _LOCK:
+        _JOBS[download_id] = job
+    _TASKS[download_id] = asyncio.create_task(_run_download(download_id))
+    return {"ok": True, "download": _public_job(job)}
+
+
+async def start_direct_download(
+    *,
+    url: str,
+    folder: Path,
+    dest: Path,
+    repo_id: str,
+    filename: str,
+    source: str,
+    kind: str,
+    title: str = "",
+    expected: int = 0,
+    proxy_fallback: bool = False,
+    note: str = "",
+    on_done: Any = None,
+    max_bytes: int = 0,
+    connections: int | None = None,
+) -> dict[str, Any]:
+    """v1.6.2b: run a LoRA / Civitai / Hugging Face .safetensors download as a normal marketplace job,
+    so it gets the same progress bar, speed, ETA, Cancel, refresh-proof status and error text as a GGUF.
+
+    The caller has already chosen ``dest`` (a unique file name inside ``folder``) and resolved ``url``
+    (for Civitai: the signed CDN link, so no API key is stored in the job).
+    """
+    key = download_key(source, repo_id, filename, folder)
+    existing = _active_job_for(key)
+    if existing:
+        return {"ok": True, "download": existing, "deduplicated": True}
+    folder.mkdir(parents=True, exist_ok=True)
+    disk = folder_disk(folder)
+    if expected and disk["free_bytes"] < expected + DISK_HEADROOM:
+        raise _http_error(507, "Not enough free disk space for that download.")
+    download_id = uuid.uuid4().hex[:12]
+    part = folder / DOWNLOAD_DIR_NAME / f"{download_id}.part"
+    part.parent.mkdir(parents=True, exist_ok=True)
+    job = {
+        "id": download_id, "key": key, "source": key[0], "repo_id": repo_id, "filename": filename,
+        "basename": dest.name, "target_folder": str(folder), "dest_path": str(dest), "part_path": str(part),
+        "url": url, "downloaded_bytes": 0, "total_bytes": int(expected or 0), "speed_bps": 0,
+        "status": "downloading", "error": "", "started_at": time.time(), "updated_at": time.time(),
+        "cancel": asyncio.Event(), "radar": None, "requested_connections": connections, "connections": 1,
+        "resumed_pieces": 0, "acknowledged": False, "format": "safetensors", "is_split": False, "part_count": 0,
+        "current_part": 0, "parts_label": "", "split_parts": [], "kind": kind, "title": title, "note": note,
+        "proxy_fallback": bool(proxy_fallback), "on_done": on_done, "max_bytes": int(max_bytes or 0),
     }
     with _LOCK:
         _JOBS[download_id] = job

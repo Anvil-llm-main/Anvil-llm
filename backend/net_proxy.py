@@ -25,6 +25,13 @@ PROXY_TEST_TIMEOUT = 8.0
 PROXY_TEST_CONCURRENCY = 64
 PROXY_MAX_CANDIDATES = 300
 PROXY_KEEP = 25
+FALLBACK_TRIES = 3  # v1.6.2b: total tries (the saved proxy plus up to two others) for a Civitai search / download
+# v1.6.2b: Civitai moved mature content to civitai.red in April 2026 (same account, same /api/v1).
+CIVITAI_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?civitai\.(?:com|red|green)$", re.I)
+
+
+def is_civitai_host(host: str | None) -> bool:
+    return bool(host and CIVITAI_HOST_RE.match(str(host).strip().lower()))
 
 
 def _get() -> str:
@@ -191,9 +198,12 @@ def redact(text: str) -> str:
     return re.sub(r"(socks5h?|https?)://[^@\s/]+@", r"\1://***@", out)
 
 
-def client_kwargs() -> dict:
-    """Extra keyword arguments for httpx.AsyncClient / httpx.Client (empty when no proxy)."""
-    url = _get()
+def client_kwargs(url: str | None = None) -> dict:
+    """Extra keyword arguments for httpx.AsyncClient / httpx.Client (empty when no proxy).
+
+    ``url`` overrides the saved proxy for one call (used while trying the next proxy in a fallback).
+    """
+    url = url or _get()
     if not url:
         return {}
     if url.lower().startswith("socks"):
@@ -203,3 +213,64 @@ def client_kwargs() -> dict:
             raise RuntimeError("A SOCKS5 proxy needs the 'socksio' Python package (pip install socksio), "
                                "which the next update installs. Use an HTTP proxy until then.") from None
     return {"proxy": url}
+
+
+# ------------------------------------------------------------------ v1.6.2b: automatic fallback
+def host_port(url: str | None) -> str:
+    """``host:port`` of a proxy URL for messages. Never includes the scheme, user name or password."""
+    parts = urlsplit(str(url or ""))
+    if not parts.hostname:
+        return ""
+    return f"{parts.hostname}:{parts.port}" if parts.port else parts.hostname
+
+
+def _socks_ok() -> bool:
+    try:
+        import socksio  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def next_candidate(tried: set[str]) -> str | None:
+    """Next proxy from the last "Find working proxies" result that has not been tried yet."""
+    socks = _socks_ok()
+    tried_hosts = {host_port(t) for t in tried}
+    for row in found_proxies():
+        url = row["url"]
+        if url in tried or host_port(url) in tried_hosts or (url.startswith("socks") and not socks):
+            continue
+        return url
+    return None
+
+
+async def run_with_fallback(call, tries: int = FALLBACK_TRIES) -> tuple[object, str]:
+    """Await ``call(proxy_url_or_None)``. If it fails because the saved proxy dropped out, retry with
+    the next found proxy (up to ``tries`` runs in all). The proxy that worked is saved as the active
+    one. Returns ``(result, note)``; ``note`` is "" unless the proxy was switched.
+    """
+    saved = _get()
+    tried: set[str] = {saved} if saved else set()
+    current: str | None = None  # None = use the saved proxy
+    for attempt in range(1, max(1, tries) + 1):
+        try:
+            result = await call(current)
+        except Exception as exc:  # noqa: BLE001
+            if not saved or not looks_like_proxy_failure(exc):
+                raise
+            mark_failed(f"{exc.__class__.__name__}: {exc}")
+            nxt = next_candidate(tried) if attempt < tries else None
+            if not nxt:
+                raise
+            tried.add(nxt)
+            current = nxt
+            continue
+        if current:
+            try:
+                set_proxy(current)
+            except ValueError:
+                return result, ""
+            return result, (f"The proxy dropped out, so Anvil switched to {host_port(current)} "
+                            f"(try {attempt} of {tries}).")
+        return result, ""
+    raise RuntimeError("proxy fallback exhausted")  # pragma: no cover

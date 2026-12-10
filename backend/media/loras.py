@@ -25,7 +25,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -454,34 +454,41 @@ async def _search_hf(q: str, nsfw: bool, limit: int) -> list[dict]:
     return out
 
 
-async def _search_civitai(q: str, nsfw: bool, limit: int) -> list[dict]:
-    from backend.net_proxy import client_kwargs, redact
+CIVITAI_TYPES = {"lora": "LORA", "checkpoint": "Checkpoint"}
+# Civitai browsing levels (bit flags): 1 PG, 2 PG-13, 4 R, 8 X, 16 XXX. SFW = 3, everything = 31.
+SFW_LEVEL, ALL_LEVELS = 3, 31
+PREVIEW_MAX_BYTES = 4 * 1024 * 1024
+_PREVIEW_CACHE: dict[str, tuple[bytes, str]] = {}
+_PREVIEW_SLOTS = asyncio.Semaphore(4)
 
-    params = {"types": "LORA", "limit": str(limit), "nsfw": "true" if nsfw else "false", "sort": "Most Downloaded"}
-    if q:
-        params["query"] = q
+
+def civitai_site(nsfw: bool) -> str:
+    """v1.6.2b: civitai.com shows PG / PG-13 only since April 2026; mature content lives on civitai.red."""
+    return "https://civitai.red" if nsfw else "https://civitai.com"
+
+
+def _civitai_headers() -> dict:
     headers = {"User-Agent": USER_AGENT}
     key = civitai_key()
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    try:
-        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers=headers, **client_kwargs()) as client:
-            resp = await client.get("https://civitai.com/api/v1/models", params=params)
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=redact(
-            f"Could not reach Civitai ({exc.__class__.__name__}). Civitai is blocked in the UK: pick a download proxy in "
-            "Image Generation → LoRAs → Civitai key and download proxy.")) from None
-    if resp.status_code == 451 or resp.status_code == 403:
-        raise HTTPException(status_code=502, detail="Civitai refused the request from this network (UK block?). Pick a download proxy.")
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"Civitai search returned HTTP {resp.status_code}.")
-    try:
-        items = (resp.json() or {}).get("items") or []
-    except ValueError:
-        raise HTTPException(status_code=502, detail="Civitai returned a page that is not JSON (a proxy or block page?).") from None
+    return headers
+
+
+def _preview_url(raw: str) -> str:
+    """Civitai picture -> a small same-origin thumbnail URL (the page CSP only allows our own images)."""
+    from urllib.parse import quote
+
+    if not raw:
+        return ""
+    return "/api/loras/preview?u=" + quote(re.sub(r"/width=\d+", "/width=320", raw, count=1), safe="")
+
+
+def _civitai_rows(items: list, nsfw: bool, site: str) -> list[dict]:
     out = []
     for item in items:
-        is_nsfw = bool(item.get("nsfw")) or int(item.get("nsfwLevel") or 0) > 1
+        level = int(item.get("nsfwLevel") or 0)
+        is_nsfw = bool(item.get("nsfw")) or level > SFW_LEVEL
         if is_nsfw and not nsfw:
             continue
         versions = item.get("modelVersions") or []
@@ -490,36 +497,114 @@ async def _search_civitai(q: str, nsfw: bool, limit: int) -> list[dict]:
             continue
         preview = ""
         for image in version.get("images") or []:
-            if image.get("type", "image") == "image" and (nsfw or int(image.get("nsfwLevel") or 1) <= 1):
-                preview = str(image.get("url") or "")
+            if image.get("type", "image") == "image" and (nsfw or int(image.get("nsfwLevel") or 1) <= 2):
+                preview = _preview_url(str(image.get("url") or ""))
                 break
+        files = [f for f in version.get("files") or [] if str(f.get("name") or "").lower().endswith(SUFFIX)]
+        file = next((f for f in files if f.get("primary")), files[0] if files else {})
+        link = f"{site}/models/{item['id']}?modelVersionId={version['id']}"
         out.append({
             "id": f"civitai:{item['id']}", "source": "civitai", "title": str(item.get("name") or "")[:160], "nsfw": is_nsfw,
             "base_model": str(version.get("baseModel") or ""), "downloads": int((item.get("stats") or {}).get("downloadCount") or 0),
-            "likes": int((item.get("stats") or {}).get("thumbsUpCount") or 0), "file": str(version.get("name") or ""),
+            "likes": int((item.get("stats") or {}).get("thumbsUpCount") or 0), "file": str(file.get("name") or version.get("name") or ""),
+            "size_bytes": int(float(file.get("sizeKB") or 0) * 1024), "type": str(item.get("type") or ""),
             "trained_words": [str(w) for w in (version.get("trainedWords") or [])][:8],
-            "page_url": f"https://civitai.com/models/{item['id']}?modelVersionId={version['id']}",
-            "download_url": f"https://civitai.com/models/{item['id']}?modelVersionId={version['id']}", "preview": preview,
+            "page_url": link, "download_url": link, "preview": preview,
         })
     return out
 
 
+async def _search_civitai(q: str, nsfw: bool, limit: int, types: str = "LORA") -> tuple[list[dict], str]:
+    """Civitai search for ``types`` (LORA or Checkpoint). Returns (rows, note); the note says when the
+    download proxy was switched automatically (v1.6.2b)."""
+    from backend.net_proxy import client_kwargs, redact, run_with_fallback
+
+    site = civitai_site(nsfw)
+    params = {"types": types, "limit": str(limit), "sort": "Most Downloaded",
+              "nsfw": "true" if nsfw else "false", "browsingLevel": str(ALL_LEVELS if nsfw else SFW_LEVEL)}
+    if q:
+        params["query"] = q
+    headers = _civitai_headers()
+
+    async def call(proxy: str | None) -> httpx.Response:
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers=headers, **client_kwargs(proxy)) as client:
+            return await client.get(f"{site}/api/v1/models", params=params)
+
+    try:
+        resp, note = await run_with_fallback(call)
+    except httpx.HTTPError as exc:
+        from backend.net_proxy import looks_like_proxy_failure
+
+        hint = ("The download proxy dropped out and no other working proxy worked. Open Image Generation → LoRAs → Civitai key and "
+                "download proxy, press Find working proxies and pick one.") if looks_like_proxy_failure(exc) else (
+            "Civitai is blocked in the UK: pick a download proxy in Image Generation → LoRAs → Civitai key and download proxy.")
+        raise HTTPException(status_code=502, detail=redact(f"Could not reach Civitai ({exc.__class__.__name__}). {hint}")) from None
+    if resp.status_code == 451 or resp.status_code == 403:
+        raise HTTPException(status_code=502, detail="Civitai refused the request from this network (UK block?). Pick a download proxy.")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"Civitai search returned HTTP {resp.status_code}.")
+    try:
+        items = (resp.json() or {}).get("items") or []
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Civitai returned a page that is not JSON (a proxy or block page?).") from None
+    return _civitai_rows(items, nsfw, site), note
+
+
+@router.get("/preview")
+async def api_preview(u: str = Query(..., max_length=1200)):
+    """v1.6.2b: thumbnail of a Civitai picture, fetched by the server (through the download proxy) because
+    the browser's CSP only allows same-origin images and Civitai is blocked in the UK."""
+    from fastapi.responses import Response
+
+    from backend.net_proxy import client_kwargs, is_civitai_host
+
+    parts = urlsplit(u)
+    if parts.scheme != "https" or not is_civitai_host(parts.hostname):
+        raise HTTPException(status_code=400, detail="Only Civitai pictures can be previewed.")
+    cached = _PREVIEW_CACHE.get(u)
+    if cached is None:
+        try:
+            async with _PREVIEW_SLOTS:
+                async with httpx.AsyncClient(timeout=20.0, follow_redirects=False, headers={"User-Agent": USER_AGENT}, **client_kwargs()) as client:
+                    resp = await client.get(u)
+        except Exception:  # noqa: BLE001 - includes a missing socksio; the card just shows no picture
+            raise HTTPException(status_code=404, detail="No preview.") from None
+        kind = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+        if resp.status_code != 200 or not kind.startswith("image/") or "svg" in kind or len(resp.content) > PREVIEW_MAX_BYTES:
+            raise HTTPException(status_code=404, detail="No preview.")
+        cached = (resp.content, kind)
+        if len(_PREVIEW_CACHE) >= 200:
+            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)))
+        _PREVIEW_CACHE[u] = cached
+    return Response(content=cached[0], media_type=cached[1], headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/search")
 async def api_search(q: str = Query(default="", max_length=200), source: str = Query(default="huggingface", max_length=20),
-                     nsfw: bool = False, limit: int = Query(default=24, ge=1, le=50)) -> dict:
-    """v1.6.2: LoRA search for the Marketplace. Results download with POST /api/loras/download."""
+                     nsfw: bool = False, limit: int = Query(default=24, ge=1, le=50),
+                     type: str = Query(default="lora", max_length=12)) -> dict:
+    """v1.6.2: LoRA search for the Marketplace. Results download with POST /api/loras/download.
+
+    v1.6.2b: ``type=checkpoint`` (Civitai only) lists image models; ``nsfw=true`` searches civitai.red.
+    """
+    kind = type.lower().strip()
+    if kind not in CIVITAI_TYPES:
+        raise HTTPException(status_code=400, detail="type must be lora or checkpoint.")
     src = source.lower().strip()
+    note = ""
     if src in {"hf", "huggingface"}:
+        if kind != "lora":
+            raise HTTPException(status_code=400, detail="Hugging Face image models are listed by the normal marketplace search.")
         try:
             results = await _search_hf(q.strip(), nsfw, limit)
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Could not reach Hugging Face ({exc.__class__.__name__}).") from None
         src = "huggingface"
     elif src == "civitai":
-        results = await _search_civitai(q.strip(), nsfw, limit)
+        results, note = await _search_civitai(q.strip(), nsfw, limit, CIVITAI_TYPES[kind])
     else:
         raise HTTPException(status_code=400, detail="source must be huggingface or civitai.")
-    return {"source": src, "q": q, "nsfw": nsfw, "results": results, "count": len(results)}
+    return {"source": src, "type": kind, "q": q, "nsfw": nsfw, "results": results, "count": len(results), "note": note}
 
 
 # ------------------------------------------------------------------ API: chunked upload
@@ -618,18 +703,33 @@ def upload_cancel(upload_id: str) -> dict:
 
 
 # ------------------------------------------------------------------ API: download by link
-_JOBS: dict[str, dict] = {}
-_CIVITAI_RE = re.compile(r"^(?:www\.)?civitai\.(?:com|green)$", re.I)
+# v1.6.2b: downloads are normal marketplace jobs (backend.marketplace.downloads), so LoRA and image-model
+# downloads share the GGUF progress bar, speed, ETA, Cancel and refresh-proof status.
 _HF_HOSTS = {"huggingface.co", "hf.co"}
+_LORA_TYPES = {"", "lora", "locon", "dora", "lycoris"}
+_CHECKPOINT_TYPES = {"", "checkpoint"}
 
 
-def _public_job(job: dict) -> dict:
-    return {k: v for k, v in job.items() if not k.startswith("_")}
+def _civitai_origin(host: str) -> str:
+    return "https://" + re.sub(r"^www\.", "", host.lower())
 
 
-async def _civitai_resolve(client: httpx.AsyncClient, url: str) -> dict:
+async def _civitai_get(client: httpx.AsyncClient, host: str, path: str, headers: dict) -> httpx.Response:
+    """GET from the link's own Civitai site; a 404 is retried on the sister site (.com <-> .red)."""
+    origin = _civitai_origin(host)
+    resp = await client.get(f"{origin}{path}", headers=headers)
+    if resp.status_code == 404 and origin in {"https://civitai.com", "https://civitai.red"}:
+        other = "https://civitai.red" if origin.endswith(".com") else "https://civitai.com"
+        retry = await client.get(f"{other}{path}", headers=headers)
+        if retry.status_code < 400:
+            return retry
+    return resp
+
+
+async def _civitai_resolve(client: httpx.AsyncClient, url: str, kind: str = "lora") -> dict:
     """Civitai model/version link -> download URL + info card from the model card API."""
     parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
     qs = parse_qs(parts.query)
     version = None
     m = re.search(r"/api/download/models/(\d+)", parts.path)
@@ -637,15 +737,12 @@ async def _civitai_resolve(client: httpx.AsyncClient, url: str) -> dict:
         version = m.group(1)
     elif qs.get("modelVersionId"):
         version = qs["modelVersionId"][0]
-    headers = {"User-Agent": USER_AGENT}
-    key = civitai_key()
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    headers = _civitai_headers()
     if version is None:
         m = re.search(r"/models/(\d+)", parts.path)
         if not m:
             raise ValueError("That Civitai link doesn't name a model. Paste the model page link.")
-        resp = await client.get(f"https://civitai.com/api/v1/models/{m.group(1)}", headers=headers)
+        resp = await _civitai_get(client, host, f"/api/v1/models/{m.group(1)}", headers)
         if resp.status_code >= 400:
             raise ValueError(f"Civitai returned {resp.status_code} for that model.")
         versions = resp.json().get("modelVersions") or []
@@ -654,7 +751,7 @@ async def _civitai_resolve(client: httpx.AsyncClient, url: str) -> dict:
         card = versions[0]
         card.setdefault("model", resp.json())
     else:
-        resp = await client.get(f"https://civitai.com/api/v1/model-versions/{version}", headers=headers)
+        resp = await _civitai_get(client, host, f"/api/v1/model-versions/{version}", headers)
         if resp.status_code >= 400:
             raise ValueError(f"Civitai returned {resp.status_code} for that version.")
         card = resp.json()
@@ -663,16 +760,43 @@ async def _civitai_resolve(client: httpx.AsyncClient, url: str) -> dict:
         raise ValueError("That Civitai version has no .safetensors file.")
     file = next((f for f in files if f.get("primary")), files[0])
     model = card.get("model") or {}
-    if str(model.get("type") or "").lower() not in {"", "lora", "locon", "dora", "lycoris"}:
-        raise ValueError(f"That Civitai model is a {model.get('type')}, not a LoRA.")
-    dl = str(file.get("downloadUrl") or f"https://civitai.com/api/download/models/{card.get('id')}")
+    mtype = str(model.get("type") or "").lower()
+    if kind == "checkpoint":
+        if mtype not in _CHECKPOINT_TYPES:
+            raise ValueError(f"That Civitai model is a {model.get('type')}, not an image model (Checkpoint).")
+    elif mtype not in _LORA_TYPES:
+        hint = " Download it from Marketplace → Image models." if mtype == "checkpoint" else ""
+        raise ValueError(f"That Civitai model is a {model.get('type')}, not a LoRA.{hint}")
+    dl = str(file.get("downloadUrl") or f"{_civitai_origin(host)}/api/download/models/{card.get('id')}")
     info = {
         "base_model": _family_from_text(str(card.get("baseModel") or "")),
         "trigger_words": [str(t)[:120] for t in card.get("trainedWords") or []][:12],
         "source_url": url, "title": str(model.get("name") or card.get("name") or "")[:120], "from": "civitai",
     }
     return {"url": dl, "filename": str(file.get("name")), "size": int(float(file.get("sizeKB") or 0) * 1024),
-            "headers": headers, "info": info}
+            "headers": headers, "info": info, "repo_id": f"civitai:{model.get('id') or card.get('modelId') or card.get('id')}",
+            "title": info["title"]}
+
+
+async def _civitai_signed_link(client: httpx.AsyncClient, plan: dict) -> str:
+    """Civitai download URLs redirect to a signed CDN link. Follow that one hop here, with the API key, so the
+    job itself never holds the key and the CDN does not get an Authorization header."""
+    resp = await client.get(plan["url"], headers=plan["headers"], follow_redirects=False)
+    if resp.status_code in (401, 403):
+        raise ValueError("Civitai refused the download. Add your Civitai API key (it may need a login for this model).")
+    if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+        target = urljoin(plan["url"], resp.headers["location"])
+        tparts = urlsplit(target)
+        if tparts.scheme != "https":
+            raise ValueError("Civitai gave an unexpected download link.")
+        from backend.net_proxy import is_civitai_host
+
+        if is_civitai_host(tparts.hostname) and "/login" in tparts.path:
+            raise ValueError("Civitai asks you to log in for this model. Add your Civitai API key in the proxy and key settings.")
+        return target
+    if resp.status_code >= 400:
+        raise ValueError(f"Civitai returned HTTP {resp.status_code} for the download.")
+    raise ValueError("Civitai did not give a download link for that file.")
 
 
 def _hf_resolve(url: str) -> dict:
@@ -683,114 +807,87 @@ def _hf_resolve(url: str) -> dict:
     headers = {"User-Agent": USER_AGENT}
     repo = "/".join(path.strip("/").split("/")[:2])
     return {"url": f"https://huggingface.co{path}", "filename": unquote(path.rsplit("/", 1)[-1]), "size": 0, "headers": headers,
-            "info": {"source_url": url, "from": "huggingface", "title": repo}}
-
-
-async def _run_download(job: dict, folder: Path) -> None:
-    from backend.net_proxy import client_kwargs, redact
-
-    part = None
-    try:
-        timeout = httpx.Timeout(connect=30.0, read=120.0, write=60.0, pool=None)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, **client_kwargs()) as client:
-            host = (urlsplit(job["url"]).hostname or "").lower()
-            if _CIVITAI_RE.match(host):
-                plan = await _civitai_resolve(client, job["url"])
-            elif host in _HF_HOSTS:
-                plan = _hf_resolve(job["url"])
-            else:
-                raise ValueError("Only Hugging Face and Civitai links are supported.")
-            stem = _unique(folder, _safe_name(plan["filename"]))
-            job.update(name=stem, total=plan["size"] or 0, status="downloading")
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / PART_DIR).mkdir(mode=0o700, exist_ok=True)
-            part = folder / PART_DIR / f"{job['id']}.part"
-            async with client.stream("GET", plan["url"], headers=plan["headers"]) as resp:
-                if resp.status_code in (401, 403) and _CIVITAI_RE.match(host):
-                    raise ValueError("Civitai refused the download. Add your Civitai API key (it may need a login for this model).")
-                if resp.status_code >= 400:
-                    raise ValueError(f"The download returned HTTP {resp.status_code}.")
-                total = int(resp.headers.get("content-length") or 0) or job["total"]
-                if total > MAX_LORA_BYTES:
-                    raise ValueError("That file is too large for a LoRA (over 8 GB).")
-                job["total"] = total
-                first = True
-                with open(part, "wb") as out:
-                    async for chunk in resp.aiter_bytes(1024 * 1024):
-                        if job["_cancel"].is_set():
-                            raise asyncio.CancelledError
-                        if first and len(chunk) >= 9:
-                            length = int.from_bytes(chunk[:8], "little")
-                            if not (2 <= length <= 100 * 1024 * 1024) or chunk[8:9] != b"{":
-                                raise ValueError("The download is not a .safetensors file (maybe a login page).")
-                            first = False
-                        out.write(chunk)
-                        job["received"] += len(chunk)
-                        if job["received"] > MAX_LORA_BYTES:
-                            raise ValueError("That file is too large for a LoRA (over 8 GB).")
-            read_header(part)
-            final = folder / f"{_unique(folder, stem)}{SUFFIX}"
-            os.replace(part, final)
-            part = None
-            info = {k: v for k, v in plan["info"].items() if v}
-            if info.get("base_model") in (None, "unknown"):
-                info.pop("base_model", None)
-            write_info(folder, final.stem, info)
-            job.update(status="done", name=final.stem)
-            from backend.net_proxy import clear_failed
-
-            clear_failed()
-    except asyncio.CancelledError:
-        job.update(status="cancelled")
-    except Exception as exc:  # noqa: BLE001
-        from backend.net_proxy import looks_like_proxy_failure, mark_failed
-
-        message = redact(str(exc) or exc.__class__.__name__)[:300]
-        if looks_like_proxy_failure(exc):
-            mark_failed(f"{exc.__class__.__name__}: {exc}")
-            message = f"The download proxy failed ({message}). Pick another proxy or turn it off."[:300]
-            job["proxy_failed"] = True
-        job.update(status="error", error=message)
-    finally:
-        if part is not None:
-            with contextlib.suppress(OSError):
-                Path(part).unlink()
-        job["finished_at"] = time.time()
+            "info": {"source_url": url, "from": "huggingface", "title": repo}, "repo_id": repo, "title": repo}
 
 
 class DownloadBody(BaseModel):
     url: str = Field(max_length=2000)
     server: str | None = Field(default=None, max_length=120)
+    kind: str = Field(default="lora", max_length=12)  # v1.6.2b: "lora" or "checkpoint" (image model)
+    target_folder: str | None = Field(default=None, max_length=1000)  # checkpoints: the marketplace "Download to" folder
 
 
 @router.post("/download")
 async def api_download(body: DownloadBody) -> dict:
+    from backend.marketplace.downloads import (
+        COMPONENT_SUFFIXES,
+        _unique_dest,
+        resolve_download_folder,
+        start_direct_download,
+    )
+    from backend.models.uploader import sanitize_filename
+    from backend.net_proxy import client_kwargs, is_civitai_host, run_with_fallback
+
     url = body.url.strip()
+    kind = body.kind.lower().strip()
+    if kind not in {"lora", "checkpoint"}:
+        raise HTTPException(status_code=400, detail="kind must be lora or checkpoint.")
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise HTTPException(status_code=400, detail="Paste an https:// link from Hugging Face or Civitai.")
     host = parts.hostname.lower()
-    if not (_CIVITAI_RE.match(host) or host in _HF_HOSTS):
+    civitai = is_civitai_host(host)
+    if not (civitai or host in _HF_HOSTS):
         raise HTTPException(status_code=400, detail="Only Hugging Face and Civitai links are supported.")
-    folder = lora_dir_for(_server(body.server))
-    job = {"id": uuid.uuid4().hex[:12], "url": url, "status": "starting", "received": 0, "total": 0, "name": "",
-           "error": "", "started_at": time.time(), "_cancel": asyncio.Event()}
-    _JOBS[job["id"]] = job
-    for old in [k for k, v in _JOBS.items() if v.get("finished_at") and time.time() - v["finished_at"] > 3600]:
-        _JOBS.pop(old, None)
-    job["_task"] = asyncio.get_running_loop().create_task(_run_download(job, folder))
-    return _public_job(job)
+    if kind == "checkpoint" and not civitai:
+        raise HTTPException(status_code=400, detail="Hugging Face image models download from the normal marketplace list.")
 
+    note = ""
+    try:
+        if civitai:
+            async def resolve(proxy: str | None) -> dict:
+                timeout = httpx.Timeout(connect=30.0, read=60.0, write=30.0, pool=None)
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, **client_kwargs(proxy)) as client:
+                    plan = await _civitai_resolve(client, url, kind)
+                    plan["signed_url"] = await _civitai_signed_link(client, plan)
+                    return plan
 
-@router.get("/downloads")
-def api_downloads() -> dict:
-    return {"jobs": [_public_job(j) for j in _JOBS.values()]}
+            plan, note = await run_with_fallback(resolve)
+            plan["url"] = plan.pop("signed_url")
+        else:
+            plan = _hf_resolve(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except httpx.HTTPError as exc:
+        from backend.net_proxy import looks_like_proxy_failure, mark_failed, redact
 
+        if looks_like_proxy_failure(exc):
+            mark_failed(f"{exc.__class__.__name__}: {exc}")
+            raise HTTPException(status_code=502, detail="The download proxy dropped out and the other proxies didn't work either. "
+                                "Find working proxies and pick one.") from None
+        raise HTTPException(status_code=502, detail=redact(f"Could not reach the download site ({exc.__class__.__name__}).")) from None
 
-@router.delete("/downloads/{job_id}")
-def api_cancel_download(job_id: str) -> dict:
-    job = _JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Download not found.")
-    job["_cancel"].set()
-    return _public_job(job)
+    if kind == "lora":
+        folder = lora_dir_for(_server(body.server))
+        stem = _unique(folder, _safe_name(plan["filename"]))
+        dest = folder / f"{stem}{SUFFIX}"
+        info = {k: v for k, v in plan["info"].items() if v}
+        if info.get("base_model") in (None, "unknown"):
+            info.pop("base_model", None)
+
+        def on_done(final: Path) -> None:
+            write_info(final.parent, final.stem, info)
+
+        max_bytes = MAX_LORA_BYTES
+    else:
+        folder = resolve_download_folder(body.target_folder)
+        name = sanitize_filename(Path(plan["filename"]).name, COMPONENT_SUFFIXES, verb="downloaded")
+        dest = _unique_dest(folder / name)
+        on_done = None
+        max_bytes = 0
+    result = await start_direct_download(
+        url=plan["url"], folder=folder, dest=dest, repo_id=plan["repo_id"], filename=plan["filename"],
+        source="civitai" if civitai else "huggingface", kind=kind, title=plan.get("title") or "",
+        expected=plan["size"], proxy_fallback=civitai, note=note, on_done=on_done, max_bytes=max_bytes)
+    result["note"] = note
+    return result
