@@ -32,15 +32,16 @@ def test_version():
 
 
 def test_general_advanced_split():
+    # v1.6.0: Settings has more tabs; General and Advanced still exist.
     assert 'data-settings-tab="general"' in INDEX and 'data-settings-tab="advanced"' in INDEX
-    assert card_ids(panel("general")) == [
-        "license-card", "appearance-card", "access-security-card",
-        "supervision-card", "updates-card", "backup-card",
-    ]
-    adv = card_ids(panel("advanced"))
-    for cid in ["web-interface-card", "unified-router-card", "inference-key-card", "status-key-card", "switching-card",
-                "storage-card", "radar-card", "log-management-card", "mqtt-card", "tls-card", "danger-card", "engines-card"]:
-        assert cid in adv
+    assert card_ids(panel("general")) == ["license-card", "appearance-card", "supervision-card", "backup-card"]
+    everywhere = []
+    for name in ("general", "security", "updates", "servers", "engines", "plugins", "advanced"):
+        everywhere += card_ids(panel(name))
+    for cid in ["access-security-card", "updates-card", "web-interface-card", "unified-router-card", "inference-key-card",
+                "status-key-card", "switching-card", "storage-card", "radar-card", "log-management-card", "mqtt-card",
+                "tls-card", "danger-card", "engines-card", "plugins-card"]:
+        assert cid in everywhere
 
 
 def test_collapsible_and_deeplink():

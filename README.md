@@ -1,8 +1,8 @@
 # Anvil-LLM
 
-A self-contained control panel for running and managing local `llama.cpp` / `llama-server` inference instances.
+A self-contained control panel for running and managing local `llama.cpp` / `llama-server` inference instances: live telemetry, server control, model library and downloads, a unified OpenAI-compatible `/v1` router, image / speech services, cluster (RPC) workers, sign-in, self-update, and (from v1.6.0) plugins.
 
-v1.0 is the application shell and main layout only. Live telemetry, process control, model scanning, auth, and updates arrive in later slices.
+Free covers one llama server on one GPU. Pro (licence key, checked offline) adds more servers, standby models, failover, multi-GPU placement, dynamic switching and Cluster Control.
 
 ## Requirements
 
@@ -22,7 +22,18 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.5.9x"}`.
+`GET /api/health` should return `{"status": "ok", "version": "1.6.0"}` (the version of the build you are running).
+
+### systemd
+
+When Anvil-LLM runs as a systemd service it installs its drop-ins at startup if it can write to `/etc/systemd/system/<unit>.d/` (it usually runs as root): `keep-llama.conf` (llama-server keeps running across restarts), `graceful-shutdown.conf` (stop waits at most 15 seconds) and `anvil-name.conf` (the service is described as "Anvil-LLM" instead of "LLM Dash"). If it can't, the log says so; run `sudo bash deploy/install-systemd-dropins.sh` (default unit `llm-dash.service`, or pass the unit name) from the install folder instead. The unit file name stays `llm-dash.service`.
+
+## v1.6.0 highlights
+
+- **Plugins.** Plugins live in `data/plugins/<id>/` and are managed in **Settings → Plugins**: turn them on or off, edit their settings, read their logs, open their panel, uninstall. The **catalogue** lists plugins from the Anvil plugins repository; only plugins signed by Anvil are listed. Every plugin's signature (`plugin.sig`, Ed25519 over a SHA-256 list of its files) is checked when it is installed and every time Anvil-LLM starts. A plugin you install by hand from a zip (`<id>_free.zip` or `<id>_pro.zip`) that is not signed, or whose files no longer match its signature, can still be installed after a large "Not approved by Anvil" warning, and always runs as Free. Pro plugins need a Pro licence; plugins signed by anyone other than Anvil are Free only. A plugin that crashes is stopped and marked Failed without taking Anvil-LLM down. Plugin web routes are served under `/api/plugins/<id>/`.
+- **MCP (built-in plugin).** Anvil-LLM can connect to MCP servers, by URL (streamable HTTP or SSE) or as a local command on the Anvil host (stdio), and offer their tools to models. In **Settings → Plugins**, turn on **MCP** and add servers in its panel. Tools are offered on `/v1/chat/completions` when the request has `"anvil_tools": true` or the header `X-Anvil-Tools: on` (or always, in **Plugin tools** settings). Anvil runs the tool calls and returns the final answer. Tools that change things only run if you allow them.
+- **Settings tabs.** Settings is split into General, Security, Updates, Servers & API, Engines, Plugins and Advanced.
+- **Licence checks.** Pro features are now also enforced by the server, not just the UI: standby models, failover and multi-GPU placement are ignored on Free, and Free can create only one llama server. The licence expiry is checked in the background (offline). You get a warning 14, 7, 3 and 1 days before it ends; when it ends, servers beyond the Free allowance stop gracefully (the primary keeps running, nothing is deleted) and they start again when you add a renewed key.
 
 ## v1.5.9p highlights
 
@@ -300,3 +311,5 @@ llama.cpp channels: *Stable* follows the `latest` GitHub release (`v1.1.x`, whos
 | v1.6 | Optional unified `/v1` router |
 | v1.7 | Secure auth |
 | v1.8 | Dashboard self-update and `llama.cpp` core sync |
+
+(The table above was the original plan. The current release is v1.6.0: see the highlights above and `CHANGELOG.md`.)

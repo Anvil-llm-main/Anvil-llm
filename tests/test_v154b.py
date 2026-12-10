@@ -85,17 +85,15 @@ def test_settings_grid_is_uniform_single_column():
 
 
 def test_settings_cards_same_full_width_both_tabs():
+    # v1.6.0: Settings has more tabs; check every card is still in one of them.
     general_ids = re.findall(r'<article[^>]*\bid="([^"]+)"', _panel("general"))
-    advanced_ids = re.findall(r'<article[^>]*\bid="([^"]+)"', _panel("advanced"))
-    assert general_ids == [
-        "license-card",
-        "appearance-card",
-        "access-security-card",
-        "supervision-card",
-        "updates-card",
-        "backup-card",
-    ]
+    advanced_ids = []
+    for name in ("security", "updates", "servers", "engines", "plugins", "advanced"):
+        advanced_ids += re.findall(r'<article[^>]*\bid="([^"]+)"', _panel(name))
+    assert general_ids == ["license-card", "appearance-card", "supervision-card", "backup-card"]
     for cid in [
+        "access-security-card",
+        "updates-card",
         "web-interface-card",
         "unified-router-card",
         "inference-key-card",
