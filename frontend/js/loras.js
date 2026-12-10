@@ -5,6 +5,8 @@
    and Civitai / Hugging Face link downloads. Secrets (Civitai key, proxy) are write-only.
    No inline scripts or styles (CSP). */
 
+import { trackDownloadJob } from "./marketplace.js";
+
 const STORE_KEY = "anvil-lora-picks"; // { name: { on: bool, w: number } }
 const MAX_ACTIVE_DEFAULT = 6;
 const FAMILY_OPTIONS = [
@@ -273,28 +275,54 @@ async function uploadFile(file) {
   }
 }
 
+/* v1.6.2b: LoRA downloads are marketplace jobs (/api/marketplace/downloads, kind "lora"): same progress,
+   speed, ETA and Cancel as a GGUF download, and they survive a page refresh. */
+function fmtEta(seconds) {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n < 60) return `${Math.max(1, Math.round(n))}s left`;
+  if (n < 3600) return `${Math.floor(n / 60)}m ${String(Math.round(n % 60)).padStart(2, "0")}s left`;
+  return `${Math.floor(n / 3600)}h ${String(Math.round((n % 3600) / 60)).padStart(2, "0")}m left`;
+}
+
+function isRunning(j) {
+  return ["downloading", "starting", "finalising"].includes(j.status);
+}
+
 function renderJobs(jobs) {
   const box = $("lora-jobs");
   if (!box) return;
-  const recent = (jobs || []).filter((j) => j.status !== "done" || Date.now() / 1000 - (j.finished_at || 0) < 30);
+  const now = Date.now() / 1000;
+  const recent = (jobs || []).filter((j) => j.kind === "lora" && (isRunning(j)
+    || (j.status === "completed" && now - (j.completed_at || 0) < 30)
+    || (j.status === "error" && now - (j.completed_at || 0) < 600)));
   box.innerHTML = recent.map((j) => {
-    const pct = j.total ? Math.floor((j.received / j.total) * 100) : 0;
-    const label = j.status === "downloading" ? (j.total ? `${pct}% · ${fmtBytes(j.received)} of ${fmtBytes(j.total)}` : fmtBytes(j.received))
-      : j.status === "error" ? j.error : j.status;
-    return `<div class="lora-job lora-job-${esc(j.status)}"><span>${esc(j.name || j.url)}</span>
-      ${j.status === "downloading" ? `<progress max="100" value="${pct}"></progress>` : ""}<span class="hint">${esc(label)}</span>
-      ${["downloading", "starting"].includes(j.status) ? `<button type="button" class="btn btn-ghost btn-compact" data-lora-cancel="${esc(j.id)}">Cancel</button>` : ""}</div>`;
+    const pct = Math.max(0, Math.min(100, Math.floor(Number(j.percent) || 0)));
+    const total = j.total_bytes ? fmtBytes(j.total_bytes) : "unknown size";
+    let label = j.status;
+    if (j.status === "downloading") {
+      const eta = fmtEta(j.eta_seconds);
+      label = `${pct}% · ${fmtBytes(j.downloaded_bytes)} of ${total} · ${fmtBytes(j.avg_bps || j.speed_bps)}/s${eta ? ` · ${eta}` : ""}`;
+    } else if (j.status === "finalising") label = j.message || "Finishing…";
+    else if (j.status === "error") label = j.error || "Download failed.";
+    else if (j.status === "completed") label = "Done";
+    const bar = isRunning(j) ? `<progress max="100" value="${pct}" aria-label="Download progress"></progress>` : "";
+    const cancel = isRunning(j) ? `<button type="button" class="btn btn-ghost btn-compact" data-lora-cancel="${esc(j.id)}">Cancel</button>` : "";
+    const note = j.note ? `<span class="hint">${esc(j.note)}</span>` : "";
+    return `<div class="lora-job lora-job-${esc(j.status)}"><span>${esc(j.title || j.basename)}</span>
+      ${bar}<span class="hint">${esc(label)}</span>${note}${cancel}</div>`;
   }).join("");
 }
 
 async function pollJobs() {
   clearTimeout(jobTimer);
   try {
-    const res = await ctx.api("/api/loras/downloads");
-    const jobs = res.jobs || [];
+    const res = await ctx.api("/api/marketplace/downloads");
+    const jobs = res.downloads || [];
     renderJobs(jobs);
-    const running = jobs.some((j) => ["downloading", "starting"].includes(j.status));
-    if (jobs.some((j) => j.status === "done" && Date.now() / 1000 - (j.finished_at || 0) < 4)) refreshLoras();
+    const loraJobs = jobs.filter((j) => j.kind === "lora");
+    const running = loraJobs.some(isRunning);
+    if (loraJobs.some((j) => j.status === "completed" && Date.now() / 1000 - (j.completed_at || 0) < 4)) refreshLoras();
     if (running) jobTimer = setTimeout(pollJobs, 1500);
   } catch { /* ignore */ }
 }
@@ -304,9 +332,10 @@ async function startLinkDownload() {
   const url = (input?.value || "").trim();
   if (!url) return;
   try {
-    await ctx.api("/api/loras/download", { method: "POST", body: JSON.stringify({ url }) });
+    const res = await ctx.api("/api/loras/download", { method: "POST", body: JSON.stringify({ url, kind: "lora" }) });
     input.value = "";
-    ctx.toast("LoRA download started.");
+    trackDownloadJob(res?.download);
+    ctx.toast(res?.note || "LoRA download started.");
     pollJobs();
   } catch (err) { ctx.toast(err.message, "error"); }
 }
@@ -343,7 +372,7 @@ export function initLoras(nextCtx) {
     $("lora-link")?.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); startLinkDownload(); } });
     $("lora-jobs")?.addEventListener("click", async (event) => {
       const id = event.target.closest("[data-lora-cancel]")?.dataset.loraCancel;
-      if (id) { await ctx.api(`/api/loras/downloads/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {}); pollJobs(); }
+      if (id) { await ctx.api(`/api/marketplace/downloads/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {}); pollJobs(); }
     });
     $("lora-settings-save")?.addEventListener("click", () => {
       const patch = {};

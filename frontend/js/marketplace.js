@@ -207,6 +207,12 @@ export function isLoraMode() {
   return document.querySelector("#market-format input[name='market-format']:checked")?.value === "lora";
 }
 
+/* v1.6.2b: Image models tab with the Civitai source (Checkpoint search) reuses the LoRA results panel. */
+export function isCivitaiImageMode() {
+  const fmt = document.querySelector("#market-format input[name='market-format']:checked")?.value;
+  return fmt === "safetensors" && document.getElementById("market-image-source")?.value === "civitai";
+}
+
 export function marketNsfwOn() {
   return document.getElementById("market-nsfw")?.checked === true;
 }
@@ -228,9 +234,23 @@ function syncFormatUi() {
   const fmt = currentFormat();
   marketState.format = fmt;
   const lora = isLoraMode();
+  const civImg = isCivitaiImageMode();
+  const panelMode = lora || civImg;
+  const imageSourceField = document.getElementById("market-image-source-field");
+  if (imageSourceField) imageSourceField.hidden = fmt !== "safetensors" || lora;
+  const loraSourceField = document.getElementById("market-lora-source-field");
+  if (loraSourceField) loraSourceField.hidden = civImg;
+  const loraDest = document.getElementById("market-lora-dest");
+  if (loraDest) {
+    loraDest.textContent = civImg
+      ? "Downloads go to the folder chosen in Download to."
+      : "Downloads go to the LoRA folder of Image Generation.";
+  }
   const search = document.getElementById("market-search");
   if (search) {
-    search.placeholder = lora
+    search.placeholder = civImg
+      ? "Search Civitai image models (Pony, SDXL, Illustrious, Flux…)"
+      : lora
       ? "Search LoRAs (style, character, Pony, SDXL…)"
       : fmt === "safetensors"
         ? "Search image models (LUSTIFY, Pony, Z-Image…)"
@@ -239,12 +259,12 @@ function syncFormatUi() {
   const chips = document.getElementById("market-chips");
   if (chips) chips.hidden = fmt === "safetensors" || lora;
   const loraPanel = document.getElementById("market-lora-panel");
-  if (loraPanel) loraPanel.hidden = !lora;
+  if (loraPanel) loraPanel.hidden = !panelMode;
   ["market-grid", "market-status"].forEach((id) => {
     const node = document.getElementById(id);
-    if (node) node.hidden = lora;
+    if (node) node.hidden = panelMode;
   });
-  if (lora) {
+  if (panelMode) {
     const more = document.getElementById("market-more");
     if (more) more.hidden = true;
   }
@@ -720,9 +740,10 @@ function renderFileList(drawer, repoId, data, sourceId) {
         event.preventDefault();
         loraBtn.disabled = true;
         try {
-          await api("/api/loras/download", { method: "POST", body: JSON.stringify({ url: file.download_url }) });
+          const started = await api("/api/loras/download", { method: "POST", body: JSON.stringify({ url: file.download_url }) });
           loraBtn.textContent = "Downloading…";
-          hooks.showToast?.(`${file.basename} is downloading to your LoRAs (progress in Settings → Engines → Image Generation → LoRAs).`, "info", "", { notify: false });
+          trackDownloadJob(started?.download);
+          hooks.showToast?.(`${file.basename} is downloading to your LoRAs. Progress shows above and in Image Generation → LoRAs.`, "info", "", { notify: false });
         } catch (error) {
           loraBtn.disabled = false;
           hooks.showToast?.(error.message || "LoRA download failed.", "error", "", { notify: false });
@@ -804,7 +825,7 @@ function currentSource() {
 
 function updateLoadMore() {
   const wrap = document.getElementById("market-more");
-  if (wrap) wrap.hidden = !marketState.hasMore || isLoraMode();
+  if (wrap) wrap.hidden = !marketState.hasMore || isLoraMode() || isCivitaiImageMode();
 }
 
 function searchErrorMessage(error) {
@@ -814,7 +835,7 @@ function searchErrorMessage(error) {
 }
 
 async function searchMarketplace({ silent = false, append = false, typing = false } = {}) {
-  if (isLoraMode()) {
+  if (isLoraMode() || isCivitaiImageMode()) {
     window.dispatchEvent(new CustomEvent("anvil:lora-search", { detail: { typing } }));
     return;
   }
@@ -1230,6 +1251,15 @@ export function cancelMarketplaceDownload(id) {
   return cancelDownload(id);
 }
 
+/* v1.6.2b: LoRA / Civitai downloads are marketplace jobs; show a freshly started one straight away. */
+export function trackDownloadJob(job) {
+  if (!job?.id) return;
+  upsertDownload(job);
+  renderDownloads();
+  emitDownloadsChange();
+  beginDownloadPoll();
+}
+
 export { beginDownloadPoll, pullDownloads };
 
 function bindMarketplace() {
@@ -1258,6 +1288,12 @@ function bindMarketplace() {
   document.getElementById("market-source")?.addEventListener("change", (event) => {
     window.clearTimeout(marketState.searchTimer);
     marketState.source = event.target.value || "all";
+    searchMarketplace();
+  });
+  document.getElementById("market-image-source")?.addEventListener("change", (event) => {
+    window.clearTimeout(marketState.searchTimer);
+    try { localStorage.setItem("anvil-market-image-source", event.target.value); } catch { /* ignore */ }
+    syncFormatUi();
     searchMarketplace();
   });
   document.getElementById("market-format")?.addEventListener("change", () => {
@@ -1320,6 +1356,10 @@ function bindMarketplace() {
 
 export function initMarketplace(nextHooks) {
   hooks = nextHooks || {};
+  const imageSource = document.getElementById("market-image-source");
+  if (imageSource) {
+    try { imageSource.value = localStorage.getItem("anvil-market-image-source") === "civitai" ? "civitai" : "huggingface"; } catch { /* ignore */ }
+  }
   bindMarketplace();
   syncFormatUi();
   if (typeof hooks.api === "function") resolveHooksReady();

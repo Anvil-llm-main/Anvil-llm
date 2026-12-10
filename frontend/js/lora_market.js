@@ -1,9 +1,11 @@
 /* Anvil-LLM v1.6.2 — Marketplace "LoRAs" search (Hugging Face / Civitai) and the download proxy
    picker (Image Generation → LoRAs → Civitai key and download proxy).
-   Results download through POST /api/loras/download into the LoRA folder (v1.6.1 path).
+   v1.6.2b: the same panel also lists Civitai image models (Checkpoint) on the Image models tab.
+   Results download through POST /api/loras/download as marketplace jobs (progress bar, Cancel).
+   Pictures are same-origin thumbnails (/api/loras/preview) because of the page CSP.
    No inline scripts or styles (CSP). */
 
-import { isLoraMode, marketNsfwOn } from "./marketplace.js";
+import { isCivitaiImageMode, isLoraMode, marketNsfwOn, trackDownloadJob } from "./marketplace.js";
 
 let ctx = { api: async () => null, toast: () => {} };
 let searchGen = 0;
@@ -31,23 +33,42 @@ function count(n) {
   return String(v);
 }
 
-/* ------------------------------------------------------------------ LoRA search
-   (no preview images: the page CSP only allows same-origin images) */
-function loraCard(item) {
-  const btn = el("button", { type: "button", class: "btn btn-accent-outline btn-compact", text: "Download to LoRAs" });
+function sizeText(bytes) {
+  const n = Number(bytes) || 0;
+  if (!n) return "";
+  return n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
+}
+
+function showNote(text) {
+  const node = $("market-lora-note");
+  if (!node) return;
+  node.textContent = text || "";
+  node.hidden = !text;
+}
+
+/* ------------------------------------------------------------------ LoRA / image model search */
+function loraCard(item, checkpoint) {
+  const btn = el("button", { type: "button", class: "btn btn-accent-outline btn-compact", text: checkpoint ? "Download to image models" : "Download to LoRAs" });
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     try {
-      await ctx.api("/api/loras/download", { method: "POST", body: JSON.stringify({ url: item.download_url }) });
+      const body = { url: item.download_url, kind: checkpoint ? "checkpoint" : "lora" };
+      if (checkpoint) body.target_folder = $("market-dest")?.value || "";
+      const started = await ctx.api("/api/loras/download", { method: "POST", body: JSON.stringify(body) });
       btn.textContent = "Downloading…";
-      ctx.toast(`Downloading ${item.title} into the LoRA folder. Progress shows in Image Generation → LoRAs.`, "info");
+      trackDownloadJob(started?.download);
+      if (started?.note) showNote(started.note);
+      ctx.toast(started?.note || `Downloading ${item.title}. Progress shows at the top of the Marketplace${checkpoint ? "" : " and in Image Generation → LoRAs"}.`, "info");
     } catch (err) {
       btn.disabled = false;
       ctx.toast(err.message, "error");
     }
   });
-  const meta = [item.base_model, `${count(item.downloads)} downloads`].filter(Boolean).join(" · ");
+  const meta = [item.base_model, sizeText(item.size_bytes), `${count(item.downloads)} downloads`].filter(Boolean).join(" · ");
+  const picture = item.preview ? el("img", { class: "market-lora-thumb", src: item.preview, alt: "", loading: "lazy", width: "96", height: "96" }) : null;
+  picture?.addEventListener("error", () => picture.remove());
   return el("article", { class: "market-card market-lora-card" },
+    picture,
     el("div", { class: "market-lora-body" },
       el("strong", { class: "market-lora-title", text: item.title }),
       el("small", { class: "hint", text: meta }),
@@ -57,21 +78,27 @@ function loraCard(item) {
 }
 
 async function searchLoras() {
-  if (!isLoraMode()) return;
+  const checkpoint = isCivitaiImageMode();
+  if (!isLoraMode() && !checkpoint) return;
   const status = $("market-lora-status");
   const grid = $("market-lora-grid");
-  const source = $("market-lora-source")?.value || "huggingface";
+  const source = checkpoint ? "civitai" : ($("market-lora-source")?.value || "huggingface");
   const q = $("market-search")?.value.trim() || "";
-  const params = new URLSearchParams({ q, source, limit: "24" });
-  if (marketNsfwOn()) params.set("nsfw", "true");
+  const params = new URLSearchParams({ q, source, limit: "24", type: checkpoint ? "checkpoint" : "lora" });
+  const nsfw = marketNsfwOn();
+  if (nsfw) params.set("nsfw", "true");
   const gen = (searchGen += 1);
-  if (status) status.textContent = source === "civitai" ? "Searching Civitai…" : "Searching Hugging Face…";
+  const what = checkpoint ? "image model" : "LoRA";
+  const site = source === "civitai" ? (nsfw ? "civitai.red" : "Civitai") : "Hugging Face";
+  if (status) status.textContent = `Searching ${site}…`;
+  showNote("");
   try {
     const data = await ctx.api(`/api/loras/search?${params}`);
     if (gen !== searchGen) return;
     const rows = data.results || [];
-    grid?.replaceChildren(...rows.map(loraCard));
-    if (status) status.textContent = rows.length ? `${rows.length} LoRA${rows.length === 1 ? "" : "s"}${marketNsfwOn() ? "" : " (NSFW hidden)"}.` : "No LoRAs matched that search.";
+    grid?.replaceChildren(...rows.map((item) => loraCard(item, checkpoint)));
+    showNote(data.note || "");
+    if (status) status.textContent = rows.length ? `${rows.length} ${what}${rows.length === 1 ? "" : "s"}${nsfw ? "" : " (NSFW hidden)"}.` : `No ${what}s matched that search.`;
   } catch (err) {
     if (gen !== searchGen) return;
     grid?.replaceChildren();

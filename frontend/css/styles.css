@@ -7657,28 +7657,34 @@ a.btn[hidden] {
 }
 
 .market-format-switch {
-  display: flex;
-  flex-wrap: nowrap;
+  /* v1.6.2b: three equal columns; the orange pill fills its whole segment */
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   width: 100%;
   max-width: 36rem;
   border-radius: 999px;
+  overflow: hidden;
+  padding: 0;
 }
 
 .market-format-switch .segmented-option {
-  flex: 1 1 0;
   min-width: 0;
+  display: flex;
 }
 
 .market-format-switch .segmented-option span {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 1 1 auto;
   width: 100%;
   min-height: 38px;
+  margin: 0;
   box-sizing: border-box;
   padding: 0 12px;
   text-align: center;
   white-space: nowrap;
+  border-radius: 0;
 }
 
 @media (max-width: 768px) {
@@ -8380,6 +8386,11 @@ a.btn[hidden] {
 .market-lora-body { display: grid; gap: 4px; min-width: 0; }
 .market-lora-title { overflow-wrap: anywhere; }
 .market-nsfw-pill { justify-self: start; color: var(--danger); }
+/* v1.6.2b: Civitai thumbnails (same-origin, via /api/loras/preview) */
+.market-lora-card { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.market-lora-card:not(:has(.market-lora-thumb)) { grid-template-columns: minmax(0, 1fr); }
+.market-lora-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: var(--radius-sm); border: var(--border-width) solid var(--border); background: var(--card-muted); }
+.market-image-source-field[hidden] { display: none; }
 .proxy-picker { display: grid; gap: 6px; }
 .proxy-find-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .proxy-find-row select { width: auto; }

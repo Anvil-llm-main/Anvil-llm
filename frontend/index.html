@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2a" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2b" />
   </head>
   <body>
     <div class="app">
@@ -622,9 +622,9 @@
                         <input type="radio" name="market-format" value="gguf" checked />
                         <span>GGUF</span>
                       </label>
-                      <label class="segmented-option">
+                      <label class="segmented-option" title="Image models are .safetensors files (Stable Diffusion, SDXL, Pony, Flux and similar)">
                         <input type="radio" name="market-format" value="safetensors" />
-                        <span>Image models (safetensors)</span>
+                        <span>Image models</span>
                       </label>
                       <label class="segmented-option">
                         <input type="radio" name="market-format" value="lora" />
@@ -632,6 +632,13 @@
                       </label>
                     </div>
                   </div>
+                  <label class="field market-image-source-field" id="market-image-source-field" hidden>
+                    <span>Image model source</span>
+                    <select id="market-image-source" aria-label="Image model source">
+                      <option value="huggingface">Hugging Face</option>
+                      <option value="civitai">Civitai (uses the download proxy)</option>
+                    </select>
+                  </label>
                   <label class="switch-row market-nsfw-row" title="Off: NSFW models and LoRAs are hidden from results"><span>Show NSFW</span><input type="checkbox" class="switch-input" role="switch" id="market-nsfw" aria-label="Show NSFW models and LoRAs"></label>
                   <div class="chip-row" id="market-chips" role="group" aria-label="Marketplace filters">
                     <button type="button" class="chip is-active" data-market-category="all" aria-pressed="true">All</button>
@@ -683,15 +690,16 @@
                     </details>
                   </div>
                 </details>
-                <section class="market-lora-panel" id="market-lora-panel" hidden aria-label="LoRA search">
+                <section class="market-lora-panel" id="market-lora-panel" hidden aria-label="LoRA and Civitai search">
                   <div class="market-lora-tools">
-                    <label class="field field-compact"><span>LoRA source</span>
+                    <label class="field field-compact" id="market-lora-source-field"><span>LoRA source</span>
                       <select id="market-lora-source" aria-label="LoRA source">
                         <option value="huggingface">Hugging Face</option>
                         <option value="civitai">Civitai (uses the download proxy)</option>
                       </select>
                     </label>
                     <p class="hint" id="market-lora-dest">Downloads go to the LoRA folder of Image Generation.</p>
+                    <p class="hint" id="market-lora-note" aria-live="polite" hidden></p>
                   </div>
                   <p class="hint" id="market-lora-status" aria-live="polite">Search for LoRAs above.</p>
                   <div class="market-grid market-lora-grid" id="market-lora-grid"></div>
@@ -2281,6 +2289,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2a"></script>
+    <script type="module" src="/js/app.js?v=1.6.2b"></script>
   </body>
 </html>
