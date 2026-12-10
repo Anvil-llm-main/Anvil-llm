@@ -8344,3 +8344,15 @@ a.btn[hidden] {
 /* v1.6.2: cluster worker GPUs on the dashboard */
 .worker-gpu-strip { margin-top: 12px; }
 .worker-gpu-strip-title { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; opacity: .7; margin: 0 0 8px; }
+
+/* v1.6.2: token usage layout — toolbar on top, full-width tables, empty state in the table */
+.token-usage-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
+.token-usage-period { display: inline-flex; align-items: center; gap: 8px; font-size: .85rem; }
+.token-usage-period span { opacity: .8; }
+.token-usage-period select { width: auto; min-width: 110px; }
+.token-usage-toolbar-spacer { flex: 1 1 auto; }
+.token-usage-detail .table-scroll { width: 100%; }
+.token-table { table-layout: auto; min-width: 100%; }
+.token-table th { font-weight: 600; opacity: .85; }
+.token-table td.token-empty { text-align: center !important; padding: 18px 8px; opacity: .7; white-space: normal; }
+#token-usage-hint:empty { display: none; }

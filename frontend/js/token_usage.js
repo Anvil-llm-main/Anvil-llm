@@ -35,11 +35,14 @@ function tile(label, sums) {
     el("small", { class: "hint", text: `${n(sums.prompt_tokens)} prompt · ${n(sums.completion_tokens)} completion · ${n(sums.requests)} requests` }));
 }
 
-function table(head, rows) {
+function table(head, rows, empty = "No requests recorded yet in this period.") {
+  const body = rows.length
+    ? rows.map((cells) => el("tr", {}, ...cells.map((c) => el("td", { text: c }))))
+    : [el("tr", { class: "token-empty-row" }, el("td", { class: "token-empty", colspan: head.length, text: empty }))];
   return el("div", { class: "table-scroll" },
     el("table", { class: "token-table" },
-      el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { text: h })))),
-      el("tbody", {}, ...rows.map((cells) => el("tr", {}, ...cells.map((c) => el("td", { text: c })))))));
+      el("thead", {}, el("tr", {}, ...head.map((h) => el("th", { scope: "col", text: h })))),
+      el("tbody", {}, ...body)));
 }
 
 async function load() {
@@ -59,7 +62,7 @@ async function load() {
       if (hint) hint.textContent = "Per-day and per-model breakdowns are a Pro feature.";
       return;
     }
-    if (hint) hint.textContent = (data.per_day || []).length ? "Image requests are counted per request (stable-diffusion.cpp reports no token counts)." : "No requests recorded yet in this period.";
+    if (hint) hint.textContent = (data.per_day || []).length ? "Image requests are counted per request (stable-diffusion.cpp reports no token counts)." : "";
     detail?.replaceChildren(
       el("h3", { text: "Per model" }),
       table(["Model", "Requests", "Prompt", "Completion", "Total"], (data.per_model || []).map((r) => [
