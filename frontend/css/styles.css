@@ -8129,3 +8129,119 @@ a.btn[hidden] {
 .plugin-modal { max-width: 560px; width: 100%; max-height: 90vh; overflow: auto; padding: 18px; }
 .plugin-modal h2 { margin-top: 0; }
 .plugin-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ========================================================================================== */
+/* v1.6.1 — Stage 2                                                                           */
+/* ========================================================================================== */
+/* LDP-111: Settings tab bar spans the full width like the cards below, tabs spread evenly. */
+.settings-tabs {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
+}
+.settings-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+@media (max-width: 720px) {
+  .settings-tabs { overflow-x: auto; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+  .settings-tab { flex: 0 0 auto; padding: 6px 12px; }
+}
+.settings-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.settings-tab-badge[hidden] { display: none; }
+
+/* LDP-113b: checkbox that looks like the Settings .toggle slider (keeps native checkbox semantics). */
+.switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  position: relative;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.switch-input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.switch-input:checked {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.switch-input:checked::after { background: var(--accent); transform: translateX(18px); }
+.switch-input:disabled { opacity: 0.5; cursor: not-allowed; }
+.switch-input:focus-visible { outline: var(--focus-outline); box-shadow: var(--focus-ring); }
+@media (prefers-reduced-motion: reduce) { .switch-input, .switch-input::after { transition: none; } }
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.plugin-switch { gap: 8px; }
+
+/* Plugins: grids (catalogue like the Marketplace; installed in two columns), Show more. */
+.plugins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+#plugins-installed-list.plugins-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.plugins-grid > [hidden] { display: none !important; }
+.plugins-grid > p, .plugins-grid-more { grid-column: 1 / -1; }
+.plugins-grid-more { display: flex; justify-content: center; }
+.plugins-grid .plugin-item.is-expanded { grid-column: 1 / -1; }
+.plugin-cat-card { align-self: stretch; }
+.plugin-cat-card header { align-items: baseline; }
+.plugin-cat-card .plugin-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.plugin-cat-card .badge { font-size: 0.72rem; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; }
+.plugin-cat-card .plugin-sig-ok { color: var(--ok); border-color: var(--ok); }
+.plugin-cat-card .plugin-tier-pro { color: var(--accent); border-color: var(--accent); }
+.plugin-desc-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
+@media (max-width: 720px) {
+  .plugins-grid, #plugins-installed-list.plugins-grid { grid-template-columns: 1fr; }
+}
+.plugins-updates { margin: 4px 0 8px; }
+.plugins-updates-list { display: flex; flex-direction: column; gap: 6px; }
+.plugin-update-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: var(--border-width) solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius-sm); }
+.plugin-update-review { color: var(--warn, var(--accent)); }
+.plugin-update-hint { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; font-size: 0.85rem; color: var(--accent); }
+.plugins-auto-update-row { margin: 4px 0 10px; }
+.plugins-auto-update-actions { display: inline-flex; align-items: center; gap: 10px; }
+.plugin-firewall-warn { border: var(--border-width) solid var(--warn, #e0a030); border-radius: var(--radius-sm); padding: 8px 10px; background: color-mix(in srgb, var(--warn, #e0a030) 10%, transparent); }
+.plugin-firewall-warn p { margin: 4px 0; }
+.plugin-firewall-cmd { display: block; white-space: pre-wrap; word-break: break-all; user-select: all; padding: 4px 6px; margin: 4px 0; background: var(--bg); border-radius: 4px; }
+.plugin-item { min-width: 0; }
+.plugin-panel { min-width: 0; overflow-wrap: anywhere; }
+.plugin-panel p { white-space: normal; max-width: none; }

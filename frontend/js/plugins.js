@@ -1,4 +1,4 @@
-/* Anvil-LLM v1.6.0 — Settings → Plugins: installed plugins (on/off, settings, logs, uninstall),
+/* Anvil-LLM v1.6.0/1.6.1 — Settings → Plugins: installed plugins (on/off, settings, logs, uninstall),
    the signed-plugin catalogue, manual zip install with the "not approved" warning, plugin UI
    panels (ui/panel.js mount(el, api)) and the plugin-tools settings. No inline scripts/styles. */
 
@@ -110,7 +110,7 @@ function settingField(item, value) {
   const label = `<span>${esc(item.label || item.key)}</span>`;
   switch (item.type) {
     case "bool":
-      return `<label class="checkbox-row"><input type="checkbox" data-key="${esc(item.key)}" data-type="bool" ${value ? "checked" : ""}> ${esc(item.label || item.key)}</label>${help}`;
+      return `<label class="switch-row"><span>${esc(item.label || item.key)}</span><input type="checkbox" class="switch-input" role="switch" data-key="${esc(item.key)}" data-type="bool" ${value ? "checked" : ""}></label>${help}`;
     case "number":
       return `<label class="form-row" for="${id}">${label}<input id="${id}" type="number" data-key="${esc(item.key)}" data-type="number" value="${esc(value ?? "")}"${item.min != null ? ` min="${esc(item.min)}"` : ""}${item.max != null ? ` max="${esc(item.max)}"` : ""}${item.step != null ? ` step="${esc(item.step)}"` : ""}${req}></label>${help}`;
     case "choice":
@@ -174,7 +174,7 @@ function pluginCard(p) {
         <strong>${esc(p.name)}</strong> <span class="plugins-small">v${esc(p.version || "?")}</span>
         ${stateBadge(p)} ${sigBadge(p)} ${tierBadge(p)}
       </div>
-      <label class="plugin-switch"><input type="checkbox" data-act="toggle" ${p.enabled ? "checked" : ""} ${p.error && !p.version ? "disabled" : ""}> <span>${p.enabled ? "Enabled" : "Disabled"}</span></label>
+      <label class="plugin-switch"><span>${p.enabled ? "Enabled" : "Disabled"}</span><input type="checkbox" class="switch-input" role="switch" data-act="toggle" aria-label="${esc(p.name)} enabled" ${p.enabled ? "checked" : ""} ${p.error && !p.version ? "disabled" : ""}></label>
     </header>
     <p class="plugin-desc">${esc(p.description)}${p.author ? ` <span class="plugins-small">· ${esc(p.author)}</span>` : ""}</p>
     ${bigWarn}
@@ -182,6 +182,8 @@ function pluginCard(p) {
     ${warnings && p.trusted ? `<ul class="plugins-small plugin-warnings">${warnings}</ul>` : ""}
     <p class="plugins-small">Permissions: ${(p.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none"}
       ${listeners ? ` · Open ports: ${listeners}` : ""}${tools ? ` · ${tools} tool(s)` : ""}</p>
+    ${firewallHtml(p)}
+    ${updateHintHtml(p)}
     <div class="plugin-actions">
       ${(p.settings_schema || []).length ? '<button type="button" class="btn btn-ghost" data-act="settings">Settings</button>' : ""}
       ${p.ui?.settings_tab && p.state === "running" ? '<button type="button" class="btn btn-ghost" data-act="panel">Open panel</button>' : ""}
@@ -200,7 +202,14 @@ function renderInstalled() {
   mounted.forEach((cleanup) => { try { cleanup?.(); } catch { /* ignore */ } });
   mounted.clear();
   const items = state.plugins || [];
-  list.innerHTML = items.length ? items.map(pluginCard).join("") : '<p class="plugins-small">No plugins installed yet. Browse the catalogue, or install a zip.</p>';
+  if (!items.length) {
+    list.innerHTML = '<p class="plugins-small">No plugins installed yet. Browse the catalogue, or install a zip.</p>';
+  } else {
+    const showAll = list.dataset.showAll === "1" || items.length <= GRID_FIRST;
+    list.innerHTML = items.map((p, i) => pluginCard(p).replace("<article ", `<article ${!showAll && i >= GRID_FIRST ? "hidden " : ""}`)).join("")
+      + showMoreHtml(items.length, showAll, "installed");
+  }
+  renderUpdates();
   const pill = $("plugins-count-pill");
   if (pill) pill.textContent = `${items.filter((p) => p.state === "running").length} on`;
   const ts = state.tool_settings || {};
@@ -220,6 +229,7 @@ function renderInstalled() {
 async function refresh() {
   try {
     state = await call("GET", BASE);
+    if (state.auto_update) updateInfo = { ...updateInfo, auto_update: state.auto_update.auto_update, flagged: state.auto_update.flagged || {} };
     renderInstalled();
   } catch (err) {
     const list = $("plugins-installed-list");
@@ -370,6 +380,15 @@ async function uninstall(p) {
 }
 
 async function onInstalledClick(event) {
+  const more = event.target.closest("[data-show-more=installed]");
+  if (more) {
+    const list = $("plugins-installed-list");
+    list.dataset.showAll = list.dataset.showAll === "1" ? "" : "1";
+    renderInstalled();
+    return;
+  }
+  const upd = event.target.closest("[data-cat-install]");
+  if (upd) return installFromCatalogue(upd.dataset.catInstall, upd);
   const btn = event.target.closest("[data-act]");
   if (!btn || btn.dataset.act === "toggle") return;
   const card = btn.closest("[data-plugin]");
@@ -378,6 +397,20 @@ async function onInstalledClick(event) {
   const box = card.querySelector("[data-extra]");
   const act = btn.dataset.act;
   if (act === "uninstall") return uninstall(p);
+  if (act === "firewall") {
+    btn.disabled = true;
+    try {
+      const report = await call("POST", `${BASE}/${encodeURIComponent(p.id)}/firewall/open`, {});
+      p.firewall = report;
+      const still = (report.ports || []).some((x) => x.state === "blocked" || x.state === "unknown");
+      toast(still ? "The port still looks blocked. Run the command shown on the Anvil host." : "The plugin's port is reachable from your network.", still ? "warning" : "success");
+      renderInstalled();
+    } catch (err) {
+      toast(err.message, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
   if (act === "reload") {
     btn.disabled = true;
     try {
@@ -393,12 +426,14 @@ async function onInstalledClick(event) {
   if (box.dataset.open === act && !box.hidden) {
     box.hidden = true;
     box.dataset.open = "";
+    card.classList.remove("is-expanded");
     const cleanup = mounted.get(p.id);
     if (cleanup) { try { cleanup(); } catch { /* ignore */ } mounted.delete(p.id); }
     return;
   }
   box.hidden = false;
   box.dataset.open = act;
+  card.classList.add("is-expanded");
   box.textContent = "Loading…";
   try {
     if (act === "settings") await showSettings(p, box);
@@ -426,19 +461,124 @@ async function loadCatalogue(force = false) {
       return;
     }
     const items = data.plugins || [];
-    list.innerHTML = items.length ? items.map((c) => `<article class="plugin-item card" data-cat="${esc(c.id)}">
-        <header class="plugin-head"><div class="plugin-title"><strong>${esc(c.name)}</strong> <span class="plugins-small">v${esc(c.version)}</span>
-          <span class="badge plugin-sig-ok">Signed</span> <span class="badge plugin-tier-${esc(c.tier)}">${esc(c.tier.toUpperCase())}</span></div>
-          <div>${c.installed_version
-            ? (c.update_available ? `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}">Update (v${esc(c.installed_version)} installed)</button>` : '<span class="plugins-small">Installed</span>')
-            : `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}"${c.compatible ? "" : " disabled title=\"Needs a newer Anvil-LLM\""}>Install</button>`}</div></header>
-        <p class="plugin-desc">${esc(c.description)}</p>
-        <p class="plugins-small">Permissions: ${(c.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none"}
-          ${c.tier === "pro" && !state.licence_pro ? " · Needs a Pro licence to run" : ""}${c.compatible ? "" : ` · Needs Anvil-LLM ${esc(c.anvil_min)}+`}</p>
-      </article>`).join("") : '<p class="plugins-small">The catalogue is empty.</p>';
+    catalogueItems = items;
+    renderCatalogue();
+    updatesFromCatalogue(items);
   } catch (err) {
     list.innerHTML = `<p class="plugin-error">${esc(err.message)}</p>`;
   }
+}
+
+/* v1.6.1: catalogue as a marketplace-style grid of small cards, 4 at first, then "Show more". */
+const GRID_FIRST = 4;
+let catalogueItems = [];
+let catalogueShowAll = false;
+
+function showMoreHtml(total, showAll, which) {
+  if (total <= GRID_FIRST) return "";
+  return `<div class="plugins-grid-more"><button type="button" class="btn btn-ghost" data-show-more="${which}">${showAll ? "Show less" : `Show more (${total - GRID_FIRST})`}</button></div>`;
+}
+
+function catalogueCard(c, hidden) {
+  const perms = (c.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none";
+  let action;
+  if (c.installed_version) {
+    action = c.update_available
+      ? `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}" data-label="Update">Update to v${esc(c.version)}</button>`
+      : '<button type="button" class="btn btn-ghost" disabled>Installed</button>';
+  } else {
+    action = `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}" data-label="Install"${c.compatible ? "" : " disabled title=\"Needs a newer Anvil-LLM\""}>Install</button>`;
+  }
+  const notes = [
+    c.tier === "pro" && !state.licence_pro ? "Needs a Pro licence to run" : "",
+    c.compatible ? "" : `Needs Anvil-LLM ${esc(c.anvil_min)}+`,
+    c.installed_version && c.update_available ? `v${esc(c.installed_version)} installed` : "",
+  ].filter(Boolean).join(" · ");
+  return `<article class="market-card plugin-cat-card" data-cat="${esc(c.id)}"${hidden ? " hidden" : ""}>
+      <header><h3>${esc(c.name)}</h3><span class="plugins-small">v${esc(c.version)}</span></header>
+      <div class="plugin-badges"><span class="badge plugin-sig-ok">Signed</span> <span class="badge plugin-tier-${esc(c.tier)}">${esc(c.tier.toUpperCase())}</span></div>
+      <p class="plugin-desc plugin-desc-clamp" title="${esc(c.description)}">${esc(c.description)}</p>
+      <p class="plugins-small">Permissions: ${perms}</p>
+      ${notes ? `<p class="plugins-small">${notes}</p>` : ""}
+      ${action}
+    </article>`;
+}
+
+function renderCatalogue() {
+  const list = $("plugins-catalogue-list");
+  if (!list) return;
+  const items = catalogueItems;
+  const showAll = catalogueShowAll || items.length <= GRID_FIRST;
+  list.innerHTML = items.length
+    ? items.map((c, i) => catalogueCard(c, !showAll && i >= GRID_FIRST)).join("") + showMoreHtml(items.length, showAll, "catalogue")
+    : '<p class="plugins-small">The catalogue is empty.</p>';
+}
+
+/* ------------------------------------------------------------------ updates (LDP-112) */
+let updateInfo = { count: 0, items: [], auto_update: false, flagged: {} };
+
+function updatesFromCatalogue(items) {
+  const ups = items.filter((c) => c.update_available).map((c) => ({ id: c.id, name: c.name, version: c.version, installed_version: c.installed_version }));
+  updateInfo = { ...updateInfo, items: ups.map((u) => ({ ...u, ...(updateInfo.items.find((x) => x.id === u.id) || {}), version: u.version })), count: ups.length };
+  renderUpdates();
+}
+
+function updateHintHtml(p) {
+  const u = (updateInfo.items || []).find((x) => x.id === p.id);
+  if (!u) return "";
+  const reasons = (u.reasons || updateInfo.flagged?.[p.id] || []);
+  return `<p class="plugin-update-hint">Update available: v${esc(u.version)}${reasons.length ? ` · needs your OK (${esc(reasons.join("; "))})` : ""}
+    <button type="button" class="btn btn-accent btn-compact" data-cat-install="${esc(p.id)}" data-label="Update">Update</button></p>`;
+}
+
+function setTabBadge(count) {
+  const tab = $("settings-tab-plugins");
+  if (!tab) return;
+  let badge = tab.querySelector(".settings-tab-badge");
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "settings-tab-badge";
+    tab.append(badge);
+  }
+  badge.textContent = String(count);
+  badge.hidden = !count;
+  badge.setAttribute("aria-label", `${count} plugin update${count === 1 ? "" : "s"} available`);
+}
+
+function renderUpdates() {
+  setTabBadge(updateInfo.count || 0);
+  const sw = $("plugins-auto-update");
+  if (sw) sw.checked = Boolean(updateInfo.auto_update ?? state.auto_update?.auto_update);
+  const box = $("plugins-updates");
+  const list = $("plugins-updates-list");
+  if (!box || !list) return;
+  const items = updateInfo.items || [];
+  box.hidden = items.length === 0;
+  list.innerHTML = items.map((u) => {
+    const reasons = u.reasons?.length ? u.reasons : (updateInfo.flagged?.[u.id] || []);
+    return `<div class="plugin-update-row"><span><strong>${esc(u.name || u.id)}</strong> v${esc(u.installed_version || "?")} → v${esc(u.version)}${reasons.length ? `<br><span class="plugins-small plugin-update-review">Needs your OK: ${esc(reasons.join("; "))}</span>` : ""}</span>
+      <button type="button" class="btn btn-accent btn-compact" data-cat-install="${esc(u.id)}" data-label="Update">Update</button></div>`;
+  }).join("");
+}
+
+async function loadUpdates(force = false) {
+  try {
+    const data = await call("GET", `${BASE}/updates${force ? "?refresh=true" : ""}`);
+    updateInfo = { ...data, items: data.items || [] };
+    renderUpdates();
+    renderInstalled();
+  } catch { /* the catalogue may be unreachable; no badge */ }
+}
+
+/* ------------------------------------------------------------------ firewall (LDP-113c) */
+function firewallHtml(p) {
+  const fw = p.firewall;
+  const ports = (fw?.ports || []).filter((x) => x.state === "blocked" || x.state === "unknown");
+  if (!ports.length || p.state !== "running") return "";
+  return `<div class="plugin-firewall-warn"><strong>Port may be blocked by the firewall</strong>
+    <p class="plugins-small">Other machines on your network may not reach ${ports.map((x) => `${esc(x.protocol.toUpperCase())} ${esc(x.port)}`).join(", ")}. Anvil couldn't open it by itself. Run this on the Anvil host:</p>
+    ${ports.map((x) => `<code class="plugin-firewall-cmd">${esc(x.command)}</code>`).join("")}
+    <div class="plugin-actions"><button type="button" class="btn btn-ghost btn-compact" data-act="firewall">Check again</button></div></div>`;
 }
 
 async function installFromCatalogue(id, btn) {
@@ -447,12 +587,14 @@ async function installFromCatalogue(id, btn) {
   try {
     const data = await call("POST", `${BASE}/catalog/${encodeURIComponent(id)}/install`, {});
     applyOverview(data);
-    toast(`${data.installed?.name || id} installed. Turn it on below.`, "success");
-    loadCatalogue();
+    const wasUpdate = btn.dataset.label === "Update";
+    toast(wasUpdate ? `${data.installed?.name || id} updated to v${data.installed?.version || ""}.` : `${data.installed?.name || id} installed. Turn it on below.`, "success");
+    if (!$("plugins-catalogue")?.hidden) loadCatalogue();
+    loadUpdates();
   } catch (err) {
     toast(err.message, "error");
     btn.disabled = false;
-    btn.textContent = "Install";
+    btn.textContent = btn.dataset.label || "Install";
   }
 }
 
@@ -505,6 +647,11 @@ export function initPlugins({ showToast } = {}) {
   });
   $("plugins-catalogue-refresh")?.addEventListener("click", () => loadCatalogue(true));
   $("plugins-catalogue-list")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-show-more=catalogue]")) {
+      catalogueShowAll = !catalogueShowAll;
+      renderCatalogue();
+      return;
+    }
     const btn = event.target.closest("[data-cat-install]");
     if (btn) installFromCatalogue(btn.dataset.catInstall, btn);
   });
@@ -526,11 +673,27 @@ export function initPlugins({ showToast } = {}) {
     }
     try { await call("PUT", `${BASE}/tool-settings`, { allow_write: event.target.checked }); toast("Saved.", "success"); } catch (err) { toast(err.message, "error"); }
   });
+  $("plugins-updates-list")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-cat-install]");
+    if (btn) installFromCatalogue(btn.dataset.catInstall, btn);
+  });
+  $("plugins-updates-check")?.addEventListener("click", () => loadUpdates(true));
+  $("plugins-auto-update")?.addEventListener("change", async (event) => {
+    try {
+      const st = await call("PUT", `${BASE}/auto-update`, { enabled: event.target.checked });
+      updateInfo = { ...updateInfo, ...st };
+      toast(st.auto_update ? "Plugins will update by themselves (signed updates only)." : "Plugin auto-update is off.", "success");
+    } catch (err) {
+      toast(err.message, "error");
+      event.target.checked = !event.target.checked;
+    }
+  });
   window.addEventListener("anvil:settings-tab", (event) => {
-    if (event.detail?.tab === "plugins") refresh();
+    if (event.detail?.tab === "plugins") { refresh(); loadUpdates(); }
   });
   if (!loaded) {
     loaded = true;
     refresh();
+    loadUpdates();
   }
 }

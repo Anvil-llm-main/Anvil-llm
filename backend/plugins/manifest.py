@@ -135,6 +135,40 @@ def validate(data: Any, *, folder_name: str | None = None) -> dict:
         "settings": settings,
         "ui": clean_ui,
     }
+    # v1.6.1: ports the plugin listens on, so the core can check/open the firewall (LDP-113c).
+    ports_raw = data.get("ports") or []
+    if not isinstance(ports_raw, list):
+        raise ManifestError("ports must be a list")
+    ports = []
+    for i, item in enumerate(ports_raw[:8]):
+        if not isinstance(item, dict):
+            raise ManifestError(f"ports[{i}] must be an object")
+        proto = str(item.get("protocol") or "tcp").lower()
+        if proto not in ("tcp", "udp"):
+            raise ManifestError(f"ports[{i}].protocol must be tcp or udp")
+        clean = {"protocol": proto}
+        if item.get("setting"):
+            if str(item["setting"]) not in keys:
+                raise ManifestError(f"ports[{i}].setting must name one of the plugin's settings")
+            clean["setting"] = str(item["setting"])
+        for k in ("port", "default"):
+            if item.get(k) is not None:
+                try:
+                    n = int(item[k])
+                except (TypeError, ValueError):
+                    raise ManifestError(f"ports[{i}].{k} must be a number") from None
+                if not 1 <= n <= 65535:
+                    raise ManifestError(f"ports[{i}].{k} must be 1-65535")
+                clean[k] = n
+        if "setting" not in clean and "port" not in clean:
+            raise ManifestError(f"ports[{i}] needs a setting or a port")
+        if item.get("host_setting"):
+            clean["host_setting"] = str(item["host_setting"])
+        if item.get("label"):
+            clean["label"] = str(item["label"])[:60]
+        ports.append(clean)
+    if ports:
+        out["ports"] = ports
     if not out["entry"].endswith(".py"):
         raise ManifestError("entry must be a .py file")
     return out

@@ -19,9 +19,10 @@ export default function mount(el, api) {
     <div class="mcp-panel">
       <p class="mcp-hint">Add MCP servers here. Their tools are offered to your models on <code>/v1/chat/completions</code>
         (see <strong>Plugin tools</strong> on this page for when). Tools that change things need approval unless you allow them.</p>
+      <h4 class="mcp-heading">Servers</h4>
       <div class="mcp-list" data-mcp-list>Loading…</div>
       <details class="mcp-add" data-mcp-form-wrap>
-        <summary class="btn" data-mcp-form-title>Add an MCP server</summary>
+        <summary class="btn btn-accent-outline mcp-add-btn"><span aria-hidden="true">+</span> <span data-mcp-form-title>Add an MCP server</span></summary>
         <form class="mcp-form" data-mcp-form autocomplete="off">
           <input type="hidden" name="id">
           <label class="form-row"><span>Name</span><input name="name" required maxlength="60" placeholder="e.g. Files"></label>
@@ -46,11 +47,11 @@ export default function mount(el, api) {
             <p class="mcp-small" data-mcp-env-note hidden>Saved values are hidden. Leave this empty to keep them, or type new ones to replace them.</p>
             <p class="mcp-small">The program runs on the Anvil-LLM machine with Anvil's user account. Only add programs you trust.</p>
           </div>
-          <label class="mcp-check"><input type="checkbox" name="enabled" checked> Connected (untick to keep it saved but off)</label>
-          <label class="mcp-check"><input type="checkbox" name="trusted"> Let this server's tools run without approval (treat them as read-only)</label>
+          <label class="mcp-check"><span>Connected (switch off to keep it saved but off)</span><input type="checkbox" class="switch-input" role="switch" name="enabled" checked></label>
+          <label class="mcp-check"><span>Let this server's tools run without approval (treat them as read-only)</span><input type="checkbox" class="switch-input" role="switch" name="trusted"></label>
           <div class="mcp-actions">
-            <button type="submit" class="btn btn-primary">Save and connect</button>
-            <button type="button" class="btn" data-mcp-cancel>Cancel</button>
+            <button type="submit" class="btn btn-accent">Save and connect</button>
+            <button type="button" class="btn btn-ghost" data-mcp-cancel>Cancel</button>
           </div>
         </form>
       </details>
@@ -95,9 +96,9 @@ export default function mount(el, api) {
         ${s.error ? `<div class="mcp-error">${esc(s.error)}</div>` : ""}
         ${tools ? `<details><summary>Tools</summary><ul class="mcp-tools">${tools}</ul></details>` : ""}
         <div class="mcp-actions">
-          <button type="button" class="btn" data-act="reconnect">Reconnect</button>
-          <button type="button" class="btn" data-act="edit">Edit</button>
-          <button type="button" class="btn" data-act="delete">Remove</button>
+          <button type="button" class="btn btn-ghost btn-compact" data-act="reconnect">Reconnect</button>
+          <button type="button" class="btn btn-ghost btn-compact" data-act="edit">Edit</button>
+          <button type="button" class="btn btn-danger btn-compact" data-act="delete">Remove</button>
         </div></div>`;
     }).join("");
   }

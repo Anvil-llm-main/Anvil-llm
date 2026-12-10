@@ -193,6 +193,13 @@ async def lifespan(_app: FastAPI):
     except Exception:
         plugins_task = None
     try:
+        # v1.6.1 (LDP-112): plugin auto-update loop (does nothing unless switched on).
+        from backend.plugins import autoupdate
+
+        autoupdate.start()
+    except Exception:
+        pass
+    try:
         # v1.6.0: systemd drop-ins (15 s stop timeout, "Anvil-LLM" service name) when allowed.
         import asyncio
 
@@ -227,6 +234,12 @@ async def lifespan(_app: FastAPI):
             if plugins_task is not None and not plugins_task.done():
                 plugins_task.cancel()
             await _bounded(get_manager().stop(), timeout=4.0)
+        except Exception:
+            pass
+        try:
+            from backend.plugins import autoupdate
+
+            await _bounded(autoupdate.stop(), timeout=1.0)
         except Exception:
             pass
         try:

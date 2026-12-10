@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from backend.plugins import catalog, install, tools
+from backend.plugins import autoupdate, catalog, firewall, install, tools
 from backend.plugins.manager import deps_dir, get_manager
 
 router = APIRouter(prefix="/api/plugin-manager", tags=["plugins"])
@@ -37,6 +37,7 @@ def _overview() -> dict:
         "tool_settings": tools.tool_settings(),
         "catalogue": catalog.cache_state(),
         "licence_pro": get_manager().licence_is_pro(),
+        "auto_update": autoupdate.status(),
     }
 
 
@@ -171,6 +172,42 @@ async def install_from_catalog(plugin_id: str) -> dict:
     finally:
         path.unlink(missing_ok=True)
     return {**result, **_overview()}
+
+
+# v1.6.1 (LDP-112): plugin updates and the auto-update switch.
+@router.get("/updates")
+async def read_updates(refresh: bool = Query(default=False)) -> dict:
+    return await autoupdate.updates(force=refresh)
+
+
+class AutoUpdateBody(BaseModel):
+    enabled: bool
+
+
+@router.put("/auto-update")
+def write_auto_update(body: AutoUpdateBody) -> dict:
+    autoupdate.set_enabled(body.enabled)
+    return autoupdate.status()
+
+
+@router.post("/auto-update/run")
+async def run_auto_update() -> dict:
+    return {**(await autoupdate.run_once(force=True)), **_overview()}
+
+
+# v1.6.1 (LDP-113c): plugin ports and the firewall.
+@router.get("/{plugin_id}/firewall")
+async def read_firewall(plugin_id: str) -> dict:
+    rec = _rec(plugin_id)
+    return await asyncio.to_thread(firewall.check, rec)
+
+
+@router.post("/{plugin_id}/firewall/open")
+async def open_firewall(plugin_id: str) -> dict:
+    rec = _rec(plugin_id)
+    report = await asyncio.to_thread(firewall.open_ports, rec)
+    rec.firewall = report
+    return report
 
 
 class ToolSettingsBody(BaseModel):

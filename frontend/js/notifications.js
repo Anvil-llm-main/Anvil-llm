@@ -192,10 +192,24 @@ function buildSnoozeControl(notice) {
   };
   wrap.addEventListener("click", stop);
   wrap.addEventListener("mousedown", stop);
+  wrap.addEventListener("pointerdown", stop);
+  wrap.addEventListener("touchstart", stop, { passive: true });
+  /* Mark the list busy while the menu is in use so a poll-driven re-render can't rebuild it. */
+  const setBusy = (on) => {
+    const list = wrap.closest("#notify-updates-list");
+    if (list) list.dataset.snoozeBusy = on ? "1" : "";
+  };
+  wrap.addEventListener("focusin", () => setBusy(true));
+  wrap.addEventListener("focusout", () => setTimeout(() => {
+    if (!wrap.contains(document.activeElement)) setBusy(false);
+  }, 0));
 
   const doSnooze = (hours) => {
     const until = snoozeComponent(slug, hours);
     if (!until) return;
+    setBusy(false);
+    const list = wrap.closest("#notify-updates-list");
+    if (list) list.dataset.signature = "";
     updateNotices = filterVisibleUpdateNotices(lastUpdateNoticeList);
     renderNotifications();
     scheduleSnoozeRefresh();
@@ -634,6 +648,17 @@ function renderUpdatesList() {
   const list = document.getElementById("notify-updates-list");
   if (!section || !list) return;
   section.hidden = updateNotices.length === 0;
+  /* v1.6.1 (LDP-108): renderNotifications() runs on every download/copy poll tick while the
+     popover is open. Rebuilding this list each time destroyed the open "Hide for…" <select>
+     (and the custom-hours box) mid-click, so the menu vanished. Only rebuild when the notices
+     actually changed, and never while the user is using a control inside the list. */
+  const signature = JSON.stringify(
+    updateNotices.map((n) => [noticeDismissKey(n), n.title || "", n.detail || "", readDefaultSnoozeHours()]),
+  );
+  const focusedSnooze = document.activeElement?.closest?.(".notify-snooze");
+  const busy = (focusedSnooze && list.contains(focusedSnooze)) || list.dataset.snoozeBusy === "1";
+  if (list.childElementCount && (signature === list.dataset.signature || busy)) return;
+  list.dataset.signature = signature;
   list.replaceChildren();
   updateNotices.forEach((notice) => {
     const row = document.createElement("div");

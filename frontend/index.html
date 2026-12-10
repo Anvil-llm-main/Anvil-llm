@@ -1708,10 +1708,24 @@
                       <span class="plugins-small" id="plugins-catalogue-repo"></span>
                       <button type="button" class="btn btn-ghost" id="plugins-catalogue-refresh">Refresh</button>
                     </div>
-                    <div id="plugins-catalogue-list" class="plugins-list"></div>
+                    <div id="plugins-catalogue-list" class="plugins-grid market-grid"></div>
+                  </div>
+                  <section class="plugins-updates" id="plugins-updates" hidden aria-labelledby="plugins-updates-title">
+                    <h3 class="plugins-section-title" id="plugins-updates-title">Updates available</h3>
+                    <div id="plugins-updates-list" class="plugins-updates-list"></div>
+                  </section>
+                  <div class="setting-row plugins-auto-update-row">
+                    <div>
+                      <strong>Auto-update plugins</strong>
+                      <p>Check the catalogue every few hours and install newer signed versions by themselves. Updates that change a plugin's tier or trust, or ask for new permissions, wait for you here.</p>
+                    </div>
+                    <span class="plugins-auto-update-actions">
+                      <button type="button" class="btn btn-ghost btn-compact" id="plugins-updates-check">Check now</button>
+                      <input type="checkbox" class="switch-input" role="switch" id="plugins-auto-update" aria-label="Auto-update plugins">
+                    </span>
                   </div>
                   <h3 class="plugins-section-title">Installed</h3>
-                  <div id="plugins-installed-list" class="plugins-list"><p class="plugins-small">Loading…</p></div>
+                  <div id="plugins-installed-list" class="plugins-list plugins-grid"><p class="plugins-small">Loading…</p></div>
                   <section class="settings-subsection" aria-labelledby="plugin-tools-title">
                     <h3 id="plugin-tools-title">Plugin tools</h3>
                     <p class="plugins-small">Tools from plugins (for example MCP servers) can be offered to models on <code>/v1/chat/completions</code>. Anvil runs the tool calls itself and returns the final answer.</p>
@@ -1723,7 +1737,7 @@
                         <option value="off">Never</option>
                       </select>
                     </label>
-                    <label class="checkbox-row"><input type="checkbox" id="plugin-tools-write"> Allow tools that change things (not marked read-only) to run without asking</label>
+                    <label class="switch-row"><span>Allow tools that change things (not marked read-only) to run without asking</span><input type="checkbox" class="switch-input" role="switch" id="plugin-tools-write"></label>
                     <div id="plugin-tools-list" class="plugins-small"></div>
                   </section>
                 </div>

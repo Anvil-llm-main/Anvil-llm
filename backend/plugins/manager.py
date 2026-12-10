@@ -81,6 +81,7 @@ class PluginRecord:
     public_app: Any = None
     loaded_at: float = 0.0
     logs: deque = field(default_factory=lambda: deque(maxlen=200))
+    firewall: dict | None = None  # v1.6.1: last port/firewall report (LDP-113c)
 
     @property
     def declared_tier(self) -> str:
@@ -131,6 +132,8 @@ class PluginRecord:
             "tools": [],
             "has_requirements": (self.folder / "requirements.txt").is_file(),
             "loaded_at": self.loaded_at or None,
+            "ports": m.get("ports") or [],
+            "firewall": self.firewall,
         }
 
 
@@ -343,6 +346,9 @@ class PluginManager:
             for pid in self._load_order([p for p, r in self.records.items() if r.enabled]):
                 await self._load(pid)
         self.started = True
+        for pid, rec in list(self.records.items()):
+            if rec.state == "running" and ((rec.manifest or {}).get("ports") or "listen" in ((rec.manifest or {}).get("permissions") or [])):
+                self._spawn(self._firewall_after_enable(pid, delay=10.0))
         from backend import __version__
 
         self.emit("anvil_started", {"version": __version__})
@@ -534,6 +540,8 @@ class PluginManager:
             set_setting(f"plugin_enabled:{plugin_id}", "true" if enabled else "false")
             if enabled:
                 await self._load(plugin_id)
+                if self.records[plugin_id].state == "running":
+                    self._spawn(self._firewall_after_enable(plugin_id))
             else:
                 # stop anything that depends on it first
                 for other in list(self.records.values()):
@@ -543,6 +551,27 @@ class PluginManager:
                 await self._unload(plugin_id, state="off")
                 rec.error = None
             return self.records[plugin_id]
+
+    async def _firewall_after_enable(self, plugin_id: str, delay: float = 3.0) -> None:
+        """v1.6.1 (LDP-113c): a plugin with its own port was enabled; let ufw allow the LAN."""
+        await asyncio.sleep(delay)  # give the plugin time to open its listener
+        rec = self.records.get(plugin_id)
+        if rec is None or rec.state != "running":
+            return
+        try:
+            from backend.plugins import firewall
+
+            if not firewall.plugin_ports(rec):
+                return
+            report = await asyncio.to_thread(firewall.open_ports, rec)
+            rec.firewall = report
+            for item in report.get("ports") or []:
+                if item.get("state") == "opened":
+                    rec.add_log("INFO", f"firewall: allowed {item['protocol']}/{item['port']} from {report.get('subnet')}")
+                elif item.get("state") in {"blocked", "unknown"}:
+                    rec.add_log("WARN", f"port {item['port']} may be blocked by the firewall. Run: {item['command']}")
+        except Exception as exc:  # noqa: BLE001
+            rec.add_log("WARN", f"firewall check failed: {exc}")
 
     async def reload(self, plugin_id: str) -> PluginRecord:
         async with self.lock:
