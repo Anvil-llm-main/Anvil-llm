@@ -200,6 +200,10 @@ function buildSnoozeControl(notice) {
     if (list) list.dataset.snoozeBusy = on ? "1" : "";
   };
   wrap.addEventListener("focusin", () => setBusy(true));
+  wrap.addEventListener("pointerdown", () => setBusy(true));
+  select.addEventListener("blur", () => setTimeout(() => {
+    if (!wrap.contains(document.activeElement) && customWrap.hidden) setBusy(false);
+  }, 0));
   wrap.addEventListener("focusout", () => setTimeout(() => {
     if (!wrap.contains(document.activeElement)) setBusy(false);
   }, 0));
@@ -657,7 +661,10 @@ function renderUpdatesList() {
   );
   const focusedSnooze = document.activeElement?.closest?.(".notify-snooze");
   const busy = (focusedSnooze && list.contains(focusedSnooze)) || list.dataset.snoozeBusy === "1";
-  if (list.childElementCount && (signature === list.dataset.signature || busy)) return;
+  if (list.childElementCount && (signature === list.dataset.signature || busy)) {
+    ensureSnoozeControls(list);
+    return;
+  }
   list.dataset.signature = signature;
   list.replaceChildren();
   updateNotices.forEach((notice) => {
@@ -713,8 +720,23 @@ function renderUpdatesList() {
     meta.className = "notify-meta";
     meta.textContent = notice.detail || "";
     row.append(head, meta);
+    row._anvilNotice = notice;
     if (snoozeSupported(notice)) row.append(buildSnoozeControl(notice));
     list.append(row);
+  });
+  ensureSnoozeControls(list);
+}
+
+/* v1.6.2: the "Hide for…" menu went missing on the llama.cpp notice after the LDP-108
+   no-rebuild change (a row kept from an earlier render could be left without it). Make sure
+   every llama.cpp row has exactly one menu, without touching a menu that is open. */
+function ensureSnoozeControls(list) {
+  list.querySelectorAll(".notify-update").forEach((row) => {
+    const notice = row._anvilNotice || { component: row.dataset.updateComponent };
+    if (!snoozeSupported(notice)) return;
+    const controls = row.querySelectorAll(":scope > .notify-snooze");
+    if (!controls.length) row.append(buildSnoozeControl(notice));
+    else controls.forEach((ctl, i) => { if (i > 0 && !ctl.contains(document.activeElement)) ctl.remove(); });
   });
 }
 
@@ -746,6 +768,9 @@ export function renderNotifications() {
   updateBadge();
   if (!isOpen()) return;
   renderUpdatesList();
+  /* v1.6.2: while the "Hide for…" menu is open, leave the rest of the popover alone too; a
+     relayout under an open native <select> can close its option list in some browsers. */
+  if (document.getElementById("notify-updates-list")?.dataset.snoozeBusy === "1") return;
   renderActiveList();
   renderActivityList();
   positionPopover();
@@ -786,6 +811,8 @@ export function closeNotifications() {
   const pop = document.getElementById("notify-popover");
   const btn = document.getElementById("notify-btn");
   if (pop) pop.hidden = true;
+  const updatesList = document.getElementById("notify-updates-list");
+  if (updatesList) updatesList.dataset.snoozeBusy = "";
   if (btn) {
     btn.setAttribute("aria-expanded", "false");
     if (open) btn.focus();
