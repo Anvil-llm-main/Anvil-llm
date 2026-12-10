@@ -192,7 +192,8 @@ def test_token_rotation_and_join_command(cluster):
     assert "Set-ExecutionPolicy -Scope Process Bypass" in win
     assert win.strip().startswith("Set-ExecutionPolicy")
     assert "powershell -NoProfile -ExecutionPolicy Bypass -Command" not in win
-    assert "$m=" in win and "$p=Join-Path $env:TEMP" in win
+    assert "$m=" in win and "$d=Join-Path $env:USERPROFILE 'Anvil-Worker'" in win and "$env:TEMP" not in win
+    assert "'anvil-worker.bat','anvil-worker.ps1'" in win and "Set-Location -LiteralPath $d" in win
     assert "anvil-worker.ps1" in win and f"-Token '{new}'" in win and "-Insecure" in win and "192.168.1.143" in win
     cmd = data["windows_cmd_command"]
     assert cmd.startswith("powershell -NoProfile -ExecutionPolicy Bypass -Command")

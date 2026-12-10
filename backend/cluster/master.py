@@ -1022,7 +1022,7 @@ def _windows_powershell_command(base: str, token: str) -> str:
     """Native PowerShell one-liner. Safe to paste into PowerShell 5.1 or pwsh 7 (not cmd)."""
     insecure = " -Insecure" if base.startswith("https://") else ""
     # ICertificatePolicy works in Windows PowerShell 5.1; pwsh 7 uses -SkipCertificateCheck.
-    # This is a native script (not powershell -Command "..."), so $m / $p / $env:TEMP
+    # This is a native script (not powershell -Command "..."), so $m / $d / $p / $env:USERPROFILE
     # are only expanded when the pasted command actually runs.
     return (
         "Set-ExecutionPolicy -Scope Process Bypass -Force; "
@@ -1032,10 +1032,15 @@ def _windows_powershell_command(base: str, token: str) -> str:
         "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}' } catch {} }; "
         "try { [Net.ServicePointManager]::CertificatePolicy = New-Object AnvilTrustAll } catch {}; "
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-        f"$m='{base}'; $p=Join-Path $env:TEMP 'anvil-worker.ps1'; "
-        "$iwr = @{ Uri = ($m+'/cluster/anvil-worker.ps1'); OutFile = $p; UseBasicParsing = $true }; "
-        "if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('SkipCertificateCheck')) { $iwr.SkipCertificateCheck = $true }; "
-        "Invoke-WebRequest @iwr; "
+        # v1.6.2: download the .bat and .ps1 into %USERPROFILE%\\Anvil-Worker and run from there,
+        # so the worker installs into that folder (1.6.1c: it lives where the scripts are).
+        f"$m='{base}'; $d=Join-Path $env:USERPROFILE 'Anvil-Worker'; "
+        "New-Item -ItemType Directory -Force -Path $d | Out-Null; Set-Location -LiteralPath $d; "
+        "$p=Join-Path $d 'anvil-worker.ps1'; "
+        "$sk=(Get-Command Invoke-WebRequest).Parameters.ContainsKey('SkipCertificateCheck'); "
+        "foreach ($f in 'anvil-worker.bat','anvil-worker.ps1') { "
+        "$iwr = @{ Uri = ($m+'/cluster/'+$f); OutFile = (Join-Path $d $f); UseBasicParsing = $true }; "
+        "if ($sk) { $iwr.SkipCertificateCheck = $true }; Invoke-WebRequest @iwr }; "
         f"& $p -Master $m -Token '{token}'{insecure}"
     )
 
