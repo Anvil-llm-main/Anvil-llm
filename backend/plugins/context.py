@@ -287,24 +287,42 @@ class PluginContext:
         return await bridge.embed(self.id, list(texts), model)
 
     async def image(self, prompt: str, size: str = "1024x1024", **kwargs: Any) -> bytes:
+        """PNG bytes from Anvil's built-in image engine (same as POST /v1/images/generations)."""
         self._need("images")
         self._need_pro_core("Image generation")
-        raise PluginUnavailable("Image generation for plugins needs the image_diffusion plugin, which is not installed yet.")
+        body = {k: v for k, v in kwargs.items() if v is not None}
+        body.update(prompt=str(prompt or ""), size=str(size or "1024x1024"))
+        return await bridge.image(self.id, body)
+
+    async def image_edit(self, image: bytes, prompt: str, size: str | None = None, strength: float | None = None,
+                         **kwargs: Any) -> bytes:
+        """img2img / edit (same as POST /v1/images/edits). Returns PNG bytes."""
+        self._need("images")
+        self._need_pro_core("Image generation")
+        if not image:
+            raise ValueError("ctx.image_edit() needs the source picture as bytes.")
+        body = {k: v for k, v in kwargs.items() if v is not None}
+        body.update(prompt=str(prompt or ""), _init_image_bytes=bytes(image))
+        if size:
+            body["size"] = str(size)
+        if strength is not None:
+            body["strength"] = float(strength)
+        return await bridge.image(self.id, body)
 
     async def stt(self, audio: bytes, format: str = "wav", language: str | None = None) -> str:  # noqa: A002
         self._need("speech")
         self._need_pro_core("Speech-to-text")
-        raise PluginUnavailable("Speech-to-text for plugins needs the stt plugin, which is not installed yet.")
+        return await bridge.transcribe(audio, format, language)
 
     async def tts(self, text: str, voice: str = "default", format: str = "wav") -> bytes:  # noqa: A002
         self._need("speech")
         self._need_pro_core("Text-to-speech")
-        raise PluginUnavailable("Text-to-speech for plugins needs the tts plugin, which is not installed yet.")
+        return await bridge.speak(text, voice, format)
 
     async def tts_voices(self) -> list[dict]:
         self._need("speech")
         self._need_pro_core("Text-to-speech")
-        raise PluginUnavailable("Text-to-speech for plugins needs the tts plugin, which is not installed yet.")
+        return bridge.tts_voices()
 
     async def models(self) -> list[dict]:
         self._need("models")

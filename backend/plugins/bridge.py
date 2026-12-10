@@ -217,20 +217,142 @@ async def models() -> list[dict]:
 
 
 # ------------------------------------------------------------------ status / servers
+def _num(value: Any) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def worker_gpus() -> list[dict]:
+    """GPUs of connected (online) cluster workers, from their last heartbeat telemetry."""
+    out: list[dict] = []
+    try:
+        from backend.cluster import store
+
+        workers = [store.public(item) for item in store.all_workers()]
+    except Exception:  # noqa: BLE001
+        return out
+    for worker in workers:
+        if worker.get("status") != "online" or not worker.get("enabled", True):
+            continue
+        tele = worker.get("telemetry") or {}
+        for gpu in tele.get("gpus") or []:
+            used, total = _num(gpu.get("vram_used")), _num(gpu.get("vram_total"))
+            out.append({
+                "worker": worker.get("name") or worker.get("host") or worker.get("id"),
+                "worker_id": worker.get("id"),
+                "name": gpu.get("name"),
+                # the agent reports VRAM in bytes; plugins get MB like the master's GPUs
+                "vram_used": int(used / 1048576) if used is not None else None,
+                "vram_total": int(total / 1048576) if total is not None else None,
+                "temp": _num(gpu.get("temp")),
+                "util": _num(gpu.get("util")),
+            })
+    return out
+
+
 def system_status() -> dict:
+    """Shape documented in plugin_spec.md (ctx.status.system)."""
     from backend.telemetry import get_payload
 
     cur = (get_payload("all") or {}).get("current") or {}
+    host = cur.get("host") or {}
+    mem = host.get("memory") or {}
     gpus = []
     for gpu in cur.get("gpus") or []:
+        gmem = gpu.get("memory") or {}
         gpus.append({
-            "name": gpu.get("name") or gpu.get("label"),
-            "vram_used": gpu.get("vram_used") or gpu.get("memory_used"),
-            "vram_total": gpu.get("vram_total") or gpu.get("memory_total"),
-            "temp": gpu.get("temp") or gpu.get("temperature"),
-            "util": gpu.get("util") or gpu.get("utilization"),
+            "name": gpu.get("name"),
+            "vram_used": gmem.get("used_mb"),
+            "vram_total": gmem.get("total_mb"),
+            "temp": gpu.get("temperature_c"),
+            "util": gpu.get("util_percent"),
         })
-    return {"cpu": cur.get("cpu"), "ram": cur.get("ram") or cur.get("memory"), "gpus": gpus}
+    used, total = _num(mem.get("used_gb")), _num(mem.get("total_gb"))
+    return {
+        "cpu": _num(host.get("cpu_percent")),
+        "ram": {"used": used, "total": total},
+        "ram_used": used,
+        "ram_total": total,
+        "gpus": gpus,
+        "worker_gpus": worker_gpus(),
+    }
+
+
+# ------------------------------------------------------------------ media (v1.6.2)
+def _media_error(exc: HTTPException, unavailable: str | None = None) -> RuntimeError:
+    detail = _detail(exc)
+    if exc.status_code == 503:
+        return PluginUnavailable(f"{unavailable} ({detail})" if unavailable else detail)
+    return PluginCallError(detail, exc.status_code)
+
+
+def _image_bytes(result: dict) -> bytes:
+    import base64
+
+    for item in result.get("data") or []:
+        b64 = item.get("b64_json") or str(item.get("url") or "").split("base64,", 1)[-1]
+        if b64:
+            return base64.b64decode(b64)
+    raise PluginCallError("Anvil's image engine returned no image.", 502)
+
+
+def _image_ready() -> None:
+    from backend.engines import registry
+    from backend.engines.runners import resolve_image_server
+
+    try:
+        server = resolve_image_server(None)
+    except Exception:  # noqa: BLE001
+        server = None
+    if server is None and not (registry.find_binary("image") and registry.find_model("image")):
+        raise PluginUnavailable("No image model is running in Anvil. Start a diffusion server or set an image model in Image Generation.")
+
+
+async def image(plugin_id: str, body: dict[str, Any]) -> bytes:
+    """Same path as POST /v1/images/generations (and /v1/images/edits when ``image`` / ``_init_image_bytes`` is set)."""
+    from backend.media import service
+
+    _image_ready()
+    body = dict(body)
+    body.setdefault("n", 1)
+    body["response_format"] = "b64_json"
+    try:
+        result = await service.generate(body, prompt_mode="original", source=f"plugin:{plugin_id}")
+    except HTTPException as exc:
+        raise _media_error(exc) from None
+    return _image_bytes(result)
+
+
+async def transcribe(audio: bytes, fmt: str = "wav", language: str | None = None) -> str:
+    from backend.engines.runners import transcribe as _transcribe
+
+    try:
+        result = await _transcribe(bytes(audio), f"audio.{(fmt or 'wav').strip('.').lower()}", language=language, response_format="text")
+    except HTTPException as exc:
+        raise _media_error(exc, "Speech-to-text needs the whisper.cpp engine; install and set it up in Multi-Modal Engines") from None
+    return result if isinstance(result, str) else str((result or {}).get("text") or "")
+
+
+async def speak(text: str, voice: str | None = None, fmt: str = "wav") -> bytes:
+    from backend.engines.runners import speak as _speak
+
+    try:
+        audio, _media = await _speak(str(text or ""), voice=None if voice in (None, "", "default") else voice, response_format=fmt or "wav")
+    except HTTPException as exc:
+        raise _media_error(exc, "Text-to-speech needs the Piper or Kokoro engine; install and set it up in Multi-Modal Engines") from None
+    return audio
+
+
+def tts_voices() -> list[dict]:
+    from backend.engines import registry, voices
+
+    if not registry.find_binary("tts"):
+        raise PluginUnavailable("Text-to-speech needs the Piper or Kokoro engine; install and set it up in Multi-Modal Engines.")
+    payload = voices.voices_payload()
+    return [{"id": v.get("id"), "name": v.get("label") or v.get("name") or v.get("id"), "active": bool(v.get("active")),
+             "installed": v.get("installed"), "backend": payload.get("backend")} for v in payload.get("voices") or []]
 
 
 def servers_status() -> list[dict]:
