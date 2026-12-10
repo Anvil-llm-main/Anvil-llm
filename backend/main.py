@@ -176,6 +176,32 @@ async def lifespan(_app: FastAPI):
     except Exception:
         pass
     try:
+        # v1.6.0 (LDP-87): offline licence expiry watcher (warns, suspends / resumes Pro extras).
+        from backend.licensing.watch import start as start_licence_watch
+
+        start_licence_watch()
+    except Exception:
+        pass
+    plugins_task = None
+    try:
+        # v1.6.0: plugin loader. Runs in the background; a broken plugin never blocks startup.
+        import asyncio
+
+        from backend.plugins import get_manager
+
+        plugins_task = asyncio.create_task(get_manager().start())
+    except Exception:
+        plugins_task = None
+    try:
+        # v1.6.0: systemd drop-ins (15 s stop timeout, "Anvil-LLM" service name) when allowed.
+        import asyncio
+
+        from backend.updater.systemd import ensure_dropins
+
+        asyncio.get_running_loop().run_in_executor(None, ensure_dropins)
+    except Exception:
+        pass
+    try:
         yield
     finally:
         try:
@@ -194,6 +220,21 @@ async def lifespan(_app: FastAPI):
             except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
                 pass
 
+        # v1.6.0: stop plugins first (teardown, own ports, child processes), time-boxed.
+        try:
+            from backend.plugins import get_manager
+
+            if plugins_task is not None and not plugins_task.done():
+                plugins_task.cancel()
+            await _bounded(get_manager().stop(), timeout=4.0)
+        except Exception:
+            pass
+        try:
+            from backend.licensing.watch import stop as stop_licence_watch
+
+            await _bounded(stop_licence_watch(), timeout=2.0)
+        except Exception:
+            pass
         # Detach llama-server first (before other hooks, and before the updater's
         # SIGKILL backstop) so models stay loaded across the restart.
         # --- RUNNER WIRING ---
@@ -252,6 +293,9 @@ from backend.updater import router as updates_router
 from backend.runner.router import router as unified_router
 from backend.radar.router import router as radar_router
 
+from backend.plugins.manager import PluginDispatchMiddleware
+
+app.add_middleware(PluginDispatchMiddleware)  # innermost: plugin routes run after auth + security headers
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(AuthGuardMiddleware)
 app.add_middleware(V1CorsMiddleware)  # outermost: answers /v1 preflight before auth
@@ -316,6 +360,10 @@ app.include_router(cluster_router)
 from backend.media.router import router as media_router
 
 app.include_router(media_router)
+# v1.6.0: plugin manager API (plugin routes themselves are served by PluginDispatchMiddleware).
+from backend.plugins.router import router as plugin_manager_router
+
+app.include_router(plugin_manager_router)
 
 
 class SettingsUpdate(BaseModel):
@@ -355,7 +403,18 @@ def activate_licence_key(body: LicenceKeyBody) -> dict:
         licensing.activate_key(body.key)
     except licensing.LicenceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    _licence_poke()
     return get_license()
+
+
+def _licence_poke() -> None:
+    """v1.6.0: re-check the licence now (resume / suspend Pro servers and plugins)."""
+    try:
+        from backend.licensing.watch import poke
+
+        poke()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @app.delete("/api/license/key")
@@ -364,6 +423,7 @@ def remove_licence_key() -> dict:
     from backend import licensing
 
     licensing.remove_key()
+    _licence_poke()
     return get_license()
 
 
@@ -378,6 +438,7 @@ def deregister_licence(body: DeregisterBody) -> dict:
         result = licensing.deregister_machine()
     except licensing.LicenceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    _licence_poke()
     return {**get_license(), "deregistration": result}
 
 

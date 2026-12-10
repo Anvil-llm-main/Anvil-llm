@@ -1,0 +1,17 @@
+.plugin-mcp .mcp-hint { margin: 0 0 10px; color: var(--text-muted); }
+.plugin-mcp .mcp-small { font-size: 0.85em; color: var(--text-muted); }
+.plugin-mcp .mcp-server { margin: 0 0 10px; padding: 10px 12px; }
+.plugin-mcp .mcp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plugin-mcp .mcp-where { word-break: break-all; margin: 4px 0; }
+.plugin-mcp .mcp-error { color: var(--danger, #e5534b); margin: 4px 0; word-break: break-word; }
+.plugin-mcp .mcp-status.mcp-connected { color: var(--success, #3fb950); }
+.plugin-mcp .mcp-status.mcp-error, .plugin-mcp .mcp-status.mcp-disconnected { color: var(--danger, #e5534b); }
+.plugin-mcp .mcp-tools { margin: 6px 0; padding-left: 18px; }
+.plugin-mcp .mcp-tools li { margin: 2px 0; }
+.plugin-mcp .mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.plugin-mcp .mcp-add > summary { display: inline-block; cursor: pointer; list-style: none; margin: 4px 0; }
+.plugin-mcp .mcp-add > summary::-webkit-details-marker { display: none; }
+.plugin-mcp .mcp-form { display: grid; gap: 8px; margin-top: 8px; }
+.plugin-mcp .mcp-form .form-row { display: grid; gap: 4px; }
+.plugin-mcp .mcp-form input:not([type=checkbox]), .plugin-mcp .mcp-form select, .plugin-mcp .mcp-form textarea { width: 100%; box-sizing: border-box; }
+.plugin-mcp .mcp-check { display: flex; gap: 8px; align-items: flex-start; }

@@ -65,12 +65,20 @@ def license_payload() -> dict:
                   "machine_code": "", "message": f"Licence check failed: {exc}", "days_left": None,
                   "expires": 0, "deregistered": None}
     tier = status["tier_granted"]
+    try:
+        from backend.licensing.watch import current_notice
+
+        notice = current_notice(status)
+    except Exception:  # noqa: BLE001
+        notice = None
     return {
         "tier": tier,
         "features": features_map(tier),
         "mode": "licence",
         "licence": status,
         "badge": _badge(tier, status),
+        # v1.6.0: expiry warning / "licence ended" banner text (None when nothing to say).
+        "notice": notice,
     }
 
 

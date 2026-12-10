@@ -1,0 +1,296 @@
+"""Core calls behind the plugin ctx API (v1.6.0).
+
+Plugins never import this; they reach it through ``ctx``. Everything here goes through the same
+code paths as Anvil's own /v1 router, so Pro rules, dynamic switching, in-flight tracking and
+throughput stats all apply. Plugins never see the inference key.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from fastapi import HTTPException
+
+
+class PluginUnavailable(RuntimeError):
+    """A feature a plugin asked for is not available (engine not installed, plugin missing, not Pro...)."""
+
+
+class PluginCallError(RuntimeError):
+    def __init__(self, message: str, status: int = 500) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _detail(exc: HTTPException) -> str:
+    detail = exc.detail
+    return detail if isinstance(detail, str) else json.dumps(detail)[:500]
+
+
+async def _sse_dicts(chunks: AsyncIterator[Any]) -> AsyncIterator[dict]:
+    """Turn an upstream SSE byte/str stream into OpenAI chunk dicts."""
+    import codecs
+
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    buffer = ""
+    async for piece in chunks:
+        if isinstance(piece, (bytes, bytearray)):
+            piece = decoder.decode(bytes(piece))
+        buffer += str(piece).replace("\r\n", "\n")
+        while "\n\n" in buffer:
+            event, buffer = buffer.split("\n\n", 1)
+            data_lines = [line[5:].lstrip() for line in event.splitlines() if line.startswith("data:")]
+            if not data_lines:
+                continue
+            data = "\n".join(data_lines).strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                parsed = json.loads(data)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                yield parsed
+    tail = buffer.strip()
+    if tail.startswith("data:"):
+        data = tail[5:].strip()
+        if data and data != "[DONE]":
+            try:
+                parsed = json.loads(data)
+                if isinstance(parsed, dict):
+                    yield parsed
+            except ValueError:
+                pass
+
+
+async def _resolve_chat_runtime(plugin_id: str, body: dict[str, Any]):
+    from backend import switching
+    from backend.runner import router as v1
+    from backend.runner.manager import get_runtime
+
+    model = body.get("model")
+    overrides = switching.request_overrides(body, {}, "127.0.0.1")
+    if switching.needs_swap(model, overrides):
+        result = await switching.switch_model(
+            str(model), server_id=overrides["server_id"], ctx_size=overrides["ctx_size"],
+            reason=f"plugin:{plugin_id}", client=f"plugin:{plugin_id}",
+        )
+        runtime = get_runtime(result["server"]["id"])
+    else:
+        runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
+        runtime = runtime or v1.resolve_runtime(model)
+    switching.touch(runtime.id)
+    return runtime
+
+
+async def chat(plugin_id: str, body: dict[str, Any]):
+    """Non-stream: OpenAI chat.completion dict. Stream: async iterator of chunk dicts."""
+    from backend import inflight
+    from backend.runner import router as v1
+
+    stream = bool(body.get("stream"))
+    try:
+        runtime = await _resolve_chat_runtime(plugin_id, body)
+        req = inflight.begin("/v1/chat/completions", model=str(body.get("model") or runtime.model_name or ""), runtime=runtime,
+                             client=f"plugin:{plugin_id}", source="plugin", stream=stream)
+        if runtime.emulated:
+            result = await v1._serve_emulated(runtime, "chat", body, stream, req)
+        else:
+            result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+    if not stream:
+        if isinstance(result, dict):
+            return result
+        return json.loads(bytes(result.body).decode("utf-8"))
+    source = getattr(result, "body_iterator", result)
+    return _sse_dicts(source)
+
+
+async def embed(plugin_id: str, texts: list[str], model: str | None) -> list[list[float]]:
+    from backend.engines.runners import create_embeddings
+
+    body: dict[str, Any] = {"input": list(texts)}
+    if model and model != "default":
+        body["model"] = model
+    try:
+        data = await create_embeddings(body)
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+    rows = sorted(data.get("data") or [], key=lambda item: int(item.get("index") or 0))
+    return [list(item.get("embedding") or []) for item in rows]
+
+
+# ------------------------------------------------------------------ models
+_MODELS_CACHE: dict[str, Any] = {"at": 0.0, "items": []}
+_MODELS_TTL = 30.0
+
+
+def _library() -> list[dict]:
+    now = time.monotonic()
+    if now - _MODELS_CACHE["at"] < _MODELS_TTL:
+        return _MODELS_CACHE["items"]
+    from backend.models.scanner import scan_all_models
+
+    try:
+        items = scan_all_models()
+    except Exception:  # noqa: BLE001
+        items = []
+    _MODELS_CACHE.update(at=now, items=items)
+    return items
+
+
+def _model_type(item: dict) -> str:
+    caps = {str(c).lower() for c in (item.get("capabilities") or [])}
+    if item.get("diffusion_role") or item.get("kind") == "diffusion" or item.get("is_diffusion"):
+        return "image"
+    if "embedding" in caps:
+        return "embedding"
+    return "llm"
+
+
+async def models() -> list[dict]:
+    from backend.runner.manager import running_servers
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    loaded_paths: dict[str, Any] = {}
+    for rt in running_servers():
+        if rt.status != "running":
+            continue
+        mid = rt.model_name or Path(str(rt.model or "")).name or rt.id
+        loaded_paths[str(rt.model or "")] = rt
+        if mid in seen:
+            continue
+        seen.add(mid)
+        caps = {str(c).lower() for c in (rt.detected_capabilities or [])}
+        out.append({
+            "id": mid, "name": mid, "type": "embedding" if "embedding" in caps else "llm", "loaded": True,
+            "server_id": rt.id, "size_bytes": 0, "context": int(getattr(rt, "context", 0) or 0),
+        })
+    library = await asyncio.to_thread(_library)
+    for item in library:
+        if item.get("is_projector"):
+            continue
+        name = str(item.get("name") or "")
+        if not name:
+            continue
+        rt = loaded_paths.get(str(item.get("path") or ""))
+        if rt is not None:
+            for entry in out:
+                if entry.get("server_id") == rt.id:
+                    entry["size_bytes"] = int(item.get("size_bytes") or 0)
+                    entry["context"] = entry["context"] or int(item.get("context_length") or 0)
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append({
+            "id": name, "name": name, "type": _model_type(item), "loaded": False, "server_id": None,
+            "size_bytes": int(item.get("size_bytes") or 0), "context": int(item.get("context_length") or 0),
+        })
+    return out
+
+
+# ------------------------------------------------------------------ status / servers
+def system_status() -> dict:
+    from backend.telemetry import get_payload
+
+    cur = (get_payload("all") or {}).get("current") or {}
+    gpus = []
+    for gpu in cur.get("gpus") or []:
+        gpus.append({
+            "name": gpu.get("name") or gpu.get("label"),
+            "vram_used": gpu.get("vram_used") or gpu.get("memory_used"),
+            "vram_total": gpu.get("vram_total") or gpu.get("memory_total"),
+            "temp": gpu.get("temp") or gpu.get("temperature"),
+            "util": gpu.get("util") or gpu.get("utilization"),
+        })
+    return {"cpu": cur.get("cpu"), "ram": cur.get("ram") or cur.get("memory"), "gpus": gpus}
+
+
+def servers_status() -> list[dict]:
+    from backend.runner.manager import list_runtimes
+
+    stats: dict[str, Any] = {}
+    try:
+        from backend import throughput
+
+        raw = throughput.live_stats() or {}
+        stats = {str(k): v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+    except Exception:  # noqa: BLE001
+        stats = {}
+    out = []
+    for item in list_runtimes():
+        sid = str(item.get("id"))
+        out.append({
+            "id": sid, "name": item.get("name"), "model": item.get("model_name") or item.get("model"),
+            "state": item.get("status"), "port": item.get("port"), "kind": item.get("kind") or "llama",
+            "tok_s": (stats.get(sid) or {}).get("tokens_per_sec"),
+        })
+    return out
+
+
+def workers_status() -> list[dict]:
+    try:
+        from backend.cluster import store
+
+        return [store.public(item) for item in store.all_workers()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _saved_start_body(server_id: str):
+    from backend import servers_store
+    from backend.runner.manager import ServerStartBody, get_runtime
+
+    cfg = servers_store.get_config(server_id)
+    payload = dict((cfg or {}).get("start_payload") or {})
+    if not payload:
+        rt = get_runtime(server_id)
+        payload = dict((rt.config if rt else {}) or {})
+    if not payload:
+        raise PluginCallError("That server has never been started from Anvil, so there are no saved start settings.", 404)
+    payload["id"] = server_id
+    return ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+
+
+async def server_start(server_id: str) -> dict:
+    from backend.runner.manager import start_server
+
+    try:
+        return await start_server(server_id, _saved_start_body(server_id))
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+
+
+async def server_stop(server_id: str) -> dict:
+    from backend.runner.manager import stop_runtime
+
+    try:
+        return await stop_runtime(server_id, user=True)
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+
+
+async def server_switch(server_id: str, model: str) -> dict:
+    from backend import switching
+    from backend.licensing import feature_allowed
+
+    if not feature_allowed("dynamic_switching"):
+        raise PluginCallError("Dynamic model switching is a Pro feature.", 403)
+    try:
+        return await switching.switch_model(str(model), server_id=server_id, reason="plugin")
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+
+
+def notify(title: str, detail: str = "", kind: str = "info") -> None:
+    from backend.telemetry.collector import publish_event
+
+    publish_event({"type": "notification", "title": str(title)[:200], "detail": str(detail)[:500],
+                   "kind": kind if kind in {"info", "warning", "error", "success"} else "info"})

@@ -1,0 +1,19 @@
+{
+  "id": "mcp",
+  "name": "MCP tools",
+  "version": "1.0.0",
+  "description": "Connects Anvil to MCP servers (URL or a local program) and offers their tools to your models in /v1 chat.",
+  "author": "Anvil-LLM",
+  "anvil_min": "1.6.0",
+  "tier": "free",
+  "entry": "backend.py",
+  "requires": [],
+  "permissions": ["tools", "network", "subprocess", "notify"],
+  "settings": [
+    { "key": "call_timeout", "type": "number", "label": "Tool call timeout (seconds)", "default": 60, "min": 5, "max": 900,
+      "help": "How long a single MCP tool call may take before Anvil gives up." },
+    { "key": "connect_timeout", "type": "number", "label": "Connect timeout (seconds)", "default": 20, "min": 3, "max": 300 },
+    { "key": "notify_on_failure", "type": "bool", "label": "Notify me when an MCP server disconnects", "default": true }
+  ],
+  "ui": { "settings_tab": "ui/panel.js", "page": null }
+}

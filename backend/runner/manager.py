@@ -391,6 +391,81 @@ def _enforce_license(server_id: str) -> None:
             )
 
 
+def _host_gpu_count() -> int:
+    try:
+        from backend.system import list_gpus
+
+        data = list_gpus() or {}
+        return int(data.get("count") or len(data.get("gpus") or []))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def apply_free_limits(body: ServerStartBody, server_id: str = "") -> ServerStartBody:
+    """v1.6.0 (LDP-87): enforce the Pro-only server options on the server, not just in the UI.
+
+    On Free the Pro-only fields are dropped (logged, never an error) so a saved Pro configuration
+    still starts as a Free server after a licence ends: standby model, auto-failover, multi-GPU
+    pinning / tensor split / main GPU. Cluster (RPC) workers are refused by the cluster gate.
+    """
+    changes: dict[str, Any] = {}
+    notes: list[str] = []
+    if not feature_allowed("standby_models") and (body.standby_model or body.standby_model_name):
+        changes.update(standby_model="", standby_model_name="")
+        notes.append("standby model")
+    if not feature_allowed("failover") and (body.failover or body.fallback_server_id):
+        changes.update(failover=False, fallback_server_id="")
+        notes.append("auto-failover")
+    if not feature_allowed("multi_gpu"):
+        if body.tensor_split:
+            changes["tensor_split"] = ""
+            notes.append("tensor split")
+        if body.main_gpu >= 0:
+            changes["main_gpu"] = -1
+            notes.append("main GPU")
+        assignment = str(body.gpu_assignment or "auto")
+        if _host_gpu_count() > 1:
+            from backend.config import get_app_settings_light
+
+            try:
+                primary = str(int(get_app_settings_light().get("primary_gpu_index", 0) or 0))
+            except Exception:  # noqa: BLE001
+                primary = "0"
+            if assignment != primary:
+                changes["gpu_assignment"] = primary
+                if assignment not in {"", "auto"}:
+                    notes.append("GPU assignment")
+    if not changes:
+        return body
+    if notes:
+        append_log("INFO", "licence", body.name or server_id or "server",
+                   f"Free tier: ignoring Pro-only setting(s): {', '.join(notes)}")
+    return body.model_copy(update=changes)
+
+
+FREE_INSTANCE_LIMIT = 1
+
+
+def enforce_instance_limit(server_id: str, card: dict[str, Any]) -> None:
+    """v1.6.0 (LDP-87): 'Unlimited saved instances' is Pro. Free keeps one saved LLM server.
+
+    Existing cards can always be edited (nothing is taken away when a licence ends); only adding
+    a new LLM server card beyond the Free allowance is refused. Image (diffusion) cards are not counted.
+    """
+    if feature_allowed("unlimited_instances"):
+        return
+    if str(card.get("kind") or "llama") == "diffusion":
+        return
+    from backend import servers_store
+
+    configs = servers_store.list_configs()
+    if any(item["id"] == server_id for item in configs):
+        return
+    llm = [item for item in configs if str((item.get("card") or {}).get("kind") or "llama") != "diffusion"]
+    if len(llm) >= FREE_INSTANCE_LIMIT:
+        raise HTTPException(status_code=403, detail="More than one saved server is a Pro feature (Unlimited saved instances).")
+
+
 def _enforce_unique_port(server_id: str, port: int) -> None:
     """v1.5.3a: every concurrent instance needs its own port."""
     for item in running_servers():
@@ -700,6 +775,14 @@ async def auto_restore_servers() -> list[str]:
             restored.append(item["id"])
         except HTTPException as exc:
             append_log("WARN", "auto-restore", item["name"] or item["id"], f"not restored: {exc.detail}")
+            if exc.status_code == 403:
+                # v1.6.0: refused by the Free tier -> bring it back automatically when Pro returns.
+                try:
+                    from backend.licensing.watch import note_suspended
+
+                    note_suspended([item["id"]])
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception as exc:  # noqa: BLE001
             append_log("ERROR", "auto-restore", item["name"] or item["id"], f"not restored: {exc}")
     return restored
@@ -809,6 +892,7 @@ def write_server_config(server_id: str, body: ServerCardBody) -> dict:
 
     card = dict(body.card)
     card["id"] = server_id
+    enforce_instance_limit(server_id, card)
     try:
         saved = servers_store.upsert_card(card, position=body.position)
     except ValueError as exc:
@@ -882,6 +966,8 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         if is_video_model(body.model):  # v1.5.9: video-only models can't serve images
             raise _http_error(400, video_rejection(body.model))
     _enforce_license(sid)
+    requested = body  # saved as asked, so a renewed Pro licence gets the full settings back
+    body = apply_free_limits(body, sid)
     if body.kind != "diffusion":  # diffusion servers run per request and never bind a port
         from backend.models.shards import missing_parts_message
 
@@ -890,7 +976,7 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             raise _http_error(400, missing)
         _enforce_unique_port(sid, body.port)
     runtime = upsert_runtime(body, sid)
-    _persist_start(sid, body)
+    _persist_start(sid, requested)
     if runtime.status == "running":
         return {"ok": True, "server": runtime.public(), "already": True}
     if runtime.status == "loading":
@@ -910,12 +996,15 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         try:
             await runner.start(runtime)
             _mark_healthy_start(sid)
+            _plugin_event("server_started", {"server_id": sid, "model": runtime.model_name or runtime.model, "port": runtime.port})
+            _plugin_event("model_loaded", {"server_id": sid, "model": runtime.model_name or runtime.model})
         except HTTPException as exc:
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc.detail)
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+            _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
             schedule_failover(runtime, runtime.error)
         except Exception as exc:  # noqa: BLE001
             runtime.status = "error"
@@ -923,6 +1012,7 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             runtime.error = str(exc)
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
+            _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
             schedule_failover(runtime, runtime.error)
         finally:
             if _TASKS.get(sid) is asyncio.current_task():
@@ -955,7 +1045,18 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
         _persist_stop(server_id)
         _reset_restarts(server_id)
     append_log("INFO", runner.name, runtime.name or server_id, "stopped")
+    _plugin_event("server_stopped", {"server_id": server_id, "reason": "user" if user else "system"})
     return {"ok": True, "server": runtime.public()}
+
+
+def _plugin_event(event: str, payload: dict[str, Any]) -> None:
+    """v1.6.0: tell running plugins (never raises)."""
+    try:
+        from backend.plugins import emit
+
+        emit(event, payload)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @router.post("/api/servers/{server_id}/stop")
@@ -1125,6 +1226,8 @@ async def swap_server_models(server_id: str, body: ServerSwapBody) -> dict:
     sid = (body.id or server_id).strip()
     if not sid:
         raise _http_error(400, "Server id is required.")
+    if not feature_allowed("standby_models"):  # v1.6.0 (LDP-87): server-side Pro gate
+        raise _http_error(403, "Standby models are a Pro feature.")
     runtime = get_runtime(sid)
     current_model = body.model or (runtime.model if runtime else "")
     current_standby = body.standby_model or (runtime.standby_model if runtime else "")

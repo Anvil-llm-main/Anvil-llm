@@ -366,6 +366,14 @@ async def _route(request: Request, kind: str):
     if not isinstance(body, dict):
         body = {}
     path = "/chat/completions" if kind == "chat" else "/completions"
+    use_plugin_tools = False
+    if kind == "chat":
+        try:  # v1.6.0: plugin tools (Settings > Plugins > Plugin tools on /v1)
+            from backend.plugins import tools as plugin_tools
+
+            use_plugin_tools = plugin_tools.wants_tools(body, request.headers)
+        except Exception:  # noqa: BLE001
+            use_plugin_tools = False
     overrides = switching.request_overrides(body, request.headers, _remote(request))
     stream = bool(body.get("stream"))
     model = body.get("model")
@@ -394,6 +402,8 @@ async def _route(request: Request, kind: str):
     runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
     runtime = runtime or resolve_runtime(model)
     switching.touch(runtime.id)
+    if kind == "chat" and use_plugin_tools:
+        return await _chat_with_plugin_tools(runtime, body, stream, overrides, request)
     req = inflight.begin(f"/v1{path}", model=str(model or runtime.model_name or ""), runtime=runtime, client=overrides["client"], source=overrides["source"], stream=stream)
     if runtime.emulated:
         result = await _serve_emulated(runtime, kind, body, stream, req)
@@ -401,6 +411,29 @@ async def _route(request: Request, kind: str):
             return StreamingResponse(result, media_type="text/event-stream")
         return result
     return await _proxy(runtime, path, body, stream=stream, req=req)
+
+
+async def _chat_with_plugin_tools(runtime, body: dict[str, Any], stream: bool, overrides: dict[str, Any], request: Request):
+    """v1.6.0: run plugin tool calls inside Anvil, then answer (streamed as SSE if asked)."""
+    from backend.plugins import tools as plugin_tools
+
+    async def send(one: dict[str, Any]) -> dict[str, Any]:
+        req = inflight.begin("/v1/chat/completions", model=str(one.get("model") or runtime.model_name or ""), runtime=runtime,
+                             client=overrides["client"], source=overrides["source"], stream=False)
+        if runtime.emulated:
+            return await _serve_emulated(runtime, "chat", one, False, req)
+        result = await _proxy(runtime, "/chat/completions", one, stream=False, req=req)
+        return json.loads(bytes(result.body).decode("utf-8")) if hasattr(result, "body") else result
+
+    reply = await plugin_tools.run_chat_with_tools(body, send)
+    if not stream:
+        return JSONResponse(reply)
+    chunk = _chat_chunk(reply)
+    calls = (((reply.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or []
+    if calls:  # the client's own tools: pass the calls on in stream form
+        chunk["choices"][0]["delta"]["tool_calls"] = [{"index": i, **c} for i, c in enumerate(calls) if isinstance(c, dict)]
+        chunk["choices"][0]["finish_reason"] = "tool_calls"
+    return _sse([chunk], None, kind="chat")
 
 
 async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any], req):
@@ -512,6 +545,16 @@ async def _json_body(request: Request) -> dict[str, Any]:
     except Exception:
         body = {}
     return body if isinstance(body, dict) else {}
+
+
+@router.get("/anvil/tools")
+def anvil_plugin_tools() -> dict:
+    """v1.6.0: tools offered by running plugins (OpenAI function format) and how /v1 uses them."""
+    from backend.plugins import tools as plugin_tools
+
+    items = plugin_tools.all_tools()
+    return {"object": "list", "data": [t.openai() for t in items], "tools": [t.public() for t in items],
+            "settings": plugin_tools.tool_settings()}
 
 
 @router.post("/embeddings")

@@ -435,6 +435,14 @@ def is_public_path(path: str) -> bool:
         return True
     if path.startswith("/favicon"):
         return True
+    if path.startswith("/api/plugins/") and "/public" in path:
+        # v1.6.0: a running plugin's ctx.public_route() routes (permission routes.public).
+        try:
+            from backend.plugins import is_public_plugin_path
+
+            return is_public_plugin_path(path)
+        except Exception:  # noqa: BLE001
+            return False
     return False
 
 
