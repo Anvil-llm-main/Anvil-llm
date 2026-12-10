@@ -8402,3 +8402,112 @@ a.btn[hidden] {
 .plugin-packages-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin: 6px 0; border: var(--border-width) solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .plugin-packages-notice > div { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
 .plugin-packages-notice.is-done { border-color: color-mix(in srgb, var(--success, #3fb950) 45%, var(--border)); background: color-mix(in srgb, var(--success, #3fb950) 8%, transparent); }
+
+/* v1.6.2d — Telemetry header: GPU and Source labels on one baseline, matching selects,
+   LIVE / EMULATED pills inline and vertically centred to the right of the Source select.
+   The Source field and the pills now sit together in .telemetry-source-cluster. */
+.telemetry-card .telemetry-tools {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  grid-template-columns: none;
+  grid-template-rows: none;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu-field:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu-field > span:first-child {
+  margin-bottom: 0;
+  line-height: 1.3;
+}
+
+.telemetry-card .telemetry-tools .select-with-badge {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.telemetry-card .telemetry-source-cluster {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: end;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.telemetry-card .telemetry-source-cluster #telemetry-source-field:not([hidden]) {
+  display: contents;
+}
+
+.telemetry-card .telemetry-source-cluster #telemetry-source-field > span {
+  grid-column: 1;
+  grid-row: 1;
+  margin-bottom: 0;
+  line-height: 1.3;
+}
+
+.telemetry-card .telemetry-source-cluster #telemetry-source {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+}
+
+.telemetry-card .telemetry-source-cluster .telemetry-tool-pills {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+/* No Source dropdown (single host): the pills sit beside the GPU select, centred on it. */
+.telemetry-card .telemetry-source-cluster:not(:has(#telemetry-source-field:not([hidden]))) {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  min-height: 32px;
+}
+
+.telemetry-card .telemetry-tools #telemetry-gpu,
+.telemetry-card .telemetry-tools #telemetry-source {
+  height: 32px;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .telemetry-card .telemetry-tools {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .telemetry-card .telemetry-tools #telemetry-gpu-field:not([hidden]),
+  .telemetry-card .telemetry-source-cluster {
+    flex: 1 1 200px;
+  }
+
+  .telemetry-card .telemetry-source-cluster {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

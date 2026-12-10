@@ -116,12 +116,6 @@
                     <p class="card-kicker" id="telemetry-kicker">Live host CPU, memory, and GPU</p>
                   </div>
                   <div class="telemetry-tools">
-                    <label class="field field-compact" id="telemetry-source-field" hidden>
-                      <span>Source</span>
-                      <select id="telemetry-source" aria-label="Telemetry source">
-                        <option value="host">This host</option>
-                      </select>
-                    </label>
                     <label class="field field-compact" id="telemetry-gpu-field" hidden>
                       <span>GPU</span>
                       <span class="select-with-badge">
@@ -131,9 +125,17 @@
                         </select>
                       </span>
                     </label>
-                    <div class="telemetry-tool-pills">
-                      <span class="pill telemetry-emulated" id="telemetry-emulated-badge" hidden>EMULATED</span>
-                      <span class="pill telemetry-status" id="telemetry-status">Connecting</span>
+                    <div class="telemetry-source-cluster">
+                      <label class="field field-compact" id="telemetry-source-field" hidden>
+                        <span>Source</span>
+                        <select id="telemetry-source" aria-label="Telemetry source">
+                          <option value="host">This host</option>
+                        </select>
+                      </label>
+                      <div class="telemetry-tool-pills">
+                        <span class="pill telemetry-emulated" id="telemetry-emulated-badge" hidden>EMULATED</span>
+                        <span class="pill telemetry-status" id="telemetry-status">Connecting</span>
+                      </div>
                     </div>
                   </div>
                 </header>
