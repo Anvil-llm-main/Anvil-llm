@@ -1495,17 +1495,17 @@
                   <button type="button" class="btn btn-ghost btn-compact" id="engines-refresh">Refresh</button>
                 </header>
                 <div class="card-collapse-body" id="engines-card-body">
+                <section class="engine-panel" data-engine-panel="embeddings">
+                  <header class="engine-head"><h3>Embeddings</h3><span class="pill engine-status" data-engine-status="embeddings">Checking…</span></header>
+                  <p class="hint"><code>POST /v1/embeddings</code> routes to a running server with an embedding model (launched with <code>--embedding</code>).</p>
+                  <p class="hint" data-engine-message="embeddings"></p>
+                  <div class="inline-form">
+                    <input type="text" id="embed-test-input" maxlength="8000" value="Anvil-LLM embeddings test" aria-label="Text to embed" />
+                    <button type="button" class="btn btn-ghost btn-compact" id="embed-test-btn">Test</button>
+                  </div>
+                  <p class="hint engine-result" id="embed-test-result" aria-live="polite"></p>
+                </section>
                 <div class="engine-grid">
-                  <section class="engine-panel" data-engine-panel="embeddings">
-                    <header class="engine-head"><h3>Embeddings</h3><span class="pill engine-status" data-engine-status="embeddings">Checking…</span></header>
-                    <p class="hint"><code>POST /v1/embeddings</code> routes to a running server with an embedding model (launched with <code>--embedding</code>).</p>
-                    <p class="hint" data-engine-message="embeddings"></p>
-                    <div class="inline-form">
-                      <input type="text" id="embed-test-input" maxlength="8000" value="Anvil-LLM embeddings test" aria-label="Text to embed" />
-                      <button type="button" class="btn btn-ghost btn-compact" id="embed-test-btn">Test</button>
-                    </div>
-                    <p class="hint engine-result" id="embed-test-result" aria-live="polite"></p>
-                  </section>
 
                   <section class="engine-panel" data-engine-panel="image">
                     <header class="engine-head">

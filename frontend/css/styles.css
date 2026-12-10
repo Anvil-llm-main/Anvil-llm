@@ -8356,3 +8356,17 @@ a.btn[hidden] {
 .token-table th { font-weight: 600; opacity: .85; }
 .token-table td.token-empty { text-align: center !important; padding: 18px 8px; opacity: .7; white-space: normal; }
 #token-usage-hint:empty { display: none; }
+
+/* v1.6.2: LoRAs collapsible looks like the img2img dropdown (▶ arrow that turns when open, no outline box) */
+.lora-box { background: transparent; border: var(--border-width) solid var(--border); outline: none; box-shadow: none; }
+.lora-box > summary { list-style: none; outline: none; padding: 2px 0; }
+.lora-box > summary::-webkit-details-marker { display: none; }
+.lora-box > summary::before { content: "▶"; display: inline-block; font-size: .7em; line-height: 1; transition: transform .15s ease; }
+.lora-box[open] > summary::before { transform: rotate(90deg); }
+.lora-box > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* v1.6.2: Embeddings is a compact full-width box above the Multi-Modal Engines grid */
+#engines-card-body > .engine-panel[data-engine-panel="embeddings"] { margin-bottom: 12px; padding: 8px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+#engines-card-body > .engine-panel[data-engine-panel="embeddings"] .engine-head { margin: 0; }
+#engines-card-body > .engine-panel[data-engine-panel="embeddings"] .hint { margin: 0; }
+#engines-card-body > .engine-panel[data-engine-panel="embeddings"] .inline-form { max-width: 640px; }
