@@ -22,11 +22,20 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.6.0"}` (the version of the build you are running).
+`GET /api/health` should return `{"status": "ok", "version": "1.6.1"}` (the version of the build you are running).
 
 ### systemd
 
 When Anvil-LLM runs as a systemd service it installs its drop-ins at startup if it can write to `/etc/systemd/system/<unit>.d/` (it usually runs as root): `keep-llama.conf` (llama-server keeps running across restarts), `graceful-shutdown.conf` (stop waits at most 15 seconds) and `anvil-name.conf` (the service is described as "Anvil-LLM" instead of "LLM Dash"). If it can't, the log says so; run `sudo bash deploy/install-systemd-dropins.sh` (default unit `llm-dash.service`, or pass the unit name) from the install folder instead. The unit file name stays `llm-dash.service`.
+
+## v1.6.1 highlights
+
+- **Plugins:** auto-update (signed updates, held for review when tier, trust or permissions change), an update badge, Marketplace-style catalogue cards, toggle sliders, a tidier MCP panel, and a firewall helper for plugin ports (LAN subnet only, `deploy/anvil-plugin-port.sh`).
+- **LoRAs for image generation:** picker with strengths, info cards with trigger words, upload, Civitai and Hugging Face links, an optional download proxy, and clip skip. There are also 4K and social media image sizes.
+- **Speed options per server:** op offload (Auto passes `--no-op-offload` for partial offload over RPC), `-ot` tensor overrides, and n-gram lookup decoding.
+- **Engine switch:** llama.cpp or Basalt (NVIDIA Blackwell, `.basalt` models), with a host check and one-click install.
+- **Cluster:** workers update rpc-server to the master's llama.cpp build, Telemetry can show any worker, and **Copy model** sends a model to a worker with progress.
+- **Token usage:** prompt and completion tokens are recorded locally. Pro shows them per day and per model.
 
 ## v1.6.0 highlights
 
@@ -312,4 +321,4 @@ llama.cpp channels: *Stable* follows the `latest` GitHub release (`v1.1.x`, whos
 | v1.7 | Secure auth |
 | v1.8 | Dashboard self-update and `llama.cpp` core sync |
 
-(The table above was the original plan. The current release is v1.6.0: see the highlights above and `CHANGELOG.md`.)
+(The table above was the original plan. The current release is v1.6.1: see the highlights above and `CHANGELOG.md`.)
