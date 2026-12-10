@@ -8298,7 +8298,7 @@ a.btn[hidden] {
 .lora-info-form[hidden] { display: none; }
 .lora-info-form .field-full { grid-column: 1 / -1; }
 .lora-row-tools { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
-.lora-clip-skip { min-width: 180px; }
+.lora-clip-skip { min-width:11.25rem; }
 .lora-drop { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 12px; border: 2px dashed var(--border); border-radius: var(--radius-sm); color: var(--text-muted); text-align: center; }
 .lora-drop.is-drag { border-color: var(--accent); background: var(--accent-soft); }
 .lora-progress, .lora-job { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

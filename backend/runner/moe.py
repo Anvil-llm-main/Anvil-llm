@@ -291,6 +291,14 @@ def get_flags() -> dict:
     return flag_support()
 
 
+@router.get("/speed-flags")
+def get_speed_flags() -> dict:
+    """v1.6.1: which op-offload / -ot / n-gram lookup flags the installed llama-server takes."""
+    from backend.runner.speed import flag_support as speed_support
+
+    return speed_support(_binary())
+
+
 @router.get("/tune/{server_id}")
 def get_tune(server_id: str) -> dict:
     return job_status(server_id)

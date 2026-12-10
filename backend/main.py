@@ -382,6 +382,9 @@ app.include_router(plugin_manager_router)
 from backend.media.loras import router as loras_router  # noqa: E402
 
 app.include_router(loras_router)
+from backend.runner.basalt import router as basalt_router  # noqa: E402
+
+app.include_router(basalt_router)
 
 
 class SettingsUpdate(BaseModel):

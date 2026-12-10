@@ -225,6 +225,10 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     command.extend(context_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
+    # v1.6.1: --no-op-offload (auto for partial offload over RPC), -ot and n-gram lookup.
+    from backend.runner.speed import speed_args
+
+    command.extend(speed_args(runtime, binary, layers, bool(rpc_endpoints)))
     # v1.5.10i: per-server chat template (--chat-template / --chat-template-file) and template
     # thinking (--chat-template-kwargs '{"enable_thinking":...}'). Extra flags win.
     from backend.chat_templates import chat_template_args
@@ -647,6 +651,10 @@ class LlamaServerRunner(Runner):
     async def start(self, runtime: ServerRuntime) -> ServerRuntime:
         from backend.runner.manager import append_log
 
+        # v1.6.1: per-server engine switch. Basalt servers launch `basalt serve` with the same
+        # process handling, log file and /health readiness as llama-server.
+        if str((runtime.config or {}).get("engine") or "llama.cpp") == "basalt":
+            return await self._start_basalt(runtime)
         binary = find_binary()
         if not binary:
             raise HTTPException(
@@ -748,6 +756,64 @@ class LlamaServerRunner(Runner):
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
         append_log("INFO", self.name, label, f"healthy on {base}")
+        return runtime
+
+    async def _start_basalt(self, runtime: ServerRuntime) -> ServerRuntime:
+        from backend.inference_key import active_key
+        from backend.runner import basalt
+        from backend.runner.manager import append_log
+
+        binary = basalt.preflight(runtime)
+        runtime.emulated = False
+        api_key = active_key()
+        command = basalt.build_command(binary, runtime, api_key, bind_host(runtime))
+        label = runtime.name or runtime.id
+        append_log("INFO", "basalt", label, "exec " + " ".join(shlex.quote(part) for part in command))
+        self._detached = False
+        await self._terminate(runtime.id)
+        log_file = _log_path(runtime.id)
+        runtime.load = None
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            out = open(log_file, "ab")
+        except OSError:
+            out = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=out if out is not None else asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.STDOUT,
+                env=basalt.env_for(binary, _env_for(binary, None, gpu_env(runtime))),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not launch Basalt: {exc}") from exc
+        finally:
+            if out is not None:
+                out.close()
+        self._procs[runtime.id] = proc
+        save_record(runtime.id, {
+            "pid": proc.pid, "port": int(runtime.port), "host": "127.0.0.1", "model": str(runtime.model),
+            "binary": str(binary), "command": command, "key_fp": _key_fingerprint(api_key),
+            "log": str(log_file), "started_at": time.time(), "engine": "basalt",
+        })
+        if api_key:
+            self._launch_keys[runtime.id] = api_key
+        else:
+            self._launch_keys.pop(runtime.id, None)
+        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc, log_file))
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+        try:
+            await self._wait_healthy(runtime, proc, base, None)
+        except BaseException:
+            if not self._detached:
+                await self._terminate(runtime.id)
+            raise
+        runtime.status = "running"
+        runtime.progress = 100
+        runtime.status_text = _running_text(runtime)
+        runtime.endpoint = f"{base}/v1"
+        append_log("INFO", "basalt", label, f"healthy on {base}")
         return runtime
 
     async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str, tracker: Any = None) -> None:

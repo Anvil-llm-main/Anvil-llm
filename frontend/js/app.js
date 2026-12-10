@@ -2222,6 +2222,11 @@ function defaultServer() {
     moeCacheMib: 0,
     moeCacheCpuShare: -1,
     flashAttn: "auto",
+    opOffload: "auto",
+    overrideTensor: "",
+    ngramLookup: false,
+    ngramCacheDir: "",
+    engine: "llama.cpp",
     chatTemplate: "builtin",
     chatTemplateThinking: "auto",
     rpcWorkers: [],
@@ -2363,6 +2368,11 @@ function normalizeServer(raw, index = 0) {
     moeCacheMib: clampNumber(raw?.moeCacheMib ?? raw?.moe_cache_mib, 0, 1048576, 0, true),
     moeCacheCpuShare: clampNumber(raw?.moeCacheCpuShare ?? raw?.moe_cache_cpu_share, -1, 1, -1),
     flashAttn: normalizeFlashAttn(raw?.flashAttn ?? raw?.flash_attn),
+    opOffload: ["auto", "on", "off"].includes(String(raw?.opOffload ?? raw?.op_offload ?? "")) ? String(raw?.opOffload ?? raw?.op_offload) : "auto",
+    overrideTensor: normalizeOverrideTensor(raw?.overrideTensor ?? raw?.override_tensor),
+    ngramLookup: Boolean(raw?.ngramLookup ?? raw?.ngram_lookup),
+    ngramCacheDir: String(raw?.ngramCacheDir ?? raw?.ngram_cache_dir ?? "").slice(0, 4096),
+    engine: String(raw?.engine ?? "") === "basalt" ? "basalt" : "llama.cpp",
     chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
     chatTemplateThinking: normalizeTemplateThinking(raw?.chatTemplateThinking ?? raw?.chat_template_thinking),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
@@ -4739,6 +4749,44 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
               <pre class="moe-tune-log field-full" id="moe-tune-log" hidden></pre>
           </div>
         </details>
+        <details class="field-full ss-sub ss-sub-speed llama-only" id="instance-speed-section">
+          <summary>Engine &amp; speed</summary>
+          <div class="ss-sub-body">
+            <label class="field field-full">
+              <span>Engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models. Basalt (github.com/jesdga95/basalt) runs .basalt packs on NVIDIA Blackwell GPUs only." aria-label="About the engine" aria-expanded="false">?</button></span>
+              <select id="instance-engine" aria-label="Engine">
+                <option value="llama.cpp">llama.cpp (GGUF)</option>
+                <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
+              </select>
+              <small class="hint" id="instance-engine-hint"></small>
+            </label>
+            <div class="btn-row field-full" id="instance-basalt-row" hidden>
+              <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
+              <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
+            </div>
+            <label class="field field-full">
+              <span>Op offload <button type="button" class="help-tip" data-tip="Auto passes --no-op-offload when the model is split over cluster (RPC) workers and some weights stay on the CPU, which stops prompt processing from shipping weights over the network. On keeps the llama.cpp default; Off always passes --no-op-offload." aria-label="About op offload" aria-expanded="false">?</button></span>
+              <select id="instance-op-offload" aria-label="Op offload">
+                <option value="auto">Auto (off for partial offload over RPC)</option>
+                <option value="on">On (llama.cpp default)</option>
+                <option value="off">Off (--no-op-offload)</option>
+              </select>
+            </label>
+            <label class="field field-full">
+              <span>Tensor overrides (-ot) <button type="button" class="help-tip" data-tip="Passes -ot / --override-tensor PATTERN=BUFFER, e.g. exps=CPU to keep MoE expert tensors in RAM. Comma separated, no spaces." aria-label="About tensor overrides" aria-expanded="false">?</button></span>
+              <input type="text" id="instance-override-tensor" maxlength="512" spellcheck="false" autocomplete="off" placeholder="none" />
+            </label>
+            <label class="check-field field-full">
+              <input type="checkbox" id="instance-ngram" />
+              <span>N-gram lookup decoding <button type="button" class="help-tip" data-tip="Passes --spec-type ngram-cache with a per-server lookup cache (-lcd). Speeds up replies that repeat earlier text (code, documents). Needs a recent llama.cpp core." aria-label="About n-gram lookup" aria-expanded="false">?</button></span>
+            </label>
+            <label class="field field-full" id="instance-ngram-dir-field">
+              <span>Lookup cache folder</span>
+              <input type="text" id="instance-ngram-dir" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="default: data folder / ngram-cache" />
+            </label>
+            <small class="hint field-full" id="instance-speed-hint">Applies on next start.</small>
+          </div>
+        </details>
         <details class="field-full ss-sub ss-sub-template llama-only">
           <summary>Chat template</summary>
           <div class="ss-sub-body">
@@ -5037,6 +5085,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
     });
   }
   bindChatTemplateFields(panel, server, creating);
+  bindSpeedControls(panel, server);
   threads?.addEventListener("change", () => {
     server.threads = Math.max(0, Math.min(256, Math.round(Number(threads.value) || 0)));
     threads.value = String(server.threads);
@@ -6495,6 +6544,7 @@ function serverStartPayload(server) {
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
     rope_freq_base: clampNumber(server.ropeFreqBase, 0, 1e10, 0),
     flash_attn: normalizeFlashAttn(server.flashAttn),
+    ...speedStartFields(server),
     chat_template: normalizeChatTemplate(server.chatTemplate),
     chat_template_thinking: normalizeTemplateThinking(server.chatTemplateThinking),
     ...moeStartFields(server),
@@ -6506,6 +6556,123 @@ function serverStartPayload(server) {
 
 /* ---- v1.5.6: MoE options (--cpu-moe / --n-cpu-moe / --moe-cache-mib / --moe-cache-cpu-share) ---- */
 let moeFlagsPromise = null;
+
+/* v1.6.1: engine switch, op offload (LDP-88), tensor overrides and n-gram lookup. */
+function normalizeOverrideTensor(value) {
+  const text = String(value ?? "").trim().slice(0, 512);
+  return /^[^\s=,]+=[A-Za-z0-9_]+(?:,[^\s=,]+=[A-Za-z0-9_]+)*$/.test(text) ? text : "";
+}
+
+function speedStartFields(server) {
+  if (serverKind(server) !== "llama") return {};
+  return {
+    op_offload: ["auto", "on", "off"].includes(server.opOffload) ? server.opOffload : "auto",
+    override_tensor: normalizeOverrideTensor(server.overrideTensor),
+    ngram_lookup: Boolean(server.ngramLookup),
+    ngram_cache_dir: String(server.ngramCacheDir || "").trim(),
+    engine: server.engine === "basalt" ? "basalt" : "llama.cpp",
+  };
+}
+
+let speedFlagsPromise = null;
+
+function bindSpeedControls(panel, server) {
+  const box = panel.querySelector("#instance-speed-section");
+  if (!box) return;
+  const engine = box.querySelector("#instance-engine");
+  const engineHint = box.querySelector("#instance-engine-hint");
+  const basaltRow = box.querySelector("#instance-basalt-row");
+  const basaltBtn = box.querySelector("#instance-basalt-install");
+  const basaltStatus = box.querySelector("#instance-basalt-status");
+  const op = box.querySelector("#instance-op-offload");
+  const ot = box.querySelector("#instance-override-tensor");
+  const ngram = box.querySelector("#instance-ngram");
+  const ngramDir = box.querySelector("#instance-ngram-dir");
+  const ngramDirField = box.querySelector("#instance-ngram-dir-field");
+  const hint = box.querySelector("#instance-speed-hint");
+  engine.value = server.engine === "basalt" ? "basalt" : "llama.cpp";
+  op.value = ["auto", "on", "off"].includes(server.opOffload) ? server.opOffload : "auto";
+  ot.value = server.overrideTensor || "";
+  ngram.checked = Boolean(server.ngramLookup);
+  ngramDir.value = server.ngramCacheDir || "";
+  let basaltTimer = null;
+  const showBasalt = async () => {
+    clearTimeout(basaltTimer);
+    const isBasalt = engine.value === "basalt";
+    basaltRow.hidden = !isBasalt;
+    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = isBasalt; });
+    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only." : "";
+    if (!isBasalt) return;
+    try {
+      const st = await api("/api/basalt/status");
+      const job = st.job || {};
+      basaltBtn.textContent = st.installed ? "Reinstall / update Basalt" : "Install Basalt";
+      basaltBtn.disabled = job.state === "running";
+      if (job.state === "running") {
+        basaltStatus.textContent = `${job.stage || "Installing"}… ${job.progress || 0}%`;
+        basaltTimer = setTimeout(showBasalt, 1500);
+      } else if (job.state === "error") {
+        basaltStatus.textContent = `Install failed: ${job.error || "unknown error"}`;
+      } else if (!st.ok) {
+        basaltStatus.textContent = (st.problems || []).join(" ");
+      } else {
+        basaltStatus.textContent = st.installed ? `Basalt ${st.version || ""} installed.` : "This host can run Basalt.";
+      }
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not read the Basalt status.";
+    }
+  };
+  basaltBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/basalt/install", { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not start the install.";
+    }
+  });
+  engine.addEventListener("change", () => {
+    server.engine = engine.value === "basalt" ? "basalt" : "llama.cpp";
+    persistServers();
+    showBasalt();
+  });
+  op.addEventListener("change", () => {
+    server.opOffload = op.value;
+    persistServers();
+  });
+  ot.addEventListener("change", () => {
+    const value = ot.value.trim();
+    const clean = normalizeOverrideTensor(value);
+    if (value && !clean) {
+      hint.textContent = "Tensor overrides look like PATTERN=BUFFER, e.g. exps=CPU (comma separated, no spaces).";
+      return;
+    }
+    server.overrideTensor = clean;
+    ot.value = clean;
+    hint.textContent = "Applies on next start.";
+    persistServers();
+  });
+  const syncNgram = () => { ngramDirField.hidden = !ngram.checked; };
+  ngram.addEventListener("change", () => {
+    server.ngramLookup = ngram.checked;
+    syncNgram();
+    persistServers();
+  });
+  ngramDir.addEventListener("change", () => {
+    server.ngramCacheDir = ngramDir.value.trim();
+    persistServers();
+  });
+  syncNgram();
+  showBasalt();
+  if (!speedFlagsPromise) speedFlagsPromise = api("/api/moe/speed-flags").catch(() => null);
+  speedFlagsPromise.then((support) => {
+    if (!support || !support.known) return;
+    const notes = [];
+    if (!support.no_op_offload) notes.push("this llama.cpp core has no --no-op-offload");
+    if (!support.override_tensor) notes.push("no -ot");
+    if (support.ngram && !support.ngram.supported) notes.push("no n-gram lookup (update the core)");
+    hint.textContent = notes.length ? `Applies on next start. Note: ${notes.join("; ")}.` : "Applies on next start.";
+  });
+}
 
 function moeFlagSupport({ refresh = false } = {}) {
   if (!moeFlagsPromise || refresh) moeFlagsPromise = api("/api/moe/flags").catch(() => null);

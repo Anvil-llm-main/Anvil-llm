@@ -90,6 +90,18 @@ class ServerStartBody(BaseModel):
     chat_template: str = Field(default="builtin", max_length=160)
     # v1.5.10i: template thinking via --chat-template-kwargs {"enable_thinking": ...}. auto = no flag.
     chat_template_thinking: str = Field(default="auto", max_length=8)
+    # v1.6.1 (LDP-88): op offload. "auto" passes --no-op-offload when the model is split over RPC
+    # with some weights left on the CPU (prompt processing over the LAN was ~60x slower), "on"
+    # keeps llama.cpp's default, "off" always passes --no-op-offload.
+    op_offload: str = Field(default="auto", max_length=8)
+    # v1.6.1: tensor overrides (-ot / --override-tensor PATTERN=BUFFER,...), e.g. "exps=CPU".
+    override_tensor: str = Field(default="", max_length=512)
+    # v1.6.1: n-gram lookup speculative decoding (--spec-type ngram-cache + -lcd FILE) and where
+    # the lookup cache files live (empty = <data>/ngram-cache).
+    ngram_lookup: bool = False
+    ngram_cache_dir: str = Field(default="", max_length=4096)
+    # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
+    engine: str = Field(default="llama.cpp", max_length=16)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -110,6 +122,32 @@ class ServerStartBody(BaseModel):
     sd_lora_dir: str = Field(default="", max_length=4096)
     sd_clip_skip: int = Field(default=0, ge=0, le=12)
 
+
+    @field_validator("op_offload")
+    @classmethod
+    def _check_op_offload(cls, value: str) -> str:
+        text = str(value or "auto").strip().lower()
+        if text not in {"auto", "on", "off"}:
+            raise ValueError("op_offload must be auto, on or off.")
+        return text
+
+    @field_validator("override_tensor")
+    @classmethod
+    def _check_override_tensor(cls, value: str) -> str:
+        text = str(value or "").strip()
+        if text and not re.fullmatch(r"[^\s=,]+=[A-Za-z0-9_]+(?:,[^\s=,]+=[A-Za-z0-9_]+)*", text):
+            raise ValueError("Tensor overrides look like PATTERN=BUFFER, for example exps=CPU (comma separated, no spaces).")
+        return text
+
+    @field_validator("engine")
+    @classmethod
+    def _check_engine(cls, value: str) -> str:
+        text = str(value or "llama.cpp").strip().lower()
+        if text in {"", "llama", "llama.cpp", "llamacpp"}:
+            return "llama.cpp"
+        if text == "basalt":
+            return "basalt"
+        raise ValueError("engine must be llama.cpp or basalt.")
 
     @field_validator("flash_attn")
     @classmethod

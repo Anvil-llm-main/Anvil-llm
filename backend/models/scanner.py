@@ -125,6 +125,8 @@ def _is_model_file(name: str) -> bool:
     """v1.5.5: GGUF files plus diffusion .safetensors / .ckpt weights."""
     if _is_gguf_file(name):
         return True
+    if name.lower().endswith(".basalt") and not name.startswith("."):
+        return True  # v1.6.1: Basalt engine packs
     from backend.models.diffusion import is_side_file
 
     return is_side_file(name)
@@ -202,6 +204,7 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "id": model_id_for(resolved),
         "name": resolved.name[:-5] if resolved.name.lower().endswith(".gguf") else resolved.stem,
         "filename": resolved.name,
+        "engine": "basalt" if resolved.suffix.lower() == ".basalt" else "llama.cpp",
         "path": str(resolved),
         "folder": str(parent),
         "size_bytes": stat.st_size,
