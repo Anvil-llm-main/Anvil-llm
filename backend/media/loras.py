@@ -182,14 +182,14 @@ def metadata_info(path: Path) -> dict:
                     for tag, n in tags.items():
                         with contextlib.suppress(TypeError, ValueError):
                             counts[str(tag).strip()] += int(n)
-            triggers = [t for t, _ in counts.most_common(8) if t][:8]
+            triggers = [t for t, _ in counts.most_common(32) if t][:32]
         except (ValueError, TypeError):
             triggers = []
     if meta.get("modelspec.trigger_phrase"):
         triggers = [str(meta["modelspec.trigger_phrase"])[:200]] + triggers
     if "score_9" in triggers and family in {"sdxl", "unknown"}:
         family = "pony"
-    out: dict[str, Any] = {"base_model": family, "trigger_words": triggers[:8], "from": "metadata"}
+    out: dict[str, Any] = {"base_model": family, "trigger_words": triggers[:32], "from": "metadata"}
     if meta.get("ss_output_name"):
         out["title"] = str(meta["ss_output_name"])[:120]
     return out
@@ -245,7 +245,7 @@ def read_info(folder: Path, name: str) -> dict:
         info["recommended_strength"] = max(-2.0, min(3.0, float(info.get("recommended_strength") or 1.0)))
     except (TypeError, ValueError):
         info["recommended_strength"] = 1.0
-    info["trigger_words"] = [str(t)[:120] for t in (info.get("trigger_words") or []) if str(t).strip()][:12]
+    info["trigger_words"] = [str(t)[:200] for t in (info.get("trigger_words") or []) if str(t).strip()][:50]
     return info
 
 
@@ -317,7 +317,7 @@ def api_list(server: str | None = Query(default=None, max_length=120)) -> dict:
 
 class InfoBody(BaseModel):
     base_model: str | None = Field(default=None, max_length=40)
-    trigger_words: list[str] | None = Field(default=None, max_length=24)
+    trigger_words: list[str] | None = Field(default=None, max_length=50)
     recommended_strength: float | None = Field(default=None, ge=-2.0, le=3.0)
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -332,7 +332,7 @@ def api_write_info(name: str, body: InfoBody, server: str | None = Query(default
     if "base_model" in patch and patch["base_model"] not in FAMILIES:
         raise HTTPException(status_code=400, detail="Unknown base model.")
     if "trigger_words" in patch:
-        patch["trigger_words"] = [str(t).strip()[:120] for t in patch["trigger_words"] if str(t).strip()]
+        patch["trigger_words"] = [str(t).strip()[:200] for t in patch["trigger_words"] if str(t).strip()]
     patch["edited"] = True
     return {"name": path.stem, "info": write_info(folder, path.stem, patch)}
 
@@ -508,7 +508,7 @@ def _civitai_rows(items: list, nsfw: bool, site: str) -> list[dict]:
             "base_model": str(version.get("baseModel") or ""), "downloads": int((item.get("stats") or {}).get("downloadCount") or 0),
             "likes": int((item.get("stats") or {}).get("thumbsUpCount") or 0), "file": str(file.get("name") or version.get("name") or ""),
             "size_bytes": int(float(file.get("sizeKB") or 0) * 1024), "type": str(item.get("type") or ""),
-            "trained_words": [str(w) for w in (version.get("trainedWords") or [])][:8],
+            "trained_words": [str(w)[:200] for w in (version.get("trainedWords") or [])][:50],
             "page_url": link, "download_url": link, "preview": preview,
         })
     return out
@@ -770,7 +770,7 @@ async def _civitai_resolve(client: httpx.AsyncClient, url: str, kind: str = "lor
     dl = str(file.get("downloadUrl") or f"{_civitai_origin(host)}/api/download/models/{card.get('id')}")
     info = {
         "base_model": _family_from_text(str(card.get("baseModel") or "")),
-        "trigger_words": [str(t)[:120] for t in card.get("trainedWords") or []][:12],
+        "trigger_words": [str(t)[:200] for t in card.get("trainedWords") or []][:50],
         "source_url": url, "title": str(model.get("name") or card.get("name") or "")[:120], "from": "civitai",
     }
     return {"url": dl, "filename": str(file.get("name")), "size": int(float(file.get("sizeKB") or 0) * 1024),

@@ -68,10 +68,18 @@ function pickFor(lora) {
   return picks[lora.name];
 }
 
+/* v1.6.2d: the LoRA card shows up to 6 trigger words; "+N more" carries the full list as a tooltip. */
+const TRIGGER_PREVIEW = 6;
+function triggerSummary(words) {
+  const list = (words || []).map((w) => String(w)).filter(Boolean);
+  return { shown: list.slice(0, TRIGGER_PREVIEW).join(", "), more: Math.max(0, list.length - TRIGGER_PREVIEW) };
+}
+
 function loraRow(lora) {
   const p = pickFor(lora);
   const info = lora.info || {};
   const triggers = (info.trigger_words || []).join(", ");
+  const summary = triggerSummary(info.trigger_words);
   return `<div class="lora-item${p.on ? " is-on" : ""}" data-lora="${esc(lora.name)}">
     <div class="lora-item-head">
       <input type="checkbox" class="switch-input" role="switch" data-lora-act="toggle" aria-label="Use ${esc(lora.name)}" ${p.on ? "checked" : ""}>
@@ -89,11 +97,11 @@ function loraRow(lora) {
       <output>${esc(Number(p.w).toFixed(2))}</output>
     </label>
     ${lora.mismatch ? `<p class="hint lora-mismatch">⚠ ${esc(lora.mismatch)}</p>` : ""}
-    ${triggers ? `<p class="hint lora-triggers">Trigger words: <code>${esc(triggers)}</code> <button type="button" class="btn btn-ghost btn-compact" data-lora-act="add-triggers">Add to prompt</button></p>` : ""}
+    ${triggers ? `<p class="hint lora-triggers">Trigger words: <code>${esc(summary.shown)}</code>${summary.more ? ` <span class="lora-triggers-more" title="${esc(triggers)}">+${summary.more} more</span>` : ""} <button type="button" class="btn btn-ghost btn-compact" data-lora-act="add-triggers">Add to prompt</button></p>` : ""}
     <form class="lora-info-form" data-lora-form hidden>
       <label class="field"><span>Base model</span><select name="base_model">${FAMILY_OPTIONS.map(([v, l]) => `<option value="${v}"${v === info.base_model ? " selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="field"><span>Recommended strength</span><input type="number" name="recommended_strength" min="-2" max="3" step="0.05" value="${esc(info.recommended_strength ?? 1)}"></label>
-      <label class="field field-full"><span>Trigger words (comma separated)</span><input type="text" name="trigger_words" maxlength="1500" value="${esc(triggers)}"></label>
+      <label class="field field-full"><span>Trigger words (comma separated)</span><input type="text" name="trigger_words" maxlength="6000" value="${esc(triggers)}"></label>
       <label class="field field-full"><span>Notes</span><input type="text" name="notes" maxlength="1000" value="${esc(info.notes || "")}"></label>
       ${info.source_url ? `<p class="hint field-full">Source: ${esc(info.source_url)}</p>` : ""}
       <div class="btn-row field-full"><button type="submit" class="btn btn-accent-outline btn-compact">Save info</button></div>
@@ -209,8 +217,9 @@ function onListInput(event) {
     row.classList.toggle("is-on", p.on);
     if (p.on && (lora.info?.trigger_words || []).length && !row.dataset.offered) {
       row.dataset.offered = "1";
-      const words = lora.info.trigger_words.slice(0, 3);
-      ctx.toast(`${lora.info.title || lora.name}: trigger words ${words.join(", ")}. Use "Add to prompt" to insert them.`);
+      const summary = triggerSummary(lora.info.trigger_words);
+      const more = summary.more ? ` (+${summary.more} more)` : "";
+      ctx.toast(`${lora.info.title || lora.name}: trigger words ${summary.shown}${more}. Use "Add to prompt" to insert them.`);
     }
     if (p.on && lora.mismatch) ctx.toast(lora.mismatch, "error");
   }

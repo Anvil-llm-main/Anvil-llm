@@ -8532,3 +8532,6 @@ a.btn[hidden] {
 .folder-browser-empty { padding: 8px; color: var(--text-muted); font-size: 12px; }
 .folder-browser-status { margin: 6px 0 0; overflow-wrap: anywhere; }
 .folder-browser-status.is-error { color: var(--danger); }
+
+/* v1.6.2d — LoRA card: "+N more" after the first 6 trigger words (full list in the tooltip) */
+.lora-triggers-more { color: var(--text-muted); text-decoration: underline dotted; cursor: help; white-space: nowrap; }

@@ -114,3 +114,17 @@ def test_ctx_storage_requires_permission(shares):
         asyncio.run(_Storage(Ctx([])).roots())
     data = asyncio.run(_Storage(Ctx(["storage.read"])).browse(str(shares["share"])))
     assert [d["name"] for d in data["dirs"]] == ["Docs", "Photos"]
+
+
+def test_lora_info_keeps_up_to_50_trigger_words(tmp_path):
+    from backend.media import loras
+
+    words = [f"trigger {i}" for i in range(60)]
+    body = loras.InfoBody(trigger_words=words[:50])
+    assert len(body.trigger_words) == 50
+    with pytest.raises(Exception):
+        loras.InfoBody(trigger_words=words[:51])
+    (tmp_path / f"demo{loras.SUFFIX}").write_bytes(b"")
+    info = loras.write_info(tmp_path, "demo", {"trigger_words": ["x" * 250] + words[:49]})
+    assert len(info["trigger_words"]) == 50
+    assert len(info["trigger_words"][0]) == 200
