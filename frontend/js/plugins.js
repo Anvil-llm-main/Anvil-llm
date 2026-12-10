@@ -121,8 +121,19 @@ function settingField(item, value) {
     }
     case "choice":
       return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="choice">${(item.options || []).map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(value) ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>${help}`;
-    case "list":
-      return `<label class="form-row" for="${id}">${label}<textarea id="${id}" rows="3" data-key="${esc(item.key)}" data-type="list" placeholder="${esc(item.placeholder || "One per line")}">${esc((value || []).join("\n"))}</textarea></label>${help}`;
+    case "list": {
+      const area = `<textarea id="${id}" rows="3" data-key="${esc(item.key)}" data-type="list" placeholder="${esc(item.placeholder || "One per line")}">${esc((value || []).join("\n"))}</textarea>`;
+      // v1.6.2d: manifest "widget": "folder_picker" adds a Browse… button that opens a folder
+      // browser limited to mounted shares; the chosen folder is added as a new line.
+      if (String(item.widget || "").toLowerCase() === "folder_picker") {
+        const format = String(item.picker_format || "path").toLowerCase() === "name|path" ? "name|path" : "path";
+        return `<div class="plugin-list-picker">
+          <label class="form-row" for="${id}">${label}${area}</label>
+          <div class="plugin-list-picker-actions"><button type="button" class="btn btn-ghost btn-compact" data-folder-browse="${esc(item.key)}" data-picker-format="${format}">Browse…</button></div>
+        </div>${help}`;
+      }
+      return `<label class="form-row" for="${id}">${label}${area}</label>${help}`;
+    }
     case "secret": {
       // v1.6.1a: masked box (dots when a value is saved; the value itself never reaches the page),
       // optional Generate (manifest "generate": true) and Copy / Clear buttons.
@@ -348,6 +359,7 @@ async function showSettings(p, box) {
   const form = box.querySelector("form");
   fillDynamicSelects(form);
   bindSecretControls(p, box, form);
+  bindFolderPicker(form); // v1.6.2d
   // v1.6.2a: keep each slider's readout in step with its thumb (delegated, no inline handlers: CSP).
   form.addEventListener("input", (event) => {
     const input = event.target;
@@ -853,4 +865,182 @@ export function initPlugins({ showToast } = {}) {
     refresh();
     loadUpdates();
   }
+}
+
+/* v1.6.2d: folder picker for plugin list settings ("widget": "folder_picker").
+   Uses GET /api/storage/browse (admin sign-in), which only shows mounted shares. */
+function bindFolderPicker(form) {
+  form.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-folder-browse]");
+    if (!btn || !form.contains(btn)) return;
+    event.preventDefault();
+    const key = btn.dataset.folderBrowse;
+    const area = [...form.querySelectorAll('textarea[data-type="list"]')].find((t) => t.dataset.key === key);
+    if (!area) return;
+    openFolderBrowser({ format: btn.dataset.pickerFormat === "name|path" ? "name|path" : "path" }).then((chosen) => {
+      if (!chosen) return;
+      const line = chosen.format === "name|path" ? `${chosen.name}|${chosen.path}` : chosen.path;
+      const lines = area.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (lines.includes(line)) {
+        toast("That folder is already in the list.", "info");
+        return;
+      }
+      lines.push(line);
+      area.value = lines.join("\n");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+      area.focus();
+    });
+  });
+}
+
+function folderLineName(name, path) {
+  const clean = String(name || "").replace(/[|\r\n]/g, " ").trim();
+  if (clean) return clean;
+  const parts = String(path || "").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : "/";
+}
+
+function openFolderBrowser({ format = "path" } = {}) {
+  return new Promise((resolve) => {
+    const back = document.createElement("div");
+    back.className = "plugin-modal-backdrop";
+    back.innerHTML = `<div class="plugin-modal card folder-browser" role="dialog" aria-modal="true" aria-label="Choose a folder">
+      <h2>Choose a folder</h2>
+      <div class="plugin-modal-body">
+        <div class="folder-browser-toolbar">
+          <label class="field field-compact folder-browser-roots"><span>Share</span><select data-fb="roots" aria-label="Mounted share"></select></label>
+          <button type="button" class="btn btn-ghost btn-compact" data-fb="up">Up</button>
+        </div>
+        <nav class="folder-browser-crumbs" data-fb="crumbs" aria-label="Current folder"></nav>
+        <ul class="folder-browser-list" data-fb="list" aria-label="Folders"></ul>
+        <p class="plugins-small folder-browser-status" data-fb="status" role="status"></p>
+      </div>
+      <div class="plugin-modal-actions">
+        <button type="button" class="btn btn-ghost" data-fb="cancel">Cancel</button>
+        <button type="button" class="btn btn-accent" data-fb="use" disabled>Use this folder</button>
+      </div></div>`;
+    const q = (name) => back.querySelector(`[data-fb="${name}"]`);
+    const rootsSel = q("roots");
+    const list = q("list");
+    const crumbs = q("crumbs");
+    const status = q("status");
+    const upBtn = q("up");
+    const useBtn = q("use");
+    let roots = [];
+    let current = null; // {path, name, parent, root}
+
+    const done = (value) => { back.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
+    const onKey = (event) => { if (event.key === "Escape") done(null); };
+    document.addEventListener("keydown", onKey);
+
+    const setStatus = (text, isError = false) => {
+      status.textContent = text || "";
+      status.classList.toggle("is-error", Boolean(isError));
+    };
+
+    const renderCrumbs = () => {
+      crumbs.replaceChildren();
+      if (!current) return;
+      const root = roots.find((r) => r.path === current.root);
+      const rootPath = current.root || current.path;
+      const rest = current.path.slice(rootPath.length).split("/").filter(Boolean);
+      const parts = [{ name: root?.name || rootPath, path: rootPath }];
+      let acc = rootPath.replace(/\/$/, "");
+      rest.forEach((seg) => { acc = `${acc}/${seg}`; parts.push({ name: seg, path: acc }); });
+      parts.forEach((part, i) => {
+        if (i) crumbs.append(Object.assign(document.createElement("span"), { className: "folder-browser-sep", textContent: "/" }));
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "folder-browser-crumb";
+        b.textContent = part.name;
+        b.title = part.path;
+        if (i === parts.length - 1) b.setAttribute("aria-current", "location");
+        b.addEventListener("click", () => load(part.path));
+        crumbs.append(b);
+      });
+    };
+
+    const renderRoots = () => {
+      rootsSel.replaceChildren();
+      roots.forEach((r) => {
+        const opt = new Option(`${r.name}${r.mounted === false ? " (not mounted)" : ""}${r.read_only ? " · read-only" : ""}`, r.path);
+        rootsSel.append(opt);
+      });
+      rootsSel.disabled = roots.length === 0;
+      if (current?.root) rootsSel.value = current.root;
+    };
+
+    const renderList = (dirs, truncated) => {
+      list.replaceChildren();
+      if (!dirs.length) {
+        const li = document.createElement("li");
+        li.className = "folder-browser-empty";
+        li.textContent = "No subfolders here.";
+        list.append(li);
+      }
+      dirs.forEach((d) => {
+        const li = document.createElement("li");
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "folder-browser-item";
+        b.textContent = d.name;
+        b.title = d.path;
+        b.addEventListener("click", () => load(d.path));
+        li.append(b);
+        list.append(li);
+      });
+      if (truncated) setStatus("Only the first 500 folders are shown.");
+    };
+
+    async function loadRoots() {
+      setStatus("Loading shares…");
+      try {
+        const data = await call("GET", "/api/storage/browse");
+        roots = Array.isArray(data?.roots) ? data.roots : [];
+        renderRoots();
+        if (!roots.length) {
+          setStatus(data?.message || "No mounted shares were found. Add a NAS share in Settings → Storage.", true);
+          useBtn.disabled = true;
+          upBtn.disabled = true;
+          return;
+        }
+        const first = roots.find((r) => r.mounted !== false) || roots[0];
+        await load(first.path);
+      } catch (err) {
+        setStatus(`Could not load the mounted shares: ${err.message}`, true);
+      }
+    }
+
+    async function load(path) {
+      setStatus("Loading…");
+      try {
+        const data = await call("GET", `/api/storage/browse?path=${encodeURIComponent(path)}`);
+        current = { path: data.path, name: data.name, parent: data.parent ?? null, root: data.root || data.path };
+        renderRoots();
+        renderCrumbs();
+        renderList(data.dirs || [], Boolean(data.truncated));
+        if (!data.truncated) setStatus(current.path);
+        upBtn.disabled = !current.parent;
+        useBtn.disabled = false;
+      } catch (err) {
+        // Keep showing the folder we were in; explain why the next one could not be opened.
+        setStatus(err.message, true);
+        if (!current) {
+          useBtn.disabled = true;
+          upBtn.disabled = true;
+        }
+      }
+    }
+
+    rootsSel.addEventListener("change", () => { if (rootsSel.value) load(rootsSel.value); });
+    upBtn.addEventListener("click", () => { if (current?.parent) load(current.parent); });
+    back.addEventListener("click", (event) => {
+      const act = event.target.closest("[data-fb]")?.dataset.fb;
+      if (act === "cancel" || event.target === back) done(null);
+      else if (act === "use" && current) done({ path: current.path, name: folderLineName(current.name, current.path), format });
+    });
+
+    document.body.append(back);
+    loadRoots();
+  });
 }

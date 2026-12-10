@@ -8511,3 +8511,24 @@ a.btn[hidden] {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
+
+/* v1.6.2d — plugin list setting with "widget": "folder_picker": Browse… button + folder browser modal */
+.plugin-list-picker { display: flex; flex-direction: column; gap: 6px; }
+.plugin-list-picker-actions { display: flex; justify-content: flex-start; gap: 8px; }
+.folder-browser { max-width: 620px; }
+.folder-browser-toolbar { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 8px; }
+.folder-browser-roots { flex: 1 1 auto; min-width: 0; }
+.folder-browser-roots select { width: 100%; }
+.folder-browser-toolbar .btn { flex: 0 0 auto; height: 32px; }
+.folder-browser-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin-bottom: 8px; font-size: 12px; }
+.folder-browser-crumb { border: 0; background: none; color: var(--accent); padding: 2px 4px; border-radius: var(--radius-sm); cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-browser-crumb:hover { text-decoration: underline; }
+.folder-browser-crumb[aria-current="location"] { color: var(--text); cursor: default; text-decoration: none; }
+.folder-browser-sep { color: var(--text-muted); }
+.folder-browser-list { list-style: none; margin: 0; padding: 4px; border: var(--border-width) solid var(--border); border-radius: var(--radius-sm); max-height: 320px; min-height: 120px; overflow: auto; background: var(--bg); }
+.folder-browser-item { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-browser-item::before { content: "▸ "; color: var(--text-muted); }
+.folder-browser-item:hover, .folder-browser-item:focus-visible { background: var(--card-muted); }
+.folder-browser-empty { padding: 8px; color: var(--text-muted); font-size: 12px; }
+.folder-browser-status { margin: 6px 0 0; overflow-wrap: anywhere; }
+.folder-browser-status.is-error { color: var(--danger); }
