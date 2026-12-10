@@ -220,9 +220,8 @@ function renderInstalled() {
   if (!items.length) {
     list.innerHTML = '<p class="plugins-small">No plugins installed yet. Browse the catalogue, or install a zip.</p>';
   } else {
-    const showAll = list.dataset.showAll === "1" || items.length <= GRID_FIRST;
-    list.innerHTML = items.map((p, i) => pluginCard(p).replace("<article ", `<article ${!showAll && i >= GRID_FIRST ? "hidden " : ""}`)).join("")
-      + showMoreHtml(items.length, showAll, "installed");
+    // v1.6.1b: installed plugins are full-width single-column cards again (no grid, no Show more).
+    list.innerHTML = items.map((p) => pluginCard(p)).join("");
   }
   renderUpdates();
   const pill = $("plugins-count-pill");
@@ -484,13 +483,6 @@ async function uninstall(p) {
 }
 
 async function onInstalledClick(event) {
-  const more = event.target.closest("[data-show-more=installed]");
-  if (more) {
-    const list = $("plugins-installed-list");
-    list.dataset.showAll = list.dataset.showAll === "1" ? "" : "1";
-    renderInstalled();
-    return;
-  }
   const upd = event.target.closest("[data-cat-install]");
   if (upd) return installFromCatalogue(upd.dataset.catInstall, upd);
   const btn = event.target.closest("[data-act]");

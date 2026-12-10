@@ -8217,7 +8217,6 @@ a.btn[hidden] {
 
 /* Plugins: grids (catalogue like the Marketplace; installed in two columns), Show more. */
 .plugins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
-#plugins-installed-list.plugins-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .plugins-grid > [hidden] { display: none !important; }
 .plugins-grid > p, .plugins-grid-more { grid-column: 1 / -1; }
 .plugins-grid-more { display: flex; justify-content: center; }
@@ -8230,7 +8229,7 @@ a.btn[hidden] {
 .plugin-cat-card .plugin-tier-pro { color: var(--accent); border-color: var(--accent); }
 .plugin-desc-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
 @media (max-width: 720px) {
-  .plugins-grid, #plugins-installed-list.plugins-grid { grid-template-columns: 1fr; }
+  .plugins-grid { grid-template-columns: 1fr; }
 }
 .plugins-updates { margin: 4px 0 8px; }
 .plugins-updates-list { display: flex; flex-direction: column; gap: 6px; }
@@ -8336,3 +8335,8 @@ a.btn[hidden] {
 .plugin-secret-row input { flex: 1 1 180px; min-width: 0; }
 .plugin-secret-row .btn { flex: 0 0 auto; }
 .clipboard-hidden { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+
+/* v1.6.1b — installed plugins: full-width single column; the on/off slider stays on the right of the title row */
+.plugin-item > .plugin-head { flex-wrap: nowrap; }
+.plugin-item > .plugin-head .plugin-title { min-width: 0; flex: 1 1 auto; }
+.plugin-item > .plugin-head .plugin-switch { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }

@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.1b
+
+- Plugins: **Installed** plugins in Settings → Plugins are full-width, single-column cards again, as in v1.6.0, without the grid and without "Show more". The on/off toggle slider stays, always on the right of the title row. The 4-then-"Show more" grid is now only used for the Catalogue.
+
 ## v1.6.1a
 
 - Plugins: secret settings in a plugin's Settings form now show a masked box. It shows dots (••••••••••) when a value is saved and is empty when nothing is saved; the saved value is never sent to the browser on load. Typing a new value and pressing **Save** still replaces it.
