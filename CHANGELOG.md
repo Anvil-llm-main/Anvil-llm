@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2d
+
+- Dashboard → Telemetry: the **GPU** and **Source** dropdowns now line up. Both labels sit on the same line, both dropdowns have the same height and top edge, and the **LIVE** (and **EMULATED**) pill sits to the right of the Source dropdown, centred on it. On narrow screens the Source dropdown and pill move below the GPU dropdown and stay side by side.
+- Plugins: new read-only folder browser for mounted shares, `GET /api/storage/browse?path=...` (admin sign-in, like the other Storage routes). With no path it lists the shares added in Settings → Storage (under `/mnt/anvil-mounts`) and existing system mounts; with a path it lists that folder's subfolders (sorted, no dot-folders, at most 500, `truncated` flag). Paths are resolved with `realpath`, and anything outside the shares is refused (403). A saved share that is not mounted gets a clear "not mounted" message.
+- Plugins: `ctx.storage.roots()` and `ctx.storage.browse(path)` give plugins the same browser, behind the new permission `storage.read`.
+- Plugins: a `list` setting with `"widget": "folder_picker"` shows a **Browse…** button next to the textarea. It opens the folder browser (share dropdown, breadcrumb, subfolders, Up, Use this folder) and adds the chosen folder as a new line. `"picker_format": "name|path"` adds `<folder name>|<path>` instead of just the path. `widget` and `picker_format` are checked in `plugin.json`.
+
 ## v1.6.2c
 
 - Settings: the **Generated Content** card moved from the **Servers & API** tab to the **Engines** tab.
