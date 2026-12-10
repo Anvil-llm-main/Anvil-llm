@@ -1,0 +1,536 @@
+/* Anvil-LLM v1.6.0 — Settings → Plugins: installed plugins (on/off, settings, logs, uninstall),
+   the signed-plugin catalogue, manual zip install with the "not approved" warning, plugin UI
+   panels (ui/panel.js mount(el, api)) and the plugin-tools settings. No inline scripts/styles. */
+
+const BASE = "/api/plugin-manager";
+let toast = (msg) => console.log(msg); // eslint-disable-line no-console
+let state = { plugins: [], tool_settings: {}, catalogue: {}, licence_pro: false };
+const mounted = new Map(); // plugin id -> cleanup()
+let loaded = false;
+
+const $ = (id) => document.getElementById(id);
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+async function call(method, path, body, { raw = false, headers = {} } = {}) {
+  const init = { method, credentials: "same-origin", headers: { ...headers } };
+  if (body !== undefined) {
+    if (raw) {
+      init.body = body;
+    } else {
+      init.body = JSON.stringify(body);
+      init.headers["Content-Type"] = "application/json";
+    }
+  }
+  const res = await fetch(path, init);
+  let data = null;
+  const text = await res.text();
+  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  if (res.status === 401) {
+    try { (await import("./auth.js")).handleUnauthorized(); } catch { /* ignore */ }
+  }
+  if (!res.ok) {
+    const detail = data?.detail;
+    const err = new Error(typeof detail === "string" ? detail : detail?.message || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+/* ------------------------------------------------------------------ modal */
+function modal({ title, html, okLabel = "OK", cancelLabel = "Cancel", danger = false }) {
+  return new Promise((resolve) => {
+    const back = document.createElement("div");
+    back.className = "plugin-modal-backdrop";
+    back.innerHTML = `<div class="plugin-modal card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <h2>${esc(title)}</h2><div class="plugin-modal-body">${html}</div>
+      <div class="plugin-modal-actions">
+        <button type="button" class="btn btn-ghost" data-act="cancel">${esc(cancelLabel)}</button>
+        <button type="button" class="btn ${danger ? "btn-danger" : "btn-accent"}" data-act="ok">${esc(okLabel)}</button>
+      </div></div>`;
+    const done = (value) => { back.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
+    const onKey = (event) => { if (event.key === "Escape") done(false); };
+    back.addEventListener("click", (event) => {
+      const act = event.target.closest("[data-act]")?.dataset.act;
+      if (act === "ok") done(true);
+      else if (act === "cancel" || event.target === back) done(false);
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.append(back);
+    back.querySelector("[data-act=ok]")?.focus();
+  });
+}
+
+function permissionList(perms) {
+  if (!perms?.length) return "<p>No special permissions.</p>";
+  return `<ul class="plugin-perms">${perms.map((p) => `<li><code>${esc(p.id)}</code> ${esc(p.label)}</li>`).join("")}</ul>`;
+}
+
+function unsignedWarningHtml(info, reasons) {
+  const why = (reasons || []).slice(0, 4).map((r) => `<li>${esc(r)}</li>`).join("");
+  return `<div class="plugin-warning-big">
+      <strong>⚠ Not approved by Anvil</strong>
+      <p>${info.signature === "invalid"
+        ? "This plugin's signature check FAILED. Its files were changed after it was signed, or it was not signed by Anvil."
+        : "This plugin is not signed by Anvil. Nobody has reviewed it."}
+      It runs inside Anvil-LLM with everything its permissions allow, and it is always treated as <strong>Free</strong>.
+      Only install it if you trust where it came from.</p>
+      ${why ? `<ul class="plugins-small">${why}</ul>` : ""}
+    </div>`;
+}
+
+/* ------------------------------------------------------------------ rendering */
+function stateBadge(p) {
+  const map = { running: "On", off: "Off", failed: "Failed", blocked: "Needs Pro", loading: "Starting" };
+  return `<span class="badge plugin-state plugin-state-${esc(p.state)}">${esc(map[p.state] || p.state)}</span>`;
+}
+
+function sigBadge(p) {
+  if (p.source === "builtin") return '<span class="badge plugin-sig-builtin" title="Ships with Anvil-LLM">Built-in</span>';
+  if (p.signature === "signed") return `<span class="badge plugin-sig-ok" title="Signed by ${esc(p.signer || "")}">Signed</span>`;
+  if (p.signature === "invalid") return '<span class="badge plugin-sig-bad">Signature FAILED</span>';
+  return '<span class="badge plugin-sig-bad">Not approved</span>';
+}
+
+function tierBadge(p) {
+  const tier = p.effective_tier || p.tier;
+  const note = p.tier !== tier ? ` title="Says ${esc(p.tier)}, runs as ${esc(tier)}"` : "";
+  return `<span class="badge plugin-tier-${esc(tier)}"${note}>${esc(tier.toUpperCase())}</span>`;
+}
+
+function settingField(item, value) {
+  const id = `pset-${esc(item.key)}`;
+  const help = item.help ? `<small class="plugins-small">${esc(item.help)}</small>` : "";
+  const req = item.required ? " required" : "";
+  const label = `<span>${esc(item.label || item.key)}</span>`;
+  switch (item.type) {
+    case "bool":
+      return `<label class="checkbox-row"><input type="checkbox" data-key="${esc(item.key)}" data-type="bool" ${value ? "checked" : ""}> ${esc(item.label || item.key)}</label>${help}`;
+    case "number":
+      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="number" data-key="${esc(item.key)}" data-type="number" value="${esc(value ?? "")}"${item.min != null ? ` min="${esc(item.min)}"` : ""}${item.max != null ? ` max="${esc(item.max)}"` : ""}${item.step != null ? ` step="${esc(item.step)}"` : ""}${req}></label>${help}`;
+    case "choice":
+      return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="choice">${(item.options || []).map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(value) ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>${help}`;
+    case "list":
+      return `<label class="form-row" for="${id}">${label}<textarea id="${id}" rows="3" data-key="${esc(item.key)}" data-type="list" placeholder="${esc(item.placeholder || "One per line")}">${esc((value || []).join("\n"))}</textarea></label>${help}`;
+    case "secret":
+      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="password" autocomplete="new-password" data-key="${esc(item.key)}" data-type="secret" placeholder="${value?.set ? "Saved (hidden). Type to replace." : "Not set"}"></label>
+        ${value?.set ? `<label class="checkbox-row plugins-small"><input type="checkbox" data-clear-secret="${esc(item.key)}"> Clear the saved value</label>` : ""}${help}`;
+    case "model":
+    case "server":
+      return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="${item.type}" data-value="${esc(value ?? "")}"><option value="">(none)</option></select></label>${help}`;
+    default:
+      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="text" data-key="${esc(item.key)}" data-type="text" value="${esc(value ?? "")}" placeholder="${esc(item.placeholder || "")}"${item.max_length ? ` maxlength="${esc(item.max_length)}"` : ""}${req}></label>${help}`;
+  }
+}
+
+async function fillDynamicSelects(form) {
+  const modelSelects = form.querySelectorAll("select[data-type=model]");
+  const serverSelects = form.querySelectorAll("select[data-type=server]");
+  if (modelSelects.length) {
+    try {
+      const data = await call("GET", "/api/models");
+      const items = data?.models || data || [];
+      modelSelects.forEach((sel) => {
+        const current = sel.dataset.value;
+        items.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m.name || m.id;
+          opt.textContent = m.name || m.filename || m.id;
+          if (opt.value === current) opt.selected = true;
+          sel.append(opt);
+        });
+        if (current && ![...sel.options].some((o) => o.value === current)) {
+          const opt = new Option(current, current, true, true);
+          sel.append(opt);
+        }
+      });
+    } catch { /* leave empty */ }
+  }
+  if (serverSelects.length) {
+    try {
+      const data = await call("GET", "/api/servers/config");
+      serverSelects.forEach((sel) => {
+        const current = sel.dataset.value;
+        (data?.servers || []).forEach((s) => sel.append(new Option(s.name || s.id, s.id, false, s.id === current)));
+      });
+    } catch { /* leave empty */ }
+  }
+}
+
+function pluginCard(p) {
+  const warnings = (p.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
+  const bigWarn = !p.trusted ? `<div class="plugin-warning-big"><strong>⚠ ${p.signature === "invalid" ? "Signature check FAILED" : "Not approved by Anvil"}</strong>
+      <p>${p.signature === "invalid" ? "Files changed after signing, or not signed by Anvil." : "This plugin is not signed."} It always runs as Free. Only keep it if you trust where it came from.</p></div>` : "";
+  const listeners = (p.listeners || []).map((l) => `${esc(l.kind.toUpperCase())} ${esc(l.host)}:${esc(l.port)}`).join(", ");
+  const tools = (p.tools || []).length;
+  return `<article class="plugin-item card" data-plugin="${esc(p.id)}">
+    <header class="plugin-head">
+      <div class="plugin-title">
+        <strong>${esc(p.name)}</strong> <span class="plugins-small">v${esc(p.version || "?")}</span>
+        ${stateBadge(p)} ${sigBadge(p)} ${tierBadge(p)}
+      </div>
+      <label class="plugin-switch"><input type="checkbox" data-act="toggle" ${p.enabled ? "checked" : ""} ${p.error && !p.version ? "disabled" : ""}> <span>${p.enabled ? "Enabled" : "Disabled"}</span></label>
+    </header>
+    <p class="plugin-desc">${esc(p.description)}${p.author ? ` <span class="plugins-small">· ${esc(p.author)}</span>` : ""}</p>
+    ${bigWarn}
+    ${p.error ? `<p class="plugin-error">${esc(p.error)}</p>` : ""}
+    ${warnings && p.trusted ? `<ul class="plugins-small plugin-warnings">${warnings}</ul>` : ""}
+    <p class="plugins-small">Permissions: ${(p.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none"}
+      ${listeners ? ` · Open ports: ${listeners}` : ""}${tools ? ` · ${tools} tool(s)` : ""}</p>
+    <div class="plugin-actions">
+      ${(p.settings_schema || []).length ? '<button type="button" class="btn btn-ghost" data-act="settings">Settings</button>' : ""}
+      ${p.ui?.settings_tab && p.state === "running" ? '<button type="button" class="btn btn-ghost" data-act="panel">Open panel</button>' : ""}
+      <button type="button" class="btn btn-ghost" data-act="logs">Logs</button>
+      ${p.state === "running" || p.state === "failed" ? '<button type="button" class="btn btn-ghost" data-act="reload">Restart</button>' : ""}
+      ${p.has_requirements ? '<button type="button" class="btn btn-ghost" data-act="requirements">Python packages</button>' : ""}
+      ${p.source !== "builtin" ? '<button type="button" class="btn btn-danger" data-act="uninstall">Uninstall</button>' : ""}
+    </div>
+    <div class="plugin-extra" data-extra hidden></div>
+  </article>`;
+}
+
+function renderInstalled() {
+  const list = $("plugins-installed-list");
+  if (!list) return;
+  mounted.forEach((cleanup) => { try { cleanup?.(); } catch { /* ignore */ } });
+  mounted.clear();
+  const items = state.plugins || [];
+  list.innerHTML = items.length ? items.map(pluginCard).join("") : '<p class="plugins-small">No plugins installed yet. Browse the catalogue, or install a zip.</p>';
+  const pill = $("plugins-count-pill");
+  if (pill) pill.textContent = `${items.filter((p) => p.state === "running").length} on`;
+  const ts = state.tool_settings || {};
+  const mode = $("plugin-tools-mode");
+  if (mode && ts.mode) mode.value = ts.mode;
+  const write = $("plugin-tools-write");
+  if (write) write.checked = Boolean(ts.allow_write);
+  const toolsBox = $("plugin-tools-list");
+  if (toolsBox) {
+    const all = items.flatMap((p) => p.tools || []);
+    toolsBox.innerHTML = all.length
+      ? `Available now: ${all.map((t) => `<code title="${esc(t.description)}">${esc(t.name)}</code>${t.read_only ? "" : "*"}`).join(" ")}${all.some((t) => !t.read_only) ? " <span>(* changes things)</span>" : ""}`
+      : "No plugin tools are available right now.";
+  }
+}
+
+async function refresh() {
+  try {
+    state = await call("GET", BASE);
+    renderInstalled();
+  } catch (err) {
+    const list = $("plugins-installed-list");
+    if (list) list.textContent = `Could not load plugins: ${err.message}`;
+  }
+}
+
+function applyOverview(data) {
+  if (data?.plugins) {
+    state = { ...state, ...data };
+    renderInstalled();
+  }
+}
+
+/* ------------------------------------------------------------------ actions */
+async function toggle(p, enabled) {
+  if (enabled) {
+    const ok = await modal({
+      title: `Turn on ${p.name}?`,
+      html: `${!p.trusted ? unsignedWarningHtml(p, p.signature_reasons) : ""}<p>It will be allowed to:</p>${permissionList(p.permissions)}`,
+      okLabel: "Turn on",
+    });
+    if (!ok) return renderInstalled();
+  }
+  try {
+    const data = await call("POST", `${BASE}/${encodeURIComponent(p.id)}/enabled`, { enabled });
+    applyOverview(data);
+    const now = data.plugin;
+    if (enabled && now?.state !== "running") toast(`${p.name} did not start`, "error", now?.error || "");
+    else toast(`${p.name} ${enabled ? "is on" : "is off"}.`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+    refresh();
+  }
+}
+
+async function showSettings(p, box) {
+  const data = await call("GET", `${BASE}/${encodeURIComponent(p.id)}/settings`);
+  box.innerHTML = `<form class="plugin-settings-form" autocomplete="off">${(data.schema || []).map((item) => settingField(item, data.values?.[item.key])).join("")}
+    <div class="plugin-actions"><button type="submit" class="btn btn-accent">Save</button></div></form>`;
+  const form = box.querySelector("form");
+  fillDynamicSelects(form);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = {};
+    form.querySelectorAll("[data-key]").forEach((input) => {
+      const key = input.dataset.key;
+      const type = input.dataset.type;
+      if (type === "bool") values[key] = input.checked;
+      else if (type === "number") values[key] = input.value === "" ? null : Number(input.value);
+      else if (type === "list") values[key] = input.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      else if (type === "secret") values[key] = input.value ? input.value : null;
+      else values[key] = input.value;
+    });
+    form.querySelectorAll("[data-clear-secret]").forEach((box2) => { if (box2.checked) values[box2.dataset.clearSecret] = ""; });
+    try {
+      await call("PUT", `${BASE}/${encodeURIComponent(p.id)}/settings`, { values });
+      toast("Plugin settings saved.", "success");
+      showSettings(p, box);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
+function panelApi(p) {
+  const root = `/api/plugins/${encodeURIComponent(p.id)}/`;
+  const clean = (path) => String(path || "").replace(/^\/+/, "");
+  return {
+    get: (path) => call("GET", root + clean(path)),
+    post: (path, body) => call("POST", root + clean(path), body ?? {}),
+    put: (path, body) => call("PUT", root + clean(path), body ?? {}),
+    del: (path) => call("DELETE", root + clean(path)),
+    settings: async () => (await call("GET", `${BASE}/${encodeURIComponent(p.id)}/settings`)).values,
+    saveSettings: (values) => call("PUT", `${BASE}/${encodeURIComponent(p.id)}/settings`, { values }),
+    notify: (msg) => toast(String(msg)),
+  };
+}
+
+async function showPanel(p, box) {
+  const ui = p.ui?.settings_tab;
+  if (!ui) return;
+  const dir = ui.includes("/") ? ui.slice(0, ui.lastIndexOf("/") + 1) : "";
+  const cssHref = `${BASE}/${encodeURIComponent(p.id)}/files/${dir}panel.css`;
+  if (!document.querySelector(`link[data-plugin-css="${p.id}"]`)) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = cssHref;
+    link.dataset.pluginCss = p.id;
+    document.head.append(link);
+  }
+  box.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = `plugin-${p.id} plugin-panel`;
+  box.append(wrap);
+  try {
+    const mod = await import(`${BASE}/${encodeURIComponent(p.id)}/files/${ui}?v=${encodeURIComponent(p.version || "")}-${Date.now()}`);
+    const cleanup = mod.default(wrap, panelApi(p));
+    if (typeof cleanup === "function") mounted.set(p.id, cleanup);
+  } catch (err) {
+    wrap.textContent = `This plugin's panel failed to load: ${err.message}`;
+  }
+}
+
+async function showLogs(p, box) {
+  const data = await call("GET", `${BASE}/${encodeURIComponent(p.id)}/logs`);
+  const rows = (data.logs || []).slice(-100).reverse()
+    .map((l) => `<div class="plugin-log plugin-log-${esc(l.level)}"><span>${esc(new Date(l.ts * 1000).toLocaleTimeString())}</span> <b>${esc(l.level)}</b> ${esc(l.message)}</div>`).join("");
+  box.innerHTML = rows || '<p class="plugins-small">No log lines yet.</p>';
+}
+
+async function showRequirements(p, box) {
+  const data = await call("GET", `${BASE}/${encodeURIComponent(p.id)}/requirements`);
+  box.innerHTML = `<p>This plugin needs these Python packages: ${(data.packages || []).map((x) => `<code>${esc(x)}</code>`).join(" ")}</p>
+    <p class="plugins-small">${data.installed ? "Installed. Install again to update them." : "Not installed yet."} They go into the plugin's own folder, not Anvil's.</p>
+    <button type="button" class="btn btn-ghost" data-act="install-reqs">Install packages</button>`;
+  box.querySelector("[data-act=install-reqs]").addEventListener("click", async (event) => {
+    event.target.disabled = true;
+    event.target.textContent = "Installing…";
+    try {
+      await call("POST", `${BASE}/${encodeURIComponent(p.id)}/requirements`, {});
+      toast("Packages installed. Restart the plugin to use them.", "success");
+      showRequirements(p, box);
+    } catch (err) {
+      toast(err.message, "error");
+      event.target.disabled = false;
+      event.target.textContent = "Install packages";
+    }
+  });
+}
+
+async function uninstall(p) {
+  const ok = await modal({
+    title: `Uninstall ${p.name}?`,
+    html: `<p>The plugin is stopped and its files are removed.</p>
+      <label class="checkbox-row"><input type="checkbox" id="plugin-uninstall-data"> Also delete its saved data and settings</label>`,
+    okLabel: "Uninstall",
+    danger: true,
+  });
+  if (!ok) return;
+  const deleteData = Boolean(document.getElementById("plugin-uninstall-data")?.checked);
+  try {
+    applyOverview(await call("DELETE", `${BASE}/${encodeURIComponent(p.id)}?delete_data=${deleteData ? "true" : "false"}`));
+    toast(`${p.name} was uninstalled.`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function onInstalledClick(event) {
+  const btn = event.target.closest("[data-act]");
+  if (!btn || btn.dataset.act === "toggle") return;
+  const card = btn.closest("[data-plugin]");
+  const p = (state.plugins || []).find((x) => x.id === card?.dataset.plugin);
+  if (!p) return;
+  const box = card.querySelector("[data-extra]");
+  const act = btn.dataset.act;
+  if (act === "uninstall") return uninstall(p);
+  if (act === "reload") {
+    btn.disabled = true;
+    try {
+      const data = await call("POST", `${BASE}/${encodeURIComponent(p.id)}/reload`, {});
+      applyOverview(data);
+      toast(data.plugin?.state === "running" ? `${p.name} restarted.` : `${p.name} did not start`, data.plugin?.state === "running" ? "success" : "error", data.plugin?.error || "");
+    } catch (err) {
+      toast(err.message, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (box.dataset.open === act && !box.hidden) {
+    box.hidden = true;
+    box.dataset.open = "";
+    const cleanup = mounted.get(p.id);
+    if (cleanup) { try { cleanup(); } catch { /* ignore */ } mounted.delete(p.id); }
+    return;
+  }
+  box.hidden = false;
+  box.dataset.open = act;
+  box.textContent = "Loading…";
+  try {
+    if (act === "settings") await showSettings(p, box);
+    else if (act === "panel") await showPanel(p, box);
+    else if (act === "logs") await showLogs(p, box);
+    else if (act === "requirements") await showRequirements(p, box);
+  } catch (err) {
+    box.textContent = err.message;
+  }
+}
+
+/* ------------------------------------------------------------------ catalogue */
+async function loadCatalogue(force = false) {
+  const wrap = $("plugins-catalogue");
+  const list = $("plugins-catalogue-list");
+  if (!wrap || !list) return;
+  wrap.hidden = false;
+  list.innerHTML = '<p class="plugins-small">Loading the catalogue…</p>';
+  try {
+    const data = await call("GET", `${BASE}/catalog${force ? "?refresh=true" : ""}`);
+    const repo = $("plugins-catalogue-repo");
+    if (repo) repo.textContent = data.repo ? `from ${data.repo}` : "";
+    if (data.error) {
+      list.innerHTML = `<p class="plugin-error">${esc(data.error)}</p>`;
+      return;
+    }
+    const items = data.plugins || [];
+    list.innerHTML = items.length ? items.map((c) => `<article class="plugin-item card" data-cat="${esc(c.id)}">
+        <header class="plugin-head"><div class="plugin-title"><strong>${esc(c.name)}</strong> <span class="plugins-small">v${esc(c.version)}</span>
+          <span class="badge plugin-sig-ok">Signed</span> <span class="badge plugin-tier-${esc(c.tier)}">${esc(c.tier.toUpperCase())}</span></div>
+          <div>${c.installed_version
+            ? (c.update_available ? `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}">Update (v${esc(c.installed_version)} installed)</button>` : '<span class="plugins-small">Installed</span>')
+            : `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}"${c.compatible ? "" : " disabled title=\"Needs a newer Anvil-LLM\""}>Install</button>`}</div></header>
+        <p class="plugin-desc">${esc(c.description)}</p>
+        <p class="plugins-small">Permissions: ${(c.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none"}
+          ${c.tier === "pro" && !state.licence_pro ? " · Needs a Pro licence to run" : ""}${c.compatible ? "" : ` · Needs Anvil-LLM ${esc(c.anvil_min)}+`}</p>
+      </article>`).join("") : '<p class="plugins-small">The catalogue is empty.</p>';
+  } catch (err) {
+    list.innerHTML = `<p class="plugin-error">${esc(err.message)}</p>`;
+  }
+}
+
+async function installFromCatalogue(id, btn) {
+  btn.disabled = true;
+  btn.textContent = "Installing…";
+  try {
+    const data = await call("POST", `${BASE}/catalog/${encodeURIComponent(id)}/install`, {});
+    applyOverview(data);
+    toast(`${data.installed?.name || id} installed. Turn it on below.`, "success");
+    loadCatalogue();
+  } catch (err) {
+    toast(err.message, "error");
+    btn.disabled = false;
+    btn.textContent = "Install";
+  }
+}
+
+/* ------------------------------------------------------------------ manual zip */
+async function uploadZip(file, acceptUnsigned = false) {
+  const url = `${BASE}/install?filename=${encodeURIComponent(file.name)}&accept_unsigned=${acceptUnsigned ? "true" : "false"}`;
+  try {
+    const data = await call("POST", url, file, { raw: true, headers: { "Content-Type": "application/zip" } });
+    applyOverview(data);
+    const info = data.installed || {};
+    toast(`${info.name || "Plugin"} installed${info.signed ? "" : " (not approved, runs as Free)"}. Turn it on below.`, info.signed ? "success" : "warning");
+  } catch (err) {
+    if (err.status === 409 && err.data?.detail?.needs_confirmation) {
+      const info = err.data.detail.plugin || {};
+      const ok = await modal({
+        title: `Install ${info.name || file.name}?`,
+        html: `${unsignedWarningHtml(info, info.signature_reasons)}
+          <p>${info.tier === "pro" ? "It says it is a Pro plugin, but it will run as <strong>Free</strong>." : ""}</p>
+          <p>If you turn it on, it can:</p>${permissionList(info.permissions)}`,
+        okLabel: "Install anyway",
+        danger: true,
+      });
+      if (ok) return uploadZip(file, true);
+      return;
+    }
+    toast(err.message, "error");
+  }
+}
+
+/* ------------------------------------------------------------------ init */
+export function refreshPlugins() {
+  return refresh();
+}
+
+export function initPlugins({ showToast } = {}) {
+  if (typeof showToast === "function") toast = showToast;
+  const list = $("plugins-installed-list");
+  if (!list) return;
+  list.addEventListener("click", onInstalledClick);
+  list.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-act=toggle]");
+    if (!input) return;
+    const p = (state.plugins || []).find((x) => x.id === input.closest("[data-plugin]")?.dataset.plugin);
+    if (p) toggle(p, input.checked);
+  });
+  $("plugins-browse-btn")?.addEventListener("click", () => {
+    const wrap = $("plugins-catalogue");
+    if (wrap && !wrap.hidden) { wrap.hidden = true; return; }
+    loadCatalogue();
+  });
+  $("plugins-catalogue-refresh")?.addEventListener("click", () => loadCatalogue(true));
+  $("plugins-catalogue-list")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-cat-install]");
+    if (btn) installFromCatalogue(btn.dataset.catInstall, btn);
+  });
+  $("plugins-upload-input")?.addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) uploadZip(file);
+  });
+  $("plugins-rescan-btn")?.addEventListener("click", async () => {
+    try { applyOverview(await call("POST", `${BASE}/rescan`, {})); toast("Plugin folders rescanned."); } catch (err) { toast(err.message, "error"); }
+  });
+  $("plugin-tools-mode")?.addEventListener("change", async (event) => {
+    try { await call("PUT", `${BASE}/tool-settings`, { mode: event.target.value }); toast("Saved.", "success"); } catch (err) { toast(err.message, "error"); }
+  });
+  $("plugin-tools-write")?.addEventListener("change", async (event) => {
+    if (event.target.checked) {
+      const ok = await modal({ title: "Allow tools that change things?", html: "<p>Models will be able to run plugin tools that are not marked read-only (for example MCP tools that write files or control devices) without asking first.</p>", okLabel: "Allow", danger: true });
+      if (!ok) { event.target.checked = false; return; }
+    }
+    try { await call("PUT", `${BASE}/tool-settings`, { allow_write: event.target.checked }); toast("Saved.", "success"); } catch (err) { toast(err.message, "error"); }
+  });
+  window.addEventListener("anvil:settings-tab", (event) => {
+    if (event.detail?.tab === "plugins") refresh();
+  });
+  if (!loaded) {
+    loaded = true;
+    refresh();
+  }
+}

@@ -101,6 +101,11 @@
         </div>
 
         <main>
+          <div class="licence-banner" id="licence-banner" role="status" hidden>
+            <span class="licence-banner-text" id="licence-banner-text"></span>
+            <button type="button" class="btn btn-ghost" id="licence-banner-open">Licence settings</button>
+            <button type="button" class="licence-banner-close" id="licence-banner-close" aria-label="Hide this message">×</button>
+          </div>
           <!-- Dashboard -->
           <section id="view-dashboard" class="view" role="tabpanel" aria-labelledby="tab-dashboard" data-view="dashboard">
             <div class="dash-grid">
@@ -788,6 +793,11 @@
           <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
             <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
               <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-settings-tab="general" aria-selected="true" aria-controls="settings-panel-general">General</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-security" data-settings-tab="security" aria-selected="false" aria-controls="settings-panel-security" tabindex="-1">Security</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-updates" data-settings-tab="updates" aria-selected="false" aria-controls="settings-panel-updates" tabindex="-1">Updates</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-servers" data-settings-tab="servers" aria-selected="false" aria-controls="settings-panel-servers" tabindex="-1">Servers &amp; API</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-engines" data-settings-tab="engines" aria-selected="false" aria-controls="settings-panel-engines" tabindex="-1">Engines</button>
+              <button type="button" role="tab" class="settings-tab" id="settings-tab-plugins" data-settings-tab="plugins" aria-selected="false" aria-controls="settings-panel-plugins" tabindex="-1">Plugins</button>
               <button type="button" role="tab" class="settings-tab" id="settings-tab-advanced" data-settings-tab="advanced" aria-selected="false" aria-controls="settings-panel-advanced" tabindex="-1">Advanced</button>
             </div>
             <div class="settings-grid" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-panel="general">
@@ -867,6 +877,54 @@
                   </button>
                 </div>
               </article>
+              <article class="card settings-collapsible is-collapsed" id="supervision-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Server Persistence &amp; Recovery</h2>
+                    <p class="card-kicker">Server cards are saved on this host, so every device sees the same instances</p>
+                  </div>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Auto-restore running servers on startup</strong>
+                    <p>After a reboot or service restart, servers that were running start again in the background.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-auto-restore" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <strong>Auto-restart crashed servers</strong>
+                    <p>If llama-server exits unexpectedly, restart it with a short back-off (3s, 6s, 10s).</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-auto-restart" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field field-compact max-restarts-field">
+                  <span>Max auto-restarts</span>
+                  <input type="number" id="max-auto-restarts" min="0" max="20" step="1" value="3" inputmode="numeric" />
+                  <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
+                </label>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="backup-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Backup &amp; Restore</h2>
+                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
+                  </div>
+                </header>
+                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
+                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
+                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
+                </div>
+                <p class="hint" id="backup-status" aria-live="polite"></p>
+              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>
               <article class="card settings-collapsible is-collapsed" id="access-security-card">
                 <header class="card-head">
                   <div>
@@ -899,37 +957,105 @@
                   </select>
                 </div>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="supervision-card">
+              <article class="card settings-collapsible is-collapsed" id="web-interface-card">
                 <header class="card-head">
                   <div>
-                    <h2>Server Persistence &amp; Recovery</h2>
-                    <p class="card-kicker">Server cards are saved on this host, so every device sees the same instances</p>
+                    <h2>Web Interface</h2>
+                    <p class="card-kicker">Protocol and port used to reach this dashboard</p>
                   </div>
+                </header>
+                <div class="segmented" id="web-protocol-switch" role="radiogroup" aria-label="Web protocol">
+                  <button type="button" class="segment is-active" data-protocol="https" aria-checked="true">HTTPS</button>
+                  <button type="button" class="segment" data-protocol="http" aria-checked="false">HTTP</button>
+                </div>
+                <label class="field">
+                  <span>Web Interface Port</span>
+                  <input type="number" id="web-port" value="443" min="1" max="65535" />
+                </label>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="inference-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Inference API Key</h2>
+                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
+                  </div>
+                  <span class="pill" id="inference-key-badge">Off</span>
                 </header>
                 <div class="setting-row">
                   <div>
-                    <strong>Auto-restore running servers on startup</strong>
-                    <p>After a reboot or service restart, servers that were running start again in the background.</p>
+                    <strong>Require API key</strong>
+                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
                   </div>
-                  <button type="button" class="toggle" id="toggle-auto-restore" role="switch" aria-checked="true">
+                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
                     <span class="toggle-thumb"></span>
                   </button>
                 </div>
+                <label class="field">
+                  <span>API key</span>
+                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="status-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Status key (read-only)</h2>
+                    <p class="card-kicker">Optional key for Boris and other tools to read status when login is required</p>
+                  </div>
+                  <span class="pill" id="status-key-badge">Off</span>
+                </header>
                 <div class="setting-row">
                   <div>
-                    <strong>Auto-restart crashed servers</strong>
-                    <p>If llama-server exits unexpectedly, restart it with a short back-off (3s, 6s, 10s).</p>
+                    <strong>Enable status key</strong>
+                    <p>When on, a Bearer key can read server, cluster and update status. It cannot change anything.</p>
                   </div>
-                  <button type="button" class="toggle" id="toggle-auto-restart" role="switch" aria-checked="true">
+                  <button type="button" class="toggle" id="toggle-status-key" role="switch" aria-checked="false">
                     <span class="toggle-thumb"></span>
                   </button>
                 </div>
-                <label class="field field-compact max-restarts-field">
-                  <span>Max auto-restarts</span>
-                  <input type="number" id="max-auto-restarts" min="0" max="20" step="1" value="3" inputmode="numeric" />
-                  <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
+                <label class="field">
+                  <span>Status key</span>
+                  <input type="password" id="status-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
                 </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-show" disabled>Reveal</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="status-key-hint">Clients send <code>Authorization: Bearer &lt;key&gt;</code>. It only allows GET on <code>/api/servers</code>, <code>/api/cluster</code>, <code>/api/updates/status</code>, <code>/api/updates/anvil/status</code> and <code>/api/updates/overview</code>.</p>
               </article>
+              <article class="card settings-collapsible is-collapsed" id="tls-card">
+                <header class="card-head">
+                  <div>
+                    <h2>SSL / TLS</h2>
+                    <p class="card-kicker">HTTPS certificate for the dashboard and <code>/v1</code></p>
+                  </div>
+                  <span class="pill" id="tls-state-pill">Checking…</span>
+                </header>
+                <dl class="meta-list" id="tls-meta">
+                  <div><dt>Subject</dt><dd id="tls-subject">—</dd></div>
+                  <div><dt>Issuer</dt><dd id="tls-issuer">—</dd></div>
+                  <div><dt>Expires</dt><dd id="tls-expiry">—</dd></div>
+                  <div><dt>Names</dt><dd id="tls-sans">—</dd></div>
+                  <div><dt>SHA-256</dt><dd id="tls-fingerprint" class="mono-wrap">—</dd></div>
+                  <div><dt>Web server</dt><dd id="tls-webserver">—</dd></div>
+                </dl>
+                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
+                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
+                <div class="btn-row">
+                  <a class="btn btn-ghost" id="tls-download-ca" href="/api/tls/download/ca" download>Download CA</a>
+                  <a class="btn btn-ghost" id="tls-download-cert" href="/api/tls/download/cert" download>Download Certificate</a>
+                  <button type="button" class="btn btn-ghost" id="tls-apply">Apply to Web Server</button>
+                </div>
+                <p class="hint" id="tls-status" aria-live="polite"></p>
+              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" data-settings-panel="updates" hidden>
               <article class="card settings-collapsible is-collapsed card-span-2 updates-card" id="updates-card">
                 <header class="card-head">
                   <div>
@@ -1062,23 +1188,6 @@
                   <p class="hint" id="update-snooze-status" aria-live="polite"></p>
                 </section>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="backup-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Backup &amp; Restore</h2>
-                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
-                  </div>
-                </header>
-                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
-                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
-                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
-                </div>
-                <p class="hint" id="backup-status" aria-live="polite"></p>
-              </article>
-            </div>
-            <div class="settings-grid" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" data-settings-panel="advanced" hidden>
               <article class="card settings-collapsible is-collapsed" id="update-channels-card">
                 <header class="card-head">
                   <div>
@@ -1108,22 +1217,8 @@
                 </div>
                 <p class="hint" id="update-channels-status" aria-live="polite"></p>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="web-interface-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Web Interface</h2>
-                    <p class="card-kicker">Protocol and port used to reach this dashboard</p>
-                  </div>
-                </header>
-                <div class="segmented" id="web-protocol-switch" role="radiogroup" aria-label="Web protocol">
-                  <button type="button" class="segment is-active" data-protocol="https" aria-checked="true">HTTPS</button>
-                  <button type="button" class="segment" data-protocol="http" aria-checked="false">HTTP</button>
-                </div>
-                <label class="field">
-                  <span>Web Interface Port</span>
-                  <input type="number" id="web-port" value="443" min="1" max="65535" />
-                </label>
-              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-servers" role="tabpanel" aria-labelledby="settings-tab-servers" data-settings-panel="servers" hidden>
               <article class="card settings-collapsible is-collapsed" id="unified-router-card">
                 <header class="card-head">
                   <div>
@@ -1146,62 +1241,6 @@
                 </label>
                 <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
                 <p class="hint">CORS is enabled on /v1/*, so browser and mobile clients (e.g. Chatbox) can call it directly over your LAN.</p>
-              </article>
-              <article class="card settings-collapsible is-collapsed" id="inference-key-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Inference API Key</h2>
-                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
-                  </div>
-                  <span class="pill" id="inference-key-badge">Off</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Require API key</strong>
-                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <label class="field">
-                  <span>API key</span>
-                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
-                </label>
-                <div class="btn-row key-actions">
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
-                </div>
-                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
-              </article>
-              <article class="card settings-collapsible is-collapsed" id="status-key-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Status key (read-only)</h2>
-                    <p class="card-kicker">Optional key for Boris and other tools to read status when login is required</p>
-                  </div>
-                  <span class="pill" id="status-key-badge">Off</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Enable status key</strong>
-                    <p>When on, a Bearer key can read server, cluster and update status. It cannot change anything.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-status-key" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <label class="field">
-                  <span>Status key</span>
-                  <input type="password" id="status-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
-                </label>
-                <div class="btn-row key-actions">
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-show" disabled>Reveal</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-copy" disabled>Copy</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-regenerate">Regenerate</button>
-                </div>
-                <p class="hint" id="status-key-hint">Clients send <code>Authorization: Bearer &lt;key&gt;</code>. It only allows GET on <code>/api/servers</code>, <code>/api/cluster</code>, <code>/api/updates/status</code>, <code>/api/updates/anvil/status</code> and <code>/api/updates/overview</code>.</p>
               </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
                 <header class="card-head">
@@ -1360,6 +1399,29 @@
                 </div>
                 <p class="hint">Clear and download act on the current log viewer.</p>
               </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="generated-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Generated Content</h2>
+                    <p class="card-kicker">Images, audio, scripts and files Anvil-LLM has made — clear them, cap the size, auto-delete old ones</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-compact" id="generated-refresh">Refresh</button>
+                </header>
+                <div class="generated-usage" id="generated-usage" aria-live="polite"><p class="hint">Loading…</p></div>
+                <div class="auto-update-grid">
+                  <label class="field"><span>Size limit (MB, 0 = no limit)</span><input type="number" id="generated-max-mb" min="0" step="256" inputmode="numeric" /></label>
+                  <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
+                </div>
+                <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
+                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
+                  <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>
+                  <button type="button" class="btn btn-danger" id="generated-clear-all">Clear all</button>
+                </div>
+                <p class="hint" id="generated-status" aria-live="polite">Auto-purge runs after every save and once an hour: oldest items go first.</p>
+                <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
+              </article>
               <article class="card settings-collapsible is-collapsed" id="mqtt-card">
                 <header class="card-head">
                   <div>
@@ -1387,70 +1449,8 @@
                 </form>
                 <p class="hint" id="mqtt-status" aria-live="polite"></p>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="tls-card">
-                <header class="card-head">
-                  <div>
-                    <h2>SSL / TLS</h2>
-                    <p class="card-kicker">HTTPS certificate for the dashboard and <code>/v1</code></p>
-                  </div>
-                  <span class="pill" id="tls-state-pill">Checking…</span>
-                </header>
-                <dl class="meta-list" id="tls-meta">
-                  <div><dt>Subject</dt><dd id="tls-subject">—</dd></div>
-                  <div><dt>Issuer</dt><dd id="tls-issuer">—</dd></div>
-                  <div><dt>Expires</dt><dd id="tls-expiry">—</dd></div>
-                  <div><dt>Names</dt><dd id="tls-sans">—</dd></div>
-                  <div><dt>SHA-256</dt><dd id="tls-fingerprint" class="mono-wrap">—</dd></div>
-                  <div><dt>Web server</dt><dd id="tls-webserver">—</dd></div>
-                </dl>
-                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
-                  <!-- v1.5.4: GitHub token UI hidden; backend credential storage unchanged -->
-                <div class="btn-row">
-                  <a class="btn btn-ghost" id="tls-download-ca" href="/api/tls/download/ca" download>Download CA</a>
-                  <a class="btn btn-ghost" id="tls-download-cert" href="/api/tls/download/cert" download>Download Certificate</a>
-                  <button type="button" class="btn btn-ghost" id="tls-apply">Apply to Web Server</button>
-                </div>
-                <p class="hint" id="tls-status" aria-live="polite"></p>
-              </article>
-              <article class="card settings-collapsible is-collapsed" id="danger-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Setup &amp; Danger Zone</h2>
-                    <p class="card-kicker">Guided setup and a full settings reset</p>
-                  </div>
-                </header>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-ghost" id="wizard-rerun">Re-run Setup Wizard</button>
-                </div>
-                <div class="danger-zone">
-                  <h3>Factory Reset</h3>
-                  <p class="hint">Stops every server and erases settings, servers, users and caches (a snapshot of the database is kept in <code>data/backups</code>). Network/NAS mounts such as <code>/mnt/models</code> are never touched.</p>
-                  <button type="button" class="btn btn-danger" id="factory-reset-open">Factory Reset…</button>
-                </div>
-              </article>
-              <article class="card settings-collapsible is-collapsed card-span-2" id="generated-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Generated Content</h2>
-                    <p class="card-kicker">Images, audio, scripts and files Anvil-LLM has made — clear them, cap the size, auto-delete old ones</p>
-                  </div>
-                  <button type="button" class="btn btn-ghost btn-compact" id="generated-refresh">Refresh</button>
-                </header>
-                <div class="generated-usage" id="generated-usage" aria-live="polite"><p class="hint">Loading…</p></div>
-                <div class="auto-update-grid">
-                  <label class="field"><span>Size limit (MB, 0 = no limit)</span><input type="number" id="generated-max-mb" min="0" step="256" inputmode="numeric" /></label>
-                  <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
-                </div>
-                <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
-                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
-                  <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>
-                  <button type="button" class="btn btn-danger" id="generated-clear-all">Clear all</button>
-                </div>
-                <p class="hint" id="generated-status" aria-live="polite">Auto-purge runs after every save and once an hour: oldest items go first.</p>
-                <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
-              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-engines" role="tabpanel" aria-labelledby="settings-tab-engines" data-settings-panel="engines" hidden>
               <article class="card settings-collapsible is-collapsed card-span-2" id="engines-card">
                 <header class="card-head">
                   <div>
@@ -1683,6 +1683,67 @@
                     </details>
                   </section>
                 </div>
+                </div>
+              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" data-settings-panel="plugins" hidden>
+              <article class="card card-span-2 plugins-card" id="plugins-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Plugins</h2>
+                    <p class="card-kicker">Add features to Anvil-LLM. Plugins in the catalogue are reviewed and signed by Anvil. A plugin you install by hand without a signature always runs as Free.</p>
+                  </div>
+                  <span class="pill" id="plugins-count-pill">0 on</span>
+                </header>
+                <div class="plugins-body" id="plugins-body">
+                  <div class="plugins-toolbar">
+                    <button type="button" class="btn btn-ghost" id="plugins-browse-btn">Browse catalogue</button>
+                    <label class="btn btn-ghost plugins-upload-label" for="plugins-upload-input">Install from zip…</label>
+                    <input type="file" id="plugins-upload-input" accept=".zip,application/zip" hidden>
+                    <button type="button" class="btn btn-ghost" id="plugins-rescan-btn" title="Look for plugins copied into data/plugins">Rescan</button>
+                  </div>
+                  <div class="plugins-catalogue" id="plugins-catalogue" hidden>
+                    <div class="plugins-catalogue-head">
+                      <h3>Catalogue</h3>
+                      <span class="plugins-small" id="plugins-catalogue-repo"></span>
+                      <button type="button" class="btn btn-ghost" id="plugins-catalogue-refresh">Refresh</button>
+                    </div>
+                    <div id="plugins-catalogue-list" class="plugins-list"></div>
+                  </div>
+                  <h3 class="plugins-section-title">Installed</h3>
+                  <div id="plugins-installed-list" class="plugins-list"><p class="plugins-small">Loading…</p></div>
+                  <section class="settings-subsection" aria-labelledby="plugin-tools-title">
+                    <h3 id="plugin-tools-title">Plugin tools</h3>
+                    <p class="plugins-small">Tools from plugins (for example MCP servers) can be offered to models on <code>/v1/chat/completions</code>. Anvil runs the tool calls itself and returns the final answer.</p>
+                    <label class="form-row">
+                      <span>Offer plugin tools on /v1</span>
+                      <select id="plugin-tools-mode">
+                        <option value="request">Only when the request asks (anvil_tools: true or X-Anvil-Tools: on)</option>
+                        <option value="always">Always, unless the request brings its own tools</option>
+                        <option value="off">Never</option>
+                      </select>
+                    </label>
+                    <label class="checkbox-row"><input type="checkbox" id="plugin-tools-write"> Allow tools that change things (not marked read-only) to run without asking</label>
+                    <div id="plugin-tools-list" class="plugins-small"></div>
+                  </section>
+                </div>
+              </article>
+            </div>
+            <div class="settings-grid" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" data-settings-panel="advanced" hidden>
+              <article class="card settings-collapsible is-collapsed" id="danger-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Setup &amp; Danger Zone</h2>
+                    <p class="card-kicker">Guided setup and a full settings reset</p>
+                  </div>
+                </header>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="wizard-rerun">Re-run Setup Wizard</button>
+                </div>
+                <div class="danger-zone">
+                  <h3>Factory Reset</h3>
+                  <p class="hint">Stops every server and erases settings, servers, users and caches (a snapshot of the database is kept in <code>data/backups</code>). Network/NAS mounts such as <code>/mnt/models</code> are never touched.</p>
+                  <button type="button" class="btn btn-danger" id="factory-reset-open">Factory Reset…</button>
                 </div>
               </article>
             </div>

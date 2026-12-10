@@ -8,6 +8,7 @@ import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
+import { initPlugins } from "./plugins.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, SERVER_STATS_POLL_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
 
@@ -207,6 +208,7 @@ function applyLicense(payload) {
     mode: payload.mode || "licence",
     licence: payload.licence || null,
     badge: payload.badge || (payload.tier === "pro" ? "PRO" : "FREE"),
+    notice: payload.notice || null,
   };
   document.documentElement.dataset.tier = license.tier;
   const badge = document.getElementById("tier-badge");
@@ -217,6 +219,7 @@ function applyLicense(payload) {
     badge.classList.toggle("tier-free", !isPro());
   }
   renderLicencePanel();
+  renderLicenceBanner();
   const addBadge = document.getElementById("add-server-pro-badge");
   if (addBadge) addBadge.hidden = featureAllowed("multi_server");
   const nudge = document.getElementById("pro-nudge");
@@ -514,6 +517,31 @@ function renderLicencePanel() {
   if (dereg) dereg.hidden = !code || lic.has_key;
   const codeBox = document.getElementById("licence-dereg-code");
   if (codeBox) codeBox.value = code;
+}
+
+// v1.6.0: banner before / after the licence ends (text comes from the backend licence watcher).
+function renderLicenceBanner() {
+  const banner = document.getElementById("licence-banner");
+  if (!banner) return;
+  const notice = license.notice;
+  const text = notice?.text || "";
+  let hiddenFor = "";
+  try { hiddenFor = sessionStorage.getItem("anvil.licenceBannerHidden") || ""; } catch { /* ignore */ }
+  banner.hidden = !text || hiddenFor === text;
+  banner.dataset.level = notice?.level || "warning";
+  const textEl = document.getElementById("licence-banner-text");
+  if (textEl) textEl.textContent = text;
+}
+
+function bindLicenceBanner() {
+  document.getElementById("licence-banner-close")?.addEventListener("click", () => {
+    try { sessionStorage.setItem("anvil.licenceBannerHidden", license.notice?.text || ""); } catch { /* ignore */ }
+    const banner = document.getElementById("licence-banner");
+    if (banner) banner.hidden = true;
+  });
+  document.getElementById("licence-banner-open")?.addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("anvil:open-settings-card", { detail: { card: "license-card" } }));
+  });
 }
 
 function bindLicencePanel() {
@@ -7609,7 +7637,7 @@ function init() {
   initSettingsTabs({ goToServers: () => switchTab("dashboard") });
   window.addEventListener("anvil:goto-view", (event) => switchTab(event.detail?.view || "dashboard"));
   window.addEventListener("anvil:settings-tab", (event) => {
-    if (event.detail?.tab === "advanced") {
+    if (event.detail?.tab === "engines") {
       ensureEngineInstallButtons();
       refreshEngines().catch(() => {});
     }
@@ -7886,6 +7914,8 @@ function init() {
     }
   });
   bindLicencePanel();
+  bindLicenceBanner();
+  initPlugins({ showToast });
   document.getElementById("add-server-submit")?.addEventListener("click", addServer);
   document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") addServer(event);

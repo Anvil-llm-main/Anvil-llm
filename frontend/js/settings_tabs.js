@@ -1,11 +1,12 @@
-/* Anvil-LLM v1.5.5 — Settings General / Advanced sub-tabs, collapsible cards, deep links,
+/* Anvil-LLM v1.6.0 — Settings sub-tabs (General, Security, Updates, Servers & API, Engines, Plugins, Advanced), collapsible cards, deep links,
    auto-collapse when leaving Settings or switching General/Advanced, and the top-header
    server status LED pill. bindCollapsible / setCardOpen are also used by the Library
    Upload Model pop-down. No inline scripts (CSP: script-src 'self'). */
 
 const TAB_KEY = "llm-dash-settings-tab";
 const COLLAPSE_KEY = "llm-dash-settings-open";
-const TABS = ["general", "advanced"];
+// v1.6.0: Settings split into more tabs (Plugins is new).
+const TABS = ["general", "security", "updates", "servers", "engines", "plugins", "advanced"];
 
 const $ = (id) => document.getElementById(id);
 

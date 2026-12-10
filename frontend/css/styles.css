@@ -8050,3 +8050,82 @@ a.btn[hidden] {
     width: 100%;
   }
 }
+
+/* ========================================================================================== */
+/* v1.6.0 — more Settings tabs, Plugins card, licence banner                                   */
+/* ========================================================================================== */
+.settings-tabs { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .settings-tab { flex: 0 0 auto; padding: 6px 12px; white-space: nowrap; }
+}
+
+.licence-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: var(--border-width) solid #d99a00;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #d99a00 14%, var(--card));
+  color: var(--text);
+}
+.licence-banner[hidden] { display: none; }
+.licence-banner[data-level="error"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--card));
+}
+.licence-banner-text { flex: 1 1 auto; font-weight: 600; }
+.licence-banner-close {
+  appearance: none; border: 0; background: transparent; color: var(--text-muted);
+  font-size: 1.3rem; line-height: 1; cursor: pointer; padding: 2px 6px;
+}
+@media (max-width: 720px) { .licence-banner { flex-wrap: wrap; } }
+
+.plugins-body { display: flex; flex-direction: column; gap: 12px; }
+.plugins-toolbar, .plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plugins-upload-label { cursor: pointer; }
+.plugins-small { color: var(--text-muted); font-size: 0.86em; margin: 0; }
+.plugins-section-title { margin: 6px 0 0; }
+.plugins-catalogue[hidden] { display: none; }
+.plugins-catalogue-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.plugins-catalogue-head h3 { margin: 0; }
+.plugins-list { display: flex; flex-direction: column; gap: 10px; }
+.plugin-item { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.plugin-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plugin-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plugin-desc { margin: 0; }
+.plugin-switch { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.plugin-item .badge {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75em; font-weight: 700;
+  border: var(--border-width) solid var(--border); color: var(--text-muted); background: var(--card-muted);
+}
+.plugin-item .plugin-state-running, .plugin-item .plugin-sig-ok { color: var(--ok); border-color: var(--ok); }
+.plugin-item .plugin-state-failed, .plugin-item .plugin-sig-bad { color: var(--danger); border-color: var(--danger); }
+.plugin-item .plugin-state-blocked, .plugin-item .plugin-tier-pro { color: var(--accent); border-color: var(--accent); }
+.plugin-error { color: var(--danger); margin: 0; white-space: pre-wrap; }
+.plugin-warnings { margin: 0; padding-left: 18px; }
+.plugin-warning-big {
+  border: 2px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--card));
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.plugin-warning-big strong { color: var(--danger); font-size: 1.05em; }
+.plugin-warning-big p { margin: 6px 0 0; }
+.plugin-extra { border-top: var(--border-width) solid var(--border); padding-top: 10px; }
+.plugin-extra[hidden] { display: none; }
+.plugin-settings-form { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.plugin-settings-form .form-row { display: flex; flex-direction: column; gap: 4px; }
+.plugin-log { font-family: var(--mono); font-size: 0.82em; white-space: pre-wrap; word-break: break-word; }
+.plugin-log-ERROR { color: var(--danger); }
+.plugin-log-WARN { color: #d99a00; }
+.plugin-perms { margin: 4px 0; padding-left: 18px; }
+.plugin-modal-backdrop {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); padding: 16px;
+}
+.plugin-modal { max-width: 560px; width: 100%; max-height: 90vh; overflow: auto; padding: 18px; }
+.plugin-modal h2 { margin-top: 0; }
+.plugin-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
