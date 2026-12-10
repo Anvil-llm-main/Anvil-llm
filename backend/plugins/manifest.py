@@ -64,6 +64,19 @@ def validate_setting(item: Any, index: int) -> dict:
     out["key"] = key
     out["type"] = kind
     out["label"] = str(item.get("label") or key)
+    # v1.6.1a: secret settings can offer a Generate button (prefix + secrets.token_urlsafe(32)).
+    if "generate" in item or "generate_prefix" in item:
+        if kind != "secret":
+            raise ManifestError(f"settings[{index}].generate is only for type secret")
+        if "generate" in item and not isinstance(item["generate"], bool):
+            raise ManifestError(f"settings[{index}].generate must be true or false")
+        prefix = item.get("generate_prefix", "")
+        if prefix is None:
+            prefix = ""
+        if not isinstance(prefix, str) or len(prefix) > 32 or not re.fullmatch(r"[A-Za-z0-9_.\-]*", prefix):
+            raise ManifestError(f"settings[{index}].generate_prefix must be up to 32 characters of A-Z a-z 0-9 _ . -")
+        out["generate"] = bool(item.get("generate", False))
+        out["generate_prefix"] = prefix
     if kind == "choice":
         opts = item.get("options") or []
         if not isinstance(opts, list) or not opts:

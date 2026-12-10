@@ -103,6 +103,8 @@ function tierBadge(p) {
   return `<span class="badge plugin-tier-${esc(tier)}"${note}>${esc(tier.toUpperCase())}</span>`;
 }
 
+const SECRET_MASK = "\u2022".repeat(10);
+
 function settingField(item, value) {
   const id = `pset-${esc(item.key)}`;
   const help = item.help ? `<small class="plugins-small">${esc(item.help)}</small>` : "";
@@ -117,9 +119,22 @@ function settingField(item, value) {
       return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="choice">${(item.options || []).map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(value) ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>${help}`;
     case "list":
       return `<label class="form-row" for="${id}">${label}<textarea id="${id}" rows="3" data-key="${esc(item.key)}" data-type="list" placeholder="${esc(item.placeholder || "One per line")}">${esc((value || []).join("\n"))}</textarea></label>${help}`;
-    case "secret":
-      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="password" autocomplete="new-password" data-key="${esc(item.key)}" data-type="secret" placeholder="${value?.set ? "Saved (hidden). Type to replace." : "Not set"}"></label>
-        ${value?.set ? `<label class="checkbox-row plugins-small"><input type="checkbox" data-clear-secret="${esc(item.key)}"> Clear the saved value</label>` : ""}${help}`;
+    case "secret": {
+      // v1.6.1a: masked box (dots when a value is saved; the value itself never reaches the page),
+      // optional Generate (manifest "generate": true) and Copy / Clear buttons.
+      const isSet = Boolean(value?.set);
+      const key = esc(item.key);
+      return `<div class="plugin-secret" data-secret="${key}" data-set="${isSet ? "1" : "0"}">
+        <label class="form-row" for="${id}">${label}
+          <span class="plugin-secret-row">
+            <input id="${id}" type="password" autocomplete="new-password" spellcheck="false" data-key="${key}" data-type="secret" value="${isSet ? SECRET_MASK : ""}" data-masked="${isSet ? "1" : "0"}" placeholder="Not set">
+            ${item.generate ? `<button type="button" class="btn btn-ghost btn-compact" data-secret-action="generate" data-secret-key="${key}">Generate</button>` : ""}
+            ${isSet ? `<button type="button" class="btn btn-ghost btn-compact" data-secret-action="copy" data-secret-key="${key}">Copy</button>
+            <button type="button" class="btn btn-ghost btn-compact btn-danger" data-secret-action="clear" data-secret-key="${key}">Clear</button>` : ""}
+          </span>
+        </label>${help}
+      </div>`;
+    }
     case "model":
     case "server":
       return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="${item.type}" data-value="${esc(value ?? "")}"><option value="">(none)</option></select></label>${help}`;
@@ -272,6 +287,7 @@ async function showSettings(p, box) {
     <div class="plugin-actions"><button type="submit" class="btn btn-accent">Save</button></div></form>`;
   const form = box.querySelector("form");
   fillDynamicSelects(form);
+  bindSecretControls(p, box, form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = {};
@@ -281,16 +297,104 @@ async function showSettings(p, box) {
       if (type === "bool") values[key] = input.checked;
       else if (type === "number") values[key] = input.value === "" ? null : Number(input.value);
       else if (type === "list") values[key] = input.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      else if (type === "secret") values[key] = input.value ? input.value : null;
+      else if (type === "secret") values[key] = input.dataset.masked === "1" || !input.value ? null : input.value;
       else values[key] = input.value;
     });
-    form.querySelectorAll("[data-clear-secret]").forEach((box2) => { if (box2.checked) values[box2.dataset.clearSecret] = ""; });
     try {
       await call("PUT", `${BASE}/${encodeURIComponent(p.id)}/settings`, { values });
       toast("Plugin settings saved.", "success");
       showSettings(p, box);
     } catch (err) {
       toast(err.message, "error");
+    }
+  });
+}
+
+/* v1.6.1a: secret settings — masked display, Generate, Copy (clipboard only), Clear. */
+async function copyTextHidden(text) {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fall through to the hidden textarea (plain http on the LAN) */
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.setAttribute("aria-hidden", "true");
+  area.className = "clipboard-hidden";
+  document.body.append(area);
+  let ok = false;
+  try {
+    area.select();
+    area.setSelectionRange(0, text.length);
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  } finally {
+    area.value = "";
+    area.remove();
+  }
+  return ok;
+}
+
+function bindSecretControls(p, box, form) {
+  const base = `${BASE}/${encodeURIComponent(p.id)}/settings`;
+  form.querySelectorAll('input[data-type="secret"]').forEach((input) => {
+    const unmask = () => {
+      if (input.dataset.masked === "1") {
+        input.value = "";
+        input.dataset.masked = "0";
+        input.placeholder = "Type to replace the saved value";
+      }
+    };
+    input.addEventListener("focus", unmask);
+    input.addEventListener("input", () => { if (input.dataset.masked === "1" && input.value !== SECRET_MASK) input.dataset.masked = "0"; });
+    input.addEventListener("blur", () => {
+      const wrap = input.closest("[data-secret]");
+      if (!input.value && wrap?.dataset.set === "1") {
+        input.value = SECRET_MASK;
+        input.dataset.masked = "1";
+        input.placeholder = "Not set";
+      }
+    });
+  });
+  form.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-secret-action]");
+    if (!button) return;
+    event.preventDefault();
+    const key = button.dataset.secretKey;
+    const wrap = button.closest("[data-secret]");
+    const input = wrap?.querySelector('input[data-type="secret"]');
+    const isSet = wrap?.dataset.set === "1";
+    const action = button.dataset.secretAction;
+    const label = wrap?.querySelector(".form-row > span:not(.plugin-secret-row)")?.textContent || key;
+    button.disabled = true;
+    try {
+      if (action === "generate") {
+        if (isSet && !window.confirm(`Replace the saved ${label} with a newly generated one? The old value stops working.`)) return;
+        await call("POST", `${base}/${encodeURIComponent(key)}/generate`);
+        toast("Generated and saved a new value.", "success");
+        await showSettings(p, box);
+      } else if (action === "copy") {
+        const data = await call("POST", `${base}/${encodeURIComponent(key)}/copy`);
+        let value = String(data?.value || "");
+        const ok = value ? await copyTextHidden(value) : false;
+        value = "";
+        toast(ok ? "Copied" : "Could not copy to the clipboard.", ok ? "success" : "error");
+      } else if (action === "clear") {
+        if (!window.confirm(`Clear the saved ${label}?`)) return;
+        await call("POST", `${base}/${encodeURIComponent(key)}/clear`);
+        toast("Cleared the saved value.", "success");
+        await showSettings(p, box);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      button.disabled = false;
+      if (input) input.value = input.dataset.masked === "1" ? SECRET_MASK : input.value;
     }
   });
 }

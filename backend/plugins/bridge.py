@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -144,12 +145,31 @@ def _library() -> list[dict]:
     return items
 
 
+_COMPANION_ROLES = {"vae", "text_encoder", "encoder", "decoder", "lora"}
+_COMPANION_NAME_RE = re.compile(r"(?:^|[^a-z0-9])(?:vae|tae(?:sd|f1|xl|hv)?|text[-_]?encoder|clip[-_]?[lg]|t5[-_]?xxl|umt5)(?:[^a-z0-9]|$)", re.I)
+
+
 def _model_type(item: dict) -> str:
+    """v1.6.1a: "llm" only for GGUF language models (not projectors).
+
+    Image / diffusion checkpoints are "image"; VAE, text encoder, decoder and LoRA companions
+    are "other"; embedding models stay "embedding".
+    """
     caps = {str(c).lower() for c in (item.get("capabilities") or [])}
-    if item.get("diffusion_role") or item.get("kind") == "diffusion" or item.get("is_diffusion"):
-        return "image"
+    filename = str(item.get("filename") or Path(str(item.get("path") or "")).name).lower()
+    role = str(item.get("diffusion_role") or "").lower()
     if "embedding" in caps:
         return "embedding"
+    if item.get("is_projector") or "projector" in caps or "mmproj" in filename:
+        return "other"
+    if role in _COMPANION_ROLES or _COMPANION_NAME_RE.search(filename):
+        return "other"
+    if role:
+        return "image"
+    if item.get("kind") == "diffusion" or item.get("is_diffusion"):
+        return "image"
+    if not filename.endswith(".gguf"):
+        return "image" if filename.endswith((".safetensors", ".ckpt", ".sft")) else "other"
     return "llm"
 
 

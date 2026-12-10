@@ -8330,3 +8330,9 @@ a.btn[hidden] {
 .token-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 .token-table th, .token-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); white-space: nowrap; }
 .token-table td:not(:first-child), .token-table th:not(:first-child) { text-align: right; }
+
+/* v1.6.1a — plugin secret settings: masked box + Generate / Copy / Clear */
+.plugin-secret-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.plugin-secret-row input { flex: 1 1 180px; min-width: 0; }
+.plugin-secret-row .btn { flex: 0 0 auto; }
+.clipboard-hidden { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }

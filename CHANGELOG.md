@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.1a
+
+- Plugins: secret settings in a plugin's Settings form now show a masked box. It shows dots (••••••••••) when a value is saved and is empty when nothing is saved; the saved value is never sent to the browser on load. Typing a new value and pressing **Save** still replaces it.
+- Plugins: new manifest options for secret settings, `"generate": true` and optional `"generate_prefix"`. With them set, a **Generate** button appears next to the box. It creates `prefix + secrets.token_urlsafe(32)` on the server, saves it straight away and notifies the plugin with the usual `settings_changed` event, the same as Save. If a value already exists, you are asked to confirm first. **Copy** (shown when a value is saved) copies the value to the clipboard without showing it on screen; on plain http on the LAN it uses a hidden textarea, because `navigator.clipboard` needs https. **Clear** removes the saved value after a confirmation. The three routes (`POST /api/plugin-manager/<id>/settings/<key>/generate`, `/copy` and `/clear`) need the same sign-in as the other plugin settings routes, only work for settings declared `"type": "secret"`, and never log the value.
+- Plugins: `ctx.models()` now reports `type: "llm"` only for GGUF language models (not mmproj or projectors). Image and diffusion checkpoints (safetensors, `.ckpt`, flux, wan, `diffusion_pytorch_model`) are `"image"`. VAE, taesd, text encoder, decoder and LoRA companions and projectors are the new type `"other"`. Embedding models stay `"embedding"`. Before, companions and diffusion files could be listed as chat models, for example by the Ollama API plugin.
+
 ## v1.6.1
 
 - Notifications (LDP-108): the llama.cpp notice's **Hide for…** menu no longer closes or resets while you use it. The updates list is only rebuilt when the notices actually change, and never while the Hide-for control is focused.

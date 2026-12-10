@@ -5,6 +5,8 @@ Plugin routes themselves live at /api/plugins/<id>/... (see manager.PluginDispat
 
 from __future__ import annotations
 
+import re
+import secrets
 import asyncio
 import mimetypes
 import subprocess
@@ -12,7 +14,7 @@ import sys
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from backend.plugins import autoupdate, catalog, firewall, install, tools
@@ -91,6 +93,60 @@ def write_settings(plugin_id: str, body: SettingsBody) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"values": values, "changed": changed}
+
+
+# v1.6.1a: secret settings — generate / copy / clear. Values are never logged.
+SECRET_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+def _secret_setting(plugin_id: str, key: str) -> dict:
+    rec = _rec(plugin_id)
+    if not SECRET_KEY_RE.match(key):
+        raise HTTPException(status_code=400, detail="Invalid setting key.")
+    for item in (rec.manifest or {}).get("settings") or []:
+        if item.get("key") == key:
+            if item.get("type") != "secret":
+                raise HTTPException(status_code=400, detail=f"{key} is not a secret setting.")
+            return item
+    raise HTTPException(status_code=404, detail=f"This plugin has no setting {key}.")
+
+
+def _no_store(payload: dict) -> JSONResponse:
+    return JSONResponse(payload, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@router.post("/{plugin_id}/settings/{key}/generate")
+def generate_secret(plugin_id: str, key: str) -> JSONResponse:
+    item = _secret_setting(plugin_id, key)
+    if not item.get("generate"):
+        raise HTTPException(status_code=400, detail=f"{key} does not offer Generate.")
+    value = f"{item.get('generate_prefix') or ''}{secrets.token_urlsafe(32)}"
+    try:
+        get_manager().save_settings(plugin_id, {key: value})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    rec = _rec(plugin_id)
+    return _no_store({"ok": True, "key": key, "set": True, "plugin": rec.public()})
+
+
+@router.post("/{plugin_id}/settings/{key}/copy")
+def copy_secret(plugin_id: str, key: str) -> JSONResponse:
+    """The saved secret, for the clipboard only (the page never shows it)."""
+    _secret_setting(plugin_id, key)
+    value = get_manager().settings_for(plugin_id, include_secrets=True).get(key)
+    if not value:
+        raise HTTPException(status_code=404, detail="No value is saved for this setting.")
+    return _no_store({"value": str(value)})
+
+
+@router.post("/{plugin_id}/settings/{key}/clear")
+def clear_secret(plugin_id: str, key: str) -> JSONResponse:
+    _secret_setting(plugin_id, key)
+    try:
+        get_manager().save_settings(plugin_id, {key: ""})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return _no_store({"ok": True, "key": key, "set": False})
 
 
 @router.get("/{plugin_id}/logs")
