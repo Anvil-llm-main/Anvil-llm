@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2e
+
+- Dashboard → Telemetry → **Source**: picking a cluster worker now shows the same gauges and sparkline charts as This host (CPU, GPU, VRAM and System Memory), instead of plain tiles. The "Cluster worker …" heading and the status line (status, last seen, rpc) stay above the gauges.
+- A worker with no GPU shows the same "No GPU" state as the host. With several GPUs the GPU dropdown picks which one is shown, and "All GPUs" combines them. Host-only strips (Network, Prompt Processing, Token Throughput) are hidden while a worker is selected, because workers don't report them. Switching back to This host restores the normal view.
+- The master keeps a short in-memory history for each worker (the last 60 heartbeats of CPU %, RAM %, and each GPU's utilisation and VRAM %) so the charts are already filled in when you pick a worker. It is cleared when the worker is removed or leaves, and when the service restarts. New admin-auth route `GET /api/cluster/workers/{id}/history`.
+- Fix: the Telemetry heading no longer flips back to the host text every second while a worker is selected.
+
 ## v1.6.2d
 
 - Dashboard → Telemetry: the **GPU** and **Source** dropdowns now line up. Both labels sit on the same line, both dropdowns have the same height and top edge, and the **LIVE** (and **EMULATED**) pill sits to the right of the Source dropdown, centred on it. On narrow screens the Source dropdown and pill move below the GPU dropdown and stay side by side.

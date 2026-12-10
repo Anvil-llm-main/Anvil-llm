@@ -337,55 +337,186 @@ function fillTelemetrySources(state) {
   applyTelemetrySource(state);
 }
 
-function workerTelemetryPanel(worker) {
+/* v1.6.2e: a picked worker gets the SAME gauges + sparklines as the host. We clone the host's
+ * .metrics markup once, so it always looks identical, and fill the copy from the worker's heartbeat
+ * (gauges) and its short history (sparklines). The copy uses .worker-chart canvases and its own
+ * ids, so the host's websocket repaint never touches it and it never touches the host's elements. */
+let workerHistory = { id: "", data: null };
+let workerHistoryBusy = false;
+
+function buildWorkerMetrics() {
+  const host = document.querySelector(".telemetry-card > .metrics");
+  if (!host) return null;
+  const copy = host.cloneNode(true);
+  copy.hidden = false;
+  copy.classList.add("worker-metrics");
+  copy.removeAttribute("id");
+  copy.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+  copy.querySelectorAll("canvas.idle-chart").forEach((canvas) => canvas.classList.replace("idle-chart", "worker-chart"));
+  copy.querySelectorAll(".chart-wrap").forEach((wrap) => {
+    wrap.classList.remove("is-history-link");
+    ["tabindex", "role", "aria-label", "title", "data-history-bound"].forEach((name) => wrap.removeAttribute(name));
+  });
+  /* Keep Used / Available from the memory breakdown; Cached and mmap are host-only. */
+  copy.querySelectorAll(".ram-breakdown > div").forEach((row) => {
+    const label = row.querySelector("dt")?.textContent.trim();
+    if (label !== "Used" && label !== "Available") row.remove();
+    else row.dataset.ramRow = label.toLowerCase();
+  });
+  return copy;
+}
+
+function finiteOr(value, fallback = null) {
+  const num = Number(value);
+  return value !== null && value !== undefined && value !== "" && Number.isFinite(num) ? num : fallback;
+}
+
+/* The GPU the worker view shows: the Telemetry GPU dropdown's choice when the worker has that index,
+ * "all" (or no match) → all of the worker's GPUs combined, like the host. */
+function pickWorkerGpu(gpus) {
+  if (!gpus.length) return null;
+  let choice = "all";
+  try { choice = String(ctx.gpuSelection ? ctx.gpuSelection() : "all"); } catch { choice = "all"; }
+  if (choice !== "all") {
+    const match = gpus.find((gpu) => String(gpu.index ?? "") === choice);
+    if (match) return { ...match, count: 1, key: String(match.index) };
+  }
+  if (gpus.length === 1) return { ...gpus[0], count: 1, key: String(gpus[0].index ?? 0) };
+  const used = gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.vram_used, 0)), 0);
+  const total = gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.vram_total, 0)), 0);
+  const temps = gpus.map((gpu) => finiteOr(gpu.temp)).filter((value) => value !== null);
+  return {
+    name: `${gpus.length} GPUs`,
+    util: gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.util, 0)), 0) / gpus.length,
+    vram_used: used,
+    vram_total: total,
+    temp: temps.length ? Math.max(...temps) : null,
+    count: gpus.length,
+    key: "all",
+  };
+}
+
+function workerSeries(history, gpu, count) {
+  const cpu = history?.cpu || [];
+  const ram = history?.ram || [];
+  const zeros = new Array(Math.max(cpu.length, 1)).fill(0);
+  const out = { cpu, ram, gpu: zeros, vram: zeros };
+  const all = history?.gpus || {};
+  const keys = Object.keys(all);
+  if (!gpu || !keys.length) return out;
+  const chosen = gpu.key !== "all" && all[gpu.key] ? [all[gpu.key]] : keys.map((key) => all[key]);
+  const mean = (field) => cpu.map((_, i) => chosen.reduce((sum, entry) => sum + (finiteOr(entry[field]?.[i], 0)), 0) / chosen.length);
+  out.gpu = mean("util");
+  out.vram = mean("vram");
+  return out;
+}
+
+function paintWorkerMetrics(worker, scope) {
   const tele = worker.telemetry || {};
   const info = worker.info || {};
-  const tile = (label, value, sub, pct) => el("div", { class: "worker-tele-tile" },
-    el("span", { class: "worker-tele-label", text: label }),
-    el("strong", { class: "worker-tele-value", text: value }),
-    sub ? el("small", { class: "hint", text: sub }) : null,
-    Number.isFinite(pct) ? el("progress", { max: "100", value: String(Math.max(0, Math.min(100, pct))) }) : null);
-  const ramPct = tele.ram_total ? (Number(tele.ram_used) / Number(tele.ram_total)) * 100 : NaN;
-  const tiles = [
-    tile("CPU", `${tele.cpu_percent ?? "–"}%`, `${info.cpu_count || "?"} threads${(tele.load || []).length ? ` · load ${tele.load.map((n) => Number(n).toFixed(2)).join(" ")}` : ""}`, Number(tele.cpu_percent)),
-    tile("RAM", `${gb(tele.ram_used)} / ${gb(tele.ram_total || info.ram_total)}`, "", ramPct),
-    ...(tele.gpus || []).map((gpu) => tile(
-      `GPU ${gpu.index ?? ""} · ${gpu.name || "GPU"}`,
-      `${gpu.util ?? "–"}%`,
-      `VRAM ${gb(gpu.vram_used)} / ${gb(gpu.vram_total)}${gpu.temp !== null && gpu.temp !== undefined ? ` · ${gpu.temp}°C` : ""}`,
-      Number(gpu.util),
-    )),
-  ];
-  if (!(tele.gpus || []).length) tiles.push(tile("GPU", "CPU only", ""));
+  const setGauge = ctx.setGauge;
+  if (!scope || !setGauge) return;
+  const fmt = (bytes) => (ctx.formatGb ? ctx.formatGb(Number(bytes) / 1024 ** 3) : gb(bytes));
+  const seen = Object.keys(tele).length > 0;
+  const percent = (value) => (finiteOr(value) === null ? null : Number(value));
+
+  const cpu = percent(tele.cpu_percent);
+  const cores = info.cpu_count ? `${info.cpu_count} cores` : "CPU";
+  const load = (tele.load || []).length ? `Load ${tele.load.map((n) => Number(n).toFixed(2)).join(" ")}` : "CPU";
+  setGauge("cpu", cpu ?? 0, cpu === null ? "–" : `${cpu.toFixed(1)}%`, seen ? cores : "no data", load, `CPU utilisation ${cpu ?? 0} percent`, scope);
+
+  const total = finiteOr(tele.ram_total) ?? finiteOr(info.ram_total);
+  const used = finiteOr(tele.ram_used);
+  const ramPct = total && used !== null ? (used / total) * 100 : null;
+  const ramSub = total && used !== null ? `${fmt(used)} / ${fmt(total)}` : (seen ? "–" : "no data");
+  setGauge("ram", ramPct ?? 0, ramPct === null ? "–" : `${ramPct.toFixed(1)}%`, ramSub, "System memory", `System memory ${ramPct === null ? 0 : ramPct.toFixed(1)} percent`, scope);
+  const available = finiteOr(tele.ram_available);
+  scope.querySelector('[data-ram-row="used"] dd')?.replaceChildren(used === null ? "—" : fmt(used));
+  scope.querySelector('[data-ram-row="available"] dd')?.replaceChildren(available !== null ? fmt(available) : (total && used !== null ? fmt(Math.max(0, total - used)) : "—"));
+
+  const gpu = pickWorkerGpu((tele.gpus || []).filter((item) => item && typeof item === "object"));
+  if (!gpu) {
+    setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected", scope);
+    setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected", scope);
+  } else {
+    const util = finiteOr(gpu.util, 0);
+    const temp = finiteOr(gpu.temp) !== null ? `${Math.round(gpu.temp)}°C` : "live";
+    const name = gpu.name || "GPU";
+    setGauge("gpu", util, `${Math.round(util)}%`, temp, name, `GPU utilisation ${Math.round(util)} percent`, scope);
+    const vtotal = finiteOr(gpu.vram_total, 0);
+    const vused = finiteOr(gpu.vram_used, 0);
+    const vpct = vtotal > 0 ? (vused / vtotal) * 100 : 0;
+    setGauge("vram", vpct, `${Math.round(vpct)}%`, vtotal > 0 ? `${fmt(vused)} / ${fmt(vtotal)}` : "–", name, `VRAM usage ${Math.round(vpct)} percent`, scope);
+  }
+
+  if (!ctx.drawSparkline) return;
+  const history = workerHistory.id === worker.id ? workerHistory.data : null;
+  const series = workerSeries(history, gpu, gpu?.count || 0);
+  const look = ctx.chartStyles ? ctx.chartStyles() : undefined;
+  scope.querySelectorAll("canvas.worker-chart").forEach((canvas) => {
+    const key = canvas.dataset.series || "";
+    ctx.drawSparkline(canvas, series[key] || [], key, look);
+  });
+}
+
+function workerStatusLine(worker) {
   const rpc = worker.rpc || {};
-  return [
-    el("p", { class: "hint", text: `${worker.name || worker.id} · ${STATUS_LABEL[worker.status] || worker.status} · seen ${ago(worker.last_seen_ago)} · rpc ${rpc.label || rpc.state || "?"}` }),
-    el("div", { class: "worker-tele-grid" }, ...tiles),
-  ];
+  return `${worker.name || worker.id} · ${STATUS_LABEL[worker.status] || worker.status} · seen ${ago(worker.last_seen_ago)} · rpc ${rpc.label || rpc.state || "?"}`;
 }
 
 function applyTelemetrySource(state = lastState) {
   const panel = document.getElementById("worker-telemetry");
   const card = panel?.closest(".telemetry-card");
-  const metrics = card?.querySelector(".metrics");
+  const metrics = card?.querySelector(":scope > .metrics:not(.worker-metrics)");
   if (!panel || !metrics) return;
   const worker = telemetrySource === "host" ? null : (state?.workers || []).find((w) => w.id === telemetrySource);
   const kicker = document.getElementById("telemetry-kicker");
   if (!worker) {
+    const wasWorker = card.classList.contains("is-worker-source");
     panel.hidden = true;
+    panel.replaceChildren();
+    delete panel.dataset.workerId;
     metrics.hidden = false;
     card.classList.remove("is-worker-source");
     if (kicker && kicker.dataset.hostText) kicker.textContent = kicker.dataset.hostText;
+    if (wasWorker && ctx.paintHostCharts) ctx.paintHostCharts();
     return;
   }
   if (kicker) {
-    if (!kicker.dataset.hostText) kicker.dataset.hostText = kicker.textContent;
+    if (!kicker.dataset.hostText && !card.classList.contains("is-worker-source")) kicker.dataset.hostText = kicker.textContent;
     kicker.textContent = `Cluster worker ${worker.name || worker.id}`;
   }
   card.classList.add("is-worker-source");
+  const strip = document.getElementById("worker-gpu-strip");
+  if (strip) strip.hidden = true;
   metrics.hidden = true;
   panel.hidden = false;
-  panel.replaceChildren(...workerTelemetryPanel(worker));
+  if (panel.dataset.workerId !== worker.id || !panel.querySelector(".worker-metrics")) {
+    const copy = buildWorkerMetrics();
+    panel.replaceChildren(el("p", { class: "hint worker-status-line" }), ...(copy ? [copy] : []));
+    panel.dataset.workerId = worker.id;
+  }
+  const line = panel.querySelector(".worker-status-line");
+  if (line) line.textContent = workerStatusLine(worker);
+  const scope = panel.querySelector(".worker-metrics");
+  if (scope) paintWorkerMetrics(worker, scope);
+}
+
+async function refreshWorkerHistory() {
+  const id = telemetrySource;
+  if (id === "host" || !ctx.api || workerHistoryBusy) return;
+  workerHistoryBusy = true;
+  try {
+    const data = await ctx.api(`/api/cluster/workers/${encodeURIComponent(id)}/history`);
+    if (telemetrySource === id) {
+      workerHistory = { id, data };
+      applyTelemetrySource();
+    }
+  } catch {
+    /* the gauges still work from the heartbeat; the charts just stay as they were */
+  } finally {
+    workerHistoryBusy = false;
+  }
 }
 
 function bindTelemetrySource() {
@@ -393,17 +524,32 @@ function bindTelemetrySource() {
   if (!select) return;
   select.addEventListener("change", () => {
     telemetrySource = select.value || "host";
+    workerHistory = { id: "", data: null };
     applyTelemetrySource();
     if (telemetryTimer) clearInterval(telemetryTimer);
     telemetryTimer = null;
     if (telemetrySource !== "host") {
       loadCluster();
+      refreshWorkerHistory();
       telemetryTimer = setInterval(() => {
-        if (!document.hidden && !visible) loadCluster();
+        if (!document.hidden && !visible) {
+          loadCluster();
+          refreshWorkerHistory();
+        }
       }, TELEMETRY_CLUSTER_POLL_MS);
     }
   });
   window.addEventListener("anvil:cluster", (event) => fillTelemetrySources(event.detail));
+  /* The host GPU dropdown also picks which worker GPU is shown (applied after its own handler runs). */
+  document.getElementById("telemetry-gpu")?.addEventListener("change", () => {
+    if (telemetrySource !== "host") setTimeout(() => applyTelemetrySource(), 0);
+  });
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (telemetrySource === "host") return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => applyTelemetrySource(), 150);
+  });
 }
 
 function workerRow(worker) {

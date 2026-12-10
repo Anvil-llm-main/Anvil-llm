@@ -14,6 +14,7 @@ import ipaddress
 import os
 import re
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,76 @@ _FAILOVER_TRIES: dict[str, list[float]] = {}
 _HEALTH_FAILS: dict[str, int] = {}
 _SEEN_LOG_TS: dict[str, float] = {}
 _REJOIN_NOTIFIED: set[str] = set()
+
+# v1.6.2e: short in-memory telemetry history per worker, so the Telemetry card can draw the same
+# sparklines for a worker as for this host. The host sparkline keeps its last 60 samples
+# (frontend telemetryHistory.slice(-60)); a worker keeps its last 60 heartbeats. Not persisted.
+WORKER_HISTORY_POINTS = 60
+_WORKER_HISTORY: dict[str, deque] = {}
+
+
+def _pct(used: Any, total: Any) -> float:
+    try:
+        used_f, total_f = float(used), float(total)
+    except (TypeError, ValueError):
+        return 0.0
+    if total_f <= 0:
+        return 0.0
+    return round(max(0.0, min(100.0, used_f / total_f * 100.0)), 1)
+
+
+def _num(value: Any) -> float:
+    try:
+        return round(max(0.0, min(100.0, float(value))), 1)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def record_worker_history(worker_id: str, telemetry: Any, now: float | None = None) -> None:
+    """Append one compact sample (cpu %, ram %, per-GPU util % / vram %) from a worker heartbeat."""
+    if not worker_id or not isinstance(telemetry, dict):
+        return
+    gpus = []
+    for position, gpu in enumerate([g for g in (telemetry.get("gpus") or [])[:16] if isinstance(g, dict)]):
+        try:
+            index = int(gpu.get("index", position))
+        except (TypeError, ValueError):
+            index = position
+        gpus.append({"index": index, "util": _num(gpu.get("util")), "vram": _pct(gpu.get("vram_used"), gpu.get("vram_total"))})
+    point = {
+        "ts": round(time.time() if now is None else now, 1),
+        "cpu": _num(telemetry.get("cpu_percent")),
+        "ram": _pct(telemetry.get("ram_used"), telemetry.get("ram_total")),
+        "gpus": gpus,
+    }
+    _WORKER_HISTORY.setdefault(worker_id, deque(maxlen=WORKER_HISTORY_POINTS)).append(point)
+
+
+def clear_worker_history(worker_id: str) -> None:
+    _WORKER_HISTORY.pop(worker_id, None)
+
+
+def worker_history_view(worker_id: str) -> dict[str, Any]:
+    """Aligned arrays (oldest first): ts, cpu, ram and, per GPU index, util and vram."""
+    points = list(_WORKER_HISTORY.get(worker_id) or [])
+    indexes = sorted({g["index"] for p in points for g in p["gpus"]})
+    gpus = {}
+    for index in indexes:
+        util, vram = [], []
+        for p in points:
+            match = next((g for g in p["gpus"] if g["index"] == index), None)
+            util.append(match["util"] if match else 0.0)
+            vram.append(match["vram"] if match else 0.0)
+        gpus[str(index)] = {"util": util, "vram": vram}
+    return {
+        "worker_id": worker_id,
+        "max_points": WORKER_HISTORY_POINTS,
+        "interval": store.heartbeat_interval(),
+        "ts": [p["ts"] for p in points],
+        "cpu": [p["cpu"] for p in points],
+        "ram": [p["ram"] for p in points],
+        "gpus": gpus,
+    }
 _FAILOVER_WINDOW = 300.0
 _FAILOVER_MAX_TRIES = 3
 _HEALTH_FAIL_LIMIT = 2
@@ -1051,6 +1122,15 @@ def _windows_cmd_command(base: str, token: str) -> str:
     return 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + inner + '"'
 
 
+@router.get("/api/cluster/workers/{worker_id}/history")
+def worker_history(worker_id: str) -> dict[str, Any]:
+    """v1.6.2e: last ~60 heartbeats of cpu/ram/gpu/vram % for the Telemetry card's worker view."""
+    require_cluster()
+    if not store.get_worker(worker_id):
+        raise HTTPException(status_code=404, detail="Worker not found.")
+    return worker_history_view(worker_id)
+
+
 @router.patch("/api/cluster/workers/{worker_id}")
 def patch_worker(worker_id: str, body: WorkerPatch) -> dict[str, Any]:
     require_cluster()
@@ -1083,6 +1163,7 @@ async def delete_worker(worker_id: str, force: int = 0) -> dict[str, Any]:
         names = ", ".join(rt.name or rt.id for rt in using)
         raise HTTPException(status_code=409, detail=f"{item.get('name')} is in use by {names}. Stop it first, or remove anyway.")
     store.remove(worker_id)
+    clear_worker_history(worker_id)
     _event("removed", item, "removed from the dashboard")
     _log("INFO", item.get("name") or worker_id, "worker removed from the cluster")
     for runtime in using:
@@ -1177,6 +1258,7 @@ async def worker_heartbeat(
         if match:
             payload = {**payload, "agent_version": match.group(1)}
     stored = store.heartbeat(item["id"], payload, host=_client_host(request)) or item
+    record_worker_history(item["id"], payload.get("telemetry"))
     reply: dict[str, Any] = {
         "ok": True,
         "enabled": bool(item.get("enabled", True)),
@@ -1409,6 +1491,7 @@ async def worker_leave(
     item = _worker_auth(x_anvil_worker, authorization)
     using = [rt for rt in _servers_using(item["id"]) if rt.status in {"running", "loading"}]
     store.remove(item["id"])
+    clear_worker_history(item["id"])
     _event("left", item, "left the cluster")
     _log("INFO", item.get("name") or item["id"], "worker left the cluster")
     for runtime in using:

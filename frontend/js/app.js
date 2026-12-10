@@ -3207,8 +3207,9 @@ function setTelemetryStatus(state) {
   }
 }
 
-function setGauge(key, percent, reading, sub, caption, aria) {
-  const root = document.querySelector(`[data-metric="${key}"]`);
+function setGauge(key, percent, reading, sub, caption, aria, scope = null) {
+  /* v1.6.2e: `scope` lets the Telemetry card's worker view fill its own copy of the gauges. */
+  const root = (scope || document).querySelector(`[data-metric="${key}"]`);
   if (!root) return;
   const pct = Math.max(0, Math.min(100, Number(percent) || 0));
   const fill = root.querySelector(".gauge-fill");
@@ -3237,7 +3238,8 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   const gpu = selectedTelemetryGpuView(snapshot);
   const available = Boolean(snapshot.gpu_available && gpu?.available);
   const kicker = document.getElementById("telemetry-kicker");
-  if (kicker) {
+  /* v1.6.2e: leave the "Cluster worker …" kicker alone while a worker is the selected source. */
+  if (kicker && !kicker.closest(".telemetry-card")?.classList.contains("is-worker-source")) {
     const bits = ["Live host CPU, memory, and GPU"];
     if (host.uptime_seconds) bits.push(`Up ${formatUptime(host.uptime_seconds)}`);
     if (disk.total_gb) bits.push(`Disk ${disk.percent ?? 0}% of ${formatGb(disk.total_gb)}`);
@@ -3638,70 +3640,80 @@ function sparklineMax(values) {
   return Math.min(100, Math.max(niceCeiling(peak * 1.25), minFloor));
 }
 
-function paintIdleCharts() {
+function chartStyles() {
   const styles = getComputedStyle(document.documentElement);
-  const accent = styles.getPropertyValue("--accent").trim() || "#d97736";
-  const grid = styles.getPropertyValue("--chart-grid").trim() || "#262b33";
-  const gridWidth = parseFloat(styles.getPropertyValue("--chart-grid-width")) || 1;
-  const baselineWidth = parseFloat(styles.getPropertyValue("--chart-line-width")) || 1.5;
-  const baselineAlpha = parseFloat(styles.getPropertyValue("--chart-line-alpha")) || 0.28;
+  return {
+    accent: styles.getPropertyValue("--accent").trim() || "#d97736",
+    grid: styles.getPropertyValue("--chart-grid").trim() || "#262b33",
+    gridWidth: parseFloat(styles.getPropertyValue("--chart-grid-width")) || 1,
+    baselineWidth: parseFloat(styles.getPropertyValue("--chart-line-width")) || 1.5,
+    baselineAlpha: parseFloat(styles.getPropertyValue("--chart-line-alpha")) || 0.28,
+  };
+}
 
-  document.querySelectorAll(".idle-chart").forEach((canvas) => {
-    const parent = canvas.parentElement;
-    const cssWidth = Math.max(parent?.clientWidth || canvas.clientWidth || 200, 80);
-    const cssHeight = Number(canvas.dataset.height) || 72;
-    const seriesKey = canvas.dataset.series || "";
-    const isTps = seriesKey === "tps" || seriesKey === "pp";
-    const isNet = seriesKey === "net" || seriesKey === "net-rx" || seriesKey === "net-tx";
-    const dpr = window.devicePixelRatio || 1;
+/* Draws one sparkline canvas from a plain array of numbers. Used by the host charts and (v1.6.2e) the worker view. */
+function drawSparkline(canvas, series, seriesKey, look = chartStyles()) {
+  const { accent, grid, gridWidth, baselineWidth, baselineAlpha } = look;
+  const parent = canvas.parentElement;
+  const cssWidth = Math.max(parent?.clientWidth || canvas.clientWidth || 200, 80);
+  const cssHeight = Number(canvas.dataset.height) || 72;
+  const isTps = seriesKey === "tps" || seriesKey === "pp";
+  const isNet = seriesKey === "net" || seriesKey === "net-rx" || seriesKey === "net-tx";
+  const dpr = window.devicePixelRatio || 1;
 
-    canvas.width = Math.round(cssWidth * dpr);
-    canvas.height = Math.round(cssHeight * dpr);
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${cssHeight}px`;
+  canvas.width = Math.round(cssWidth * dpr);
+  canvas.height = Math.round(cssHeight * dpr);
+  canvas.style.width = `${cssWidth}px`;
+  canvas.style.height = `${cssHeight}px`;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-    const series = seriesFromHistory(seriesKey);
-    const values = series.length ? series : [0];
-    const maxVal = isNet
-      ? networkScaleMax(Math.max(...values, 0))
-      : isTps
-        ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
-        : sparklineMax(values);
-    const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
-    if (scale) {
-      const unit = isNet ? (canvas.dataset.unit || "MB/s") : isTps ? "tok/s" : "%";
-      scale.textContent = `scale: 0–${maxVal} ${unit}`;
-    }
+  const values = series.length ? series : [0];
+  const maxVal = isNet
+    ? networkScaleMax(Math.max(...values, 0))
+    : isTps
+      ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
+      : sparklineMax(values);
+  const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
+  if (scale) {
+    const unit = isNet ? (canvas.dataset.unit || "MB/s") : isTps ? "tok/s" : "%";
+    scale.textContent = `scale: 0–${maxVal} ${unit}`;
+  }
 
-    ctx.strokeStyle = grid;
-    ctx.lineWidth = gridWidth;
-    for (let i = 1; i <= 3; i += 1) {
-      const y = Math.round((cssHeight / 4) * i) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(cssWidth, y);
-      ctx.stroke();
-    }
-
-    const step = values.length > 1 ? cssWidth / (60 - 1) : cssWidth;
-    const pad = cssHeight >= 60 ? 8 : 5;
+  ctx.strokeStyle = grid;
+  ctx.lineWidth = gridWidth;
+  for (let i = 1; i <= 3; i += 1) {
+    const y = Math.round((cssHeight / 4) * i) + 0.5;
     ctx.beginPath();
-    values.forEach((value, index) => {
-      const x = values.length === 1 ? 0 : index * step;
-      const y = cssHeight - pad - (cssHeight - pad * 2) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = accent;
-    ctx.globalAlpha = Math.max(baselineAlpha, 0.7);
-    ctx.lineWidth = baselineWidth;
+    ctx.moveTo(0, y);
+    ctx.lineTo(cssWidth, y);
     ctx.stroke();
-    ctx.globalAlpha = 1;
+  }
+
+  const step = values.length > 1 ? cssWidth / (60 - 1) : cssWidth;
+  const pad = cssHeight >= 60 ? 8 : 5;
+  ctx.beginPath();
+  values.forEach((value, index) => {
+    const x = values.length === 1 ? 0 : index * step;
+    const y = cssHeight - pad - (cssHeight - pad * 2) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = Math.max(baselineAlpha, 0.7);
+  ctx.lineWidth = baselineWidth;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function paintIdleCharts() {
+  const look = chartStyles();
+  /* Worker-view canvases use .worker-chart (not .idle-chart), so host history never lands on them. */
+  document.querySelectorAll(".idle-chart").forEach((canvas) => {
+    drawSparkline(canvas, seriesFromHistory(canvas.dataset.series || ""), canvas.dataset.series || "", look);
   });
 }
 
@@ -8417,7 +8429,17 @@ function loadDashboardData() {
     refreshLibrary: () => refreshLibrary(),
     reloadAll: () => window.location.reload(),
   });
-  initCluster({ api, showToast, featureAllowed: (name) => featureAllowed(name) });
+  initCluster({
+    api,
+    showToast,
+    featureAllowed: (name) => featureAllowed(name),
+    setGauge,
+    drawSparkline,
+    chartStyles,
+    paintHostCharts: () => paintIdleCharts(),
+    gpuSelection: () => telemetryGpuSelection(),
+    formatGb,
+  });
   initTokenUsage({ api, showToast });
   initStage4({
     api,

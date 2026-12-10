@@ -8535,3 +8535,9 @@ a.btn[hidden] {
 
 /* v1.6.2d — LoRA card: "+N more" after the first 6 trigger words (full list in the tooltip) */
 .lora-triggers-more { color: var(--text-muted); text-decoration: underline dotted; cursor: help; white-space: nowrap; }
+
+/* v1.6.2e — Telemetry card, worker source: same gauges + sparklines as the host. Host-only strips
+   (network, prompt processing, token throughput) have no worker data, so they are hidden. */
+.telemetry-card.is-worker-source .throughput-strip { display: none; }
+.worker-telemetry .worker-status-line { margin: 0 0 8px; }
+.worker-telemetry .worker-metrics { flex: none; }
