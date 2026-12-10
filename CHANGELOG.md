@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2a
+
+- Plugins: a number setting in `plugin.json` with `"widget": "slider"` is now shown as an Anvil slider (label, current value and range) in the plugin's Settings form, using its `min`, `max` and `step` (defaults 0 / 100 / 1). The value shown updates as the slider moves, and the saved value is still a number. Without `widget`, number settings stay number boxes.
+- Plugins: `plugin.json` can set `ui.panel_label` (text, up to 24 characters) to rename the plugin card's **Open panel** button, for example `"panel_label": "Status"`.
+
 ## v1.6.2
 
 - Image Generation: the **LoRAs** section looks like the img2img dropdown, with a ▶ arrow that turns when it opens and no outline box.

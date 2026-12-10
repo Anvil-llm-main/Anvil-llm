@@ -30,6 +30,7 @@ PERMISSIONS: dict[str, str] = {
     "listen": "Open its own network port on this machine",
 }
 SETTING_TYPES = ("text", "number", "bool", "choice", "list", "secret", "model", "server")
+PANEL_LABEL_MAX = 24  # v1.6.2a
 REQUIRED = ("id", "name", "version", "description", "anvil_min", "tier", "entry", "permissions")
 
 
@@ -64,6 +65,17 @@ def validate_setting(item: Any, index: int) -> dict:
     out["key"] = key
     out["type"] = kind
     out["label"] = str(item.get("label") or key)
+    # v1.6.2a: "widget": "slider" on a number setting shows an Anvil slider instead of a number box.
+    if "widget" in item:
+        widget = str(item.get("widget") or "").strip().lower()
+        if widget and widget != "slider":
+            raise ManifestError(f"settings[{index}].widget must be \"slider\"")
+        if widget and kind != "number":
+            raise ManifestError(f"settings[{index}].widget slider is only for type number")
+        if widget:
+            out["widget"] = widget
+        else:
+            out.pop("widget", None)
     # v1.6.1a: secret settings can offer a Generate button (prefix + secrets.token_urlsafe(32)).
     if "generate" in item or "generate_prefix" in item:
         if kind != "secret":
@@ -132,6 +144,13 @@ def validate(data: Any, *, folder_name: str | None = None) -> dict:
             if not rel.endswith(".js"):
                 raise ManifestError(f"ui.{slot} must be a .js file")
             clean_ui[slot] = rel
+    # v1.6.2a: ui.panel_label renames the plugin's panel button on the Plugins page (default "Open panel").
+    if ui.get("panel_label") is not None:
+        if not isinstance(ui["panel_label"], str):
+            raise ManifestError("ui.panel_label must be text")
+        panel_label = " ".join(ui["panel_label"].split())[:PANEL_LABEL_MAX].strip()
+        if panel_label:
+            clean_ui["panel_label"] = panel_label
     out = {
         "id": pid,
         "name": str(data["name"])[:80],

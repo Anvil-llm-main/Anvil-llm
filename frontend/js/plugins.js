@@ -113,8 +113,12 @@ function settingField(item, value) {
   switch (item.type) {
     case "bool":
       return `<label class="switch-row"><span>${esc(item.label || item.key)}</span><input type="checkbox" class="switch-input" role="switch" data-key="${esc(item.key)}" data-type="bool" ${value ? "checked" : ""}></label>${help}`;
-    case "number":
-      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="number" data-key="${esc(item.key)}" data-type="number" value="${esc(value ?? "")}"${item.min != null ? ` min="${esc(item.min)}"` : ""}${item.max != null ? ` max="${esc(item.max)}"` : ""}${item.step != null ? ` step="${esc(item.step)}"` : ""}${req}></label>${help}`;
+    case "number": {
+      // v1.6.2a: manifest "widget": "slider" renders Anvil's slider (label + readout + range).
+      if (String(item.widget || "").toLowerCase() === "slider") return sliderField(item, value, id, help);
+      const bounds = `${item.min != null ? ` min="${esc(item.min)}"` : ""}${item.max != null ? ` max="${esc(item.max)}"` : ""}${item.step != null ? ` step="${esc(item.step)}"` : ""}`;
+      return `<label class="form-row" for="${id}">${label}<input id="${id}" type="number" data-key="${esc(item.key)}" data-type="number" value="${esc(value ?? "")}"${bounds}${req}></label>${help}`;
+    }
     case "choice":
       return `<label class="form-row" for="${id}">${label}<select id="${id}" data-key="${esc(item.key)}" data-type="choice">${(item.options || []).map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(value) ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>${help}`;
     case "list":
@@ -141,6 +145,28 @@ function settingField(item, value) {
     default:
       return `<label class="form-row" for="${id}">${label}<input id="${id}" type="text" data-key="${esc(item.key)}" data-type="text" value="${esc(value ?? "")}" placeholder="${esc(item.placeholder || "")}"${item.max_length ? ` maxlength="${esc(item.max_length)}"` : ""}${req}></label>${help}`;
   }
+}
+
+/* v1.6.2a: plugin number setting shown as an Anvil slider (manifest "widget": "slider").
+   Missing min/max/step default to 0/100/1; a null value falls back to the default, then min. */
+function sliderField(item, value, id, help) {
+  const num = (v, fallback) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? fallback : Number(v));
+  const min = num(item.min, 0);
+  let max = num(item.max, 100);
+  if (max < min) max = min;
+  const step = num(item.step, 1) > 0 ? num(item.step, 1) : 1;
+  let current = num(value, num(item.default, min));
+  current = Math.min(Math.max(current, min), max);
+  return `<label class="field field-slider plugin-setting-slider" for="${id}">
+        <span class="slider-label"><span>${esc(item.label || item.key)}</span><output for="${id}" data-slider-output>${esc(current)}</output></span>
+        <input id="${id}" type="range" data-key="${esc(item.key)}" data-type="number" min="${esc(min)}" max="${esc(max)}" step="${esc(step)}" value="${esc(current)}">
+      </label>${help}`;
+}
+
+/* v1.6.2a: manifest ui.panel_label renames the plugin's panel button (default "Open panel"). */
+function panelLabel(p) {
+  const raw = typeof p?.ui?.panel_label === "string" ? p.ui.panel_label.trim() : "";
+  return raw ? raw.slice(0, 24) : "Open panel";
 }
 
 async function fillDynamicSelects(form) {
@@ -236,7 +262,7 @@ function pluginCard(p) {
     ${updateHintHtml(p)}
     <div class="plugin-actions">
       ${(p.settings_schema || []).length ? '<button type="button" class="btn btn-ghost" data-act="settings">Settings</button>' : ""}
-      ${p.ui?.settings_tab && p.state === "running" ? '<button type="button" class="btn btn-ghost" data-act="panel">Open panel</button>' : ""}
+      ${p.ui?.settings_tab && p.state === "running" ? `<button type="button" class="btn btn-ghost" data-act="panel">${esc(panelLabel(p))}</button>` : ""}
       <button type="button" class="btn btn-ghost" data-act="logs">Logs</button>
       ${p.state === "running" || p.state === "failed" ? '<button type="button" class="btn btn-ghost" data-act="reload">Restart</button>' : ""}
       ${p.has_requirements ? '<button type="button" class="btn btn-ghost" data-act="requirements">Python packages</button>' : ""}
@@ -322,6 +348,13 @@ async function showSettings(p, box) {
   const form = box.querySelector("form");
   fillDynamicSelects(form);
   bindSecretControls(p, box, form);
+  // v1.6.2a: keep each slider's readout in step with its thumb (delegated, no inline handlers: CSP).
+  form.addEventListener("input", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "range") return;
+    const out = input.closest(".field-slider")?.querySelector("[data-slider-output]");
+    if (out) out.textContent = input.value;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = {};
