@@ -4,7 +4,7 @@
 #   -Master https://192.168.1.143 -Token anvj_... -Insecure
 #
 # Double-click deploy/anvil-worker.bat to start this script. It installs
-# Python if needed (portable embeddable build under %LOCALAPPDATA%\Anvil-Worker),
+# Python if needed (portable embeddable build in a "python" folder next to this script),
 # fetches the worker agent from the master, downloads the official llama.cpp
 # Windows CUDA 12 build plus its cudart zip, opens the firewall for the RPC
 # and status ports (with an elevation prompt), and starts the worker in the
@@ -35,12 +35,76 @@ param(
     [switch]$Autostart,
     [switch]$NoAutostart,
     [string]$Command = "",
-    [string]$CacheDir = ""
+    [string]$CacheDir = "",
+    [string]$InstallDir = ""
 )
 
 $ErrorActionPreference = "Stop"
-$InstallDir = Join-Path $env:LOCALAPPDATA "Anvil-Worker"
+# v1.6.1c: the worker lives in the folder anvil-worker.bat / this script was started from,
+# not in %LOCALAPPDATA%\Anvil-Worker any more. anvil-worker.bat passes -InstallDir "%~dp0.".
+# The copied PowerShell/cmd commands from the Cluster tab save this script in %TEMP%, so when
+# the script sits in the temp folder the current folder is used instead.
+function Resolve-AnvilInstallDir([string]$Requested) {
+    $dir = $Requested
+    if (-not $dir) {
+        $dir = $PSScriptRoot
+        if (-not $dir -and $PSCommandPath) { $dir = Split-Path -Parent $PSCommandPath }
+        if ($dir -and $env:TEMP) {
+            try {
+                $temp = [System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\', '/')
+                $here = [System.IO.Path]::GetFullPath($dir).TrimEnd('\', '/')
+                if ($here -ieq $temp) { $dir = (Get-Location).ProviderPath }
+            } catch {}
+        }
+    }
+    if (-not $dir) { $dir = (Get-Location).ProviderPath }
+    return [System.IO.Path]::GetFullPath($dir).TrimEnd('\', '/')
+}
+
+$InstallDir = Resolve-AnvilInstallDir $InstallDir
 $PythonDir = Join-Path $InstallDir "python"
+# Old installs (before v1.6.1c) lived in %LOCALAPPDATA%\Anvil-Worker. If there is a config there
+# and none here, copy it once so the worker keeps its id and secret. The old folder is left as it is.
+$LegacyDir = ""
+if ($env:LOCALAPPDATA) { $LegacyDir = Join-Path $env:LOCALAPPDATA "Anvil-Worker" }
+if ($LegacyDir -and (Test-Path $LegacyDir)) {
+    try {
+        $legacyFull = [System.IO.Path]::GetFullPath($LegacyDir).TrimEnd('\', '/')
+        if ($legacyFull -ine $InstallDir) {
+            $legacyConfig = Join-Path $LegacyDir "config.json"
+            $newConfig = Join-Path $InstallDir "config.json"
+            if ((Test-Path $legacyConfig) -and -not (Test-Path $newConfig)) {
+                New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+                Copy-Item -LiteralPath $legacyConfig -Destination $newConfig -Force
+                # If the old settings don't say where the big files are, and the old folder has a
+                # llama.cpp download or RPC cache, point data_dir / rpc_cache_dir at the old folder
+                # so nothing is downloaded again (same as the agent's migrate_legacy_windows_home).
+                try {
+                    $legacyCfg = Get-Content -LiteralPath $newConfig -Raw | ConvertFrom-Json
+                    $changed = $false
+                    $legacyLlama = Join-Path $LegacyDir "llama"
+                    $legacyCache = Join-Path $LegacyDir "rpc-cache"
+                    if (-not $legacyCfg.data_dir -and ((Test-Path $legacyLlama) -or (Test-Path $legacyCache))) {
+                        $legacyCfg | Add-Member -NotePropertyName "data_dir" -NotePropertyValue $legacyFull -Force
+                        $changed = $true
+                    }
+                    if (-not $legacyCfg.rpc_cache_dir -and (Test-Path $legacyCache)) {
+                        $legacyCfg | Add-Member -NotePropertyName "rpc_cache_dir" -NotePropertyValue $legacyCache -Force
+                        $changed = $true
+                    }
+                    if ($changed) {
+                        $json = $legacyCfg | ConvertTo-Json -Depth 20
+                        [System.IO.File]::WriteAllText($newConfig, $json, (New-Object System.Text.UTF8Encoding($false)))
+                    }
+                } catch {}
+                Write-Host "Copied the existing worker settings from $LegacyDir to $InstallDir (the old folder was left as it is)."
+            }
+        } else {
+            $LegacyDir = ""
+        }
+    } catch {}
+}
+$env:ANVIL_WORKER_HOME = $InstallDir
 $AgentPath = Join-Path $InstallDir "anvil_worker.py"
 $TaskName = "Anvil-Worker"
 $EmbedVersion = "3.12.10"
@@ -227,6 +291,50 @@ function Get-AgentArgs([string]$Subcommand) {
     return $argsList
 }
 
+function ConvertTo-NativeArgument([string]$Value) {
+    # Quote one argument the way CommandLineToArgvW / the C runtime parse it.
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $slashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') {
+            [void]$sb.Append([char]'\', ($slashes * 2 + 1))
+            [void]$sb.Append('"')
+            $slashes = 0
+            continue
+        }
+        if ($slashes) { [void]$sb.Append([char]'\', $slashes); $slashes = 0 }
+        [void]$sb.Append($ch)
+    }
+    if ($slashes) { [void]$sb.Append([char]'\', ($slashes * 2)) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Invoke-PythonConsole {
+    # v1.6.1c: run the agent attached to this console, so its output and its input() prompts
+    # (cache folder, autostart) show live. Do NOT use "& python ... | Out-Host": PowerShell
+    # reads a pipeline line by line, so a prompt without a newline is not shown until the
+    # user presses Enter. Also do not call python with "&" inside a function whose result is
+    # assigned ($code = Invoke-Agent ...): that captures all of Python's stdout.
+    param(
+        [string]$Python,
+        [string[]]$Arguments
+    )
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Python
+    $psi.UseShellExecute = $false   # inherit this console's stdin/stdout/stderr
+    $all = @("-u") + @($Arguments)
+    $psi.Arguments = (@($all | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join " ")
+    try { $psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1" } catch {}
+    try { $psi.EnvironmentVariables["ANVIL_WORKER_HOME"] = $InstallDir } catch {}
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    return [int]$proc.ExitCode
+}
+
 function Invoke-Agent {
     param(
         [string]$Subcommand,
@@ -237,8 +345,7 @@ function Invoke-Agent {
         Get-AgentFromMaster $script:Master
     }
     $argList = Get-AgentArgs $Subcommand
-    & $Python @argList
-    return $LASTEXITCODE
+    return (Invoke-PythonConsole -Python $Python -Arguments $argList)
 }
 
 function Show-Notes {
@@ -311,8 +418,7 @@ function Invoke-Autostart([string]$Python, [string]$Mode) {
         Write-Info "The worker agent is not installed yet. Choose option 1 first."
         return 1
     }
-    & $Python $AgentPath autostart $Mode
-    return $LASTEXITCODE
+    return (Invoke-PythonConsole -Python $Python -Arguments @($AgentPath, "autostart", $Mode))
 }
 
 function Split-CommandText([string]$Text) {
@@ -331,8 +437,7 @@ function Invoke-CacheDir([string]$Python, [string[]]$Rest) {
     }
     $agentArgs = @($AgentPath, "cache-dir")
     if ($Rest) { $agentArgs += $Rest }
-    & $Python @agentArgs
-    return $LASTEXITCODE
+    return (Invoke-PythonConsole -Python $Python -Arguments $agentArgs)
 }
 
 function Uninstall-Worker([string]$Python) {
@@ -343,9 +448,12 @@ function Uninstall-Worker([string]$Python) {
     }
     Remove-AnvilFirewallRules
     if (Test-Path $InstallDir) {
-        # The agent already removes its home dir; this covers leftovers (portable Python, this script).
+        # The agent already removes its own files. The folder is the one the .bat was run from, so
+        # only remove known worker leftovers (portable Python), never the whole folder.
         Start-Sleep -Milliseconds 400
-        Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $PythonDir) {
+            Remove-Item -LiteralPath $PythonDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
     Write-Info "Anvil-LLM worker removed from this PC."
     return 0
@@ -389,8 +497,7 @@ if ($action -in @("run")) {
 if ($action -in @("cache-clear", "cache-clear --yes")) {
     if (-not (Test-Path $AgentPath)) { Write-Info "The worker agent is not installed yet. Choose option 1 first."; exit 1 }
     $clearArgs = @($AgentPath) + @($action -split "\s+")
-    & $python @clearArgs
-    exit $LASTEXITCODE
+    exit (Invoke-PythonConsole -Python $python -Arguments $clearArgs)
 }
 $cacheVerbs = @("cache-dir", "cachedir", "cache")
 $firstWord = ""
@@ -432,7 +539,7 @@ while ($true) {
         "5" { Invoke-Agent -Subcommand "server" -Python $python | Out-Null }
         "6" {
             if (Test-Path $AgentPath) {
-                & $python $AgentPath autostart status
+                $null = Invoke-PythonConsole -Python $python -Arguments @($AgentPath, "autostart", "status")
                 Write-Info "  1) Turn autostart on (start the worker when you log in)"
                 Write-Info "  2) Turn autostart off"
                 Write-Info "  0) Back"
@@ -447,14 +554,14 @@ while ($true) {
         "7" {
             if (Test-Path $AgentPath) {
                 # Shows the current folder, lists drives and asks for the new folder (and whether to move).
-                & $python $AgentPath cache-dir --ask
+                $null = Invoke-PythonConsole -Python $python -Arguments @($AgentPath, "cache-dir", "--ask")
             } else {
                 Write-Info "The worker agent is not installed yet. Choose option 1 first."
             }
         }
         "8" {
             if (Test-Path $AgentPath) {
-                & $python $AgentPath cache-clear
+                $null = Invoke-PythonConsole -Python $python -Arguments @($AgentPath, "cache-clear")
             } else {
                 Write-Info "The worker agent is not installed yet. Choose option 1 first."
             }

@@ -69,7 +69,7 @@ if os.name == "nt":
 
     subprocess.Popen = _HiddenPopen  # type: ignore[misc]
 
-AGENT_VERSION = "1.3.0"  # 1.3.0: rpc-server auto-update to the master build, "copy_model" (v1.6.1)  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
+AGENT_VERSION = "1.3.1"  # 1.3.1: Windows worker folder = the folder anvil-worker.bat runs from (v1.6.1c)  # 1.3.0: rpc-server auto-update to the master build, "copy_model" (v1.6.1)  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
@@ -108,11 +108,67 @@ def home_dir() -> Path:
     if override:
         return Path(override).expanduser()
     if is_windows():
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "Anvil-Worker"
+        # v1.6.1c: on Windows the worker lives in the folder anvil-worker.bat was run from.
+        # anvil-worker.ps1 passes that folder in ANVIL_WORKER_HOME (above). Without it, use the
+        # folder this agent script is in. Old installs used %LOCALAPPDATA%\Anvil-Worker; see
+        # migrate_legacy_windows_home().
+        return Path(__file__).resolve().parent
     if is_root() or Path("/opt/anvil-worker/anvil_worker.py").exists():
         return Path("/opt/anvil-worker")
     return Path.home() / ".local" / "share" / "anvil-worker"
+
+
+def legacy_windows_home() -> Path | None:
+    """Where Windows workers lived before v1.6.1c: %LOCALAPPDATA%\\Anvil-Worker."""
+    if not is_windows():
+        return None
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Anvil-Worker"
+
+
+_legacy_checked = False
+
+
+def migrate_legacy_windows_home() -> None:
+    """Copy an old %LOCALAPPDATA%\\Anvil-Worker\\config.json into the new worker folder once.
+
+    Only when the new folder has no config.json yet, so an existing worker keeps its id and
+    secret. The old folder is never deleted or changed. When the copied config does not say
+    where the big files are (data_dir / rpc_cache_dir) and the old folder has a llama.cpp
+    download or an RPC cache, point it at the old folder so nothing is downloaded again.
+    """
+    global _legacy_checked
+    if _legacy_checked or not is_windows() or os.environ.get("ANVIL_WORKER_CONFIG"):
+        return
+    _legacy_checked = True
+    legacy = legacy_windows_home()
+    if legacy is None:
+        return
+    home = home_dir()
+    try:
+        if _same_path(legacy, home):
+            return
+        legacy_config = legacy / "config.json"
+        new_config = home / "config.json"
+        if not legacy_config.is_file() or new_config.exists():
+            return
+        cfg = json.loads(legacy_config.read_text())
+        if not isinstance(cfg, dict):
+            return
+    except (OSError, ValueError):
+        return
+    try:
+        if not cfg.get("data_dir") and ((legacy / "llama").is_dir() or (legacy / "rpc-cache").is_dir()):
+            cfg["data_dir"] = str(legacy)
+        if not cfg.get("rpc_cache_dir") and (legacy / "rpc-cache").is_dir():
+            cfg["rpc_cache_dir"] = str(legacy / "rpc-cache")
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = new_config.with_suffix(".migrating")
+        tmp.write_text(json.dumps(cfg, indent=2))
+        os.replace(tmp, new_config)
+        print(f"Copied the existing worker settings from {legacy} to {home} (the old folder was left as it is).", flush=True)
+    except OSError:
+        pass
 
 
 def config_path() -> Path:
@@ -127,6 +183,7 @@ def config_path() -> Path:
 
 
 def load_config() -> dict:
+    migrate_legacy_windows_home()
     try:
         data = json.loads(config_path().read_text())
         return data if isinstance(data, dict) else {}
@@ -135,6 +192,7 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
+    migrate_legacy_windows_home()
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -2528,7 +2586,8 @@ def windows_startup_launcher() -> Path | None:
 def _task_launcher() -> Path:
     target = _copy_agent_into_home()
     launcher = home_dir() / "run-anvil-worker.cmd"
-    cmd = "@echo off\r\ncd /d \"{home}\"\r\n\"{python}\" \"{target}\" run\r\n".format(
+    # set ANVIL_WORKER_HOME so the worker uses this folder even if it is started from elsewhere.
+    cmd = '@echo off\r\nset "ANVIL_WORKER_HOME={home}"\r\ncd /d "{home}"\r\n"{python}" "{target}" run\r\n'.format(
         home=home_dir(), python=sys.executable, target=target
     )
     launcher.write_text(cmd, encoding="utf-8")
@@ -2951,7 +3010,7 @@ def cmd_join(args, say=print) -> int:
                 say("so it cannot take a share of a model yet.")
                 say("After fixing the error, run setup again on this machine.")
                 if is_windows():
-                    say('  In Command Prompt:  "%LOCALAPPDATA%\\Anvil-Worker\\anvil-worker.bat"')
+                    say('  In Command Prompt:  go to the folder with anvil-worker.bat and run:  anvil-worker.bat')
                     say("  then choose 1 and enter the master address and join token.")
                 else:
                     say("  sudo anvil-worker setup --master … --token …")
@@ -3001,6 +3060,38 @@ def cmd_leave(args, say=print) -> int:
     return 0
 
 
+WINDOWS_WORKER_FILES = (
+    "config.json",
+    "config.tmp",
+    "anvil_worker.py",
+    "run-anvil-worker.cmd",
+    "anvil-worker.pid",
+    "cache-clear.request",
+    "cache-clear.result.json",
+)
+WINDOWS_WORKER_DIRS = ("python", "logs")
+
+
+def remove_windows_worker_files(cfg: dict, say=print) -> None:
+    """Delete the worker's own files in its folder, leaving anything else (and the folder) alone."""
+    home = home_dir()
+    for name in WINDOWS_WORKER_FILES:
+        try:
+            (home / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    for name in WINDOWS_WORKER_DIRS:
+        shutil.rmtree(home / name, ignore_errors=True)
+    # Downloaded llama.cpp builds and the default RPC cache live in the worker folder too,
+    # unless the user moved them to another drive (those are reported, not deleted).
+    for folder in (home / "llama", home / "rpc-cache"):
+        if folder.is_dir() and not _is_root_path(folder):
+            shutil.rmtree(folder, ignore_errors=True)
+    data = data_dir(cfg)
+    if _path_within(data, home) and not _same_path(data, home) and data.is_dir():
+        shutil.rmtree(data, ignore_errors=True)
+
+
 def cmd_uninstall(args, say=print) -> int:
     cfg = load_config()
     if joined(cfg):
@@ -3019,13 +3110,18 @@ def cmd_uninstall(args, say=print) -> int:
         if shutil.which("userdel"):
             subprocess.run(["userdel", SERVICE_USER], check=False, capture_output=True)
     stop_worker_processes(say)
-    shutil.rmtree(home_dir(), ignore_errors=True)
-    path = config_path()
-    path.unlink(missing_ok=True)
-    try:
-        path.parent.rmdir()
-    except OSError:
-        pass
+    if is_windows():
+        # v1.6.1c: the worker folder is the folder anvil-worker.bat was run from, which may hold
+        # the user's own files. Remove only the worker's own files and folders.
+        remove_windows_worker_files(cfg, say)
+    else:
+        shutil.rmtree(home_dir(), ignore_errors=True)
+        path = config_path()
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
     say("anvil-worker removed (llama.cpp download, config and service).")
     leftovers = []
     for folder in (rpc_cache_dir(cfg), llama_root(cfg)):

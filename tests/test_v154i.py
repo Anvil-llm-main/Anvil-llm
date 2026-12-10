@@ -36,7 +36,7 @@ def test_version_154i():
     assert "build-essential" in changelog
     assert "sudo -n apt-get" in changelog
     readme = (ROOT / "README.md").read_text()
-    assert '"version": "1.6.1b"' in readme
+    assert '"version": "1.6.1c"' in readme
     assert "## v1.5.5 highlights" in readme
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4h")
     assert anvil.parse_version("1.5.5") > anvil.parse_version("1.5.4g")

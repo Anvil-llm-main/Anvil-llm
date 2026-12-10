@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.1c
+
+- Windows worker: setup no longer looks stuck after "Joining ...". The installer script (`anvil-worker.ps1`) captured everything the worker agent printed, including the cache-folder and autostart questions and the llama.cpp download progress. The agent now runs attached to the console, so its output and questions show live, and the script still gets the agent's exit code. `PYTHONUNBUFFERED=1` is set for the agent.
+- Windows worker: the worker now lives in the folder `anvil-worker.bat` was started from, not in `%LOCALAPPDATA%\Anvil-Worker`. That folder holds the portable Python, `anvil_worker.py`, config.json, logs, the rpc-server download and the default RPC cache (unless you pick another folder). If `anvil-worker.ps1` is missing next to the .bat, it is downloaded into that same folder. The copied PowerShell/cmd commands from the Cluster tab save the script in `%TEMP%`, so they use the current folder instead. The logon task's launcher sets `ANVIL_WORKER_HOME` to the worker folder. Existing installs: if there is a config.json in the old `%LOCALAPPDATA%\Anvil-Worker` and none in the new folder, it is copied once so the worker keeps its id and secret; the old folder is left as it is. Uninstall on Windows now removes only the worker's own files, not the whole folder. Linux is unchanged. Worker agent 1.3.1.
+
 ## v1.6.1b
 
 - Plugins: **Installed** plugins in Settings → Plugins are full-width, single-column cards again, as in v1.6.0, without the grid and without "Show more". The on/off toggle slider stays, always on the right of the title row. The 4-then-"Show more" grid is now only used for the Catalogue.
