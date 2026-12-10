@@ -177,6 +177,40 @@ async function fillDynamicSelects(form) {
   }
 }
 
+/* v1.6.2: friendly "Needs Python packages" notice instead of a red import error. */
+const justInstalled = new Set();
+
+function moduleMissing(text) {
+  return /no module named|modulenotfounderror/i.test(String(text || ""));
+}
+
+function packagesNoticeHtml(p) {
+  if (justInstalled.has(p.id) && !p.needs_packages) {
+    return `<div class="plugin-packages-notice is-done"><div><strong>Python packages installed</strong>
+      <span class="plugins-small">${p.state === "running" ? "The plugin is using them." : "Restart the plugin to use them."}</span></div>
+      ${p.state === "running" ? "" : '<button type="button" class="btn btn-accent-outline btn-compact" data-act="reload">Restart plugin</button>'}</div>`;
+  }
+  if (!p.needs_packages) return "";
+  return `<div class="plugin-packages-notice"><div><strong>Needs Python packages</strong>
+    <span class="plugins-small">This plugin uses extra Python packages from its requirements.txt. They install into the plugin's own folder, not Anvil's.</span></div>
+    <button type="button" class="btn btn-accent-outline btn-compact" data-act="install-pkgs">Install packages</button></div>`;
+}
+
+async function installPackages(p, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Installing…"; }
+  try {
+    const data = await call("POST", `${BASE}/${encodeURIComponent(p.id)}/requirements`, {});
+    justInstalled.add(p.id);
+    if (data.plugins || data.plugin) applyOverview(data);
+    toast(data.restarted ? `Packages installed and ${p.name} restarted.` : "Packages installed.", "success");
+    return data;
+  } catch (err) {
+    toast(err.message, "error");
+    if (btn) { btn.disabled = false; btn.textContent = "Install packages"; }
+    return null;
+  }
+}
+
 function pluginCard(p) {
   const warnings = (p.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
   const bigWarn = !p.trusted ? `<div class="plugin-warning-big"><strong>⚠ ${p.signature === "invalid" ? "Signature check FAILED" : "Not approved by Anvil"}</strong>
@@ -193,7 +227,8 @@ function pluginCard(p) {
     </header>
     <p class="plugin-desc">${esc(p.description)}${p.author ? ` <span class="plugins-small">· ${esc(p.author)}</span>` : ""}</p>
     ${bigWarn}
-    ${p.error ? `<p class="plugin-error">${esc(p.error)}</p>` : ""}
+    ${packagesNoticeHtml(p)}
+    ${p.error && !(p.needs_packages && moduleMissing(p.error)) ? `<p class="plugin-error">${esc(p.error)}</p>` : ""}
     ${warnings && p.trusted ? `<ul class="plugins-small plugin-warnings">${warnings}</ul>` : ""}
     <p class="plugins-small">Permissions: ${(p.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none"}
       ${listeners ? ` · Open ports: ${listeners}` : ""}${tools ? ` · ${tools} tool(s)` : ""}</p>
@@ -450,17 +485,9 @@ async function showRequirements(p, box) {
     <p class="plugins-small">${data.installed ? "Installed. Install again to update them." : "Not installed yet."} They go into the plugin's own folder, not Anvil's.</p>
     <button type="button" class="btn btn-ghost" data-act="install-reqs">Install packages</button>`;
   box.querySelector("[data-act=install-reqs]").addEventListener("click", async (event) => {
-    event.target.disabled = true;
-    event.target.textContent = "Installing…";
-    try {
-      await call("POST", `${BASE}/${encodeURIComponent(p.id)}/requirements`, {});
-      toast("Packages installed. Restart the plugin to use them.", "success");
-      showRequirements(p, box);
-    } catch (err) {
-      toast(err.message, "error");
-      event.target.disabled = false;
-      event.target.textContent = "Install packages";
-    }
+    event.stopPropagation();
+    const data = await installPackages(p, event.target);
+    if (data && box.isConnected) showRequirements(p, box);
   });
 }
 
@@ -493,6 +520,7 @@ async function onInstalledClick(event) {
   const box = card.querySelector("[data-extra]");
   const act = btn.dataset.act;
   if (act === "uninstall") return uninstall(p);
+  if (act === "install-pkgs") { await installPackages(p, btn); return; }
   if (act === "firewall") {
     btn.disabled = true;
     try {

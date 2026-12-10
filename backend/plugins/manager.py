@@ -101,6 +101,18 @@ class PluginRecord:
     def add_log(self, level: str, text: str) -> None:
         self.logs.append({"ts": time.time(), "level": level, "message": str(text)[:2000]})
 
+    def _packages_state(self) -> dict:
+        """v1.6.2: plugin card notice "Needs Python packages" (requirements.txt not installed yet)."""
+        if not (self.folder / "requirements.txt").is_file():
+            return {"packages_installed": False, "needs_packages": False}
+        target = deps_dir(self.id)
+        try:
+            installed = target.is_dir() and any(target.iterdir())
+        except OSError:
+            installed = False
+        return {"packages_installed": installed,
+                "needs_packages": (not installed) or _module_missing(self.error or self.manifest_error or "")}
+
     def public(self) -> dict:
         m = self.manifest or {}
         ctx = self.ctx
@@ -131,10 +143,16 @@ class PluginRecord:
             "listeners": ctx.listeners() if ctx is not None else [],
             "tools": [],
             "has_requirements": (self.folder / "requirements.txt").is_file(),
+            **self._packages_state(),
             "loaded_at": self.loaded_at or None,
             "ports": m.get("ports") or [],
             "firewall": self.firewall,
         }
+
+
+def _module_missing(text: str) -> bool:
+    low = str(text or "").lower()
+    return "no module named" in low or "modulenotfounderror" in low
 
 
 def _schema_public(item: dict) -> dict:

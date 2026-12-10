@@ -8386,3 +8386,8 @@ a.btn[hidden] {
 #lora-proxy-select.is-failed { border-color: var(--danger); }
 #lora-proxy-custom[hidden] { display: none; }
 .proxy-note { font-style: italic; }
+
+/* v1.6.2: plugin card "Needs Python packages" notice (informational, not an error) */
+.plugin-packages-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin: 6px 0; border: var(--border-width) solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.plugin-packages-notice > div { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.plugin-packages-notice.is-done { border-color: color-mix(in srgb, var(--success, #3fb950) 45%, var(--border)); background: color-mix(in srgb, var(--success, #3fb950) 8%, transparent); }

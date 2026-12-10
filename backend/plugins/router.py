@@ -301,7 +301,16 @@ async def install_requirements(plugin_id: str) -> dict:
     proc = await asyncio.to_thread(run)
     if proc.returncode != 0:
         raise HTTPException(status_code=500, detail=f"pip failed: {(proc.stderr or proc.stdout or '')[-400:]}")
-    return {"ok": True, "packages": [line.strip() for line in req.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]}
+    packages = [line.strip() for line in req.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    # v1.6.2: a running (or failed but enabled) plugin is restarted so it picks the packages up.
+    restarted = False
+    if rec.enabled and rec.state in {"running", "failed"}:
+        try:
+            rec = await get_manager().reload(plugin_id)
+            restarted = True
+        except Exception:  # noqa: BLE001
+            restarted = False
+    return {"ok": True, "packages": packages, "restarted": restarted, "plugin": rec.public(), **_overview()}
 
 
 @router.get("/{plugin_id}/requirements")
