@@ -70,9 +70,16 @@ _SKIP_DIRS = {
     "feature_extractor",
     "safety_checker",
     "image_encoder",
-    "lora",
-    "loras",
 }
+# v1.6.1 (LDP-107): LoRA files are listed (role "lora") and go to the LoRA folder, not the models folder.
+_LORA_DIRS = {"lora", "loras"}
+_LORA_NAME_RE = re.compile(r"(?:^|[^a-z])lora(?:[^a-z]|$)|pytorch_lora_weights", re.I)
+
+
+def is_lora_file(path: str) -> bool:
+    text = str(path or "").replace("\\", "/")
+    parts = [part.lower() for part in Path(text).parts[:-1]]
+    return any(part in _LORA_DIRS for part in parts) or bool(_LORA_NAME_RE.search(Path(text).name))
 _COMPANION_DIRS = {"vae", "vaes", "text_encoders", "clip"}
 _DIFFUSERS_WEIGHT_NAMES = {
     "model.safetensors",
@@ -511,7 +518,7 @@ def _collect_safetensors(entries: list[dict[str, Any]], repo_id: str, budget: di
             continue
         size = _file_size(entry)
         fit = vram_fit_badge(size, budget)
-        role = classify(Path(str(path)))
+        role = "lora" if is_lora_file(str(path)) else classify(Path(str(path)))
         files.append(
             {
                 "filename": path,

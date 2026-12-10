@@ -11,7 +11,8 @@ from typing import Any
 from fastapi import HTTPException
 
 MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_SIDE = 2048
+MAX_SIDE = 3840  # largest generated side (4K presets); init pictures are still fitted to INIT_MAX_SIDE
+INIT_MAX_SIDE = 2048
 SIZE_MULTIPLE = 64
 DEFAULT_STRENGTH = 0.75
 
@@ -27,6 +28,23 @@ SIZE_PRESETS: list[dict[str, Any]] = [
     {"id": "1280x1280", "width": 1280, "height": 1280, "label": "Square 1280", "aspect": "1:1", "note": None},
     {"id": "1536x1536", "width": 1536, "height": 1536, "label": "Square 1536", "aspect": "1:1", "note": None},
     {"id": "2048x2048", "width": 2048, "height": 2048, "label": "Square 2048", "aspect": "1:1", "note": "slow on CPU"},
+    # v1.6.1: 4K and social media presets. stable-diffusion.cpp works in steps of 64 px, so sizes
+    # that aren't a multiple of 64 are generated at the closest size with the same shape
+    # ("generated"); crop/scale to the exact "target" if a site insists on it.
+    {"id": "3840x2160", "width": 3840, "height": 2176, "label": "4K landscape 3840×2160", "aspect": "16:9",
+     "note": "very slow, needs lots of VRAM", "target": "3840x2160", "group": "4K"},
+    {"id": "2160x3840", "width": 2176, "height": 3840, "label": "4K portrait 2160×3840", "aspect": "9:16",
+     "note": "very slow, needs lots of VRAM", "target": "2160x3840", "group": "4K"},
+    {"id": "1080x1080", "width": 1088, "height": 1088, "label": "Instagram / Facebook square 1080×1080", "aspect": "1:1",
+     "note": None, "target": "1080x1080", "group": "Social", "platforms": ["Instagram", "Facebook", "X"]},
+    {"id": "1080x1350", "width": 1088, "height": 1344, "label": "Instagram portrait 1080×1350", "aspect": "4:5",
+     "note": None, "target": "1080x1350", "group": "Social", "platforms": ["Instagram", "Facebook"]},
+    {"id": "1080x1920", "width": 1088, "height": 1920, "label": "TikTok / Reels / Stories 1080×1920", "aspect": "9:16",
+     "note": None, "target": "1080x1920", "group": "Social", "platforms": ["TikTok", "Instagram", "Facebook"]},
+    {"id": "1600x900", "width": 1600, "height": 896, "label": "X (Twitter) post 1600×900", "aspect": "16:9",
+     "note": None, "target": "1600x900", "group": "Social", "platforms": ["X"]},
+    {"id": "1200x630", "width": 1216, "height": 640, "label": "Facebook / link preview 1200×630", "aspect": "1.91:1",
+     "note": None, "target": "1200x630", "group": "Social", "platforms": ["Facebook", "X"]},
 ]
 
 
@@ -135,7 +153,7 @@ def decode(value: Any) -> bytes:
     return data
 
 
-def fit_size(width: int, height: int, max_side: int = MAX_SIDE) -> tuple[int, int]:
+def fit_size(width: int, height: int, max_side: int = INIT_MAX_SIDE) -> tuple[int, int]:
     """Scale to at most ``max_side`` on the long edge, keep the aspect, round to 64 px."""
     if width <= 0 or height <= 0:
         return 512, 512

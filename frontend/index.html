@@ -1540,19 +1540,59 @@
                           <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="img2img-clear">Remove picture</button></div>
                         </div>
                       </details>
-                      <div class="auto-update-grid">
+                      <details class="lora-box" id="lora-box">
+                        <summary><span>LoRAs</span> <span class="pill" id="lora-active-pill">0 on</span></summary>
+                        <div class="lora-body">
+                          <p class="hint" id="lora-status">Loading LoRAs…</p>
+                          <p class="hint lora-pony-hint" id="lora-pony-hint" hidden>Pony model: use CLIP skip 2 and start the prompt with score tags (<code>score_9, score_8_up, score_7_up</code>). “Auto-add Pony quality tags” above does the tags for you.</p>
+                          <div class="lora-list" id="lora-list"></div>
+                          <p class="hint lora-strength-hint" id="lora-strength-hint" hidden></p>
+                          <div class="lora-row-tools">
+                            <label class="field lora-clip-skip"><span>CLIP skip</span>
+                              <select id="lora-clip-skip"><option value="">Server default</option><option value="1">1</option><option value="2">2 (Pony, most anime SDXL)</option><option value="3">3</option></select>
+                            </label>
+                          </div>
+                          <div class="lora-drop" id="lora-drop" tabindex="0" role="button" aria-label="Add a LoRA: drop a .safetensors file here or browse">
+                            <span>Drop a <code>.safetensors</code> LoRA here, or</span>
+                            <label class="btn btn-ghost btn-compact" for="lora-file">Browse…</label>
+                            <input type="file" id="lora-file" accept=".safetensors" hidden />
+                          </div>
+                          <div class="lora-progress" id="lora-upload-progress" hidden>
+                            <progress max="100" value="0" id="lora-upload-bar" aria-label="LoRA upload progress"></progress>
+                            <span class="hint" id="lora-upload-text"></span>
+                            <button type="button" class="btn btn-ghost btn-compact" id="lora-upload-cancel">Cancel</button>
+                          </div>
+                          <div class="inline-form lora-link-form">
+                            <input type="url" id="lora-link" maxlength="2000" placeholder="Paste a Civitai or Hugging Face LoRA link" aria-label="LoRA link" />
+                            <button type="button" class="btn btn-ghost btn-compact" id="lora-link-btn">Download</button>
+                          </div>
+                          <div class="lora-jobs" id="lora-jobs"></div>
+                          <details class="lora-settings">
+                            <summary>Civitai key and download proxy</summary>
+                            <p class="hint">Both are kept on the Anvil server and never shown again. The proxy (HTTP or SOCKS5) is used only for marketplace, LoRA and Civitai downloads.</p>
+                            <label class="field field-full"><span>Civitai API key</span><input type="password" id="lora-civitai-key" autocomplete="new-password" maxlength="200" placeholder="Not set" /></label>
+                            <label class="field field-full"><span>Download proxy</span><input type="password" id="lora-proxy" autocomplete="new-password" maxlength="500" placeholder="Not set (e.g. socks5://user:pass@host:1080)" /></label>
+                            <div class="btn-row">
+                              <button type="button" class="btn btn-ghost btn-compact" id="lora-settings-save">Save</button>
+                              <button type="button" class="btn btn-ghost btn-compact" id="lora-civitai-clear">Clear key</button>
+                              <button type="button" class="btn btn-ghost btn-compact" id="lora-proxy-clear">Clear proxy</button>
+                            </div>
+                          </details>
+                        </div>
+                      </details>
+                      <div class="auto-update-grid image-params-grid">
                         <label class="field"><span>Size</span>
-                          <select id="image-test-size"><option value="">Same as source picture</option><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option></select>
+                          <select id="image-test-size"><option value="">Same as source picture</option><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option><option value="3840x2160">4K landscape 3840×2160 (very slow)</option><option value="2160x3840">4K portrait 2160×3840 (very slow)</option><option value="1080x1080">Instagram / Facebook square 1080×1080</option><option value="1080x1350">Instagram portrait 1080×1350</option><option value="1080x1920">TikTok / Reels / Stories 1080×1920</option><option value="1600x900">X (Twitter) post 1600×900</option><option value="1200x630">Facebook / link preview 1200×630</option></select>
                         </label>
                         <label class="field"><span>Steps</span><input type="number" id="image-test-steps" min="1" max="150" value="20" /></label>
-                        <label class="field"><span>Timeout (seconds)</span><input type="number" id="image-timeout" min="0" max="7200" step="60" value="5400" /></label>
+                        <label class="field image-timeout-field"><span>Timeout (seconds)</span><input type="number" id="image-timeout" min="0" max="7200" step="60" value="5400" />
+                          <small class="hint">How long the tab waits for a picture. Default 5400 (90 min), 0 = no limit, max 7200. If it runs out, the picture still appears here when it finishes.</small></label>
                       </div>
                       <label class="field field-slider field-full">
                         <span class="slider-label"><span>CFG</span><output id="image-test-cfg-readout" for="image-test-cfg">7</output></span>
                         <input type="range" id="image-test-cfg" min="1" max="15" step="0.5" value="7" />
                       </label>
                       <p class="hint" id="image-arch-defaults" hidden></p>
-                      <p class="hint">How long the tab waits for a picture. Flux on CPU can take well over 10 minutes. Default 5400 (90 min); 0 means wait as long as it takes; maximum 7200 (2 hours). If the wait runs out, generation keeps going and the picture appears here when it finishes.</p>
                       <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="image-test-btn">Generate</button></div>
                       <p class="hint engine-result" id="image-test-result" aria-live="polite"></p>
                       <p class="hint image-used-prompt" id="image-used-prompt" hidden></p>

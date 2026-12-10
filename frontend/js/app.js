@@ -2256,6 +2256,8 @@ const DIFFUSION_DEFAULTS = {
   sdClipG: "",
   sdT5xxl: "",
   sdLlm: "",
+  sdLoraDir: "",
+  sdClipSkip: 0,
 };
 
 function serverKind(server) {
@@ -2273,7 +2275,7 @@ function modelFitsServer(model, server) {
 }
 
 function normalizeDiffusionFields(raw) {
-  const size = (value) => Math.max(64, Math.floor(clampNumber(value, 64, 2048, 512, true) / 64) * 64);
+  const size = (value) => Math.max(64, Math.floor(clampNumber(value, 64, 3840, 512, true) / 64) * 64);
   const path = (value) => (typeof value === "string" && value.length <= 4096 ? value : "");
   return {
     sdSteps: clampNumber(raw?.sdSteps ?? raw?.sd_steps, 1, 150, 20, true),
@@ -2289,6 +2291,8 @@ function normalizeDiffusionFields(raw) {
     sdClipG: path(raw?.sdClipG ?? raw?.sd_clip_g),
     sdT5xxl: path(raw?.sdT5xxl ?? raw?.sd_t5xxl),
     sdLlm: path(raw?.sdLlm ?? raw?.sd_llm),
+    sdLoraDir: path(raw?.sdLoraDir ?? raw?.sd_lora_dir),
+    sdClipSkip: clampNumber(raw?.sdClipSkip ?? raw?.sd_clip_skip, 0, 12, 0, true),
   };
 }
 
@@ -4517,11 +4521,11 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </label>
           <label class="field">
             <span>Width</span>
-            <input type="number" id="sd-width" min="64" max="2048" step="64" inputmode="numeric" />
+            <input type="number" id="sd-width" min="64" max="3840" step="64" inputmode="numeric" />
           </label>
           <label class="field">
             <span>Height</span>
-            <input type="number" id="sd-height" min="64" max="2048" step="64" inputmode="numeric" />
+            <input type="number" id="sd-height" min="64" max="3840" step="64" inputmode="numeric" />
           </label>
           <label class="field">
             <span>Sampler</span>
@@ -4537,6 +4541,14 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <label class="field field-full">
             <span>Negative prompt</span>
             <input type="text" id="sd-negative" maxlength="2000" placeholder="blurry, low quality" />
+          </label>
+          <label class="field">
+            <span>CLIP skip</span>
+            <input type="number" id="sd-clip-skip" min="0" max="12" step="1" inputmode="numeric" placeholder="0 = model default" title="0 = model default. Pony and most anime SDXL models want 2." />
+          </label>
+          <label class="field field-full">
+            <span>LoRA folder <code>--lora-model-dir</code></span>
+            <input type="text" id="sd-lora-dir" maxlength="4096" placeholder="Empty = the loras folder inside your models folder" />
           </label>
           <label class="field field-full">
             <span>Weights type</span>
@@ -5537,6 +5549,7 @@ function bindDiffusionControls(panel, server) {
   const fields = [
     ["#sd-steps", "sdSteps"], ["#sd-cfg", "sdCfgScale"], ["#sd-width", "sdWidth"], ["#sd-height", "sdHeight"],
     ["#sd-sampler", "sdSampler"], ["#sd-seed", "sdSeed"], ["#sd-negative", "sdNegativePrompt"], ["#sd-model-mode", "sdModelMode"],
+    ["#sd-lora-dir", "sdLoraDir"], ["#sd-clip-skip", "sdClipSkip"],
   ];
   fields.forEach(([selector, key]) => {
     const input = panel.querySelector(selector);
@@ -6699,6 +6712,8 @@ function diffusionStartFields(server) {
     sd_negative_prompt: fields.sdNegativePrompt,
     sd_seed: fields.sdSeed,
     sd_model_mode: fields.sdModelMode,
+    sd_lora_dir: fields.sdLoraDir,
+    sd_clip_skip: fields.sdClipSkip,
   };
   SD_COMPANIONS.forEach(([key, apiKey]) => {
     payload[apiKey] = fields[key] || "";

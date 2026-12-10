@@ -40,6 +40,8 @@ DEFAULTS = {
     "sd_negative_prompt": "",
     "sd_seed": -1,
     "sd_model_mode": "auto",
+    "sd_lora_dir": "",
+    "sd_clip_skip": 0,
 }
 
 

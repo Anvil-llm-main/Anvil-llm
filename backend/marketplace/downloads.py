@@ -68,6 +68,15 @@ _TASKS: dict[str, asyncio.Task] = {}
 _PENDING: dict[tuple[str, ...], asyncio.Future] = {}
 
 
+
+
+def _proxy_kwargs() -> dict:
+    """v1.6.1: optional download proxy (Settings -> Image Generation -> LoRAs). Downloads only."""
+    from backend.net_proxy import client_kwargs
+
+    return client_kwargs()
+
+
 def _clamp_connections(value: Any, default: int = DEFAULT_CONNECTIONS) -> int:
     try:
         number = int(value)
@@ -277,7 +286,7 @@ def _unique_dest(path: Path) -> Path:
 async def _head_size(url: str) -> int:
     headers = {"User-Agent": USER_AGENT}
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers, **_proxy_kwargs()) as client:
             response = await client.head(url)
             if response.status_code < 400:
                 length = response.headers.get("content-length")
@@ -702,7 +711,7 @@ async def _run_split_download(download_id: str) -> None:
         limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
         completed = 0
         last_dest = Path(job.get("dest_path") or "")
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits, **_proxy_kwargs()) as client:
             for offset, spec in enumerate(specs):
                 index = int(spec.get("index") or offset + 1)
                 last = offset == len(specs) - 1
@@ -836,7 +845,7 @@ async def _run_single_download(download_id: str) -> None:
         timeout = httpx.Timeout(connect=30.0, read=120.0, write=60.0, pool=None)
         connections = _clamp_connections(job.get("requested_connections") or download_connections())
         limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits, **_proxy_kwargs()) as client:
             probe = await probe_download(client, url)
             header = probe.get("header") or b""
             safetensors = job.get("format") == "safetensors"

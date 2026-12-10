@@ -331,9 +331,10 @@ def parse_size(value: Any, default: tuple[int, int] = (512, 512)) -> tuple[int, 
         w, h = (int(part) for part in text.split("x", 1))
     except ValueError:
         raise HTTPException(status_code=400, detail="size must look like 512x512.") from None
-    if not (64 <= w <= 2048 and 64 <= h <= 2048):
-        raise HTTPException(status_code=400, detail="size must be between 64 and 2048 pixels per side.")
-    return (w // 64) * 64 or 64, (h // 64) * 64 or 64
+    if not (64 <= w <= 3840 and 64 <= h <= 3840):
+        raise HTTPException(status_code=400, detail="size must be between 64 and 3840 pixels per side.")
+    # v1.6.1: round to the NEAREST multiple of 64 (social sizes like 1080x1350 → 1088x1344 keep their shape).
+    return max(64, int(round(w / 64.0)) * 64), max(64, int(round(h / 64.0)) * 64)
 
 
 def resolve_image_server(model: Any = None):
@@ -570,6 +571,25 @@ async def _generate_images_impl(
         raise
     except Exception:  # noqa: BLE001
         pass
+    # v1.6.1 (LDP-107): "loras": [{"name": ..., "weight": ...}] → <lora:name:weight> prompt tags
+    # (added after any prompt rewrite so the enhancer never mangles them). Max 6.
+    raw_loras = body.get("loras")
+    if isinstance(raw_loras, list) and raw_loras:
+        tags = []
+        for item in raw_loras[:6]:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9._+\-]{1,160}", name):
+                continue
+            try:
+                weight = max(-2.0, min(3.0, float(item.get("weight", 1.0))))
+            except (TypeError, ValueError):
+                weight = 1.0
+            if f"<lora:{name}:" not in prompt:
+                tags.append(f"<lora:{name}:{weight:g}>")
+        if tags:
+            prompt = f"{prompt} {' '.join(tags)}".strip()
     # v1.5.7: img2img / edit — an init (or reference) image from the request.
     from backend.media import images as media_images
 
@@ -629,6 +649,21 @@ async def _generate_images_impl(
             current["server_name"] = server.name or server.id
         elif model:
             current["model"] = current.get("model") or model.name
+    # v1.6.1 (LDP-107): LoRA folder for <lora:name:weight> tags, and CLIP skip.
+    lora_argv: list[str] = []
+    try:
+        from backend.media.loras import lora_args
+
+        if "--lora-model-dir" not in extra:
+            lora_argv = lora_args(server, prompt)
+    except Exception:  # noqa: BLE001
+        lora_argv = []
+    try:
+        clip_skip = int(body.get("clip_skip") if body.get("clip_skip") not in (None, "") else defaults.get("sd_clip_skip") or 0)
+    except (TypeError, ValueError):
+        clip_skip = 0
+    if 0 < clip_skip <= 12 and "--clip-skip" not in extra:
+        lora_argv.extend(["--clip-skip", str(clip_skip)])
     started = time.perf_counter()
     images = []
     async with _locks["image"]:
@@ -655,6 +690,7 @@ async def _generate_images_impl(
                     argv.extend([init_flag, str(init_path)])
                     if init_flag == "--init-img":
                         argv.extend(["--strength", f"{strength:g}"])
+                argv.extend(lora_argv)
                 argv.extend(extra)
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp)
                 if code != 0 or not out.is_file():

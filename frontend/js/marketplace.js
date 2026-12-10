@@ -384,7 +384,7 @@ export function looksLikeDiffusionRepo(model) {
 
 function primaryImageFilename(files) {
   const list = Array.isArray(files) ? files : [];
-  const models = list.filter((file) => file.diffusion_role !== "vae" && file.diffusion_role !== "text_encoder");
+  const models = list.filter((file) => !["vae", "text_encoder", "lora"].includes(file.diffusion_role));
   const pool = models.length ? models : list;
   return [...pool].sort((a, b) => (Number(b.size_bytes) || 0) - (Number(a.size_bytes) || 0))[0]?.filename || "";
 }
@@ -687,7 +687,31 @@ function renderFileList(drawer, repoId, data, sourceId) {
     });
     const rowActions = document.createElement("div");
     rowActions.className = "market-quant-actions";
-    if (isSafetensorsFile(file)) rowActions.append(button);
+    if (file.diffusion_role === "lora" && file.download_url) {
+      // v1.6.1 (LDP-107): LoRAs go to the Image Generation LoRA folder (Settings → Engines → LoRAs).
+      const loraBtn = document.createElement("button");
+      loraBtn.type = "button";
+      loraBtn.className = "btn btn-accent-outline btn-compact";
+      loraBtn.textContent = "Add to LoRAs";
+      loraBtn.title = "Download into the LoRA folder of your image server";
+      loraBtn.addEventListener("click", async (event) => {
+        event.preventDefault();
+        loraBtn.disabled = true;
+        try {
+          await api("/api/loras/download", { method: "POST", body: JSON.stringify({ url: file.download_url }) });
+          loraBtn.textContent = "Downloading…";
+          hooks.showToast?.(`${file.basename} is downloading to your LoRAs (progress in Settings → Engines → Image Generation → LoRAs).`, "info", "", { notify: false });
+        } catch (error) {
+          loraBtn.disabled = false;
+          hooks.showToast?.(error.message || "LoRA download failed.", "error", "", { notify: false });
+        }
+      });
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = "LoRA";
+      info.append(tag);
+      rowActions.append(loraBtn);
+    } else if (isSafetensorsFile(file)) rowActions.append(button);
     else rowActions.append(check, button);
     row.append(info, rowActions);
     list.append(row);

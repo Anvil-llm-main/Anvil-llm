@@ -144,7 +144,8 @@ def _iter_files(folder: Path, *, recursive: bool, accept):
         return
     if recursive:
         for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
-            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            # v1.6.1: LoRA folders hold add-on weights, not models (Image Generation → LoRAs lists them).
+            dirnames[:] = [name for name in dirnames if not name.startswith(".") and name.lower() not in {"lora", "loras"}]
             for name in filenames:
                 if accept(name):
                     yield Path(dirpath) / name

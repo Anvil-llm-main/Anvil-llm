@@ -2,6 +2,8 @@
    the built-in image model picker with missing-companion downloads, img2img, Piper voice
    uploads and Settings → Generated Content. No inline scripts (CSP: script-src 'self'). */
 
+import { activeLoras, initLoras, loraClipSkip } from "./loras.js";
+
 let ctx = {
   api: async () => null,
   showToast: () => {},
@@ -108,7 +110,8 @@ function applySizePresets(payload) {
     const id = item.id || `${item.width}x${item.height}`;
     const opt = document.createElement("option");
     opt.value = id;
-    opt.textContent = item.note ? `${id} (${item.note})` : id;
+    const base = item.group ? item.label || id : id; // v1.6.1: 4K / social presets show their label
+    opt.textContent = item.note ? `${base} (${item.note})` : base;
     select.append(opt);
   }
   const preferred = current || "512x512";
@@ -280,6 +283,11 @@ async function generateImage() {
       mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
       init: initImage, strength: $("img2img-strength")?.value, cfg: $("image-test-cfg")?.value,
     });
+    // v1.6.1 (LDP-107): active LoRAs (sent as a list; the server adds the <lora:…> tags) and CLIP skip.
+    const loras = activeLoras();
+    if (loras.length) body.loras = loras;
+    const clipSkip = loraClipSkip();
+    if (clipSkip) body.clip_skip = clipSkip;
     const data = await ctx.api("/api/engines/image/test", { method: "POST", body: JSON.stringify(body) });
     showImageResult(data);
   } catch (error) {
@@ -990,4 +998,5 @@ export function initMedia(nextCtx) {
   loadImageModels();
   loadGenerated();
   loadCustomVoices();
+  initLoras({ api: ctx.api, toast: (msg, kind = "info") => toast(msg, kind) });
 }

@@ -94,8 +94,8 @@ class ServerStartBody(BaseModel):
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
     sd_cfg_scale: float = Field(default=7.0, ge=0.0, le=30.0)
-    sd_width: int = Field(default=512, ge=64, le=2048)
-    sd_height: int = Field(default=512, ge=64, le=2048)
+    sd_width: int = Field(default=512, ge=64, le=3840)
+    sd_height: int = Field(default=512, ge=64, le=3840)
     sd_sampler: str = Field(default="", max_length=20)
     sd_negative_prompt: str = Field(default="", max_length=2000)
     sd_seed: int = Field(default=-1, ge=-1, le=2**32)
@@ -105,6 +105,10 @@ class ServerStartBody(BaseModel):
     sd_clip_g: str = Field(default="", max_length=4096)
     sd_t5xxl: str = Field(default="", max_length=4096)
     sd_llm: str = Field(default="", max_length=4096)
+    # v1.6.1 (LDP-107): LoRA folder (--lora-model-dir; empty = <models>/loras) and CLIP skip
+    # (0 = model default, 2 for Pony / most anime SDXL models).
+    sd_lora_dir: str = Field(default="", max_length=4096)
+    sd_clip_skip: int = Field(default=0, ge=0, le=12)
 
 
     @field_validator("flash_attn")

@@ -378,6 +378,11 @@ from backend.plugins.router import router as plugin_manager_router
 
 app.include_router(plugin_manager_router)
 
+# v1.6.1 (LDP-107): LoRAs for Image Generation (list, upload, info cards, link downloads).
+from backend.media.loras import router as loras_router  # noqa: E402
+
+app.include_router(loras_router)
+
 
 class SettingsUpdate(BaseModel):
     web_protocol: str | None = None

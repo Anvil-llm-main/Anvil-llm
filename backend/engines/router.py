@@ -185,6 +185,9 @@ class ImageTestBody(BaseModel):
     init_image: str | None = Field(default=None, max_length=28 * 1024 * 1024)
     strength: float | None = Field(default=None, ge=0, le=1)
     image_mode: str | None = Field(default=None, max_length=10)
+    # v1.6.1 (LDP-107): active LoRAs and CLIP skip from the LoRA picker.
+    loras: list[dict] | None = Field(default=None, max_length=6)
+    clip_skip: int | None = Field(default=None, ge=0, le=12)
 
 
 @router.post("/image/test")

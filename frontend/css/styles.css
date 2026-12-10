@@ -8245,3 +8245,65 @@ a.btn[hidden] {
 .plugin-item { min-width: 0; }
 .plugin-panel { min-width: 0; overflow-wrap: anywhere; }
 .plugin-panel p { white-space: normal; max-width: none; }
+
+/* Item 12: Multi-Modal Engines layout. Short cards no longer stretch to the tall Image Generation
+   card: Image Generation takes the full width (settings left, tester right on wide screens) and
+   the other cards sit side by side at their natural height. */
+#engines-card .engine-grid { align-items: start; }
+#engines-card .engine-panel[data-engine-panel="image"] { grid-column: 1 / -1; order: -1; gap: 6px; }
+@media (min-width: 1100px) {
+  #engines-card .engine-panel[data-engine-panel="image"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: 18px;
+    align-items: start;
+  }
+  #engines-card .engine-panel[data-engine-panel="image"] > * { grid-column: 1 / -1; }
+  #engines-card .engine-panel[data-engine-panel="image"] > .addon-row,
+  #engines-card .engine-panel[data-engine-panel="image"] > .addon-progress,
+  #engines-card .engine-panel[data-engine-panel="image"] > .engine-config,
+  #engines-card .engine-panel[data-engine-panel="image"] > .media-model-picker { grid-column: 1; }
+  #engines-card .engine-panel[data-engine-panel="image"] > .engine-tester {
+    grid-column: 2;
+    grid-row: 4 / span 4;
+    border-top: 0;
+    padding-top: 0;
+    padding-left: 18px;
+    border-left: var(--border-width) solid var(--border);
+  }
+}
+#engines-card .engine-panel[data-engine-panel="image"] .engine-tester { gap: 6px; }
+#engines-card .engine-panel[data-engine-panel="image"] .auto-update-grid { margin: 4px 0; gap: 8px; }
+#engines-card .engine-panel[data-engine-panel="image"] .field { gap: 3px; }
+#engines-card .engine-panel[data-engine-panel="image"] .prompt-mode-box { margin: 0; padding: 8px 10px; }
+.image-params-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.image-timeout-field small { font-size: 0.78rem; line-height: 1.35; }
+@media (max-width: 720px) { .image-params-grid { grid-template-columns: 1fr; } }
+
+/* LDP-107: LoRA picker. */
+.lora-box { border: var(--border-width) solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--bg); }
+.lora-box > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.lora-body { display: grid; gap: 8px; margin-top: 8px; }
+.lora-list { display: grid; gap: 6px; }
+.lora-item { border: var(--border-width) solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; display: grid; gap: 4px; }
+.lora-item.is-on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.lora-item-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.lora-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.lora-item-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.lora-base { font-size: 0.72rem; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); }
+.lora-strength { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 8px; }
+.lora-strength output { text-align: right; font-variant-numeric: tabular-nums; }
+.lora-mismatch { color: var(--warn, #d99a00); }
+.lora-strength-hint { color: var(--warn, #d99a00); }
+.lora-info-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; padding-top: 6px; border-top: var(--border-width) dashed var(--border); }
+.lora-info-form[hidden] { display: none; }
+.lora-info-form .field-full { grid-column: 1 / -1; }
+.lora-row-tools { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.lora-clip-skip { min-width: 180px; }
+.lora-drop { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 12px; border: 2px dashed var(--border); border-radius: var(--radius-sm); color: var(--text-muted); text-align: center; }
+.lora-drop.is-drag { border-color: var(--accent); background: var(--accent-soft); }
+.lora-progress, .lora-job { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lora-progress progress, .lora-job progress { flex: 1 1 160px; }
+.lora-job-error .hint { color: var(--danger); }
+.lora-settings > summary { cursor: pointer; color: var(--text-muted); }
+.lora-settings { display: grid; gap: 6px; }
+@media (max-width: 720px) { .lora-info-form { grid-template-columns: 1fr; } .lora-name { max-width: 60vw; } }
