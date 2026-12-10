@@ -27,10 +27,13 @@ PERMISSIONS: dict[str, str] = {
     "subprocess": "Start programs on this machine",
     "speech": "Speech-to-text and text-to-speech",
     "models": "List the models in your library",
+    "storage.read": "List folders on your mounted shares (read-only)",
     "listen": "Open its own network port on this machine",
 }
 SETTING_TYPES = ("text", "number", "bool", "choice", "list", "secret", "model", "server")
 PANEL_LABEL_MAX = 24  # v1.6.2a
+SETTING_WIDGETS: dict[str, tuple[str, ...]] = {"slider": ("number",), "folder_picker": ("list",)}  # v1.6.2d
+PICKER_FORMATS = ("path", "name|path")  # v1.6.2d
 REQUIRED = ("id", "name", "version", "description", "anvil_min", "tier", "entry", "permissions")
 
 
@@ -66,16 +69,26 @@ def validate_setting(item: Any, index: int) -> dict:
     out["type"] = kind
     out["label"] = str(item.get("label") or key)
     # v1.6.2a: "widget": "slider" on a number setting shows an Anvil slider instead of a number box.
+    # v1.6.2d: "widget": "folder_picker" on a list setting adds a Browse… button (mounted shares only).
+    widget = ""
     if "widget" in item:
         widget = str(item.get("widget") or "").strip().lower()
-        if widget and widget != "slider":
-            raise ManifestError(f"settings[{index}].widget must be \"slider\"")
-        if widget and kind != "number":
-            raise ManifestError(f"settings[{index}].widget slider is only for type number")
+        allowed_types = SETTING_WIDGETS.get(widget) if widget else None
+        if widget and allowed_types is None:
+            raise ManifestError(f"settings[{index}].widget must be \"slider\" or \"folder_picker\"")
+        if widget and kind not in allowed_types:
+            raise ManifestError(f"settings[{index}].widget {widget} is only for type {' or '.join(allowed_types)}")
         if widget:
             out["widget"] = widget
         else:
             out.pop("widget", None)
+    if "picker_format" in item:
+        if widget != "folder_picker":
+            raise ManifestError(f"settings[{index}].picker_format is only for widget folder_picker")
+        fmt = str(item.get("picker_format") or "path").strip().lower()
+        if fmt not in PICKER_FORMATS:
+            raise ManifestError(f"settings[{index}].picker_format must be \"path\" or \"name|path\"")
+        out["picker_format"] = fmt
     # v1.6.1a: secret settings can offer a Generate button (prefix + secrets.token_urlsafe(32)).
     if "generate" in item or "generate_prefix" in item:
         if kind != "secret":

@@ -497,3 +497,7 @@ def unmount_all_managed() -> None:
             unmount(row)
         except Exception:
             pass
+
+
+# v1.6.2d: registers GET /api/storage/browse (read-only folder browser for mounted shares).
+from backend.storage import browse as _browse  # noqa: E402,F401

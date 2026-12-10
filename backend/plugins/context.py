@@ -194,6 +194,30 @@ class _Servers:
         return await bridge.server_switch(str(server_id), str(model))
 
 
+class _Storage:
+    """v1.6.2d: read-only folder browser for mounted shares (permission ``storage.read``)."""
+
+    def __init__(self, ctx: "PluginContext") -> None:
+        self._ctx = ctx
+
+    async def roots(self) -> dict:
+        """Allowed roots: ``{"roots": [{name, path, read_only, mounted}], "message"?}``."""
+        self._ctx._need("storage.read")
+        from backend.storage import browse
+
+        return await asyncio.to_thread(browse.list_roots)
+
+    async def browse(self, path: str | None = None) -> dict:
+        """Subfolders of *path* (``{path, name, parent, root, dirs, truncated}``); no path = roots.
+
+        Raises ``backend.storage.browse.BrowseError`` (``status`` 400/403/404, ``message``).
+        """
+        self._ctx._need("storage.read")
+        from backend.storage import browse
+
+        return await asyncio.to_thread(browse.browse, path)
+
+
 class PluginContext:
     def __init__(self, record: "PluginRecord", manager: Any) -> None:
         from backend import __version__
@@ -214,6 +238,7 @@ class PluginContext:
         self.stopping = asyncio.Event()
         self.status = _Status(self)
         self.servers = _Servers(self)
+        self.storage = _Storage(self)
         self._handlers: dict[str, list[Callable]] = {}
         self._tasks: set[asyncio.Task] = set()
         self._listeners: set[Listener] = set()
