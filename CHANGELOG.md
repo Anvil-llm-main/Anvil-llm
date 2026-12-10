@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2c
+
+- Settings: the **Generated Content** card moved from the **Servers & API** tab to the **Engines** tab.
+
 ## v1.6.2b
 
 - Marketplace: the **File type** switch (GGUF / Image models / LoRAs) now has three equal-width segments with centred labels, and the orange pill fills its segment evenly. The middle label is just **Image models** (a tooltip says they are .safetensors files).

@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2b" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2c" />
   </head>
   <body>
     <div class="app">
@@ -1460,29 +1460,6 @@
                 </div>
                 <p class="hint">Clear and download act on the current log viewer.</p>
               </article>
-              <article class="card settings-collapsible is-collapsed card-span-2" id="generated-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Generated Content</h2>
-                    <p class="card-kicker">Images, audio, scripts and files Anvil-LLM has made — clear them, cap the size, auto-delete old ones</p>
-                  </div>
-                  <button type="button" class="btn btn-ghost btn-compact" id="generated-refresh">Refresh</button>
-                </header>
-                <div class="generated-usage" id="generated-usage" aria-live="polite"><p class="hint">Loading…</p></div>
-                <div class="auto-update-grid">
-                  <label class="field"><span>Size limit (MB, 0 = no limit)</span><input type="number" id="generated-max-mb" min="0" step="256" inputmode="numeric" /></label>
-                  <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
-                </div>
-                <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
-                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
-                  <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>
-                  <button type="button" class="btn btn-danger" id="generated-clear-all">Clear all</button>
-                </div>
-                <p class="hint" id="generated-status" aria-live="polite">Auto-purge runs after every save and once an hour: oldest items go first.</p>
-                <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
-              </article>
               <article class="card settings-collapsible is-collapsed" id="mqtt-card">
                 <header class="card-head">
                   <div>
@@ -1786,7 +1763,7 @@
                           <li>Save the book as plain text and split it into chapters (one file per chapter keeps retries short).</li>
                           <li>Send each paragraph (up to 4,096 characters) to <code>POST /v1/audio/speech</code> with <code>{"input": "…", "voice": "en_GB-alan-medium", "response_format": "wav"}</code>.</li>
                           <li>Join the WAV files per chapter, for example <code>ffmpeg -f concat -safe 0 -i list.txt -c copy chapter01.wav</code>, then convert to M4B or MP3.</li>
-                          <li>Every clip is also kept in Settings → Generated Content (if saving is on), so nothing is lost if a run stops halfway.</li>
+                          <li>Every clip is also kept in Settings → Engines → Generated Content (if saving is on), so nothing is lost if a run stops halfway.</li>
                         </ol>
                         <h4>Train your own Piper voice</h4>
                         <ol>
@@ -1801,6 +1778,29 @@
                   </section>
                 </div>
                 </div>
+              </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="generated-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Generated Content</h2>
+                    <p class="card-kicker">Images, audio, scripts and files Anvil-LLM has made — clear them, cap the size, auto-delete old ones</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-compact" id="generated-refresh">Refresh</button>
+                </header>
+                <div class="generated-usage" id="generated-usage" aria-live="polite"><p class="hint">Loading…</p></div>
+                <div class="auto-update-grid">
+                  <label class="field"><span>Size limit (MB, 0 = no limit)</span><input type="number" id="generated-max-mb" min="0" step="256" inputmode="numeric" /></label>
+                  <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
+                </div>
+                <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
+                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
+                  <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>
+                  <button type="button" class="btn btn-danger" id="generated-clear-all">Clear all</button>
+                </div>
+                <p class="hint" id="generated-status" aria-live="polite">Auto-purge runs after every save and once an hour: oldest items go first.</p>
+                <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
               </article>
             </div>
             <div class="settings-grid" id="settings-panel-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" data-settings-panel="plugins" hidden>
@@ -2289,6 +2289,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2b"></script>
+    <script type="module" src="/js/app.js?v=1.6.2c"></script>
   </body>
 </html>
