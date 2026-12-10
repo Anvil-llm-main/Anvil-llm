@@ -2,6 +2,21 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2
+
+- Image Generation: the **LoRAs** section looks like the img2img dropdown, with a ▶ arrow that turns when it opens and no outline box.
+- Multi-Modal Engines: **Embeddings** is a compact full-width box above the engine grid, so the grid no longer breaks.
+- Marketplace: new **LoRAs** file type. It searches Hugging Face (`lora` tag / `base_model:adapter:` repos) or Civitai (`types=LORA`, through the download proxy because Civitai is blocked in the UK), and **Download to LoRAs** saves into the LoRA folder with the v1.6.1 LoRA downloader. New **Show NSFW** switch, off by default and remembered in the browser, hides NSFW LoRAs (`not-for-all-audiences` on Hugging Face, the nsfw flag on Civitai) and NSFW models in the GGUF and image model results. No preview pictures are shown (the page only loads same-origin images).
+- Download proxy: the proxy setting (Image Generation → LoRAs → Civitai key and download proxy) is now a dropdown: No proxy, the working free proxies found by **Find working proxies**, or **Custom…** (the existing hidden box). Find working proxies fetches the proxyscrape free list for the chosen country (default US), tests up to 300 HTTP / SOCKS5 proxies in parallel against the Civitai API (8 s timeout, 64 at a time, TLS verification on) and lists the working ones fastest first. The choice is remembered on the server. When a LoRA or marketplace download fails because of the proxy, the proxy is flagged in the dropdown until another is picked or a download succeeds. Note: "Free proxies are run by strangers; a VPN is more reliable."
+- Notifications: the **Hide for…** menu is back on the llama.cpp update notice, and the popover no longer re-renders while the menu is open, so it stays open while you choose.
+- Plugins: `ctx.status.system()` now reads the real telemetry snapshot and returns `{cpu, ram: {used, total} (GB), ram_used, ram_total, gpus: [{name, vram_used, vram_total (MB), temp, util}], worker_gpus: [...]}`; `worker_gpus` lists the GPUs of connected cluster workers with the worker name. Before, CPU, RAM and GPU came through blank.
+- Plugins: `ctx.image(prompt, size, **kwargs)` returns PNG bytes from Anvil's built-in image engine (the same code as `POST /v1/images/generations`, called internally), with "No image model is running in Anvil" when none is loaded. New `ctx.image_edit(image, prompt, size=None, strength=None, **kwargs)` (img2img, as `/v1/images/edits`). Discord `/imagine` now works.
+- Plugins: `ctx.stt`, `ctx.tts` and `ctx.tts_voices` use Anvil's built-in whisper.cpp and Piper / Kokoro engines. When an engine is not set up, the error names what to install in Multi-Modal Engines.
+- Plugins: a plugin with a requirements.txt whose packages are not installed shows a **Needs Python packages** notice with **Install packages** instead of a red import error. After installing, a running plugin restarts by itself; otherwise **Restart plugin** is offered. The Python packages box is unchanged.
+- Dashboard: the Telemetry card shows the GPUs of connected cluster workers (utilisation, VRAM, temperature, labelled with the worker name) under this host's gauges, only while workers are connected.
+- Settings → Token usage: Period, Refresh and Reset counts sit in a toolbar at the top, the card is full width so every table column shows, and "No requests recorded yet in this period." is shown inside the table.
+- Cluster: the Windows PowerShell and Command Prompt **Copy command** one-liners download `anvil-worker.bat` and `anvil-worker.ps1` into `%USERPROFILE%\Anvil-Worker` (created if needed) and run from there instead of `%TEMP%`, so the worker installs into that folder.
+
 ## v1.6.1c
 
 - Windows worker: setup no longer looks stuck after "Joining ...". The installer script (`anvil-worker.ps1`) captured everything the worker agent printed, including the cache-folder and autostart questions and the llama.cpp download progress. The agent now runs attached to the console, so its output and questions show live, and the script still gets the agent's exit code. `PYTHONUNBUFFERED=1` is set for the agent.
