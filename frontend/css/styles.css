@@ -8340,3 +8340,7 @@ a.btn[hidden] {
 .plugin-item > .plugin-head { flex-wrap: nowrap; }
 .plugin-item > .plugin-head .plugin-title { min-width: 0; flex: 1 1 auto; }
 .plugin-item > .plugin-head .plugin-switch { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
+
+/* v1.6.2: cluster worker GPUs on the dashboard */
+.worker-gpu-strip { margin-top: 12px; }
+.worker-gpu-strip-title { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; opacity: .7; margin: 0 0 8px; }

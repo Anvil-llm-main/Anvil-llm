@@ -351,3 +351,31 @@ def _url_host(host: str) -> str:
 
 def rpc_endpoint(item: dict[str, Any]) -> str:
     return f"{_url_host(str(item.get('host') or ''))}:{int(item.get('rpc_port') or DEFAULT_RPC_PORT)}"
+
+
+def online_worker_gpus(now: float | None = None) -> list[dict[str, Any]]:
+    """v1.6.2: GPUs of online cluster workers from their last heartbeat (VRAM in MB) for the
+    dashboard telemetry and plugins' ctx.status.system()."""
+    def num(value: Any) -> float | None:
+        try:
+            return None if value is None else float(value)
+        except (TypeError, ValueError):
+            return None
+
+    out: list[dict[str, Any]] = []
+    for item in all_workers():
+        if status_of(item, now) not in {"online", "degraded"}:
+            continue
+        for gpu in (item.get("telemetry") or {}).get("gpus") or []:
+            used, total = num(gpu.get("vram_used")), num(gpu.get("vram_total"))
+            out.append({
+                "worker": item.get("name") or item.get("host") or item.get("id"),
+                "worker_id": item.get("id"),
+                "index": gpu.get("index"),
+                "name": gpu.get("name"),
+                "vram_used": int(used / 1048576) if used is not None else None,
+                "vram_total": int(total / 1048576) if total is not None else None,
+                "temp": num(gpu.get("temp")),
+                "util": num(gpu.get("util")),
+            })
+    return out

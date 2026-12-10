@@ -3274,7 +3274,41 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   if (emulated) emulated.hidden = !snapshot.emulated;
   applyThroughput(snapshot);
   applyNetworkThroughput(snapshot);
+  applyWorkerGpus(snapshot);
   paintIdleCharts();
+}
+
+/* v1.6.2: connected cluster workers' GPUs (from their heartbeats) next to this host's gauges. */
+function applyWorkerGpus(snapshot) {
+  const strip = document.getElementById("worker-gpu-strip");
+  const list = document.getElementById("worker-gpu-list");
+  if (!strip || !list) return;
+  const gpus = Array.isArray(snapshot.worker_gpus) ? snapshot.worker_gpus : [];
+  const card = strip.closest(".telemetry-card");
+  if (!gpus.length || card?.classList.contains("is-worker-source")) {
+    strip.hidden = true;
+    return;
+  }
+  const gbText = (mb) => (mb == null ? "?" : `${(Number(mb) / 1024).toFixed(1)} GB`);
+  list.replaceChildren(...gpus.map((gpu) => {
+    const tile = document.createElement("div");
+    tile.className = "worker-tele-tile";
+    const label = document.createElement("span");
+    label.className = "worker-tele-label";
+    label.textContent = `${gpu.worker || "Worker"} · ${gpu.name || "GPU"}`;
+    const value = document.createElement("strong");
+    value.className = "worker-tele-value";
+    value.textContent = gpu.util == null ? "–" : `${Math.round(Number(gpu.util))}%`;
+    const sub = document.createElement("small");
+    sub.className = "hint";
+    sub.textContent = `VRAM ${gbText(gpu.vram_used)} / ${gbText(gpu.vram_total)}${gpu.temp != null ? ` · ${Math.round(Number(gpu.temp))}°C` : ""}`;
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    bar.value = Math.max(0, Math.min(100, Number(gpu.util) || 0));
+    tile.append(label, value, sub, bar);
+    return tile;
+  }));
+  strip.hidden = false;
 }
 
 /* v1.5.1: memory-mapped GGUF weights live in the page cache, so show it next to "used". */

@@ -111,6 +111,16 @@ def history_point(snapshot: dict, gpu: str | int | None = "all") -> dict:
     }
 
 
+def _worker_gpus() -> list[dict]:
+    """v1.6.2: connected cluster workers' GPUs (from heartbeats) for the dashboard."""
+    try:
+        from backend.cluster import store
+
+        return store.online_worker_gpus()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def take_snapshot() -> dict:
     gpu = read_gpus()
     snapshot = {
@@ -123,6 +133,7 @@ def take_snapshot() -> dict:
         "emulated": False,
         "throughput": throughput.snapshot(),
         "network": read_network(),
+        "worker_gpus": _worker_gpus(),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
     try:

@@ -225,31 +225,13 @@ def _num(value: Any) -> float | None:
 
 
 def worker_gpus() -> list[dict]:
-    """GPUs of connected (online) cluster workers, from their last heartbeat telemetry."""
-    out: list[dict] = []
+    """GPUs of connected (online) cluster workers, from their last heartbeat telemetry (VRAM in MB)."""
     try:
         from backend.cluster import store
 
-        workers = [store.public(item) for item in store.all_workers()]
+        return store.online_worker_gpus()
     except Exception:  # noqa: BLE001
-        return out
-    for worker in workers:
-        if worker.get("status") != "online" or not worker.get("enabled", True):
-            continue
-        tele = worker.get("telemetry") or {}
-        for gpu in tele.get("gpus") or []:
-            used, total = _num(gpu.get("vram_used")), _num(gpu.get("vram_total"))
-            out.append({
-                "worker": worker.get("name") or worker.get("host") or worker.get("id"),
-                "worker_id": worker.get("id"),
-                "name": gpu.get("name"),
-                # the agent reports VRAM in bytes; plugins get MB like the master's GPUs
-                "vram_used": int(used / 1048576) if used is not None else None,
-                "vram_total": int(total / 1048576) if total is not None else None,
-                "temp": _num(gpu.get("temp")),
-                "util": _num(gpu.get("util")),
-            })
-    return out
+        return []
 
 
 def system_status() -> dict:
