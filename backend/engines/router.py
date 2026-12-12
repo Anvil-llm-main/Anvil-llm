@@ -86,7 +86,7 @@ class EngineConfigBody(BaseModel):
     model: str | None = Field(default=None, max_length=4096)
     voices: str | None = Field(default=None, max_length=4096)
     extra_args: str | None = Field(default=None, max_length=400)
-    backend: str | None = Field(default=None, max_length=10)
+    backend: str | None = Field(default=None, max_length=120)  # v1.6.2g: plugin:<id> backends
     # v1.5.7: built-in Image Generation companions (VAE / text encoders) + weights type.
     vae: str | None = Field(default=None, max_length=4096)
     clip_l: str | None = Field(default=None, max_length=4096)

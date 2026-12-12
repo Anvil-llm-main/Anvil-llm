@@ -2,6 +2,13 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2g
+
+- Plugin Text-to-Speech backends: a plugin can now offer its own TTS engine with `ctx.register_tts_provider(label, synthesize, list_voices=None, id=None, default_voice=None)` in `setup(ctx)`. While the plugin is enabled the backend (key `plugin:<plugin id>`) is listed in Multi-Modal Engines → Text-to-Speech → Backend next to Piper and Kokoro. When it is selected, `POST /v1/audio/speech`, the Speak test box, the Voice list and every plugin's `ctx.tts()` / `ctx.tts_voices()` (Telegram, Discord, Home Assistant bridge …) use it, and the card shows Ready without asking for a Piper or Kokoro install.
+- The plugin manager removes a plugin's TTS backends automatically when the plugin is disabled, stopped, reloaded or fails to start. The saved choice is kept: while the plugin is off Anvil falls back to the built-in backend used before (Piper, or Kokoro) and the card says so; when the plugin is enabled again its backend is used again.
+- No new permission is needed to register a TTS backend (a plugin can only offer its own code). `ctx.tts()` / `ctx.tts_voices()` still need the `speech` permission and the Pro licence, as before.
+- If a plugin's synthesize() itself calls `ctx.tts()`, that inner call goes to Piper / Kokoro instead of looping back into the plugin. Plugin WAV output is converted to mp3 / opus / aac / flac with ffmpeg when a client asks for those formats and ffmpeg is on PATH.
+
 ## v1.6.2f
 
 - /v1 routing: a request with `"model": "default"` or `"model": "auto"` (any case) is now served by whatever model is loaded on the first running instance (or the first cluster worker endpoint when nothing is running locally), the same as a request with no model name. Before, it returned 404 "No running instance is serving that model".

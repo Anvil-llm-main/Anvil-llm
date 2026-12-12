@@ -321,7 +321,12 @@ async def download_and_activate(voice_id: str) -> dict[str, Any]:
 
 
 def list_voices() -> list[dict[str, Any]]:
-    """Voices for the *active* TTS backend: Kokoro's built-in set or the Piper catalogue."""
+    """Voices for the *active* TTS backend: a plugin's voices (v1.6.2g), Kokoro's built-in set or the Piper catalogue."""
+    provider = registry.tts_plugin_provider()
+    if provider is not None:
+        from backend.engines import tts_providers
+
+        return tts_providers.voices(provider)
     if registry.tts_backend() == "kokoro":
         from backend.engines import kokoro
 
@@ -361,6 +366,16 @@ def start_select_voice(voice_id: str) -> dict[str, Any]:
     """
     from backend.engines import kokoro
 
+    provider = registry.tts_plugin_provider()
+    if provider is not None:
+        from backend.engines import tts_providers
+
+        plugin_voices = tts_providers.voices(provider)
+        item = next((v for v in plugin_voices if v["id"] == voice_id), None)
+        if item is not None:
+            tts_providers.set_selected_voice(provider.key, item["id"])
+            return {**_public_status(), "status": "ready", "backend": provider.key, "voice_id": item["id"],
+                    "message": f"{item['label']} is now the active {provider.label} voice."}
     if kokoro.catalog_voice(voice_id):
         return select_kokoro_voice(voice_id)
     item = resolve_voice(voice_id)
@@ -447,6 +462,11 @@ def voices_payload() -> dict[str, Any]:
     voices = list_voices()
     active = next((item["id"] for item in voices if item.get("active")), None)
     default = registry.KOKORO_DEFAULT_VOICE if backend == "kokoro" else DEFAULT_VOICE_ID
+    provider = registry.tts_plugin_provider()
+    if provider is not None:
+        default = provider.default_voice or active or (voices[0]["id"] if voices else None)
+        return {"backend": backend, "voices": voices, "active": active, "default": default,
+                "plugin": True, "plugin_id": provider.owner, "label": provider.label}
     return {"backend": backend, "voices": voices, "active": active, "default": default}
 
 

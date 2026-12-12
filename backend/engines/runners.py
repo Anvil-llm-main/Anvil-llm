@@ -823,6 +823,13 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
         raise HTTPException(status_code=400, detail="input is required.")
     if len(text) > MAX_TTS_CHARS:
         raise HTTPException(status_code=400, detail=f"input is limited to {MAX_TTS_CHARS} characters.")
+    # v1.6.2g: a plugin TTS backend (ctx.register_tts_provider) handles every request while it is selected.
+    from backend.engines import tts_providers
+
+    provider = registry.tts_plugin_provider()
+    if provider is not None and not tts_providers.in_provider(provider.key):
+        audio, media = await tts_providers.synthesize(provider, text, voice=voice, response_format=response_format, speed=speed)
+        return await _convert_plugin_audio(audio, media, response_format)
     cfg = registry.get_config("tts")
     backend = cfg["backend"]
     binary = registry.find_binary("tts")
@@ -873,6 +880,22 @@ async def speak(text: str, *, voice: str | None = None, response_format: str = "
 
 
 synthesize_speech = speak  # descriptive alias used by tests and docs
+
+
+async def _convert_plugin_audio(audio: bytes, media: str, response_format: str | None) -> tuple[bytes, str]:
+    """Convert a plugin's WAV to the requested mp3/opus/aac/flac when ffmpeg is on PATH (else return it as is)."""
+    fmt = (response_format or "wav").lower()
+    targets = {"mp3": "audio/mpeg", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}
+    if fmt not in targets or media != "audio/wav" or not shutil.which("ffmpeg"):
+        return audio, media
+    with tempfile.TemporaryDirectory(prefix="anvil-tts-plugin-") as tmp_name:
+        src = Path(tmp_name) / "speech.wav"
+        dst = Path(tmp_name) / f"speech.{fmt}"
+        src.write_bytes(audio)
+        code, _, _ = await _run([shutil.which("ffmpeg"), "-nostdin", "-y", "-i", str(src), str(dst)], timeout=120.0)
+        if code == 0 and dst.is_file() and dst.stat().st_size:
+            return dst.read_bytes(), targets[fmt]
+    return audio, media
 
 
 # --------------------------------------------------------------------------------------------

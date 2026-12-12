@@ -1143,7 +1143,7 @@ function applyEngines(data) {
       const install = info.install && info.install.state && info.install.state !== "idle"
         ? ` · ${info.install.state === "running" ? `Downloading… ${info.install.progress || 0}%` : info.install.message}`
         : "";
-      const where = info.binary ? ` · ${info.binary}` : "";
+      const where = info.binary && !info.plugin_backend ? ` · ${info.binary}` : "";
       msg.textContent = `${info.message || ""}${where}${install}`;
     }
     const cfgBox = document.querySelector(`[data-engine-config="${name}"]`);

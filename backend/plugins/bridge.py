@@ -327,9 +327,28 @@ async def speak(text: str, voice: str | None = None, fmt: str = "wav") -> bytes:
     return audio
 
 
-def tts_voices() -> list[dict]:
-    from backend.engines import registry, voices
+def _voice_rows(items: list[dict], backend: str) -> list[dict]:
+    return [{"id": v.get("id"), "name": v.get("label") or v.get("name") or v.get("id"), "active": bool(v.get("active")),
+             "installed": v.get("installed"), "backend": backend,
+             "language": v.get("language") or v.get("locale") or v.get("lang") or ""} for v in items or []]
 
+
+async def tts_voices_async() -> list[dict]:
+    """ctx.tts_voices(): the active plugin TTS backend's voices (v1.6.2g), else Piper / Kokoro."""
+    from backend.engines import registry, tts_providers
+
+    provider = registry.tts_plugin_provider()
+    if provider is not None:
+        return _voice_rows(await tts_providers.voices_async(provider), provider.key)
+    return tts_voices()
+
+
+def tts_voices() -> list[dict]:
+    from backend.engines import registry, tts_providers, voices
+
+    provider = registry.tts_plugin_provider()
+    if provider is not None:
+        return _voice_rows(tts_providers.voices(provider), provider.key)
     if not registry.find_binary("tts"):
         raise PluginUnavailable("Text-to-speech needs the Piper or Kokoro engine; install and set it up in Multi-Modal Engines.")
     payload = voices.voices_payload()

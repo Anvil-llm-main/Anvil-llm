@@ -347,7 +347,38 @@ class PluginContext:
     async def tts_voices(self) -> list[dict]:
         self._need("speech")
         self._need_pro_core("Text-to-speech")
-        return bridge.tts_voices()
+        return await bridge.tts_voices_async()
+
+    def register_tts_provider(self, label: str, synthesize: Callable, list_voices: Callable | None = None,
+                              id: str | None = None, default_voice: str | None = None) -> str:  # noqa: A002
+        """Offer this plugin's own TTS engine as an Anvil Text-to-Speech backend (v1.6.2g).
+
+        While the plugin runs, the backend (key ``plugin:<plugin id>``, or ``plugin:<plugin id>:<id>``)
+        is listed beside Piper and Kokoro in Multi-Modal Engines; when selected, /v1/audio/speech, the
+        test box and every plugin's ctx.tts() / ctx.tts_voices() use it. It is removed automatically when
+        the plugin stops, is disabled or reloads (Anvil then falls back to Piper / Kokoro).
+
+        ``synthesize(text, voice=None, format="wav", speed=None)`` returns audio bytes (or
+        ``(bytes, media_type)``); ``list_voices()`` returns a list of ``{"id", "label", "language"}``
+        dicts or voice id strings. Either may be sync or async. No extra permission is needed: a
+        plugin can only register its own code. Returns the backend key.
+        """
+        from backend.engines import tts_providers
+
+        key = tts_providers.register(self.id, label, synthesize, list_voices=list_voices, provider_id=id,
+                                     default_voice=default_voice)
+        self.log.info("registered Text-to-Speech backend %s (%s)", key, label)
+        return key
+
+    def unregister_tts_provider(self, id: str | None = None) -> bool:  # noqa: A002
+        """Remove a TTS backend this plugin registered (all of them happens automatically on stop)."""
+        from backend.engines import tts_providers
+
+        key = tts_providers.make_key(self.id, id)
+        provider = tts_providers.get(key)
+        if provider is None or provider.owner != self.id:
+            return False
+        return tts_providers.unregister(key)
 
     async def models(self) -> list[dict]:
         self._need("models")
@@ -556,6 +587,11 @@ class PluginContext:
         from backend.plugins import tools
 
         tools.clear(self.id)
+        with contextlib.suppress(Exception):
+            from backend.engines import tts_providers
+
+            if tts_providers.unregister_owner(self.id):
+                self.log.info("Text-to-Speech backend removed (plugin stopped); Anvil falls back to Piper / Kokoro")
         self._handlers.clear()
 
     def listeners(self) -> list[dict]:

@@ -103,9 +103,58 @@ def _tts_key(name: str, backend: str) -> str:
     return _key("tts", name if backend == "piper" else f"kokoro_{name}")
 
 
+def saved_tts_backend() -> str:
+    """The raw saved TTS backend: ``piper``, ``kokoro`` or a plugin key (``plugin:<id>``), even if that plugin is off."""
+    return (config.get_setting(_key("tts", "backend"), "") or "").strip().lower()
+
+
+def native_tts_backend() -> str:
+    """Piper or Kokoro: the built-in backend whose binary/model paths are in use (v1.6.2g).
+
+    When a plugin backend is selected this is the built-in backend that was in use before it (so a
+    disabled plugin falls back to it), else Piper, or Kokoro if only Kokoro is configured.
+    """
+    value = saved_tts_backend()
+    if value in TTS_BACKENDS:
+        return value
+    last = (config.get_setting(_key("tts", "native_backend"), "") or "").strip().lower()
+    if last in TTS_BACKENDS:
+        return last
+    if value and not _tts_value("binary", "piper") and _tts_value("binary", "kokoro"):
+        return "kokoro"
+    return "piper"
+
+
 def tts_backend() -> str:
-    value = (config.get_setting(_key("tts", "backend"), "") or "").strip().lower()
-    return value if value in TTS_BACKENDS else "piper"
+    """The backend every TTS call uses right now.
+
+    v1.6.2g: a plugin backend (``plugin:<id>``) while that plugin is enabled and has registered its
+    provider; otherwise Piper / Kokoro (a saved plugin backend whose plugin is off falls back cleanly).
+    """
+    value = saved_tts_backend()
+    if value.startswith("plugin:"):
+        from backend.engines import tts_providers
+
+        if tts_providers.get(value) is not None:
+            return value
+    return native_tts_backend()
+
+
+def tts_plugin_provider():
+    """The active plugin TTS provider, or None when Piper / Kokoro is in use."""
+    from backend.engines import tts_providers
+
+    return tts_providers.get(tts_backend())
+
+
+def tts_backends() -> list[dict[str, Any]]:
+    """Choices for the Text-to-Speech backend picker: Piper, Kokoro, then every running plugin provider."""
+    from backend.engines import tts_providers
+
+    items: list[dict[str, Any]] = [{"id": "piper", "label": "Piper", "plugin": False},
+                                   {"id": "kokoro", "label": "Kokoro", "plugin": False}]
+    items.extend(provider.public() for provider in tts_providers.all_providers())
+    return items
 
 
 def _tts_value(name: str, backend: str) -> str:
@@ -117,9 +166,13 @@ def _tts_value(name: str, backend: str) -> str:
 
 def get_config(engine: str) -> dict[str, str]:
     if engine == "tts":
-        backend = tts_backend()
+        # v1.6.2g: "backend" stays the built-in backend (Piper / Kokoro) whose paths are used;
+        # "active_backend" is what TTS calls use (it may be a plugin backend).
+        backend = native_tts_backend()
         data = {name: _tts_value(name, backend) for name in TTS_SCOPED_KEYS}
         data["backend"] = backend
+        data["active_backend"] = tts_backend()
+        data["saved_backend"] = saved_tts_backend() or backend
         for scope in TTS_BACKENDS:
             for name in ("binary", "model"):
                 data[f"{scope}_{name}"] = _tts_value(name, scope)
@@ -172,11 +225,22 @@ def set_config(engine: str, patch: dict[str, Any]) -> dict[str, str]:
         raise ValueError("Unknown engine.")
     if patch.get("backend") is not None:
         backend = str(patch["backend"]).strip().lower()
-        if engine != "tts" or backend not in TTS_BACKENDS:
+        if engine != "tts":
             raise ValueError("Backend must be piper or kokoro (Text-to-Speech only).")
-        config.set_setting(_key(engine, "backend"), backend)
-    # Paths and extra args are stored per TTS backend (after any backend switch in this same patch).
-    target = tts_backend() if engine == "tts" else ""
+        if backend in TTS_BACKENDS:
+            config.set_setting(_key(engine, "backend"), backend)
+            config.set_setting(_key(engine, "native_backend"), backend)
+        elif backend.startswith("plugin:"):
+            from backend.engines import tts_providers
+
+            if tts_providers.get(backend) is None:
+                raise ValueError("That plugin Text-to-Speech backend is not available (enable its plugin first).")
+            config.set_setting(_key(engine, "native_backend"), native_tts_backend())
+            config.set_setting(_key(engine, "backend"), backend)
+        else:
+            raise ValueError("Backend must be piper, kokoro or an enabled plugin TTS backend.")
+    # Paths and extra args are stored per built-in TTS backend (after any backend switch in this same patch).
+    target = native_tts_backend() if engine == "tts" else ""
 
     def key(name: str) -> str:
         return _tts_key(name, target) if engine == "tts" else _key(engine, name)
@@ -328,6 +392,24 @@ def engine_status(engine: str) -> dict[str, Any]:
     if engine == "tts":
         status["backend"] = cfg["backend"]
         status["voices_file"] = str(voices_file) if voices_file else None
+        status["native_backend"] = cfg["backend"]
+        status["active_backend"] = cfg["active_backend"]
+        status["saved_backend"] = cfg["saved_backend"]
+        status["backends"] = tts_backends()
+        status["plugin_backend"] = False
+        status["fallback"] = False
+        provider = tts_plugin_provider()
+        native_label = "Kokoro" if cfg["backend"] == "kokoro" else "Piper"
+        if provider is not None:
+            status.update(
+                backend=provider.key, plugin_backend=True, plugin_id=provider.owner, backend_label=provider.label,
+                ready=True, can_install_binary=False, can_download_model=False,
+                message=f"Ready · served by the {provider.label} plugin ({provider.key})",
+            )
+        elif cfg["saved_backend"].startswith("plugin:"):
+            status["fallback"] = True
+            status["message"] = (f"The selected plugin backend ({cfg['saved_backend']}) is not running (plugin disabled or "
+                                 f"not loaded), so {native_label} is used until it is enabled again. {status['message']}")
     return status
 
 
