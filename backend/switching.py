@@ -713,6 +713,9 @@ def needs_swap(model: str | None, overrides: dict[str, Any]) -> bool:
     needle = str(model or "").strip()
     if not needle:
         return False
+    # v1.6.2f: wildcard names never trigger a swap, even if a library model name contains them.
+    if needle.lower() in {"default", "auto"}:
+        return False
     if serving_runtime(needle, overrides.get("server_id") or "", overrides.get("ctx_size")):
         return False
     return find_library_model(needle) is not None

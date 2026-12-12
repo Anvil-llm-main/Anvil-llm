@@ -59,10 +59,16 @@ def _remote_instances() -> list:
         return []
 
 
+WILDCARD_MODELS = frozenset({"default", "auto"})  # v1.6.2f
+
+
 def resolve_runtime(model: str | None = None):
     """Local instances first; then OpenAI endpoints hosted on cluster workers."""
     active = _active_instances()
     needle = str(model or "").strip()
+    # v1.6.2f: "default" / "auto" mean "whatever is loaded", like an empty model name.
+    if needle.lower() in WILDCARD_MODELS:
+        needle = ""
     if active and not needle:
         return active[0]
     for item in active:

@@ -69,7 +69,7 @@ if os.name == "nt":
 
     subprocess.Popen = _HiddenPopen  # type: ignore[misc]
 
-AGENT_VERSION = "1.3.1"  # 1.3.1: Windows worker folder = the folder anvil-worker.bat runs from (v1.6.1c)  # 1.3.0: rpc-server auto-update to the master build, "copy_model" (v1.6.1)  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
+AGENT_VERSION = "1.3.2"  # 1.3.2: no local rpc-server probe while a peer is connected (v1.6.2f)  # 1.3.1: Windows worker folder = the folder anvil-worker.bat runs from (v1.6.1c)  # 1.3.0: rpc-server auto-update to the master build, "copy_model" (v1.6.1)  # 1.2.0: understands the master's "clear_cache" command (v1.5.10i)
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 LLAMA_REPO = os.environ.get("ANVIL_LLAMA_REPO", "ggml-org/llama.cpp")
@@ -1325,9 +1325,15 @@ class RpcSupervisor:
     def state(self) -> dict:
         running = bool(self.proc and self.proc.poll() is None)
         pid = self.proc.pid if running and self.proc else None
-        connect = port_connect_state("127.0.0.1", self.port, 0.5) if running else "refused"
-        listening = connect == "open"
         peers = rpc_established_peers(pid, self.port) if running else []
+        # v1.6.2f (agent 1.3.2): while a client holds the RPC connection, skip the local
+        # connect-and-close probe. rpc-server logs every such probe ("Accepted client
+        # connection" / "recv returned 0") and it is pointless while a peer is connected.
+        if running and peers:
+            connect = "in_use"
+        else:
+            connect = port_connect_state("127.0.0.1", self.port, 0.5) if running else "refused"
+        listening = connect == "open"
         in_use = False
         if running and not listening:
             aged = (time.time() - self.started_at) >= 8 if self.started_at else False

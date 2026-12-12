@@ -22,7 +22,7 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
 
 Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-`GET /api/health` should return `{"status": "ok", "version": "1.6.2e"}` (the version of the build you are running).
+`GET /api/health` should return `{"status": "ok", "version": "1.6.2f"}` (the version of the build you are running).
 
 ### systemd
 
@@ -321,4 +321,4 @@ llama.cpp channels: *Stable* follows the `latest` GitHub release (`v1.1.x`, whos
 | v1.7 | Secure auth |
 | v1.8 | Dashboard self-update and `llama.cpp` core sync |
 
-(The table above was the original plan. The current release is v1.6.2e: see the highlights above and `CHANGELOG.md`.)
+(The table above was the original plan. The current release is v1.6.2f: see the highlights above and `CHANGELOG.md`.)

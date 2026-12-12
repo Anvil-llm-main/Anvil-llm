@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2f
+
+- /v1 routing: a request with `"model": "default"` or `"model": "auto"` (any case) is now served by whatever model is loaded on the first running instance (or the first cluster worker endpoint when nothing is running locally), the same as a request with no model name. Before, it returned 404 "No running instance is serving that model".
+- Model switching: `default` and `auto` never trigger a dynamic model swap, even if a library model name contains those words. Clients such as Home Assistant can send `default` to always use the loaded model.
+- Cluster workers (worker agent 1.3.2): while a client (the master) holds the rpc-server connection, the worker no longer opens and closes a local TCP probe to rpc-server on every heartbeat. Those probes showed up in `rpc-server.log` as "Accepted client connection" / "recv returned 0 (peer closed?)" every 2 seconds during active serving. The worker still reports rpc-server as running / in use, so it stays online. The worker picks up the new agent when `anvil_worker.py` is downloaded from the master again (re-run the worker installer or replace the file) and the worker is restarted.
+
 ## v1.6.2e
 
 - Dashboard → Telemetry → **Source**: picking a cluster worker now shows the same gauges and sparkline charts as This host (CPU, GPU, VRAM and System Memory), instead of plain tiles. The "Cluster worker …" heading and the status line (status, last seen, rpc) stay above the gauges.
