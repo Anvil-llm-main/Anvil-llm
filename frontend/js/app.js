@@ -373,6 +373,8 @@ function refreshSupervisionUi() {
   const max = document.getElementById("max-auto-restarts");
   if (max && document.activeElement !== max) max.value = String(appSettings.max_auto_restarts ?? 3);
   if (max) max.disabled = appSettings.auto_restart_enabled === false;
+  const nonstream = document.getElementById("nonstream-timeout");
+  if (nonstream && document.activeElement !== nonstream) nonstream.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -8332,6 +8334,18 @@ function init() {
     const value = Math.max(1, Math.min(16, Math.round(Number(event.target.value) || 8)));
     saveSettings({ download_connections: value }, `Downloads use ${value} connection${value === 1 ? "" : "s"}.`).catch((error) => {
       showToast(error.message || "Could not update settings.", "error");
+    });
+  });
+  document.getElementById("nonstream-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 30 || value > 86400) {
+      showToast("Non-streamed request timeout must be between 30 and 86400 seconds.", "error");
+      event.target.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
+      return;
+    }
+    saveSettings({ nonstream_timeout_seconds: value }, "Non-streamed request timeout set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
     });
   });
   document.getElementById("max-auto-restarts")?.addEventListener("change", (event) => {

@@ -849,7 +849,7 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn('[data-theme="high-contrast"] .radar-badge', css)
 
     def test_router_timeout_hotfix_kept(self):
-        self.assertIn("httpx.AsyncClient(timeout=600.0", (ROOT / "backend/runner/router.py").read_text())
+        self.assertIn("httpx.AsyncClient(timeout=limit", (ROOT / "backend/runner/router.py").read_text())  # v1.6.2i: limit is the adjustable setting, default 600
 
     def test_deploy_files(self):
         conf = (ROOT / "deploy/needrestart-99-anvil-llm.conf").read_text()

@@ -323,6 +323,23 @@ def _coerce_connections(value: object, default: int = 8) -> int:
     return count if DOWNLOAD_CONNECTIONS_MIN <= count <= DOWNLOAD_CONNECTIONS_MAX else default
 
 
+# v1.6.2i: how long a non-streamed /v1 request may wait for the running instance.
+NONSTREAM_TIMEOUT_DEFAULT = 600
+NONSTREAM_TIMEOUT_MIN = 30
+NONSTREAM_TIMEOUT_MAX = 86400
+
+
+def nonstream_timeout_seconds() -> int:
+    """Read on every request, so a change applies without a restart."""
+    try:
+        value = int(float(get_setting("nonstream_timeout_seconds", str(NONSTREAM_TIMEOUT_DEFAULT)) or NONSTREAM_TIMEOUT_DEFAULT))
+    except (TypeError, ValueError):
+        return NONSTREAM_TIMEOUT_DEFAULT
+    if not NONSTREAM_TIMEOUT_MIN <= value <= NONSTREAM_TIMEOUT_MAX:
+        return NONSTREAM_TIMEOUT_DEFAULT
+    return value
+
+
 def get_app_settings_light() -> dict:
     """Process-supervision settings (no hardware detection; cheap to call often)."""
     return {
@@ -331,6 +348,7 @@ def get_app_settings_light() -> dict:
         "max_auto_restarts": _coerce_restarts(get_setting("max_auto_restarts", "3"), 3),
         "radar_predownload_enabled": _as_bool(get_setting("radar_predownload_enabled", "true"), True),
         "download_connections": _coerce_connections(get_setting("download_connections", "8"), 8),
+        "nonstream_timeout_seconds": nonstream_timeout_seconds(),
     }
 
 
@@ -415,4 +433,15 @@ def update_app_settings(patch: dict) -> dict:
         if count < 0:
             raise ValueError(f"download_connections must be between {DOWNLOAD_CONNECTIONS_MIN} and {DOWNLOAD_CONNECTIONS_MAX}.")
         set_setting("download_connections", str(count))
+    if "nonstream_timeout_seconds" in patch:
+        raw = patch["nonstream_timeout_seconds"]
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = -1.0
+        if not value.is_integer() or not NONSTREAM_TIMEOUT_MIN <= value <= NONSTREAM_TIMEOUT_MAX:
+            raise ValueError(f"nonstream_timeout_seconds must be a whole number between {NONSTREAM_TIMEOUT_MIN} and {NONSTREAM_TIMEOUT_MAX}.")
+        set_setting("nonstream_timeout_seconds", str(int(value)))
     return get_app_settings()

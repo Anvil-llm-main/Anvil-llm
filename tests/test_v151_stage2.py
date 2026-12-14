@@ -632,7 +632,7 @@ class FrontendStage2Tests(unittest.TestCase):
     def test_v150_features_kept(self):
         self.assertIn("/licenses#license-gguf-radar", self.index)
         self.assertIn("instance-lan-bind", self.app)
-        self.assertIn("httpx.AsyncClient(timeout=600.0", (ROOT / "backend/runner/router.py").read_text())
+        self.assertIn("httpx.AsyncClient(timeout=limit", (ROOT / "backend/runner/router.py").read_text())  # v1.6.2i: limit is the adjustable setting, default 600
         self.assertTrue((ROOT / "backend/radar/LICENSE-gguf-radar").is_file())
         for theme in ("copper", "steel", "emerald", "high-contrast"):
             self.assertIn(f'[data-theme="{theme}"]', self.css)

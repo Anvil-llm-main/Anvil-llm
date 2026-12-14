@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.config import get_setting
-from backend import inflight, switching, throughput
+from backend import config, inflight, switching, throughput
 from backend.inference_key import require_inference_key
 from backend.runner.manager import active_runner, append_log, running_servers
 
@@ -145,7 +145,7 @@ async def _open_stream(runtime, path: str, body: dict[str, Any]):
     except Exception as exc:  # noqa: BLE001
         await client.aclose()
         _note_remote_failure(runtime, exc)
-        raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {_describe(exc)}") from exc
     if response.status_code >= 400:
         detail = await response.aread()
         await response.aclose()
@@ -191,9 +191,10 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
 
     try:
         started = time.perf_counter()
-        async with httpx.AsyncClient(timeout=600.0, follow_redirects=True) as client:
+        limit = float(config.nonstream_timeout_seconds())  # v1.6.2i: Settings > Servers & API
+        async with httpx.AsyncClient(timeout=limit, follow_redirects=True) as client:
             _bind_upstream(req, client)
-            response = await client.post(url, json=body, headers=headers, timeout=_request_timeout(runtime, 600.0))
+            response = await client.post(url, json=body, headers=headers, timeout=_request_timeout(runtime, limit))
             if response.status_code >= 400:
                 raise HTTPException(
                     status_code=response.status_code,
@@ -205,11 +206,27 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             return JSONResponse(data, status_code=response.status_code)
     except HTTPException:
         raise
+    except httpx.TimeoutException as exc:
+        _note_remote_failure(runtime, exc)
+        limit = config.nonstream_timeout_seconds()
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"Timed out after {limit} s waiting for the running instance "
+                "(non-streamed request; raise the limit in Settings > Servers & API or use stream: true)"
+            ),
+        ) from exc
     except Exception as exc:  # noqa: BLE001
         _note_remote_failure(runtime, exc)
-        raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {_describe(exc)}") from exc
     finally:
         inflight.finish(req)
+
+
+def _describe(exc: BaseException) -> str:
+    """The exception message, or its type name when the message is empty (e.g. httpx read timeouts)."""
+    text = str(exc).strip()
+    return text or type(exc).__name__
 
 
 def _emulated_chat(runtime, body: dict[str, Any]) -> dict[str, Any]:

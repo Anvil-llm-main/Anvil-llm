@@ -403,6 +403,7 @@ class SettingsUpdate(BaseModel):
     max_auto_restarts: int | None = None
     radar_predownload_enabled: bool | None = None
     download_connections: int | None = None
+    nonstream_timeout_seconds: int | None = None
 
 
 @app.get("/api/license")

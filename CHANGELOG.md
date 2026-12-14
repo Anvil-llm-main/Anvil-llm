@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2i
+
+- New setting **Non-streamed request timeout (seconds)** in Settings → Servers & API → Unified /v1 API Router (default 600, 30 to 86400). It is how long Anvil waits for the running instance to finish a non-streamed /v1 reply, including requests made by the plugin tool loop. Streamed requests have no overall limit and are not affected. Changes apply without a restart.
+- When a non-streamed request times out, the 502 error now says "Timed out after N s waiting for the running instance (non-streamed request; raise the limit in Settings > Servers & API or use stream: true)" instead of an empty "Could not reach the running instance: ". Other connection errors are unchanged, except that the exception type name is shown when the message is empty.
+
 ## v1.6.2h
 
 - New dashboard **Usage** card, directly under Token Throughput / Prompt Processing: three big numbers (tokens read, tokens written, money saved) in the theme accent colour with thin dividers. They roll up from 0 when the card first shows and roll smoothly to new values later (respects reduced-motion; stacks on narrow screens). Click it for the details panel: a per-client / model table, the example API prices, and a Reset totals button (with a confirm).

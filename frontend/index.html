@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2h" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2i" />
   </head>
   <body>
     <div class="app">
@@ -1312,6 +1312,11 @@
                 </label>
                 <p class="hint" id="unified-router-hint">The router is off. Enable it to use /v1/models and /v1/chat/completions.</p>
                 <p class="hint">CORS is enabled on /v1/*, so browser and mobile clients (e.g. Chatbox) can call it directly over your LAN.</p>
+                <label class="field field-compact">
+                  <span>Non-streamed request timeout (seconds)</span>
+                  <input type="number" id="nonstream-timeout" min="30" max="86400" step="1" value="600" inputmode="numeric" />
+                  <span class="hint">Streamed requests (stream: true) have no overall time limit. This only affects non-streamed replies, including plugin tool calls (30 to 86400 s, default 600).</span>
+                </label>
               </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
                 <header class="card-head">
@@ -2334,6 +2339,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2h"></script>
+    <script type="module" src="/js/app.js?v=1.6.2i"></script>
   </body>
 </html>
