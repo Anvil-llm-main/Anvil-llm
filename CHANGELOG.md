@@ -2,6 +2,14 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2h
+
+- New dashboard **Usage** card, directly under Token Throughput / Prompt Processing: three big numbers (tokens read, tokens written, money saved) in the theme accent colour with thin dividers. They roll up from 0 when the card first shows and roll smoothly to new values later (respects reduced-motion; stacks on narrow screens). Click it for the details panel: a per-client / model table, the example API prices, and a Reset totals button (with a confirm).
+- Lifetime token totals persist in the existing usage database and survive restarts. A new per-client breakdown (X-Anvil-Client header, otherwise the User-Agent) is kept per model from this build on, for streaming and non-streaming /v1 requests alike.
+- Savings counter: what the same tokens would cost on a paid API. Prices per 1M tokens and the currency symbol are settings (defaults are an example: Claude Sonnet-class, $3 input / $15 output).
+- New endpoints: GET /api/usage/stats (totals, savings, prices, per-client rows, live read/write tok/s; also readable with the status key), PUT /api/usage/prices. DELETE /api/usage/tokens now also clears the per-client table.
+- Each running server bar shows a small muted live read / write tok/s label (for example "↓ 420 · ↑ 38 tok/s") while a request is in progress.
+
 ## v1.6.2g
 
 - Plugin Text-to-Speech backends: a plugin can now offer its own TTS engine with `ctx.register_tts_provider(label, synthesize, list_voices=None, id=None, default_voice=None)` in `setup(ctx)`. While the plugin is enabled the backend (key `plugin:<plugin id>`) is listed in Multi-Modal Engines → Text-to-Speech → Backend next to Piper and Kokoro. When it is selected, `POST /v1/audio/speech`, the Speak test box, the Voice list and every plugin's `ctx.tts()` / `ctx.tts_voices()` (Telegram, Discord, Home Assistant bridge …) use it, and the card shows Ready without asking for a Piper or Kokoro install.

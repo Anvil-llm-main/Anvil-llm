@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2g" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2h" />
   </head>
   <body>
     <div class="app">
@@ -326,6 +326,14 @@
                     <p class="inflight-empty" id="inflight-empty">No requests in flight. Chat completions and image jobs show up here while they run.</p>
                   </div>
               </div>
+              <section class="usage-strip" id="usage-card" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="usage-modal" title="Open usage details" aria-label="Usage">
+                <h3 class="usage-title">Usage</h3>
+                <dl class="usage-stats">
+                  <div class="usage-stat"><dt>tokens read</dt><dd class="usage-number" id="usage-read" aria-live="off">0</dd></div>
+                  <div class="usage-stat"><dt>tokens written</dt><dd class="usage-number" id="usage-written" aria-live="off">0</dd></div>
+                  <div class="usage-stat"><dt>saved vs paid API</dt><dd class="usage-number" id="usage-saved" aria-live="off">$0.00</dd></div>
+                </dl>
+              </section>
               </article>
 
               <article class="card instance-card">
@@ -1979,6 +1987,41 @@
       </div>
     </div>
 
+    <div class="modal" id="usage-modal" hidden>
+      <div class="modal-backdrop" data-close-usage></div>
+      <div class="modal-dialog usage-dialog" role="dialog" aria-modal="true" aria-labelledby="usage-modal-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="usage-modal-title">Usage</h2>
+            <p class="card-kicker" id="usage-modal-summary">Loading…</p>
+            <p class="hint" id="usage-modal-live"></p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" id="usage-modal-close" data-close-usage aria-label="Close">Close</button>
+        </header>
+        <h3 class="usage-section">By client and model</h3>
+        <div class="table-scroll usage-table-wrap">
+          <table class="usage-table">
+            <thead><tr><th scope="col">Client</th><th scope="col">Model</th><th scope="col" class="num">Read</th><th scope="col" class="num">Written</th><th scope="col" class="num">Saved</th><th scope="col">Last used</th></tr></thead>
+            <tbody id="usage-clients-body"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="usage-modal-note"></p>
+        <h3 class="usage-section">Savings prices</h3>
+        <p class="hint" id="usage-price-label"></p>
+        <div class="usage-price-grid">
+          <label class="field"><span>Input per 1M tokens</span><input type="number" id="usage-price-input" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="field"><span>Output per 1M tokens</span><input type="number" id="usage-price-output" min="0" step="0.01" inputmode="decimal" /></label>
+          <label class="field"><span>Currency symbol</span><input type="text" id="usage-price-currency" maxlength="4" autocomplete="off" /></label>
+        </div>
+        <div class="btn-row modal-actions usage-actions">
+          <button type="button" class="btn btn-danger" id="usage-reset">Reset totals…</button>
+          <span class="usage-actions-spacer"></span>
+          <button type="button" class="btn btn-ghost" data-close-usage>Close</button>
+          <button type="button" class="btn btn-accent-outline" id="usage-prices-save">Save prices</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal" id="delete-models-modal" hidden>
       <div class="modal-backdrop" data-close-delete></div>
       <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-models-title">
@@ -2291,6 +2334,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2g"></script>
+    <script type="module" src="/js/app.js?v=1.6.2h"></script>
   </body>
 </html>

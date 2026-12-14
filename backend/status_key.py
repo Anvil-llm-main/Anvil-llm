@@ -22,6 +22,7 @@ STATUS_KEY_ALLOW_GET = frozenset({
     "/api/updates/status",
     "/api/updates/anvil/status",
     "/api/updates/overview",
+    "/api/usage/stats",
 })
 
 router = APIRouter(tags=["status-key"])

@@ -8541,3 +8541,173 @@ a.btn[hidden] {
 .telemetry-card.is-worker-source .throughput-strip { display: none; }
 .worker-telemetry .worker-status-line { margin: 0 0 8px; }
 .worker-telemetry .worker-metrics { flex: none; }
+
+/* ---- v1.6.2h: dashboard Usage card (theme variables only) ---- */
+.usage-strip {
+  display: block;
+  margin-top: 4px;
+  padding: 10px 4px 8px;
+  border-top: var(--border-width) solid var(--border);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.usage-strip:hover,
+.usage-strip:focus-visible {
+  background: var(--accent-softer);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.usage-title {
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.usage-stat {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 10px;
+  text-align: center;
+}
+
+.usage-stat + .usage-stat {
+  border-left: var(--border-width) solid var(--border);
+}
+
+.usage-number {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.usage-stat dt {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.usage-strip.is-live .usage-title::after {
+  content: " · live";
+  color: var(--accent);
+}
+
+@media (max-width: 560px) {
+  .usage-stats {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .usage-stat {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 4px 6px;
+    text-align: left;
+  }
+
+  .usage-stat + .usage-stat {
+    border-left: 0;
+    border-top: var(--border-width) solid var(--border);
+    padding-top: 8px;
+  }
+
+  .usage-number {
+    font-size: 22px;
+  }
+}
+
+.usage-dialog {
+  width: min(720px, 100%);
+}
+
+.usage-section {
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 10px 0 6px;
+}
+
+.usage-table-wrap {
+  overflow-x: auto;
+  max-height: 260px;
+  margin-bottom: 8px;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: var(--border-width) solid var(--border);
+  white-space: nowrap;
+}
+
+.usage-table th {
+  color: var(--text-muted);
+  font-weight: 550;
+}
+
+.usage-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-empty {
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+.usage-price-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.usage-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.usage-actions-spacer {
+  flex: 1 1 auto;
+}
+
+/* Server bar: live read / write tok/s of the request in progress */
+.instance-rw-chip {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.instance-rw-chip[hidden] {
+  display: none;
+}

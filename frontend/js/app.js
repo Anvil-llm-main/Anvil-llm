@@ -8,6 +8,7 @@ import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
 import { initTokenUsage } from "./token_usage.js";
+import { initUsageCard } from "./usage_card.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
 import { initPlugins } from "./plugins.js";
@@ -4228,13 +4229,33 @@ function paintServerLiveStats(serverId, stats) {
   el.replaceChildren(list);
 }
 
+/* v1.6.2h: compact live read / write tok/s of the request in progress on the server bar. */
+function paintServerRwChip(serverId, stats) {
+  const chip = document.querySelector('.instance-block[data-server-id="' + CSS.escape(serverId) + '"] [data-rw-chip]');
+  if (!chip) return;
+  const read = Number(stats?.prompt_tokens_per_sec) || 0;
+  const write = Number(stats?.tokens_per_sec) || 0;
+  const show = Boolean(stats && stats.available && stats.busy) && (read > 0 || write > 0);
+  chip.hidden = !show;
+  if (!show) {
+    chip.textContent = "";
+    chip.removeAttribute("title");
+    return;
+  }
+  chip.textContent = "↓ " + formatTps(read) + " · ↑ " + formatTps(write) + " tok/s";
+  chip.title = "Reading " + formatTps(read) + " tok/s · writing " + formatTps(write) + " tok/s";
+}
+
 function paintAllServerLiveStats(payload) {
   lastServerStats = payload && typeof payload === "object" ? payload : {};
   const ids = new Set([
     ...servers.map((server) => server.id),
     ...Object.keys(lastServerStats),
   ]);
-  ids.forEach((id) => paintServerLiveStats(id, lastServerStats[id]));
+  ids.forEach((id) => {
+    paintServerLiveStats(id, lastServerStats[id]);
+    paintServerRwChip(id, lastServerStats[id]);
+  });
 }
 
 async function pullServerLiveStats() {
@@ -4334,8 +4355,12 @@ function renderInstances() {
     rename.dataset.renameServer = server.id;
     rename.textContent = "Rename";
 
-    if (!locked) identity.append(dot, title, caps, rename);
-    else identity.append(dot, title, caps);
+    const rwChip = document.createElement("span");
+    rwChip.className = "instance-rw-chip";
+    rwChip.dataset.rwChip = "1";
+    rwChip.hidden = true;
+    if (!locked) identity.append(dot, title, caps, rename, rwChip);
+    else identity.append(dot, title, caps, rwChip);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
@@ -8441,6 +8466,7 @@ function loadDashboardData() {
     formatGb,
   });
   initTokenUsage({ api, showToast });
+  initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });
   initStage4({
     api,
     showToast,

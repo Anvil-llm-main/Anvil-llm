@@ -240,7 +240,7 @@ def record_generation(
     return tps
 
 
-def record_from_response(instance_id: str, payload: Any, elapsed: float, emulated: bool = False) -> float:
+def record_from_response(instance_id: str, payload: Any, elapsed: float, emulated: bool = False, client: str = "") -> float:
     """Record a non-streaming completion response (``timings`` first, ``usage`` + elapsed as fallback)."""
     predicted, prompt = timings_from_response(payload)
     usage = payload.get("usage") if isinstance(payload, dict) else None
@@ -257,7 +257,7 @@ def record_from_response(instance_id: str, payload: Any, elapsed: float, emulate
     if not emulated and (tokens or prompt_tokens):
         from backend import token_usage
 
-        token_usage.record(instance_id, prompt_tokens, tokens)
+        token_usage.record(instance_id, prompt_tokens, tokens, client=client)
     return record_generation(
         instance_id,
         completion_tokens=tokens,
@@ -271,8 +271,9 @@ def record_from_response(instance_id: str, payload: Any, elapsed: float, emulate
 class StreamTracker:
     """Feed raw SSE bytes from a streaming completion; keeps tok/s live and records at the end."""
 
-    def __init__(self, instance_id: str, emulated: bool = False) -> None:
+    def __init__(self, instance_id: str, emulated: bool = False, client: str = "") -> None:
         self.instance_id = instance_id
+        self.client = client
         self.emulated = emulated
         self._buffer = ""
         self._tokens = 0
@@ -343,7 +344,7 @@ class StreamTracker:
         if not self.emulated and (tokens or self._prompt_tokens):
             from backend import token_usage
 
-            token_usage.record(self.instance_id, self._prompt_tokens, tokens)
+            token_usage.record(self.instance_id, self._prompt_tokens, tokens, client=self.client)
         elapsed = 0.0
         if self._first_at is not None:
             elapsed = max(time.perf_counter() - self._first_at, 0.001)

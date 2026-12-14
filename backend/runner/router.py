@@ -160,7 +160,7 @@ def _bind_upstream(req, client, response=None):
 
 
 async def _relay(runtime, client, response, req=None):
-    tracker = throughput.StreamTracker(runtime.id, emulated=False)
+    tracker = throughput.StreamTracker(runtime.id, emulated=False, client=getattr(req, "client", "") or "")
     try:
         async for chunk in response.aiter_bytes():
             if req is not None and getattr(req, "cancelled", False):
@@ -200,7 +200,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
                     detail=response.text[:500] or "Upstream instance returned an error.",
                 )
             data = response.json()
-            throughput.record_from_response(runtime.id, data, time.perf_counter() - started)
+            throughput.record_from_response(runtime.id, data, time.perf_counter() - started, client=getattr(req, "client", "") or "")
             inflight.set_tokens(req, int(((data.get("usage") or {}) if isinstance(data, dict) else {}).get("completion_tokens") or 0))
             return JSONResponse(data, status_code=response.status_code)
     except HTTPException:
