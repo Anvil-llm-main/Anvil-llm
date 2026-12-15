@@ -559,6 +559,8 @@ async function onInstalledClick(event) {
   if (upd) return installFromCatalogue(upd.dataset.catInstall, upd);
   const btn = event.target.closest("[data-act]");
   if (!btn || btn.dataset.act === "toggle") return;
+  // v1.6.2l: buttons inside a plugin's own panel (e.g. MCP tools Edit / Reconnect / Remove) belong to that panel.
+  if (btn.closest(".plugin-panel")) return;
   const card = btn.closest("[data-plugin]");
   const p = (state.plugins || []).find((x) => x.id === card?.dataset.plugin);
   if (!p) return;
@@ -600,6 +602,8 @@ async function onInstalledClick(event) {
     if (cleanup) { try { cleanup(); } catch { /* ignore */ } mounted.delete(p.id); }
     return;
   }
+  // v1.6.2l: only the card's own box buttons open the extra box; ignore anything else instead of leaving "Loading…".
+  if (!["settings", "panel", "logs", "requirements"].includes(act)) return;
   box.hidden = false;
   box.dataset.open = act;
   card.classList.add("is-expanded");

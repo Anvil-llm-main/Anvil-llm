@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2l
+
+- Fixed: MCP tools panel Edit/Reconnect/Remove buttons were swallowed by the plugin card and left the panel stuck on 'Loading…'.
+
 ## v1.6.2k
 
 - New **Device** switch (CPU / GPU) in Settings > Speech-to-Text. GPU is only enabled when an NVIDIA / CUDA GPU is detected, and a GPU picker (GPU 0, GPU 1, ...) appears when GPU is chosen. The choice is saved (`stt_device`, `stt_gpu_index`); until it is chosen, behaviour is unchanged.
