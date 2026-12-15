@@ -8711,3 +8711,10 @@ a.btn[hidden] {
 .instance-rw-chip[hidden] {
   display: none;
 }
+
+
+/* v1.6.2j: Telemetry card temperature line */
+.telemetry-temps { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.telemetry-temps .temp-value.is-ok { color: var(--ok); }
+.telemetry-temps .temp-value.is-warm { color: var(--accent); }
+.telemetry-temps .temp-value.is-hot { color: var(--danger); }

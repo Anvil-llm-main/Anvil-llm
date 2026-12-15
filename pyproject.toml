@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-dash"
-version = "1.6.2i"
+version = "1.6.2j"
 description = "Local LLM server control panel for llama.cpp"
 readme = "README.md"
 requires-python = ">=3.11"

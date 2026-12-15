@@ -370,12 +370,16 @@ def llama_update_info(status: dict[str, Any] | None = None) -> dict[str, Any]:
             available = True
         elif latest_build and current_build:
             available = latest_build > current_build
+    repair = bool(payload.get("cuda_repair_needed"))
     return {
+        "newer": available,
+        "repair_needed": repair,
+        "cuda_warning": payload.get("cuda_warning"),
         "current": installed.get("version") or installed.get("label"),
         "current_build": current_build,
         "latest": release.get("tag") or None,
         "latest_build": latest_build,
-        "update_available": available,
+        "update_available": available or repair,
         "notes": release.get("notes") or "",
         "html_url": release.get("html_url") or "",
         "checked_at": payload.get("last_check"),
@@ -385,6 +389,24 @@ def llama_update_info(status: dict[str, Any] | None = None) -> dict[str, Any]:
 def notices(status: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     llama = llama_update_info(status)
+    if llama.get("repair_needed"):
+        out.append({
+            "component": "llama.cpp",
+            "key": "llama:cuda-runtime-missing",
+            "title": "llama.cpp CUDA runtime missing",
+            "detail": "The installed CUDA build has no CUDA runtime libraries, so models run on CPU. Click Update llama.cpp to fetch them.",
+            "notes": "",
+            "apply_url": "/api/updates/core/apply",
+        })
+    elif llama.get("cuda_warning"):
+        out.append({
+            "component": "llama.cpp",
+            "key": "llama:cuda-warning",
+            "title": "llama.cpp GPU check warning",
+            "detail": str(llama.get("cuda_warning")),
+            "notes": "",
+            "apply_url": "/api/updates/core/apply",
+        })
     if llama["update_available"]:
         out.append({
             "component": "llama.cpp",
@@ -944,6 +966,20 @@ async def rollback_anvil(*, restart: bool = True) -> dict[str, Any]:
         return {"ok": True, "from_version": __version__, "to_version": version, "restarting": restarting, "restart_required": not restarting}
 
 
+def core_reinstall_wanted() -> bool:
+    """True when the cached release offers a newer build or a different asset than last installed."""
+    info_available = False
+    try:
+        info_available = bool(llama_update_info().get("newer"))
+    except Exception:  # noqa: BLE001
+        pass
+    state = core._read_cuda_state()
+    asset = (((core._read_cache() or {}).get("release") or {}).get("asset") or {}).get("name")
+    if asset and state.get("asset") and asset != state.get("asset"):
+        return True
+    return info_available
+
+
 async def apply_core(*, restart_servers: bool = True) -> dict[str, Any]:
     """Stop real llama-server instances, swap the core (previous kept for rollback), restart them."""
     from backend import servers_store
@@ -953,6 +989,11 @@ async def apply_core(*, restart_servers: bool = True) -> dict[str, Any]:
     async with _apply_lock:
         if not (core._read_cache() or {}).get("release"):
             await core.updates_check()
+        # v1.6.2j: an installed CUDA build whose runtime (cudart) is missing is repaired in place.
+        if core.cuda_repair_needed() and not core_reinstall_wanted():
+            status = await core.repair_cuda_runtime()
+            _log("INFO", "llama.cpp CUDA runtime repair checked")
+            return {**status, "ok": True, "stopped": [], "restarted": [], "repaired": True}
         snapshot = snapshot_db("pre-core-update")
         stopped: list[str] = []
         if core._real_llama_running():

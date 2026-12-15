@@ -3167,6 +3167,25 @@ function aggregateTelemetryGpus(gpus) {
   };
 }
 
+// v1.6.2j: compact temperature line under the Telemetry subtitle (host GPUs, CPU sensors, plugin sensors).
+function renderTelemetryTemps(snapshot) {
+  const line = document.getElementById("telemetry-temps");
+  if (!line) return;
+  const temps = (snapshot?.temps || []).filter((t) => t && t.label && t.temp_c != null && Number.isFinite(Number(t.temp_c)));
+  line.replaceChildren();
+  line.hidden = temps.length === 0;
+  temps.forEach((t, i) => {
+    if (i) line.append(document.createTextNode(" · "));
+    const value = Number(t.temp_c);
+    const warn = Number.isFinite(Number(t.warn_c)) && t.warn_c != null ? Number(t.warn_c) : 70;
+    const crit = Number.isFinite(Number(t.crit_c)) && t.crit_c != null ? Number(t.crit_c) : 85;
+    const span = document.createElement("span");
+    span.className = `temp-value ${value >= crit ? "is-hot" : value >= warn ? "is-warm" : "is-ok"}`;
+    span.textContent = `${t.label} ${Math.round(value)}°C`;
+    line.append(span);
+  });
+}
+
 function selectedTelemetryGpuView(snapshot) {
   const gpus = snapshot?.gpus || [];
   if (!snapshot?.gpu_available || !gpus.length) {
@@ -3248,6 +3267,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     if (disk.total_gb) bits.push(`Disk ${disk.percent ?? 0}% of ${formatGb(disk.total_gb)}`);
     kicker.textContent = bits.join(" · ");
   }
+  renderTelemetryTemps(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
     setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected");

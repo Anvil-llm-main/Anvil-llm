@@ -254,3 +254,39 @@ def read_network() -> dict:
         "tx_mb_per_sec": round(tx_mbs, 5),
         "interfaces": ifaces,
     }
+
+
+def read_cpu_temps() -> list[dict]:
+    """v1.6.2j: CPU package temperatures from psutil (empty in most VMs)."""
+    if psutil is None or not hasattr(psutil, "sensors_temperatures"):
+        return []
+    try:
+        sensors = psutil.sensors_temperatures() or {}
+    except Exception:  # noqa: BLE001
+        return []
+    found = []
+    for chip in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+        for entry in sensors.get(chip, []) or []:
+            label = str(getattr(entry, "label", "") or "")
+            if chip != "coretemp" or label.lower().startswith("package"):
+                found.append(entry)
+    if not found:
+        cores = [e for chip in ("coretemp", "k10temp") for e in (sensors.get(chip, []) or [])]
+        if cores:
+            found = [max(cores, key=lambda e: float(getattr(e, "current", 0) or 0))]
+    out = []
+    for i, entry in enumerate(found, 1):
+        try:
+            temp = float(entry.current)
+        except (TypeError, ValueError):
+            continue
+        high = getattr(entry, "high", None)
+        crit = getattr(entry, "critical", None)
+        out.append({
+            "label": f"CPU{i}" if len(found) > 1 else "CPU",
+            "temp_c": round(temp, 1),
+            "warn_c": float(high) if high else 70.0,
+            "crit_c": float(crit) if crit else 85.0,
+            "source": "host",
+        })
+    return out

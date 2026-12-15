@@ -8,7 +8,7 @@ from collections import deque
 from backend import throughput
 from backend.telemetry import history as long_history
 from backend.telemetry.gpu import read_gpus
-from backend.telemetry.host import prime_cpu, read_host, read_network
+from backend.telemetry.host import prime_cpu, read_cpu_temps, read_host, read_network
 
 HISTORY_SECONDS = 60
 # Keep in step with frontend TELEMETRY_POLL_MS (1000). A Settings control will plug in later.
@@ -134,6 +134,7 @@ def take_snapshot() -> dict:
         "throughput": throughput.snapshot(),
         "network": read_network(),
         "worker_gpus": _worker_gpus(),
+        "temps": collect_temps(gpu.get("gpus") or []),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
     try:
@@ -255,3 +256,69 @@ async def stop_collector() -> None:
         except (asyncio.CancelledError, Exception):
             pass
     _subscribers.clear()
+
+
+# v1.6.2j: temperatures published by plugins (e.g. IPMI: CPU1, CPU2, Inlet, Exhaust).
+TEMPS_TTL_SECONDS = 60.0
+_plugin_temps: dict[str, dict] = {}
+
+
+def publish_plugin_temps(plugin_id: str, entries: list[dict]) -> int:
+    """Replace this plugin's temperature entries. They expire after TEMPS_TTL_SECONDS unless refreshed."""
+    clean = []
+    for item in entries or []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()[:32]
+        try:
+            temp = float(item.get("temp_c"))
+        except (TypeError, ValueError):
+            continue
+        if not label:
+            continue
+
+        def _num(key: str, default: float) -> float:
+            try:
+                return float(item.get(key))
+            except (TypeError, ValueError):
+                return default
+
+        clean.append({"label": label, "temp_c": round(temp, 1), "warn_c": _num("warn_c", 70.0), "crit_c": _num("crit_c", 85.0)})
+    _plugin_temps[str(plugin_id)] = {"at": time.time(), "entries": clean[:32]}
+    return len(clean)
+
+
+def clear_plugin_temps(plugin_id: str) -> None:
+    _plugin_temps.pop(str(plugin_id), None)
+
+
+def collect_temps(gpus: list[dict] | None = None) -> list[dict]:
+    """Host GPUs, then host CPU sensors, then fresh plugin entries (de-duplicated by label)."""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(entry: dict) -> None:
+        key = str(entry.get("label") or "").strip().lower()
+        if not key or key in seen or entry.get("temp_c") is None:
+            return
+        seen.add(key)
+        out.append(entry)
+
+    for gpu in gpus or []:
+        temp = gpu.get("temperature_c")
+        if temp is None:
+            continue
+        add({"label": f"GPU{gpu.get('index', len(out))}", "temp_c": temp, "warn_c": 70.0, "crit_c": 80.0, "source": "host"})
+    try:
+        for entry in read_cpu_temps():
+            add(entry)
+    except Exception:  # noqa: BLE001
+        pass
+    now = time.time()
+    for plugin_id, item in list(_plugin_temps.items()):
+        if now - float(item.get("at") or 0) > TEMPS_TTL_SECONDS:
+            _plugin_temps.pop(plugin_id, None)
+            continue
+        for entry in item.get("entries") or []:
+            add({**entry, "source": f"plugin:{plugin_id}"})
+    return out

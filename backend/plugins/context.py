@@ -176,6 +176,17 @@ class _Status:
         self._ctx._need("servers.read")
         return await asyncio.to_thread(bridge.workers_status)
 
+    def publish_temps(self, entries: list[dict]) -> int:
+        """v1.6.2j: show temperatures on the dashboard Telemetry card.
+
+        ``entries``: ``[{"label": "Inlet", "temp_c": 22, "warn_c": 35, "crit_c": 42}, ...]``.
+        Entries expire about 60 s after the last publish unless refreshed. Needs ``status``.
+        """
+        self._ctx._need("status")
+        from backend.telemetry import collector
+
+        return collector.publish_plugin_temps(self._ctx._record.id, list(entries or []))
+
 
 class _Servers:
     def __init__(self, ctx: "PluginContext") -> None:

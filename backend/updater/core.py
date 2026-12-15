@@ -7,6 +7,8 @@ import os
 import re
 import shutil
 import tarfile
+import logging
+import zipfile
 import time
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from backend.config import default_data_dir, get_app_settings
 from backend.runner.dev_emulator import is_enabled as emulator_enabled
 from backend.runner.manager import running_servers
 from backend.system import detect_backend
+from backend.updater import platform as _platform
 from backend.updater.platform import detect_host_platform, pick_release_asset
 
 router = APIRouter(prefix="/api/updates", tags=["updates"])
@@ -27,6 +30,7 @@ GITHUB_DEFAULT = "https://api.github.com"
 REPO = "ggml-org/llama.cpp"
 CACHE_NAME = "latest.json"
 USER_AGENT = f"Anvil-LLM/{__version__}"
+log = logging.getLogger("anvil-llm.updater")
 
 
 def github_base() -> str:
@@ -126,6 +130,10 @@ def _write_cache(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _driver_cuda(backend: str) -> tuple[int, int] | None:
+    return _platform.driver_cuda_version() if str(backend or "").lower() == "cuda" else None
+
+
 def pick_linux_asset(
     assets: list[dict[str, Any]],
     backend: str,
@@ -142,13 +150,14 @@ def pick_linux_asset(
         os_name="linux",
         arch=arch or host["arch"],
         backend=host["backend"],
+        driver_cuda=_driver_cuda(host["backend"]),
     )
 
 
 def pick_host_asset(assets: list[dict[str, Any]], backend: str | None = None) -> dict[str, Any] | None:
     """Pick a llama.cpp release asset for this host's OS, arch and GPU/CPU backend."""
     host = host_update_platform(backend)
-    return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"])
+    return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"], driver_cuda=_driver_cuda(host["backend"]))
 
 
 def summarize_notes(body: str, *, limit: int = 600) -> str:
@@ -198,6 +207,8 @@ def _status_payload(cache: dict[str, Any] | None = None) -> dict[str, Any]:
         "staged_available": any(paths["staged"].glob("*")) if paths["staged"].is_dir() else False,
         "emulator_enabled": emulator,
         "swap_blocked": _real_llama_running(),
+        "cuda_warning": _read_cuda_state().get("warning"),
+        "cuda_repair_needed": cuda_repair_needed(),
     }
 
 
@@ -269,7 +280,7 @@ async def _resolve_build(
     host = host or host_update_platform(backend)
 
     def _pick(assets: list[dict[str, Any]]) -> dict[str, Any] | None:
-        return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"])
+        return pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend=host["backend"], driver_cuda=_driver_cuda(host["backend"]))
 
     assets = list(latest.get("assets") or [])
     asset = _pick(assets)
@@ -314,7 +325,7 @@ async def _resolve_nightly(
     for item in response.json() or []:
         if not isinstance(item, dict) or not re.fullmatch(r"b\d+", str(item.get("tag_name") or "")):
             continue
-        asset = pick_release_asset(list(item.get("assets") or []), os_name=host["os"], arch=host["arch"], backend=host["backend"])
+        asset = pick_release_asset(list(item.get("assets") or []), os_name=host["os"], arch=host["arch"], backend=host["backend"], driver_cuda=_driver_cuda(host["backend"]))
         if asset:
             return item, asset
     return {}, None
@@ -322,6 +333,301 @@ async def _resolve_nightly(
 
 class StageBody(BaseModel):
     url: str | None = Field(default=None, max_length=2000)
+
+
+# --------------------------------------------------------------------------------------------
+# v1.6.2j: CUDA runtime (cudart) for llama.cpp CUDA builds
+# --------------------------------------------------------------------------------------------
+CUDA_STATE_NAME = "cuda-state.json"
+
+
+def _log(level: str, message: str) -> None:
+    try:
+        from backend.updater.anvil import _log as anvil_log
+
+        anvil_log(level, message)
+    except Exception:  # noqa: BLE001
+        pass
+    (log.warning if level == "WARN" else log.info)(message)
+
+
+def _cuda_state_path() -> Path:
+    return core_root() / CUDA_STATE_NAME
+
+
+def _read_cuda_state() -> dict[str, Any]:
+    try:
+        data = json.loads(_cuda_state_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_cuda_state(state: dict[str, Any]) -> None:
+    try:
+        _ensure_root()
+        _cuda_state_path().write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _find_binary_in(root: Path) -> Path | None:
+    if not root.is_dir():
+        return None
+    for name in ("llama-server", "llama-server.exe"):
+        for path in sorted(root.rglob(name)):
+            if path.is_file():
+                return path
+    return None
+
+
+def _is_cuda_install(bin_dir: Path) -> bool:
+    try:
+        names = [p.name.lower() for p in bin_dir.iterdir()]
+    except OSError:
+        return False
+    return any("ggml-cuda" in n for n in names)
+
+
+def _runtime_lib_present(bin_dir: Path) -> bool:
+    """True when the CUDA runtime library sits next to llama-server."""
+    try:
+        names = [p.name.lower() for p in bin_dir.iterdir()]
+    except OSError:
+        return False
+    return any(n.startswith("libcudart.so") or (n.startswith("cudart64") and n.endswith(".dll")) for n in names)
+
+
+def _installed_cuda_major(bin_dir: Path) -> int | None:
+    try:
+        for p in bin_dir.iterdir():
+            m = re.match(r"(?:libcudart\.so\.|cudart64_)(\d+)", p.name.lower())
+            if m:
+                return int(m.group(1))
+    except OSError:
+        pass
+    return None
+
+
+def cuda_repair_needed() -> bool:
+    """Installed core is a CUDA build but its CUDA runtime libraries are missing."""
+    binary = _find_binary_in(_paths()["current"])
+    if not binary:
+        return False
+    return _is_cuda_install(binary.parent) and not _runtime_lib_present(binary.parent)
+
+
+def pick_cudart_asset(
+    assets: list[dict[str, Any]],
+    *,
+    os_name: str,
+    arch: str,
+    cuda_version: tuple[int, int] | None = None,
+    cuda_major: int | None = None,
+) -> dict[str, Any] | None:
+    """The cudart archive for this OS/arch and CUDA version (exact version preferred, else same major)."""
+    best = None
+    best_key: tuple[int, ...] = ()
+    for item in assets or []:
+        name = str(item.get("name") or "")
+        if not _platform.is_cudart_asset(name) or not name.lower().endswith((".tar.gz", ".tgz", ".zip")):
+            continue
+        if _platform.asset_os(name) != _platform.normalize_os(os_name):
+            continue
+        if _platform.asset_arch(name) != _platform.normalize_arch(arch):
+            continue
+        ver = _platform.cuda_asset_version(name)
+        if cuda_version and cuda_version != (0, 0):
+            if ver == tuple(cuda_version):
+                key = (3, 0, 0)
+            elif ver[0] == cuda_version[0]:
+                key = (2, -abs(ver[1] - cuda_version[1]), 0)
+            else:
+                continue
+        elif cuda_major:
+            key = (2 if ver[0] == cuda_major else 1, ver[0] if ver[0] != cuda_major else 0, ver[1])
+        else:
+            key = (1, ver[0], ver[1])
+        if best is None or key > best_key:
+            best, best_key = item, key
+    return best
+
+
+def _extract_runtime(archive: Path, bin_dir: Path) -> int:
+    """Copy the runtime libraries from a cudart archive flat into ``bin_dir``. Returns files copied."""
+    copied = 0
+    if tarfile.is_tarfile(archive):
+        with tarfile.open(archive, "r:*") as handle:
+            for member in handle.getmembers():
+                if not (member.isfile() or member.issym() or member.islnk()):
+                    continue
+                name = Path(member.name).name
+                if not name or name.startswith("."):
+                    continue
+                src = handle.extractfile(member) if member.isfile() else None
+                if src is None and member.issym():
+                    # symlink: copy the target file's content if it is inside the archive
+                    target = str(Path(member.name).parent / member.linkname)
+                    try:
+                        src = handle.extractfile(target)
+                    except KeyError:
+                        src = None
+                elif src is None and member.islnk():
+                    try:
+                        src = handle.extractfile(member.linkname)
+                    except KeyError:
+                        src = None
+                if src is None:
+                    continue
+                with src, open(bin_dir / name, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.chmod(bin_dir / name, 0o755)
+                copied += 1
+        return copied
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            name = Path(info.filename).name
+            if not name:
+                continue
+            with zf.open(info) as src, open(bin_dir / name, "wb") as out:
+                shutil.copyfileobj(src, out)
+            copied += 1
+    return copied
+
+
+async def _download(client: httpx.AsyncClient, url: str, dest: Path, expected: int = 0) -> None:
+    async with client.stream("GET", url) as response:
+        response.raise_for_status()
+        with open(dest, "wb") as handle:
+            async for chunk in response.aiter_bytes(1024 * 64):
+                handle.write(chunk)
+    if expected and dest.stat().st_size != expected:
+        raise OSError(f"downloaded size of {dest.name} did not match the release asset")
+
+
+async def _fetch_release_assets(client: httpx.AsyncClient, tag: str) -> list[dict[str, Any]]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    if tag:
+        response = await client.get(f"{github_base()}/repos/{REPO}/releases/tags/{tag}", headers=headers)
+        if response.status_code == 200:
+            return list((response.json() or {}).get("assets") or [])
+    response = await client.get(f"{github_base()}/repos/{REPO}/releases/latest", headers=headers)
+    response.raise_for_status()
+    return list((response.json() or {}).get("assets") or [])
+
+
+async def install_cuda_runtime(
+    client: httpx.AsyncClient,
+    bin_dir: Path,
+    *,
+    assets: list[dict[str, Any]],
+    build_name: str | None,
+    work: Path,
+) -> str | None:
+    """Download and unpack the matching cudart archive into ``bin_dir``. Returns a warning or None."""
+    host = host_update_platform("cuda")
+    version = _platform.cuda_asset_version(build_name or "") if build_name else None
+    runtime = pick_cudart_asset(
+        assets,
+        os_name=host["os"],
+        arch=host["arch"],
+        cuda_version=version,
+        cuda_major=_installed_cuda_major(bin_dir),
+    )
+    if not runtime:
+        msg = f"No matching CUDA runtime (cudart) download was found for {build_name or 'the installed CUDA build'}; llama.cpp may fall back to CPU."
+        _log("WARN", msg)
+        return msg
+    name = Path(str(runtime.get("name"))).name
+    archive = work / name
+    try:
+        await _download(client, runtime.get("browser_download_url") or runtime.get("url") or "", archive, int(runtime.get("size") or 0))
+        copied = _extract_runtime(archive, bin_dir)
+    except Exception as exc:  # noqa: BLE001
+        msg = f"Could not install the CUDA runtime {name}: {exc}"
+        _log("WARN", msg)
+        return msg
+    finally:
+        archive.unlink(missing_ok=True)
+    if not copied or not _runtime_lib_present(bin_dir):
+        msg = f"CUDA runtime {name} was unpacked but libcudart is still missing next to llama-server."
+        _log("WARN", msg)
+        return msg
+    _log("INFO", f"installed CUDA runtime {name} ({copied} files) into {bin_dir}")
+    return None
+
+
+def check_cuda_devices(binary: Path) -> tuple[bool, str]:
+    """Run ``llama-server --list-devices`` and report whether a CUDA device is listed."""
+    import subprocess
+
+    env = os.environ.copy()
+    lib_dir = str(binary.parent)
+    env["LD_LIBRARY_PATH"] = lib_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    env["PATH"] = lib_dir + os.pathsep + env.get("PATH", "")
+    try:
+        proc = subprocess.run([str(binary), "--list-devices"], capture_output=True, text=True, timeout=30, check=False, env=env, cwd=lib_dir)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"could not run llama-server --list-devices: {exc}"
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    devices = [line.strip() for line in text.splitlines() if re.match(r"^\s*CUDA\d+", line)]
+    if devices:
+        return True, "; ".join(devices)[:300]
+    missing = [line.strip() for line in text.splitlines() if "not found" in line or "failed to load" in line.lower()]
+    return False, (missing[0] if missing else "llama-server --list-devices listed no CUDA device")[:300]
+
+
+async def finish_cuda_install(
+    root: Path,
+    *,
+    asset_name: str | None,
+    tag: str = "",
+    assets: list[dict[str, Any]] | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """After a core swap: add cudart when the CUDA build needs it, then verify the GPUs are seen."""
+    binary = _find_binary_in(root)
+    state: dict[str, Any] = {"backend": resolve_gpu_backend(), "asset": asset_name, "warning": None, "devices": None}
+    if not binary or not _is_cuda_install(binary.parent):
+        if state["backend"] == "cuda" and binary:
+            state["warning"] = "GPU backend is CUDA but the installed llama.cpp core is not a CUDA build; models will run on CPU."
+            _log("WARN", state["warning"])
+        _write_cuda_state(state)
+        return state
+    warnings: list[str] = []
+    own_client = client is None
+    if own_client:
+        client = httpx.AsyncClient(timeout=120.0, follow_redirects=True)
+    try:
+        if not _runtime_lib_present(binary.parent):
+            if assets is None:
+                try:
+                    assets = await _fetch_release_assets(client, tag)
+                except Exception as exc:  # noqa: BLE001
+                    assets = []
+                    warnings.append(f"Could not list llama.cpp release files to fetch the CUDA runtime: {exc}")
+            work = _ensure_root()["staged"]
+            work.mkdir(parents=True, exist_ok=True)
+            warn = await install_cuda_runtime(client, binary.parent, assets=assets or [], build_name=asset_name, work=work)
+            if warn:
+                warnings.append(warn)
+    finally:
+        if own_client:
+            await client.aclose()
+    import asyncio
+
+    ok, detail = await asyncio.to_thread(check_cuda_devices, binary)
+    state["devices"] = detail
+    if ok:
+        _log("INFO", f"llama.cpp CUDA check OK: {detail}")
+    else:
+        warnings.append(f"llama.cpp CUDA build installed but no CUDA GPU was detected ({detail}); models will run on CPU.")
+        _log("WARN", warnings[-1])
+    state["warning"] = " ".join(warnings) or None
+    _write_cuda_state(state)
+    return state
 
 
 def _safe_extract(archive: Path, dest: Path) -> None:
@@ -344,6 +650,20 @@ async def updates_stage(body: StageBody | None = None) -> dict:
     if not url or not str(url).startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="Check for updates first so a matching OS/arch/backend asset can be selected.")
     paths = _ensure_root()
+    # v1.6.2j: re-check the cached choice for CUDA (it may predate this version or a driver change).
+    if not (body and body.url) and resolve_gpu_backend() == "cuda" and (release or {}).get("tag"):
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+                fresh = await _fetch_release_assets(client, str(release.get("tag") or ""))
+            host = host_update_platform("cuda")
+            picked = pick_release_asset(fresh, os_name=host["os"], arch=host["arch"], backend="cuda",
+                                       driver_cuda=_platform.driver_cuda_version())
+            if picked:
+                asset = {"name": picked.get("name"), "size": int(picked.get("size") or 0),
+                         "url": picked.get("browser_download_url") or picked.get("url") or ""}
+                url = asset["url"]
+        except Exception as exc:  # noqa: BLE001
+            _log("WARN", f"could not re-check the CUDA llama.cpp asset, using the cached choice: {exc}")
     if paths["staged"].exists():
         shutil.rmtree(paths["staged"], ignore_errors=True)
     paths["staged"].mkdir(parents=True, exist_ok=True)
@@ -376,6 +696,15 @@ async def updates_stage(body: StageBody | None = None) -> dict:
             shutil.rmtree(paths["previous"], ignore_errors=True)
         paths["current"].replace(paths["previous"])
     unpacked.replace(paths["current"])
+    # v1.6.2j: CUDA builds need the separate cudart runtime archive next to llama-server.
+    try:
+        await finish_cuda_install(
+            paths["current"],
+            asset_name=(asset or {}).get("name") or Path(str(filename)).name,
+            tag=str((release or {}).get("tag") or ""),
+        )
+    except Exception as exc:  # noqa: BLE001 - never fail the install over the runtime check
+        _log("WARN", f"CUDA runtime check after llama.cpp install failed: {exc}")
     return _status_payload()
 
 
@@ -395,3 +724,49 @@ def updates_rollback() -> dict:
     if staged_swap.exists():
         staged_swap.replace(paths["previous"])
     return _status_payload()
+
+
+async def repair_cuda_runtime() -> dict[str, Any]:
+    """v1.6.2j: fetch the missing CUDA runtime for the installed CUDA build, in place."""
+    paths = _ensure_root()
+    binary = _find_binary_in(paths["current"])
+    if not binary or not _is_cuda_install(binary.parent):
+        return _status_payload()
+    tag = str(((_read_cache() or {}).get("release") or {}).get("tag") or "")
+    build = None
+    try:
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            assets = await _fetch_release_assets(client, tag)
+            host = host_update_platform("cuda")
+            builds = [a for a in assets if not _platform.is_cudart_asset(str(a.get("name") or ""))
+                      and _platform.asset_matches(str(a.get("name") or ""), os_name=host["os"], arch=host["arch"], backend="cuda")]
+            # The installed build's CUDA version is unknown until cudart is present; match by the
+            # libcudart soname libggml-cuda needs when possible, else the driver-preferred build.
+            need = _needed_cudart_major(binary.parent)
+            if need:
+                builds = [a for a in builds if _platform.cuda_asset_version(str(a.get("name")))[0] == need] or builds
+            else:
+                picked = pick_release_asset(assets, os_name=host["os"], arch=host["arch"], backend="cuda",
+                                           driver_cuda=_platform.driver_cuda_version())
+                builds = [picked] if picked else builds
+            if len(builds) == 1:
+                build = str(builds[0].get("name"))
+            await finish_cuda_install(paths["current"], asset_name=build, tag=tag, assets=assets, client=client)
+    except Exception as exc:  # noqa: BLE001
+        _log("WARN", f"CUDA runtime repair failed: {exc}")
+    return _status_payload()
+
+
+def _needed_cudart_major(bin_dir: Path) -> int | None:
+    """CUDA major that libggml-cuda links against (from its DT_NEEDED libcudart.so.N)."""
+    import subprocess
+
+    libs = sorted(bin_dir.glob("*ggml-cuda*"))
+    if not libs:
+        return None
+    try:
+        out = subprocess.run(["ldd", str(libs[0])], capture_output=True, text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"libcudart\.so\.(\d+)", out or "")
+    return int(m.group(1)) if m else None

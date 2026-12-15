@@ -364,6 +364,48 @@ def _cuda_version(name: str) -> tuple[int, int]:
     return (int(match.group(1)), int(match.group(2) or 0))
 
 
+def cuda_asset_version(name: str) -> tuple[int, int]:
+    """v1.6.2j: CUDA toolkit version in an asset name, e.g. ``cuda-12.8`` -> (12, 8)."""
+    return _cuda_version(name)
+
+
+def is_cudart_asset(name: str) -> bool:
+    """v1.6.2j: the separate CUDA runtime archive (``cudart-llama-...``), not a llama.cpp build."""
+    return has_token(name or "", "cudart")
+
+
+def driver_cuda_version() -> tuple[int, int] | None:
+    """v1.6.2j: highest CUDA version the installed NVIDIA driver supports (``nvidia-smi`` header)."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    try:
+        proc = subprocess.run([exe], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", (proc.stdout or "") + (proc.stderr or ""))
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def cuda_preference(version: tuple[int, int], driver: tuple[int, int] | None) -> tuple[int, ...]:
+    """v1.6.2j: sort key (higher is better) for a CUDA build version given the driver's CUDA version.
+
+    CUDA has major-version compatibility, so a build is safe when its major <= the driver's major.
+    Among safe builds, prefer one whose version is <= the driver's (highest first), then a newer
+    minor of the same major (lowest first). Without a driver version keep the old order (highest).
+    """
+    if driver is None:
+        return (1, version[0], version[1])
+    if version[0] > driver[0]:
+        return (0, -version[0], -version[1])  # newer major than the driver: last resort, lowest first
+    if version <= driver:
+        return (2, version[0], version[1])
+    return (1, -version[0], -version[1])
+
+
 def _score_asset(name: str, backend: str) -> tuple[int, int, int, int, int]:
     """Higher is better: quality, CUDA version, newer compatible Ubuntu, simpler names."""
     quality = 3
@@ -431,6 +473,7 @@ def pick_release_asset(
     host_ubuntu: tuple[int, int] | None = None,
     host_glibc: tuple[int, int] | None = None,
     check_os_version: bool = True,
+    driver_cuda: tuple[int, int] | None = None,
 ) -> dict[str, Any] | None:
     """Pick the GitHub release asset that strictly matches ``(os, arch, backend)``.
 
@@ -449,6 +492,8 @@ def pick_release_asset(
     ranked: list[tuple[tuple[int, ...], dict[str, Any]]] = []
     for item in assets or []:
         name = str(item.get("name") or "")
+        if is_cudart_asset(name):
+            continue  # v1.6.2j: runtime pack, fetched separately by the llama.cpp core updater
         if not asset_matches(
             name,
             os_name=os_name,
@@ -459,7 +504,11 @@ def pick_release_asset(
             check_os_version=check_os_version,
         ):
             continue
-        ranked.append((_score_asset(name, backend), item))
+        score: tuple[int, ...] = _score_asset(name, backend)
+        if backend == "cuda" and driver_cuda is not None:
+            quality, _, _, ubuntu_score, simplicity = score
+            score = (quality, *cuda_preference(_cuda_version(name), driver_cuda), ubuntu_score, simplicity)
+        ranked.append((score, item))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
     chosen = ranked[0][1] if ranked else None
     if chosen:

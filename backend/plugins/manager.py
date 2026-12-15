@@ -505,9 +505,19 @@ class PluginManager:
                 with contextlib.suppress(BaseException):
                     await ctx._shutdown()
             self._drop_tts_providers(plugin_id)
+            self._drop_temps(plugin_id)
             rec.ctx = None
             rec.private_app = rec.public_app = None
             self._purge_modules(rec.module_prefix)
+
+    def _drop_temps(self, plugin_id: str) -> None:
+        """v1.6.2j: a stopped plugin's published temperatures leave the Telemetry card."""
+        try:
+            from backend.telemetry import collector
+
+            collector.clear_plugin_temps(plugin_id)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _drop_tts_providers(self, plugin_id: str) -> None:
         """v1.6.2g: a stopped / disabled / reloading plugin's TTS backends leave the picker straight away."""
@@ -552,6 +562,7 @@ class PluginManager:
         with contextlib.suppress(BaseException):
             await ctx._shutdown()
         self._drop_tts_providers(plugin_id)
+        self._drop_temps(plugin_id)
         rec.ctx = None
         rec.private_app = rec.public_app = None
         rec._module = None  # type: ignore[attr-defined]

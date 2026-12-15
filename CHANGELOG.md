@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2j
+
+- Fixed: the llama.cpp updater installed the CUDA build without its separate CUDA runtime (cudart) download, so `libggml-cuda` could not load `libcudart`/`libcublas` and models quietly ran on the CPU. When the chosen build is a CUDA build, the updater now also downloads the matching `cudart-*` archive (same CUDA version, OS and arch; Linux and Windows) and puts its libraries next to `llama-server`. If no matching runtime is found, it logs a clear warning.
+- The updater now reads the CUDA version the NVIDIA driver supports (`nvidia-smi`) and prefers the highest CUDA build that is not newer than it, so a driver that reports CUDA 13.0 gets the CUDA 12.8 build rather than 13.5. If the driver version cannot be read, the previous choice is kept.
+- After installing a CUDA build, Anvil runs `llama-server --list-devices`. If no CUDA GPU is listed, a warning is shown in the Updates notices and logged instead of silently using the CPU. The install itself still succeeds.
+- An existing CUDA install that is missing its runtime shows **Update llama.cpp** (and a "CUDA runtime missing" notice). Clicking it fetches the matching runtime in place. Auto-update does the same repair.
+- New compact temperature line under the Telemetry card subtitle, e.g. `GPU0 35°C · GPU1 39°C · CPU1 48°C · Inlet 22°C`. It lists the host GPUs and any CPU sensors the host exposes, plus temperatures published by plugins. Each value is green when good, amber when warm and red when near its limit (GPUs: amber from 70°C, red from 80°C; CPUs: amber from 70°C, red from 85°C, or the sensor's own limits). Missing values are hidden, and so is the line when there are no temperatures. It updates with the live telemetry.
+- New plugin hook `ctx.status.publish_temps([{label, temp_c, warn_c, crit_c}])` (permission `status`) adds temperatures to that line. Entries are de-duplicated by label and disappear about 60 s after the last publish, or when the plugin stops.
+
 ## v1.6.2i
 
 - New setting **Non-streamed request timeout (seconds)** in Settings → Servers & API → Unified /v1 API Router (default 600, 30 to 86400). It is how long Anvil waits for the running instance to finish a non-streamed /v1 reply, including requests made by the plugin tool loop. Streamed requests have no overall limit and are not affected. Changes apply without a restart.
