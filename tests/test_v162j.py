@@ -25,11 +25,11 @@ def pick(os_name, backend, driver=None, arch="x86_64"):
 
 
 def test_version_162j():
-    assert backend.__version__ == "1.6.2j"
-    assert 'version = "1.6.2j"' in (ROOT / "pyproject.toml").read_text()
+    assert backend.__version__.startswith("1.6.2")
+    assert 'version = "1.6.2' in (ROOT / "pyproject.toml").read_text()
     assert "## v1.6.2j" in (ROOT / "CHANGELOG.md").read_text()
     html = (ROOT / "frontend" / "index.html").read_text()
-    assert "app.js?v=1.6.2j" in html and 'id="telemetry-temps"' in html
+    assert "app.js?v=1.6.2" in html and 'id="telemetry-temps"' in html
 
 
 def test_cuda_choice_by_driver_version():

@@ -2079,6 +2079,18 @@ input:disabled {
   color: var(--text-muted);
 }
 
+.stt-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+
+.stt-device .field-full {
+  flex: 1 1 100%;
+}
+
 .segmented {
   display: flex;
   flex-wrap: wrap;

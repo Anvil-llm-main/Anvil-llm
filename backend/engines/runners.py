@@ -150,13 +150,14 @@ def _save_job_image(job: dict[str, Any], result: dict[str, Any], *, source: str 
         result["saved"] = saved
 
 
-async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = None, cwd: str | None = None) -> tuple[int, bytes, bytes]:
+async def _run(argv: list[str], *, timeout: float | None, stdin: bytes | None = None, cwd: str | None = None, env: dict[str, str] | None = None) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
+        env={**os.environ, **env} if env else None,
     )
     job = _current_image_job.get()
     if job is not None:
@@ -778,10 +779,15 @@ async def transcribe(audio: bytes, filename: str = "audio.wav", *, language: str
         raise HTTPException(status_code=400, detail="An audio file is required (form field 'file').")
     if len(audio) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio file is too large (50 MB max).")
-    binary = registry.find_binary("stt")
+    from backend.engines import stt_device
+
+    plan = stt_device.plan_run()
+    binary = plan.binary if plan else None
     model = registry.find_model("stt")
     if not binary or not model:
         raise _not_ready("stt")
+    if plan.warning:
+        stt_device.set_notice(plan.warning)
     suffix = Path(filename or "audio.wav").suffix.lower() or ".wav"
     if suffix not in {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".webm", ".mp4", ".mpeg", ".mpga", ".oga", ".opus"}:
         suffix = ".wav"
@@ -799,7 +805,20 @@ async def transcribe(audio: bytes, filename: str = "audio.wav", *, language: str
             if prompt:
                 argv.extend(["--prompt", prompt[:800]])
             argv.extend(_extra("stt"))
-            code, out, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name)
+            code, out, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name, env=plan.env)
+            if code != 0 and plan.env.get("CUDA_VISIBLE_DEVICES") and plan.kind != "cpu":
+                # v1.6.2k: the GPU run failed; retry once on the CPU (CPU build when there is one) and warn.
+                reason = _tail(err) or f"exit {code}"
+                warn = f"Speech-to-Text on the GPU failed ({reason[-160:]}); fell back to the CPU for this request."
+                stt_device.set_notice(warn)
+                try:
+                    from backend.runner.manager import append_log
+
+                    append_log("WARN", "engines", "whisper.cpp", warn)
+                except Exception:  # noqa: BLE001
+                    pass
+                argv[0] = str(plan.fallback_binary or binary)
+                code, out, err = await _run(argv, timeout=AUDIO_TIMEOUT, cwd=tmp_name, env={"CUDA_VISIBLE_DEVICES": ""})
             if code != 0:
                 raise HTTPException(status_code=502, detail=f"whisper.cpp failed: {_tail(err) or f'exit {code}'}")
             txt = base.with_suffix(".txt")

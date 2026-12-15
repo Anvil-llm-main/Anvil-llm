@@ -223,6 +223,7 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         command.append("--embedding")
     command.extend(gpu_args(runtime))
     command.extend(context_args(runtime))
+    command.extend(ubatch_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
     # v1.6.1: --no-op-offload (auto for partial offload over RPC), -ot and n-gram lookup.
@@ -395,6 +396,17 @@ def context_args(runtime: ServerRuntime) -> list[str]:
     if base and not (user & _ROPE_FREQ_FLAGS):
         args += ["--rope-freq-base", _fmt(base)]
     return args
+
+
+_UBATCH_FLAGS = {"-ub", "--ubatch-size"}
+
+
+def ubatch_args(runtime: ServerRuntime) -> list[str]:
+    """v1.6.2k: -ub N from the per-server Ubatch size setting; blank / 0 passes nothing (llama default 512)."""
+    size = _num_arg((runtime.config or {}).get("ubatch_size"), int, low=0, high=65536)
+    if not size or (_user_flags(runtime.extra_flags) & _UBATCH_FLAGS):
+        return []
+    return ["-ub", str(int(size))]
 
 
 _TENSOR_FLAGS = {"--tensor-split", "-ts"}

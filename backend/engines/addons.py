@@ -372,8 +372,20 @@ async def _latest_tag(repo: str) -> str | None:
     return None
 
 
-async def build_whisper(engine: str = "stt") -> str:
-    """Shallow-clone whisper.cpp at the latest release tag and build ``whisper-cli``."""
+async def build_whisper(engine: str = "stt", device: str = "cpu") -> str:
+    """Shallow-clone whisper.cpp at the latest release tag and build whisper-cli for the given device.
+
+    v1.6.2k: the result is written to bin/whisper-cli.<cpu|cuda> next to any other build (a hand-built
+    whisper-cli.cuda is never deleted unless it is the one being rebuilt).
+    """
+    from backend.engines import stt_device
+
+    nvcc = None
+    index = stt_device.gpu_index()
+    if device == "cuda":
+        nvcc = stt_device.find_nvcc()
+        if not nvcc:
+            raise stt_device.CudaToolkitMissing(stt_device.NVCC_MISSING_MESSAGE)
     await ensure_build_tools(engine)
     addon = ADDONS["whisper.cpp"]
     work = registry.engine_dir(engine)
@@ -386,33 +398,130 @@ async def build_whisper(engine: str = "stt") -> str:
     clone += [f"https://github.com/{addon.repo}.git", str(src)]
     _set(engine, message=f"Cloning whisper.cpp {tag or 'master'}…", progress=5.0)
     await _proc(clone, timeout=600.0)
-    flags = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_SERVER=OFF"]
     try:
         from backend.updater.core import resolve_gpu_backend
 
         gpu = resolve_gpu_backend()
     except Exception:  # noqa: BLE001
         gpu = "cpu"
-    if gpu == "cuda" and shutil.which("nvcc"):
-        flags.append("-DGGML_CUDA=ON")
-    elif gpu == "vulkan" and shutil.which("glslc"):
-        flags.append("-DGGML_VULKAN=ON")
-    _set(engine, message="Configuring whisper.cpp (cmake)…", progress=15.0)
-    await _proc(["cmake", "-S", str(src), "-B", str(src / "build"), *flags], timeout=600.0)
+    arch = stt_device.compute_arch(index) if device == "cuda" else "native"
+    flags = stt_device.cmake_flags(device, arch=arch, nvcc=nvcc, gpu_backend=gpu, glslc=bool(shutil.which("glslc")))
+    env = None
+    if nvcc:
+        env = {**os.environ, "PATH": f"{Path(nvcc).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    label = f"CUDA (arch {arch})" if device == "cuda" else "CPU"
+    _set(engine, message=f"Configuring whisper.cpp {label} build (cmake)…", progress=15.0)
+    await _proc(["cmake", "-S", str(src), "-B", str(src / "build"), *flags], timeout=600.0, env=env)
     jobs = str(max(1, min(os.cpu_count() or 2, 16)))
-    _set(engine, message=f"Compiling whisper-cli ({jobs} jobs)…", progress=30.0)
-    await _proc(["cmake", "--build", str(src / "build"), "--config", "Release", "-j", jobs, "--target", "whisper-cli"])
+    _set(engine, message=f"Compiling whisper-cli {label} ({jobs} jobs)…", progress=30.0)
+    await _proc(["cmake", "--build", str(src / "build"), "--config", "Release", "-j", jobs, "--target", "whisper-cli"], env=env)
     built = next((p for p in (src / "build").rglob("whisper-cli") if p.is_file()), None)
     if not built:
         raise RuntimeError("whisper.cpp build finished but whisper-cli was not produced.")
-    current = work / "current" / "bin"
-    shutil.rmtree(work / "current", ignore_errors=True)
-    current.mkdir(parents=True)
-    target = current / "whisper-cli"
-    shutil.copy2(built, target)
-    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    current = stt_device.bin_dir()
+    current.mkdir(parents=True, exist_ok=True)
+    targets = [stt_device.variant_path(device)]
+    plain = current / stt_device.PLAIN
+    if device == "cpu" and (not plain.exists() or not stt_device.cuda_linked(plain)):
+        targets.append(plain)  # keep the legacy name working for older versions
+    for target in targets:
+        tmp = target.with_name(f".{target.name}.tmp")
+        shutil.copy2(built, tmp)
+        tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.replace(tmp, target)
     shutil.rmtree(src, ignore_errors=True)
-    return f"Built whisper-cli from {addon.repo} {tag or 'master'}"
+    return f"Built whisper-cli ({label}) from {addon.repo} {tag or 'master'}"
+
+
+async def ensure_stt_build(engine: str = "stt", device: str | None = None, *, force: bool = False, strict: bool = False) -> str:
+    """Build the whisper.cpp variant for the device when it is missing (or always with force)."""
+    from backend.engines import stt_device
+
+    custom = stt_device.custom_binary()
+    if custom is not None:
+        return f"Using your custom STT binary ({custom}); not rebuilding."
+    want = device or stt_device.effective_device()
+    if not force and stt_device.missing_build(want, strict=strict) is None:
+        return "Binary already installed."
+    return await build_whisper(engine, want)
+
+
+async def _run_stt_build(device: str, force: bool) -> None:
+    from backend.engines import stt_device
+
+    try:
+        msg = await ensure_stt_build("stt", device, force=force, strict=True)
+        _set("stt", state="done", progress=100.0, message=msg, finished=time.time())
+        if device == "cuda":
+            stt_device.set_notice("")
+    except asyncio.CancelledError:
+        _set("stt", state="error", message="Cancelled")
+        raise
+    except Exception as exc:  # noqa: BLE001
+        text = str(exc)[:400]
+        if device == "cuda" and stt_device.saved_device() == "cuda":
+            stt_device.save_device("cpu")
+            text = f"{text} Staying on CPU."
+            stt_device.set_notice(text)
+        _set("stt", state="error", message=text, finished=time.time())
+
+
+def _start_stt_build(device: str, force: bool) -> None:
+    registry._install_state["stt"] = {
+        "state": "running", "action": "stt-build", "step": "binary", "steps": ["binary"], "progress": 0.0,
+        "message": f"Starting {'GPU (CUDA)' if device == 'cuda' else 'CPU'} build…", "started": time.time(),
+    }
+    registry._install_tasks["stt"] = asyncio.create_task(_run_stt_build(device, force))
+
+
+def _stt_busy() -> bool:
+    task = registry._install_tasks.get("stt")
+    return bool(task and not task.done())
+
+
+def switch_stt_device(device: str, gpu_index: int | None = None) -> dict[str, Any]:
+    """Save the CPU / GPU choice; builds the missing variant in the background. Raises ValueError with a clear message."""
+    from backend.engines import stt_device
+
+    device = str(device or "").strip().lower()
+    if device not in stt_device.DEVICES:
+        raise ValueError("Device must be cpu or cuda.")
+    index = stt_device.validate_gpu_index(gpu_index) if gpu_index is not None else None
+    custom = stt_device.custom_binary() is not None
+    needs = None if custom else stt_device.missing_build(device, strict=True)
+    if device == "cuda":
+        if not stt_device.cuda_available():
+            raise ValueError("No NVIDIA GPU was detected, so Speech-to-Text can only run on the CPU.")
+        if needs and not stt_device.find_nvcc():
+            raise ValueError(stt_device.NVCC_MISSING_MESSAGE)
+    if needs and _stt_busy():
+        raise ValueError("A Speech-to-Text install or build is already running. Wait for it to finish.")
+    stt_device.save_device(device, index)
+    stt_device.set_notice("")
+    if needs:
+        _start_stt_build(needs, False)
+    return registry.engine_status("stt")
+
+
+def rebuild_stt(device: str | None = None) -> dict[str, Any]:
+    """Force a rebuild of the selected (or given) build in the background."""
+    from backend.engines import stt_device
+
+    custom = stt_device.custom_binary()
+    if custom is not None:
+        raise ValueError(f"A custom STT binary is set ({custom}); clear the Binary path to let Anvil build it.")
+    want = (device or stt_device.effective_device()).lower()
+    if want not in stt_device.DEVICES:
+        raise ValueError("Device must be cpu or cuda.")
+    if want == "cuda":
+        if not stt_device.cuda_available():
+            raise ValueError("No NVIDIA GPU was detected, so there is no GPU build to make.")
+        if not stt_device.find_nvcc():
+            raise ValueError(stt_device.NVCC_MISSING_MESSAGE)
+    if _stt_busy():
+        raise ValueError("A Speech-to-Text install or build is already running. Wait for it to finish.")
+    _start_stt_build(want, True)
+    return registry.engine_status("stt")
 
 
 async def download_assets(addon: Addon, assets: tuple[StarterAsset, ...] | None = None) -> list[Path]:
@@ -441,6 +550,12 @@ async def download_assets(addon: Addon, assets: tuple[StarterAsset, ...] | None 
     return out
 
 
+def stt_device_is_managed(path: Path) -> bool:
+    from backend.engines import stt_device
+
+    return stt_device.is_managed(path)
+
+
 def configure(addon: Addon, assets: list[Path]) -> dict[str, Any]:
     engine = addon.engine
     patch: dict[str, Any] = {}
@@ -450,8 +565,8 @@ def configure(addon: Addon, assets: list[Path]) -> dict[str, Any]:
     if addon.backend:
         registry.set_config(engine, {"backend": addon.backend})
         binary = registry.find_binary(engine)
-    if binary:
-        patch["binary"] = str(binary)
+    if binary and not (engine == "stt" and stt_device_is_managed(binary)):
+        patch["binary"] = str(binary)  # v1.6.2k: Anvil's own STT builds follow the CPU / GPU switch, so they are not pinned
     model = next((p for p, a in zip(assets, addon.starter_assets) if a.role == "model"), None)
     if model and model.is_file():
         patch["model"] = str(model)
@@ -478,11 +593,20 @@ async def run_install_configure(engine: str) -> None:
             raise RuntimeError("No add-on is registered for this engine.")
         if addon.backend:
             registry.set_config(engine, {"backend": addon.backend})
-        if registry.find_binary(engine):
-            _set(engine, message="Binary already installed.")
-        elif addon.binary == "source-cmake":
-            msg = await build_whisper(engine)
+        if addon.binary == "source-cmake":
+            from backend.engines import stt_device
+
+            try:
+                msg = await ensure_stt_build(engine)
+            except stt_device.CudaToolkitMissing as exc:
+                # No nvcc: stay on the CPU and say why (the notice stays visible in the settings).
+                stt_device.save_device("cpu")
+                stt_device.set_notice(str(exc))
+                msg = await ensure_stt_build(engine, "cpu")
+                msg = f"{msg} {exc}"
             _set(engine, message=msg)
+        elif registry.find_binary(engine):
+            _set(engine, message="Binary already installed.")
         elif addon.binary == "venv-pip":
             from backend.engines import kokoro
 

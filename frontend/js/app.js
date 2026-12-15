@@ -2200,6 +2200,7 @@ function defaultServer() {
     context: serverDefaults.context,
     layers: serverDefaults.layers,
     threads: 0,
+    ubatchSize: 0,
     temperature: 0.7,
     powerLimitEnabled: false,
     powerLimit: 100,
@@ -2347,6 +2348,7 @@ function normalizeServer(raw, index = 0) {
     context: Number(raw?.context) || serverDefaults.context,
     layers: numberOr(raw?.layers, serverDefaults.layers),
     threads: Math.max(0, Math.min(256, Math.round(numberOr(raw?.threads, 0)))),
+    ubatchSize: Math.max(0, Math.min(65536, Math.round(numberOr(raw?.ubatchSize ?? raw?.ubatch_size, 0)))),
     temperature: Number.isFinite(Number(raw?.temperature)) ? Number(raw.temperature) : 0.7,
     powerLimitEnabled: powerEnabled,
     powerLimit: Number.isFinite(storedPower) && storedPower > 0 ? storedPower : fallback.powerLimit,
@@ -4701,6 +4703,11 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <input type="number" id="instance-threads" min="0" max="256" step="1" />
           <small class="hint">0 = auto (host cores, capped at 8)</small>
         </label>
+        <label class="field field-full llama-only">
+          <span>Ubatch size <button type="button" class="help-tip" data-tip="Micro-batch size. Passes -ub N (--ubatch-size)." aria-label="About Ubatch size" aria-expanded="false">?</button></span>
+          <input type="number" id="instance-ubatch" min="0" max="65536" step="1" inputmode="numeric" placeholder="default" />
+          <small class="hint">Blank or 0 = llama default (512). Applies on the next start.</small>
+        </label>
         <label class="field field-full" id="instance-gpu-field">
           <span class="label-slot" data-label="gpu"></span> <span class="pro-badge" id="instance-gpu-pro-badge" hidden>PRO</span>
           <span class="select-with-badge">
@@ -4990,6 +4997,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   const powerHint = panel.querySelector("#instance-power-hint");
   const flags = panel.querySelector("#instance-flags");
   const threads = panel.querySelector("#instance-threads");
+  const ubatch = panel.querySelector("#instance-ubatch");
   const standby = panel.querySelector("#instance-standby");
   const standbyWrap = panel.querySelector("#instance-standby-wrap");
   const standbyModel = panel.querySelector("#instance-standby-model");
@@ -5082,6 +5090,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   syncPowerLimitControls(powerEnabled, powerWrap, power, powerHint, server);
   flags.value = server.extraFlags;
   if (threads) threads.value = String(server.threads || 0);
+  if (ubatch) ubatch.value = server.ubatchSize ? String(server.ubatchSize) : "";
   standby.checked = server.standbyEnabled && featureAllowed("standby_models");
   standby.disabled = !featureAllowed("standby_models");
   standbyWrap.hidden = !standby.checked;
@@ -5181,6 +5190,11 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   }
   bindChatTemplateFields(panel, server, creating);
   bindSpeedControls(panel, server);
+  ubatch?.addEventListener("change", () => {
+    server.ubatchSize = Math.max(0, Math.min(65536, Math.round(Number(ubatch.value) || 0)));
+    ubatch.value = server.ubatchSize ? String(server.ubatchSize) : "";
+    persistServers();
+  });
   threads?.addEventListener("change", () => {
     server.threads = Math.max(0, Math.min(256, Math.round(Number(threads.value) || 0)));
     threads.value = String(server.threads);
@@ -6617,6 +6631,7 @@ function serverStartPayload(server) {
     context: Number(server.context) || serverDefaults.context,
     layers: numberOr(server.layers, serverDefaults.layers),
     threads: Number(server.threads) || 0,
+    ubatch_size: clampNumber(server.ubatchSize, 0, 65536, 0, true),
     temperature: Number(server.temperature) || 0.7,
     gpu_assignment: featureAllowed("multi_gpu") ? server.gpuAssignment : String(primaryGpuIndex()),
     extra_flags: server.extraFlags || "",

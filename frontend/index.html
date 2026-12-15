@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2j" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2k" />
   </head>
   <body>
     <div class="app">
@@ -1694,6 +1694,18 @@
                       <progress max="100" value="0" data-addon-bar="stt" aria-label="whisper.cpp install progress"></progress>
                       <p class="hint" data-addon-status="stt" aria-live="polite"></p>
                     </div>
+                    <div class="stt-device" data-stt-device>
+                      <div class="field">
+                        <span>Device</span>
+                        <div class="segmented" role="group" aria-label="Speech-to-Text device">
+                          <button type="button" class="segment" data-stt-device-btn="cpu" aria-pressed="false">CPU</button>
+                          <button type="button" class="segment" data-stt-device-btn="cuda" aria-pressed="false">GPU</button>
+                        </div>
+                      </div>
+                      <label class="field" data-stt-gpu-field hidden><span>GPU</span><select data-stt-gpu aria-label="Speech-to-Text GPU"></select></label>
+                      <button type="button" class="btn btn-ghost btn-compact" data-stt-rebuild title="Rebuild the selected whisper.cpp build from source">Rebuild</button>
+                      <p class="hint field-full" data-stt-device-note aria-live="polite"></p>
+                    </div>
                     <div class="engine-config" data-engine-config="stt">
                       <label class="field"><span>Binary path (whisper-cli)</span><input type="text" data-engine-field="binary" placeholder="auto-detect" /></label>
                       <label class="field"><span>Model path (ggml-*.bin)</span><input type="text" data-engine-field="model" placeholder="auto-detect" /></label>
@@ -2340,6 +2352,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2j"></script>
+    <script type="module" src="/js/app.js?v=1.6.2k"></script>
   </body>
 </html>

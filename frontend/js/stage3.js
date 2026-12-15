@@ -1160,6 +1160,7 @@ function applyEngines(data) {
     }
   });
   applyImageOverride(data?.image);
+  applySttDevice(data?.stt);
   window.dispatchEvent(new CustomEvent("anvil:engines", { detail: data }));
   const running = Object.values(data || {}).some((info) => info?.install?.state === "running");
   clearTimeout(enginesTimer);
@@ -1204,6 +1205,76 @@ function applyImageOverride(image) {
   });
 }
 
+/* v1.6.2k: Speech-to-Text CPU / GPU switch (whisper.cpp builds kept side by side). */
+function applySttDevice(info) {
+  const box = document.querySelector("[data-stt-device]");
+  const dev = info?.stt_device;
+  if (!box || !dev) return;
+  const building = info.install?.state === "running";
+  box.querySelectorAll("[data-stt-device-btn]").forEach((btn) => {
+    const kind = btn.dataset.sttDeviceBtn;
+    const active = dev.device === kind;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+    btn.disabled = building || (kind === "cuda" && !dev.cuda_available);
+    btn.title = kind === "cuda" && !dev.cuda_available ? "No NVIDIA / CUDA GPU detected" : "";
+  });
+  const gpuField = box.querySelector("[data-stt-gpu-field]");
+  const select = box.querySelector("[data-stt-gpu]");
+  if (gpuField && select) {
+    gpuField.hidden = !(dev.device === "cuda" && dev.gpus?.length);
+    if (document.activeElement !== select) {
+      select.replaceChildren(...(dev.gpus || []).map((g) => {
+        const opt = document.createElement("option");
+        opt.value = String(g.index);
+        opt.textContent = g.label || "GPU " + g.index;
+        return opt;
+      }));
+      select.value = String(dev.gpu_index);
+    }
+    select.disabled = building;
+  }
+  const rebuild = box.querySelector("[data-stt-rebuild]");
+  if (rebuild) {
+    rebuild.disabled = building || Boolean(dev.custom_binary);
+    rebuild.textContent = "Rebuild " + (dev.device === "cuda" ? "GPU" : "CPU") + " build";
+  }
+  const note = box.querySelector("[data-stt-device-note]");
+  if (note) {
+    const parts = [];
+    if (dev.custom_binary) parts.push("Using your custom binary; the switch only sets which GPU it can see.");
+    else parts.push("CPU build: " + (dev.builds.cpu ? "ready" : "not built") + " · GPU build: " + (dev.builds.cuda ? "ready" : "not built"));
+    if (dev.cuda_available && !dev.nvcc) parts.push(dev.nvcc_message);
+    if (dev.notice) parts.push(dev.notice);
+    note.textContent = parts.join(" · ");
+    note.dataset.kind = dev.notice ? "error" : "";
+  }
+}
+
+async function sttDeviceCall(path, body) {
+  try {
+    const info = await ctx.api("/api/engines/stt/" + path, { method: "POST", body: JSON.stringify(body) });
+    applySttDevice(info);
+    toast(path === "rebuild" ? "Rebuilding Speech-to-Text…" : "Speech-to-Text device saved.", "info", "Progress shows on the Speech-to-Text card.", { notify: false });
+  } catch (error) {
+    toast(error.message || "Could not change the Speech-to-Text device.", "error");
+  }
+  loadEngines();
+}
+
+function bindSttDevice() {
+  const box = document.querySelector("[data-stt-device]");
+  if (!box) return;
+  box.querySelectorAll("[data-stt-device-btn]").forEach((btn) => btn.addEventListener("click", () => {
+    const body = { device: btn.dataset.sttDeviceBtn };
+    const select = box.querySelector("[data-stt-gpu]");
+    if (body.device === "cuda" && select?.value !== "" && select) body.gpu_index = Number(select.value) || 0;
+    sttDeviceCall("device", body);
+  }));
+  box.querySelector("[data-stt-gpu]")?.addEventListener("change", (event) => sttDeviceCall("device", { device: "cuda", gpu_index: Number(event.target.value) || 0 }));
+  box.querySelector("[data-stt-rebuild]")?.addEventListener("click", () => sttDeviceCall("rebuild", {}));
+}
+
 async function loadEngines() {
   try {
     applyEngines(await ctx.api("/api/engines"));
@@ -1246,6 +1317,7 @@ function setResult(id, text, kind = "") {
 }
 
 function bindEngines() {
+  bindSttDevice();
   $("engines-refresh")?.addEventListener("click", () => loadEngines());
   document.querySelectorAll("[data-engine-save]").forEach((btn) => btn.addEventListener("click", () => saveEngine(btn.dataset.engineSave)));
   document.querySelectorAll("[data-engine-install]").forEach((btn) => btn.addEventListener("click", () => installEngine(btn.dataset.engineInstall, btn.dataset.action)));

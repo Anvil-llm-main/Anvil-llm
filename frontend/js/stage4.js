@@ -559,7 +559,7 @@ function applyAddons(data) {
     const addon = info.addon || {};
     const install = info.install || {};
     const running = install.state === "running";
-    const isJob = install.action === "install-configure";
+    const isJob = install.action === "install-configure" || install.action === "stt-build";
     if (btn) {
       btn.hidden = false;
       btn.removeAttribute("hidden");

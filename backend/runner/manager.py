@@ -50,6 +50,8 @@ class ServerStartBody(BaseModel):
     context: int = Field(default=2048, ge=1)
     layers: int = Field(default=0, ge=0)
     threads: int = Field(default=0, ge=0, le=256)
+    # v1.6.2k: micro-batch size (llama-server -ub / --ubatch-size). 0 = flag omitted (llama default, 512).
+    ubatch_size: int = Field(default=0, ge=0, le=65536)
     temperature: float = 0.7
     gpu_assignment: str = "auto"
     extra_flags: str = ""

@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2k
+
+- New **Device** switch (CPU / GPU) in Settings > Speech-to-Text. GPU is only enabled when an NVIDIA / CUDA GPU is detected, and a GPU picker (GPU 0, GPU 1, ...) appears when GPU is chosen. The choice is saved (`stt_device`, `stt_gpu_index`); until it is chosen, behaviour is unchanged.
+- whisper.cpp builds now live side by side in `data/engines/stt/current/bin` as `whisper-cli.cpu` and `whisper-cli.cuda`. An existing plain `whisper-cli` still works: it counts as the CPU build unless it is linked against CUDA. A hand-built `whisper-cli.cuda` is picked up as is and never rebuilt or deleted.
+- Switching (and **Install & Configure**) builds the selected build in the background when it is missing, with progress on the card. The CUDA build uses `-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=<GPU compute capability, e.g. 75>` (`native` if it cannot be read). nvcc is looked for on PATH, then `/usr/local/cuda/bin` and `/usr/bin`. If it is missing you get "CUDA toolkit (nvcc) not installed: run sudo apt install nvidia-cuda-toolkit" and the server stays on the CPU.
+- On GPU, whisper runs with `CUDA_VISIBLE_DEVICES=<GPU index>`; on CPU with `CUDA_VISIBLE_DEVICES=""` (for that process only). If the CUDA binary fails, that request is retried once on the CPU, and a warning is logged and shown. A custom STT Binary path is never rebuilt or overwritten; only the environment is applied.
+- New **Rebuild** button next to the switch forces a rebuild of the selected build (POST /api/engines/stt/rebuild; the switch is POST /api/engines/stt/device).
+- New per-server **Ubatch size** setting (Server settings > Performance): the micro-batch size, passed as `-ub N`. Blank or 0 passes nothing, so llama keeps its default of 512. A `-ub` / `--ubatch-size` in Extra flags wins.
+
 ## v1.6.2j
 
 - Fixed: the llama.cpp updater installed the CUDA build without its separate CUDA runtime (cudart) download, so `libggml-cuda` could not load `libcudart`/`libcublas` and models quietly ran on the CPU. When the chosen build is a CUDA build, the updater now also downloads the matching `cudart-*` archive (same CUDA version, OS and arch; Linux and Windows) and puts its libraries next to `llama-server`. If no matching runtime is found, it logs a clear warning.

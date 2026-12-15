@@ -107,6 +107,36 @@ def update_engine_config(engine: str, body: EngineConfigBody) -> dict:
     return registry.engine_status(engine)
 
 
+class SttDeviceBody(BaseModel):
+    device: str = Field(..., max_length=8)
+    gpu_index: int | None = Field(default=None, ge=0, le=63)
+
+
+@router.post("/stt/device")
+async def set_stt_device(body: SttDeviceBody) -> dict:
+    """v1.6.2k: CPU / GPU switch for Speech-to-Text (builds the missing whisper.cpp variant in the background)."""
+    from backend.engines import addons
+
+    try:
+        return addons.switch_stt_device(body.device, body.gpu_index)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class SttRebuildBody(BaseModel):
+    device: str | None = Field(default=None, max_length=8)
+
+
+@router.post("/stt/rebuild")
+async def rebuild_stt(body: SttRebuildBody | None = None) -> dict:
+    from backend.engines import addons
+
+    try:
+        return addons.rebuild_stt((body or SttRebuildBody()).device)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 class InstallBody(BaseModel):
     action: str = Field(default="binary", max_length=10)
 

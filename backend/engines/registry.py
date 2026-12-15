@@ -311,7 +311,17 @@ def find_binary(engine: str) -> Path | None:
         found = shutil.which("piper")
         return Path(found) if found else None
     names = BINARY_NAMES["image" if engine == "image" else "stt"]
-    if cfg["binary"]:
+    if engine == "stt":
+        # v1.6.2k: a custom Binary path wins; Anvil's own builds (whisper-cli[.cpu|.cuda]) follow the CPU / GPU switch.
+        from backend.engines import stt_device
+
+        if cfg["binary"] and not stt_device.is_managed(cfg["binary"]):
+            configured = Path(cfg["binary"])
+            return configured if _executable(configured) else None
+        picked = stt_device.select_binary()
+        if picked:
+            return picked
+    elif cfg["binary"]:
         configured = Path(cfg["binary"])
         return configured if _executable(configured) else None
     local = engine_dir(engine)
@@ -389,6 +399,10 @@ def engine_status(engine: str) -> dict[str, Any]:
         "install": dict(_install_state.get(engine) or {"state": "idle"}),
         "addon": _addon_public(engine),
     }
+    if engine == "stt":
+        from backend.engines import stt_device
+
+        status["stt_device"] = stt_device.public_status()
     if engine == "tts":
         status["backend"] = cfg["backend"]
         status["voices_file"] = str(voices_file) if voices_file else None
