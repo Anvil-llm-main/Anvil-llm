@@ -35,6 +35,7 @@ class InflightRequest:
     started: float = field(default_factory=time.monotonic)
     started_at: float = field(default_factory=time.time)
     tokens: int = 0
+    prompt_tokens: int = 0
     first_token_at: float | None = None
     cancelled: bool = False
     http_client: Any = None
@@ -59,6 +60,7 @@ class InflightRequest:
             "stream": self.stream,
             "state": self.state,
             "tokens": int(self.tokens),
+            "prompt_tokens": int(self.prompt_tokens),
             "elapsed_s": round(elapsed, 1),
             "tps": round(tps, 1),
             "started_at": self.started_at,

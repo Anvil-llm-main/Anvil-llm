@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import hmac
 import secrets
 
@@ -16,6 +17,11 @@ KEY_SETTING = "inference_api_key"
 KEY_PREFIX = "anvil-sk-"
 
 router = APIRouter(tags=["inference-key"])
+_current_user_key: contextvars.ContextVar[str] = contextvars.ContextVar("anvil_user_key", default="")
+
+
+def current_user_key() -> str:
+    return _current_user_key.get() or ""
 
 
 class InvalidInferenceKey(Exception):
@@ -77,12 +83,27 @@ def _bearer(request: Request) -> str:
 
 
 def verify_request(request: Request) -> None:
+    """Main inference key stays unrestricted. Extra per-user keys are optional and limited."""
+    presented = _bearer(request)
     key = active_key()
+    if key and presented and hmac.compare_digest(presented.encode("utf-8"), key.encode("utf-8")):
+        return
+    try:
+        from backend import user_keys
+
+        matched = user_keys.match(presented) if presented else None
+    except Exception:  # noqa: BLE001
+        matched = None
+    if matched:
+        reason = user_keys.check_limits(matched)
+        if reason:
+            raise InvalidInferenceKey()
+        request.state.anvil_user_key = matched["id"]
+        _current_user_key.set(matched["id"])
+        return
     if not key:
         return
-    presented = _bearer(request)
-    if not presented or not hmac.compare_digest(presented.encode("utf-8"), key.encode("utf-8")):
-        raise InvalidInferenceKey()
+    raise InvalidInferenceKey()
 
 
 def _normalize_path(path: str) -> str:

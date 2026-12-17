@@ -623,6 +623,25 @@ def scan_source(source: ByteSource, target: str, *, deep_tail: bool = True) -> t
     return report, head
 
 
+_IMAGE_ARCH_TOKENS = (
+    "flux", "sdxl", "sd1", "sd2", "sd3", "stable-diffusion", "stable_diffusion",
+    "qwen_image", "qwen-image", "chroma", "aura", "wan", "ltx", "hunyuan", "hidream",
+    "pixart", "kolors", "omnigen", "lumina",
+)
+
+
+def is_image_gguf(architecture: str, target: str = "") -> bool:
+    """Diffusion / image GGUFs (SD, Flux, Qwen-Image, …) are not LLM templates.
+
+    Their converters use tensor types and metadata that the LLM rules flag as
+    warnings. Those are false positives: the file is not a chat model.
+    """
+    arch = (architecture or "").lower().replace(" ", "")
+    name = str(target or "").lower()
+    hay = f"{arch} {name}"
+    return any(token in hay for token in _IMAGE_ARCH_TOKENS)
+
+
 def _inspect_header(report: RadarReport, source: ByteSource, head: ParsedHeader, *, deep_tail: bool) -> None:
     report.gguf_version = head.version
     report.tensor_count = head.tensor_count
@@ -630,7 +649,8 @@ def _inspect_header(report: RadarReport, source: ByteSource, head: ParsedHeader,
     report.expected_eof = head.expected_eof
     kv = head.kv()
     report.architecture = str(kv.get("general.architecture") or "")
-    if head.header_end > OVERSIZED_HEADER:
+    image_model = is_image_gguf(report.architecture, report.target)
+    if head.header_end > OVERSIZED_HEADER and not image_model:
         report.add("MEDIUM", "oversized_metadata", f"GGUF metadata section is {head.header_end / 1048576:.1f} MB (oversized)")
 
     seen: dict[str, int] = {}
@@ -645,9 +665,10 @@ def _inspect_header(report: RadarReport, source: ByteSource, head: ParsedHeader,
                 template_hashes.append(hashlib.sha256(entry.value.encode("utf-8", "replace")).hexdigest())
                 analyze_template(report, entry.key, entry.value, is_template=True)
             else:
-                if len(entry.value) > OVERSIZED_STRING:
+                if len(entry.value) > OVERSIZED_STRING and not image_model:
                     report.add("MEDIUM", "oversized_metadata", f"Metadata string is {len(entry.value):,} characters (oversized)", key=entry.key, fixable=True)
-                analyze_template(report, entry.key, entry.value[:OVERSIZED_STRING], is_template=False)
+                if not image_model:
+                    analyze_template(report, entry.key, entry.value[:OVERSIZED_STRING], is_template=False)
         elif is_template and entry.vtype != T_STRING and entry.key != TEMPLATE_NAMES_KEY:
             report.add("HIGH", "template_type_mismatch", "Chat template key does not hold a string", key=entry.key, fixable=True)
     for key, count in seen.items():
@@ -657,7 +678,7 @@ def _inspect_header(report: RadarReport, source: ByteSource, head: ParsedHeader,
         report.template_sha256 = template_hashes[0]
 
     for t in head.tensors:
-        if t.ggml_type not in GGML_BLOCK_INFO:
+        if t.ggml_type not in GGML_BLOCK_INFO and not image_model:
             report.add("MEDIUM", "unknown_tensor_type", f"Tensor uses unknown ggml type {t.ggml_type}", key=t.name[:120])
             break
         if t.rel_offset % head.alignment:
@@ -683,10 +704,12 @@ def _inspect_header(report: RadarReport, source: ByteSource, head: ParsedHeader,
             nonzero = len(sample) - sample.count(0)
             hits = _magic_hits(sample) if sample else []
             entropy = shannon_entropy(sample) if nonzero else 0.0
-            if hits or entropy >= 6.5 or overlay >= 65536:
+            # Image GGUF converters often pad past the last tensor. Entropy alone is not a payload.
+            suspicious = bool(hits) or (not image_model and (entropy >= 6.5 or overlay >= 65536))
+            if suspicious and (hits or not image_model):
                 why = ", ".join(hits) if hits else (f"entropy {entropy:.2f}" if entropy >= 6.5 else f"{overlay:,} bytes")
                 report.add("CRITICAL", "eof_overlay_payload", f"Hidden data after the last tensor ({overlay:,} bytes; {why})", fixable=True)
-            elif nonzero or not deep_tail:
+            elif (nonzero or not deep_tail) and not image_model:
                 report.add("MEDIUM", "eof_overlay", f"{overlay:,} unexpected byte(s) after the last tensor", fixable=True)
         elif size < head.expected_eof:
             report.add("MEDIUM", "truncated_file", f"File is {head.expected_eof - size:,} bytes shorter than its tensor directory says (truncated)")

@@ -705,7 +705,7 @@ function updateHintHtml(p) {
 }
 
 function setTabBadge(count) {
-  const tab = $("settings-tab-plugins");
+  const tab = $("tab-plugins") || $("settings-tab-plugins");
   if (!tab) return;
   let badge = tab.querySelector(".settings-tab-badge");
   if (!badge) {
@@ -815,8 +815,20 @@ export function initPlugins({ showToast } = {}) {
   });
   $("plugins-browse-btn")?.addEventListener("click", () => {
     const wrap = $("plugins-catalogue");
-    if (wrap && !wrap.hidden) { wrap.hidden = true; return; }
-    loadCatalogue();
+    const btn = $("plugins-browse-btn");
+    const label = $("plugins-browse-label");
+    const open = Boolean(wrap && wrap.hidden);
+    if (wrap && !wrap.hidden) {
+      wrap.hidden = true;
+      btn?.setAttribute("aria-expanded", "false");
+      if (label) label.textContent = "Browse plugins";
+      btn?.classList.remove("is-open");
+      return;
+    }
+    btn?.setAttribute("aria-expanded", "true");
+    btn?.classList.add("is-open");
+    if (label) label.textContent = "Hide plugins";
+    if (open) loadCatalogue();
   });
   $("plugins-catalogue-refresh")?.addEventListener("click", () => loadCatalogue(true));
   $("plugins-catalogue-list")?.addEventListener("click", (event) => {

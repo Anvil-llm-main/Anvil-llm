@@ -424,6 +424,10 @@ async def _route(request: Request, kind: str):
         return StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream")
     runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
     runtime = runtime or resolve_runtime(model)
+    if getattr(runtime, "status", "") == "unloaded":
+        from backend.runner.idle import ensure_loaded
+
+        runtime = await ensure_loaded(runtime)
     switching.touch(runtime.id)
     if kind == "chat" and use_plugin_tools:
         return await _chat_with_plugin_tools(runtime, body, stream, overrides, request)

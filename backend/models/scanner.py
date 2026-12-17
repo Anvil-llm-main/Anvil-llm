@@ -184,12 +184,17 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         info = {}
     capabilities = list(info.get("capabilities") or [])
     is_projector = bool(info.get("is_projector"))
-    diffusion_role = "" if is_projector else classify_diffusion(resolved, info.get("architecture") or "", legacy=legacy)
+    from backend.models.gguf_info import is_draft_file
+
+    draft = bool(is_gguf and is_draft_file(resolved))
+    if draft:
+        capabilities = ["Draft"]
+    diffusion_role = "" if is_projector or draft else classify_diffusion(resolved, info.get("architecture") or "", legacy=legacy)
     if diffusion_role:
         capabilities = []  # LLM badges never apply to image weights
     mmproj_path = ""
     mmproj_candidates: list[str] = []
-    if is_gguf and not is_projector and not diffusion_role:
+    if is_gguf and not is_projector and not diffusion_role and not draft:
         from backend.models.gguf_info import find_mmproj, projector_candidates
 
         mmproj_candidates = [str(item) for item in projector_candidates(resolved)]
@@ -220,6 +225,8 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "info_url": info.get("info_url"),
         "capabilities": capabilities,
         "is_projector": is_projector,
+        "draft": draft,
+        "role": "draft" if draft else "",
         "mmproj": mmproj_path,
         "mmproj_candidates": mmproj_candidates,
         "architecture": info.get("architecture") or "",

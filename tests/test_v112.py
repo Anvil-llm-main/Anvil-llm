@@ -153,13 +153,18 @@ class V112ApiTests(unittest.TestCase):
     def test_gpus_fallback(self):
         status, payload, _ = _request(self.base, "/api/system/gpus")
         self.assertEqual(status, 200)
-        self.assertGreaterEqual(payload["count"], 1)
-        self.assertTrue(payload["gpus"])
-        gpu = payload["gpus"][0]
-        self.assertEqual(gpu["index"], 0)
-        self.assertIn("label", gpu)
-        self.assertTrue(gpu["label"].startswith("GPU 0"))
-        self.assertIn(payload["source"], {"fallback", "nvidia-smi"})
+        self.assertIn(payload["source"], {"fallback", "nvidia-smi", "none"})
+        if payload["source"] == "none":
+            self.assertEqual(payload["count"], 0)
+            self.assertEqual(payload["gpus"], [])
+            self.assertEqual(payload["detected_backend"], "cpu")
+        else:
+            self.assertGreaterEqual(payload["count"], 1)
+            self.assertTrue(payload["gpus"])
+            gpu = payload["gpus"][0]
+            self.assertEqual(gpu["index"], 0)
+            self.assertIn("label", gpu)
+            self.assertTrue(gpu["label"].startswith("GPU 0"))
 
     def test_folder_add_scan_and_mtime_sort(self):
         path = str(self.models_dir)
@@ -205,8 +210,12 @@ class GpuParseTests(unittest.TestCase):
         self.assertEqual(fallback["count"], 1)
         self.assertEqual(fallback["source"], "fallback")
         live = list_gpus()
-        self.assertGreaterEqual(live["count"], 1)
-        self.assertTrue(live["gpus"][0]["label"])
+        if live["source"] == "none":
+            self.assertEqual(live["count"], 0)
+            self.assertEqual(live["gpus"], [])
+        else:
+            self.assertGreaterEqual(live["count"], 1)
+            self.assertTrue(live["gpus"][0]["label"])
 
 
 if __name__ == "__main__":

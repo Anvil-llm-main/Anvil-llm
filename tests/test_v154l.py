@@ -49,7 +49,7 @@ def test_version_154l():
 def test_piper_voice_urls_use_v100_not_main():
     assert HF_VOICES == "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
     assert "/resolve/main" not in HF_VOICES
-    assert len(PIPER_VOICES) == 8
+    assert len(PIPER_VOICES) >= 8
     for voice in PIPER_VOICES:
         assert "/resolve/v1.0.0/" in voice.url, voice.id
         assert "/resolve/main/" not in voice.url, voice.id

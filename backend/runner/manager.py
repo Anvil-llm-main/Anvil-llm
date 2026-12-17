@@ -123,6 +123,17 @@ class ServerStartBody(BaseModel):
     # (0 = model default, 2 for Pony / most anime SDXL models).
     sd_lora_dir: str = Field(default="", max_length=4096)
     sd_clip_skip: int = Field(default=0, ge=0, le=12)
+    # v1.6.2m: KV cache quant, speculative decoding, cache reuse, engine device, idle unload.
+    cache_type_k_q8: bool = False
+    cache_type_v_q8: bool = False
+    spec_type: str = Field(default="none", max_length=24)
+    spec_draft_model: str = Field(default="", max_length=4096)
+    spec_draft_n_max: int = Field(default=3, ge=0, le=16)
+    spec_draft_gpu_layers: int = Field(default=0, ge=0, le=999)
+    cache_reuse: int = Field(default=0, ge=0, le=1_048_576)
+    llama_device: str = Field(default="auto", max_length=12)
+    idle_minutes: int = Field(default=0, ge=0, le=10080)
+    follow_autotune: bool = True
 
 
     @field_validator("op_offload")
@@ -176,6 +187,23 @@ class ServerStartBody(BaseModel):
         from backend.chat_templates import normalize_thinking
 
         return normalize_thinking(value)
+
+    @field_validator("spec_type")
+    @classmethod
+    def _check_spec_type(cls, value: str) -> str:
+        text = str(value or "none").strip().lower()
+        allowed = {"none", "draft-mtp", "draft-simple", "ngram-simple", "ngram-map-k", "ngram-map-k4", "ngram-mod", "ngram-cache"}
+        if text not in allowed:
+            raise ValueError("spec_type is not a supported speculative decoding type.")
+        return text
+
+    @field_validator("llama_device")
+    @classmethod
+    def _check_llama_device(cls, value: str) -> str:
+        text = str(value or "auto").strip().lower()
+        if text not in {"auto", "cpu", "gpu", "cuda", "vulkan", "rocm"}:
+            raise ValueError("llama_device must be auto, cpu or gpu.")
+        return text
 
     @field_validator("kind")
     @classmethod

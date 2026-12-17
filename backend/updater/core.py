@@ -74,8 +74,31 @@ def host_update_platform(backend: str | None = None) -> dict[str, str]:
     return detect_host_platform(backend or resolve_gpu_backend())
 
 
-def find_llama_server() -> Path | None:
+def find_llama_server(prefer: str | None = None) -> Path | None:
+    """Locate llama-server. ``prefer`` is ``cpu``, ``gpu`` or ``auto``.
+
+    v1.6.2m keeps a CPU build and a GPU build side by side (``llama-server.cpu`` and
+    ``llama-server.cuda`` / ``.vulkan`` / ``.rocm``). Auto uses the GPU build when it
+    is present and this host has a GPU, otherwise the CPU build.
+    """
     paths = _paths()
+    named = _named_binaries(paths["current"])
+    choice = (prefer or "auto").lower()
+    if choice == "cpu" and named.get("cpu"):
+        return named["cpu"]
+    if choice in {"gpu", "cuda", "vulkan", "rocm"} and named.get("gpu"):
+        return named["gpu"]
+    if choice == "auto":
+        try:
+            from backend.system import detect_backend
+
+            gpu = str(detect_backend().get("detected_backend") or "cpu") != "cpu"
+        except Exception:  # noqa: BLE001
+            gpu = False
+        if gpu and named.get("gpu"):
+            return named["gpu"]
+        if named.get("cpu"):
+            return named["cpu"]
     candidates: list[Path] = []
     current = paths["current"]
     if current.is_dir():
@@ -86,9 +109,44 @@ def find_llama_server() -> Path | None:
     for item in (Path("/opt/llm-dash/bin/llama-server"), Path("/usr/local/bin/llama-server")):
         candidates.append(item)
     for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK) and path.name == "llama-server":
+            return path
+    for path in candidates:
         if path.is_file() and os.access(path, os.X_OK):
             return path
     return None
+
+
+def _named_binaries(current: Path) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    if not current.is_dir():
+        return found
+    for path in current.rglob("llama-server*"):
+        if not path.is_file() or not os.access(path, os.X_OK):
+            continue
+        name = path.name.lower()
+        if name.endswith(".cpu") or name == "llama-server.cpu":
+            found.setdefault("cpu", path)
+        elif any(name.endswith(suffix) for suffix in (".cuda", ".vulkan", ".rocm", ".gpu")):
+            found.setdefault("gpu", path)
+    return found
+
+
+def publish_side_by_side(binary: Path, kind: str) -> Path | None:
+    """Copy ``binary`` to ``llama-server.<kind>`` beside it so both builds can stay installed."""
+    if kind not in {"cpu", "cuda", "vulkan", "rocm", "gpu"}:
+        return None
+    suffix = "gpu" if kind == "gpu" else kind
+    dest = binary.parent / f"llama-server.{suffix if suffix != 'gpu' else 'cuda'}"
+    if kind == "cpu":
+        dest = binary.parent / "llama-server.cpu"
+    try:
+        if binary.resolve() != dest.resolve():
+            shutil.copy2(binary, dest)
+            dest.chmod(0o755)
+    except OSError:
+        return None
+    return dest
 
 
 def llama_server_version(path: Path | None = None) -> str | None:
@@ -705,7 +763,68 @@ async def updates_stage(body: StageBody | None = None) -> dict:
         )
     except Exception as exc:  # noqa: BLE001 - never fail the install over the runtime check
         _log("WARN", f"CUDA runtime check after llama.cpp install failed: {exc}")
+    # v1.6.2m: keep the build we just installed AND the other of CPU / GPU, side by side.
+    try:
+        installed = _find_binary_in(paths["current"])
+        backend = resolve_gpu_backend()
+        if installed is not None:
+            if backend == "cpu":
+                publish_side_by_side(installed, "cpu")
+            else:
+                publish_side_by_side(installed, backend if backend in {"cuda", "vulkan", "rocm"} else "cuda")
+        await ensure_companion_build(paths, release if isinstance(release, dict) else None, backend)
+    except Exception as exc:  # noqa: BLE001
+        _log("WARN", f"Side-by-side llama.cpp build was not installed: {exc}")
     return _status_payload()
+
+
+async def ensure_companion_build(paths: dict[str, Path], release: dict[str, Any] | None, backend: str) -> None:
+    """Download the build we did not just install (CPU when the host is GPU, and the reverse)."""
+    tag = str((release or {}).get("tag") or "")
+    if not tag:
+        return
+    want = "cpu" if backend != "cpu" else (detect_backend().get("detected_backend") or "cpu")
+    if want == "cpu" and backend == "cpu":
+        return
+    if want not in {"cpu", "cuda", "vulkan", "rocm"}:
+        return
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+        assets = await _fetch_release_assets(client, tag)
+    host = host_update_platform(want if want != "cpu" else "cpu")
+    picked = pick_release_asset(
+        assets, os_name=host["os"], arch=host["arch"], backend=want if want != "cpu" else "cpu",
+        driver_cuda=_driver_cuda(want) if want == "cuda" else None,
+    )
+    if not picked:
+        _log("WARN", f"No llama.cpp {want} build for this OS/arch (aarch64 CUDA builds are published only when upstream ships them).")
+        return
+    dest_root = paths["root"] / f"build-{want}"
+    if dest_root.exists():
+        shutil.rmtree(dest_root, ignore_errors=True)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    url = picked.get("browser_download_url") or picked.get("url")
+    archive = dest_root / Path(str(picked.get("name") or "llama.tgz")).name
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/octet-stream"}
+    async with httpx.AsyncClient(timeout=120.0, follow_redirects=True, headers=headers) as client:
+        async with client.stream("GET", str(url)) as response:
+            response.raise_for_status()
+            with open(archive, "wb") as handle:
+                async for chunk in response.aiter_bytes(1024 * 64):
+                    handle.write(chunk)
+    unpacked = dest_root / "unpacked"
+    _safe_extract(archive, unpacked)
+    binary = _find_binary_in(unpacked)
+    current_bin = _find_binary_in(paths["current"])
+    if binary and current_bin:
+        publish_side_by_side(binary, want if want != "gpu" else "cuda")
+        # publish_side_by_side copies next to ``binary``. Also drop a copy beside the active server.
+        suffix = "cpu" if want == "cpu" else want
+        target = current_bin.parent / f"llama-server.{suffix}"
+        try:
+            shutil.copy2(binary, target)
+            target.chmod(0o755)
+        except OSError as exc:
+            _log("WARN", f"Could not place llama-server.{suffix}: {exc}")
 
 
 @router.post("/rollback")

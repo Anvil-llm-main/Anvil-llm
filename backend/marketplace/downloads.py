@@ -70,14 +70,21 @@ _PENDING: dict[tuple[str, ...], asyncio.Future] = {}
 
 
 
-def _proxy_kwargs(proxy: str | None = None) -> dict:
-    """v1.6.1: optional download proxy (Settings -> Image Generation -> LoRAs). Downloads only.
+def _proxy_kwargs(proxy: str | None = None, *, use_proxy: bool = True) -> dict:
+    """v1.6.1: optional download proxy (Settings -> Image Generation -> LoRAs).
 
     v1.6.2b: ``proxy`` overrides the saved proxy for one attempt (automatic fallback).
+    v1.6.2m: only LoRA downloads take the proxy. Regular model downloads go direct.
     """
+    if not use_proxy:
+        return {}
     from backend.net_proxy import client_kwargs
 
     return client_kwargs(proxy)
+
+
+def _job_uses_proxy(job: dict | None) -> bool:
+    return str((job or {}).get("kind") or "") == "lora"
 
 
 def _note_proxy_failure(exc: BaseException) -> None:
@@ -305,7 +312,7 @@ def _unique_dest(path: Path) -> Path:
 async def _head_size(url: str) -> int:
     headers = {"User-Agent": USER_AGENT}
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers, **_proxy_kwargs()) as client:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers, **_proxy_kwargs(use_proxy=False)) as client:
             response = await client.head(url)
             if response.status_code < 400:
                 length = response.headers.get("content-length")
@@ -730,7 +737,7 @@ async def _run_split_download(download_id: str) -> None:
         limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
         completed = 0
         last_dest = Path(job.get("dest_path") or "")
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits, **_proxy_kwargs()) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits, **_proxy_kwargs(use_proxy=_job_uses_proxy(job))) as client:
             for offset, spec in enumerate(specs):
                 index = int(spec.get("index") or offset + 1)
                 last = offset == len(specs) - 1
@@ -870,7 +877,7 @@ async def _run_single_download(download_id: str) -> None:
         connections = _clamp_connections(job.get("requested_connections") or download_connections())
         limits = httpx.Limits(max_connections=connections + 2, max_keepalive_connections=connections + 2)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers, limits=limits,
-                                     **_proxy_kwargs(proxy)) as client:
+                                     **_proxy_kwargs(proxy, use_proxy=_job_uses_proxy(job))) as client:
             probe = await probe_download(client, url)
             header = probe.get("header") or b""
             safetensors = job.get("format") == "safetensors"
@@ -899,7 +906,7 @@ async def _run_single_download(download_id: str) -> None:
 
     try:
         part.parent.mkdir(parents=True, exist_ok=True)
-        if job.get("proxy_fallback"):
+        if job.get("proxy_fallback") and _job_uses_proxy(job):
             from backend.net_proxy import run_with_fallback
 
             _, switched = await run_with_fallback(transfer)

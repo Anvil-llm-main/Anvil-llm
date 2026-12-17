@@ -2,6 +2,7 @@
  * plus a details panel: per-client breakdown, reset totals and the example API prices. */
 
 const POLL_MS = 5000;
+const LIVE_POLL_MS = 1000;
 const FIRST_ROLL_MS = 1800;
 const UPDATE_ROLL_MS = 900;
 
@@ -99,8 +100,11 @@ function applyStats(data) {
   const written = document.getElementById("usage-written");
   const saved = document.getElementById("usage-saved");
   if (!read || !written || !saved) return;
-  rollTo("read", read, data.totals?.prompt_tokens, {});
-  rollTo("written", written, data.totals?.completion_tokens, {});
+  const live = data.live || {};
+  const readNow = (Number(data.totals?.prompt_tokens) || 0) + (Number(live.inflight_read) || 0);
+  const writtenNow = (Number(data.totals?.completion_tokens) || 0) + (Number(live.inflight_written) || 0);
+  rollTo("read", read, readNow, {});
+  rollTo("written", written, writtenNow, {});
   rollTo("saved", saved, data.saved, { money: true, symbol });
   const card = document.getElementById("usage-card");
   if (card) {
@@ -230,9 +234,16 @@ export function initUsageCard(ctx) {
   });
   document.getElementById("usage-prices-save")?.addEventListener("click", savePrices);
   document.getElementById("usage-reset")?.addEventListener("click", resetTotals);
-  const tick = () => { if (isDashboardVisible() || !document.getElementById("usage-modal")?.hidden) pull(); };
-  pull();
-  timer = window.setInterval(tick, POLL_MS);
+  let every = 0;
+  const tick = async () => {
+    if (isDashboardVisible() || !document.getElementById("usage-modal")?.hidden) await pull();
+    const want = Number(latest?.live?.active) > 0 ? LIVE_POLL_MS : POLL_MS;
+    if (want === every) return;
+    every = want;
+    clearInterval(timer);
+    timer = window.setInterval(tick, want);
+  };
+  tick();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(); });
 }
 

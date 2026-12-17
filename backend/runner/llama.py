@@ -48,14 +48,33 @@ MAX_THREADS = 8
 _RESERVED_FLAGS = {"-m", "--model", "--port", "--host", "-c", "--ctx-size", "-ngl", "--n-gpu-layers", "-t", "--threads"}
 
 
-def find_binary() -> Path | None:
+def find_binary(prefer: str | None = None) -> Path | None:
     override = os.environ.get("LLM_DASH_LLAMA_SERVER")
     if override:
         path = Path(override).expanduser()
         return path if path.is_file() and os.access(path, os.X_OK) else None
     from backend.updater.core import find_llama_server
 
-    return find_llama_server()
+    return find_llama_server(prefer=prefer)
+
+
+def _find(prefer: str | None) -> Path | None:
+    """Call find_binary. A zero-argument stand-in (tests) still works."""
+    try:
+        return find_binary(prefer)
+    except TypeError:
+        return find_binary()
+
+
+def binary_for(runtime: ServerRuntime) -> Path | None:
+    """GPU build, CPU build, or whichever the server asked for (auto = GPU if present)."""
+    cfg = runtime.config or {}
+    choice = str(cfg.get("llama_device") or "auto").strip().lower()
+    if choice in {"cpu"}:
+        return _find("cpu") or _find("gpu") or _find(None)
+    if choice in {"gpu", "cuda", "vulkan", "rocm"}:
+        return _find("gpu") or _find("cpu") or _find(None)
+    return _find("auto")
 
 
 def host_has_gpu() -> bool:
@@ -235,6 +254,9 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     from backend.chat_templates import chat_template_args
 
     command.extend(chat_template_args(runtime))
+    from backend.runner.engine_opts import engine_option_args
+
+    command.extend(engine_option_args(runtime, binary))
     if rpc_endpoints:
         from backend.cluster.master import rpc_command_args
 
@@ -667,7 +689,23 @@ class LlamaServerRunner(Runner):
         # process handling, log file and /health readiness as llama-server.
         if str((runtime.config or {}).get("engine") or "llama.cpp") == "basalt":
             return await self._start_basalt(runtime)
-        binary = find_binary()
+        try:
+            from backend.runner.autotune import apply_to_runtime
+
+            apply_to_runtime(runtime)
+        except Exception:  # noqa: BLE001
+            pass
+        spec = str((runtime.config or {}).get("spec_type") or "")
+        if spec.startswith("draft") and not (runtime.config or {}).get("spec_draft_model"):
+            try:
+                from backend.models.gguf_info import find_draft
+
+                draft = find_draft(runtime.model)
+                if draft is not None:
+                    runtime.config["spec_draft_model"] = str(draft)
+            except Exception:  # noqa: BLE001
+                pass
+        binary = binary_for(runtime)
         if not binary:
             raise HTTPException(
                 status_code=503,

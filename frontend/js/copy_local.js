@@ -308,6 +308,20 @@ export async function openCopyLocalModal(model) {
   }
 }
 
+async function replanCopy() {
+  if (!pendingPlan?.model_id) return;
+  const include = Boolean(document.getElementById("copy-local-mmproj")?.checked);
+  try {
+    const plan = await api(`/api/models/${encodeURIComponent(pendingPlan.model_id)}/copy-local?include_mmproj=${include ? "true" : "false"}`);
+    const was = include;
+    fillPlan(plan);
+    const check = document.getElementById("copy-local-mmproj");
+    if (check) check.checked = was;
+  } catch (error) {
+    hooks.showToast?.(error.message || "Could not update the copy plan.", "error");
+  }
+}
+
 async function confirmCopy() {
   if (!pendingPlan?.model_id) return;
   const include = Boolean(document.getElementById("copy-local-mmproj")?.checked);
@@ -351,6 +365,9 @@ function bindModal() {
   document.getElementById("copy-local-confirm")?.addEventListener("click", (event) => {
     event.preventDefault();
     confirmCopy();
+  });
+  document.getElementById("copy-local-mmproj")?.addEventListener("change", () => {
+    replanCopy();
   });
   document.getElementById("copy-local-cancel-job")?.addEventListener("click", (event) => {
     event.preventDefault();

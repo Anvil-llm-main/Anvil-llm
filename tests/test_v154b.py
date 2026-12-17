@@ -90,7 +90,8 @@ def test_settings_cards_same_full_width_both_tabs():
     advanced_ids = []
     for name in ("security", "updates", "servers", "engines", "plugins", "advanced"):
         advanced_ids += re.findall(r'<article[^>]*\bid="([^"]+)"', _panel(name))
-    assert general_ids == ["license-card", "appearance-card", "supervision-card", "backup-card"]
+    assert general_ids == ["license-card", "appearance-card", "supervision-card"]
+    assert "backup-card" in advanced_ids
     for cid in [
         "access-security-card",
         "updates-card",

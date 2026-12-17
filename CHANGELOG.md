@@ -2,6 +2,29 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2m
+
+- Settings: Backup & Restore, the GPU backend block and Storage · Network Drives are collapsible sections on the Advanced tab. The GPU backend still defaults to Auto. With no GPU, Primary GPU shows None (CPU) instead of a placeholder GPU 0.
+- Last checked times are local, for example `10 Dec, 19:05`.
+- Token Throughput shows Peak and Last (last generation tok/s). The Usage card ticks about once a second while a request is running and includes in-flight tokens.
+- Worker telemetry keeps the host gauges. A worker that has not reported yet shows an em dash.
+- Server bars show the loaded model as a muted pill. Every server, including the first one, can be renamed and that name is what the bar, presets and the primary-server choice use.
+- Quick-switch presets above Live Instances save and restore a server's full launch settings, including extra flags. One server is marked primary.
+- Plugins are a main navigation item. Browse plugins is a chevron toggle.
+- API key and status key settings sit under Servers & API, with optional per-user keys (hashed, shown once, limits, revoke). The main key and the status key are unchanged.
+- GGUF Radar has Show results, skips false warnings on image GGUFs (SD, Flux, Qwen-Image), and the update Info button opens the same release-notes window as llama.cpp.
+- Copy to Local skips files that are already local at the same size and only blocks when the main model file is already there. The mmproj tick re-plans the job.
+- Cancelling an image job returns 409 Cancelled instead of HTTP 500.
+- Download proxy is used for LoRA downloads only.
+- Vision projectors next to split GGUFs show in the dropdown and add the Vision capability.
+- Context is a snapping slider plus an exact number, with a KV-cache estimate that follows q8_0 K/V. KV quant boxes, speculative decoding and cache reuse are saved with the server and with presets.
+- Auto-tune estimates GPU layers and MoE offload from the GGUF and free memory, and can keep a verified preset for that model on this machine.
+- llama.cpp can keep a CPU build and a GPU build side by side (`llama-server.cpu` and `llama-server.cuda` / Vulkan / ROCm). Image generation has the same CPU/GPU switch as speech-to-text, including a clear message when nvcc is missing.
+- Optional idle unload per server (off by default) stops llama-server after N quiet minutes and reloads it on the next request.
+- NVIDIA DGX Spark (GB10, aarch64) is reported as unified memory. An arm64 CUDA llama.cpp asset is selected when upstream publishes one.
+- Plugins can `await ctx.tools()` and `await ctx.call_tool(name, args)` through the same path as /v1 tool calling, and they receive `tools_changed` when the tool list changes. See `docs/PLUGIN_TOOLS.md`.
+- The Home Assistant MQTT bridge is unchanged. There is no separate Home Assistant integration in core.
+
 ## v1.6.2l
 
 - Fixed: MCP tools panel Edit/Reconnect/Remove buttons were swallowed by the plugin card and left the panel stuck on 'Loading…'.

@@ -239,6 +239,30 @@ async def test_image(body: ImageTestBody) -> dict:
     return {**{k: v for k, v in result.items() if k != "data"}, "image": f"data:image/png;base64,{image}"}
 
 
+class ImageDeviceBody(BaseModel):
+    device: str = Field(default="cpu", max_length=8)
+    gpu_index: int | None = Field(default=None, ge=0, le=15)
+
+
+@router.get("/image/device")
+def image_device_status() -> dict:
+    from backend.engines.image_device import public_status
+
+    return public_status()
+
+
+@router.post("/image/device")
+def image_device_set(body: ImageDeviceBody) -> dict:
+    from backend.engines.image_device import prepare_message, public_status, save_device
+
+    try:
+        save_device(body.device, body.gpu_index)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    message = prepare_message(body.device)
+    return {**public_status(), "message": message}
+
+
 @router.get("/image/jobs/{job_id}")
 def get_image_job(job_id: str) -> dict:
     """Status of an image that is still rendering after the HTTP wait ran out."""

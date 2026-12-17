@@ -183,10 +183,38 @@ def list_gpus() -> dict:
     info = detect_backend()
     nvidia = _nvidia_smi_gpus()
     if nvidia:
+        unified = _unified_memory(nvidia)
+        for gpu in nvidia:
+            if unified:
+                gpu["unified_memory"] = True
         return {
             "gpus": nvidia,
             "count": len(nvidia),
             "source": "nvidia-smi",
+            "unified_memory": unified,
+            "dgx_spark": _is_dgx_spark(nvidia),
             **info,
         }
+    # v1.6.2m: a CPU host must not invent "GPU 0 — Detected GPU (standby)".
+    # That placeholder was what the Primary GPU dropdown showed next to a CPU backend.
+    if info.get("detected_backend") == "cpu":
+        return {"gpus": [], "count": 0, "source": "none", "unified_memory": False, "dgx_spark": False, **info}
     return fallback_gpus(info)
+
+
+def _is_dgx_spark(gpus: list[dict]) -> bool:
+    import platform as _platform
+
+    arch = (_platform.machine() or "").lower()
+    if arch not in {"aarch64", "arm64"}:
+        return False
+    for gpu in gpus:
+        name = str(gpu.get("name") or "").lower()
+        if "gb10" in name or "dgx spark" in name or "grace blackwell" in name:
+            return True
+    return False
+
+
+def _unified_memory(gpus: list[dict]) -> bool:
+    """GB10 / DGX Spark share one memory pool between CPU and GPU."""
+    return _is_dgx_spark(gpus)

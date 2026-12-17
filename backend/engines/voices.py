@@ -79,6 +79,10 @@ PIPER_VOICES: tuple[PiperVoice, ...] = (
     _voice("en_US", "amy", "medium", "US Female · Amy", description="American English, female."),
     _voice("en_US", "ryan", "medium", "US Male · Ryan", description="American English, male."),
     _voice("en_US", "joe", "medium", "US Male · Joe", description="American English, male."),
+    _voice("en_US", "kristin", "medium", "US Female · Kristin", description="American English, female."),
+    _voice("en_US", "ljspeech", "medium", "US Female · LJSpeech", description="American English, female, single speaker."),
+    _voice("en_GB", "cori", "medium", "UK Female · Cori", description="British English, female."),
+    _voice("en_GB", "southern_english_female", "low", "UK Female · Southern", description="British English, female.", size_hint="~63 MB"),
 )
 
 DEFAULT_VOICE_ID = next(voice.id for voice in PIPER_VOICES if voice.default)
