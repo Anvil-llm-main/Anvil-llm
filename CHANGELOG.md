@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.6.2n
+
+- Fixed: the Plugins page was blank after Plugins moved into the main nav, because the Settings sub-tab code hid its content.
+- Settings: the Token usage card is now first in the Servers & API tab.
+
 ## v1.6.2m
 
 - Settings: Backup & Restore, the GPU backend block and Storage · Network Drives are collapsible sections on the Advanced tab. The GPU backend still defaults to Auto. With no GPU, Primary GPU shows None (CPU) instead of a placeholder GPU 0.
