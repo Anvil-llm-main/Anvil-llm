@@ -34,7 +34,8 @@ def test_version():
 def test_general_advanced_split():
     # v1.6.0: Settings has more tabs; General and Advanced still exist.
     assert 'data-settings-tab="general"' in INDEX and 'data-settings-tab="advanced"' in INDEX
-    assert card_ids(panel("general")) == ["license-card", "appearance-card", "supervision-card", "backup-card"]
+    assert card_ids(panel("general")) == ["license-card", "appearance-card", "supervision-card"]
+    assert "backup-card" in card_ids(panel("advanced"))
     everywhere = []
     for name in ("general", "security", "updates", "servers", "engines", "plugins", "advanced"):
         everywhere += card_ids(panel(name))

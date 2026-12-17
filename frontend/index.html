@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2l" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.6.2m" />
   </head>
   <body>
     <div class="app">
@@ -96,6 +96,7 @@
             <button type="button" role="tab" id="tab-marketplace" data-tab="marketplace" aria-selected="false" aria-controls="view-marketplace">Marketplace</button>
             <button type="button" role="tab" id="tab-cluster" data-tab="cluster" aria-selected="false" aria-controls="view-cluster">Cluster <span class="pill cluster-tab-pro" id="cluster-tab-pro" hidden>PRO</span></button>
             <button type="button" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="view-logs">Logs</button>
+            <button type="button" role="tab" id="tab-plugins" data-tab="plugins" aria-selected="false" aria-controls="view-plugins">Plugins</button>
             <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="false" aria-controls="view-settings">Settings</button>
           </nav>
         </div>
@@ -122,7 +123,6 @@
                       <span class="select-with-badge">
                         <select id="telemetry-gpu" aria-label="GPU to inspect">
                           <option value="all">All GPUs</option>
-                          <option value="0">GPU 0 — Detected GPU (standby)</option>
                         </select>
                       </span>
                     </label>
@@ -312,7 +312,7 @@
                   </div>
                   <dl class="throughput-stats">
                     <div><dt>Peak</dt><dd id="throughput-peak">0.0</dd></div>
-                    <div><dt>Prompt</dt><dd id="throughput-prompt">0.0</dd></div>
+                    <div><dt>Last</dt><dd id="throughput-last">0.0</dd></div>
                   </dl>
                 </section>
               <div class="inflight-accordion" id="inflight-accordion">
@@ -365,6 +365,15 @@
                       <button type="button" class="btn btn-accent-outline" id="add-server-submit">Add Server</button>
                     </div>
                   </div>
+                </div>
+                <div class="preset-switch" id="preset-switch">
+                  <div class="preset-switch-head">
+                    <span>Quick switch</span>
+                    <label class="field field-compact">Primary server
+                      <select id="primary-server" aria-label="Primary server"></select>
+                    </label>
+                  </div>
+                  <div class="preset-switch-row" id="preset-switch-row"></div>
                 </div>
                 <div id="instance-list" class="instance-list"></div>
                 <div class="pro-nudge" id="pro-nudge" hidden>
@@ -838,6 +847,68 @@
           </section>
 
           <!-- Settings -->
+          <section id="view-plugins" class="view" role="tabpanel" aria-labelledby="tab-plugins" data-view="plugins" hidden>
+            <div class="settings-grid" id="plugins-page" role="tabpanel" aria-labelledby="tab-plugins" data-settings-panel="plugins">
+              <article class="card card-span-2 plugins-card" id="plugins-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Plugins</h2>
+                    <p class="card-kicker">Add features to Anvil-LLM. Plugins in the catalogue are reviewed and signed by Anvil. A plugin you install by hand without a signature always runs as Free.</p>
+                  </div>
+                  <span class="pill" id="plugins-count-pill">0 on</span>
+                </header>
+                <div class="plugins-body" id="plugins-body">
+                  <div class="plugins-toolbar">
+                    <button type="button" class="btn btn-ghost plugins-browse-toggle" id="plugins-browse-btn" aria-expanded="false" aria-controls="plugins-catalogue">
+                      <span class="plugins-browse-chevron" aria-hidden="true">▸</span>
+                      <span id="plugins-browse-label">Browse plugins</span>
+                    </button>
+                    <label class="btn btn-ghost plugins-upload-label" for="plugins-upload-input">Install from zip…</label>
+                    <input type="file" id="plugins-upload-input" accept=".zip,application/zip" hidden>
+                    <button type="button" class="btn btn-ghost" id="plugins-rescan-btn" title="Look for plugins copied into data/plugins">Rescan</button>
+                  </div>
+                  <div class="plugins-catalogue" id="plugins-catalogue" hidden>
+                    <div class="plugins-catalogue-head">
+                      <h3>Catalogue</h3>
+                      <span class="plugins-small" id="plugins-catalogue-repo"></span>
+                      <button type="button" class="btn btn-ghost" id="plugins-catalogue-refresh">Refresh</button>
+                    </div>
+                    <div id="plugins-catalogue-list" class="plugins-grid market-grid"></div>
+                  </div>
+                  <section class="plugins-updates" id="plugins-updates" hidden aria-labelledby="plugins-updates-title">
+                    <h3 class="plugins-section-title" id="plugins-updates-title">Updates available</h3>
+                    <div id="plugins-updates-list" class="plugins-updates-list"></div>
+                  </section>
+                  <div class="setting-row plugins-auto-update-row">
+                    <div>
+                      <strong>Auto-update plugins</strong>
+                      <p>Check the catalogue every few hours and install newer signed versions by themselves. Updates that change a plugin's tier or trust, or ask for new permissions, wait for you here.</p>
+                    </div>
+                    <span class="plugins-auto-update-actions">
+                      <button type="button" class="btn btn-ghost btn-compact" id="plugins-updates-check">Check now</button>
+                      <input type="checkbox" class="switch-input" role="switch" id="plugins-auto-update" aria-label="Auto-update plugins">
+                    </span>
+                  </div>
+                  <h3 class="plugins-section-title">Installed</h3>
+                  <div id="plugins-installed-list" class="plugins-list"><p class="plugins-small">Loading…</p></div>
+                  <section class="settings-subsection" aria-labelledby="plugin-tools-title">
+                    <h3 id="plugin-tools-title">Plugin tools</h3>
+                    <p class="plugins-small">Tools from plugins (for example MCP servers) can be offered to models on <code>/v1/chat/completions</code>. Anvil runs the tool calls itself and returns the final answer.</p>
+                    <label class="form-row">
+                      <span>Offer plugin tools on /v1</span>
+                      <select id="plugin-tools-mode">
+                        <option value="request">Only when the request asks (anvil_tools: true or X-Anvil-Tools: on)</option>
+                        <option value="always">Always, unless the request brings its own tools</option>
+                        <option value="off">Never</option>
+                      </select>
+                    </label>
+                    <label class="switch-row"><span>Allow tools that change things (not marked read-only) to run without asking</span><input type="checkbox" class="switch-input" role="switch" id="plugin-tools-write"></label>
+                    <div id="plugin-tools-list" class="plugins-small"></div>
+                  </section>
+                </div>
+              </article>
+            </div>
+          </section>
           <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
             <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections">
               <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-settings-tab="general" aria-selected="true" aria-controls="settings-panel-general">General</button>
@@ -845,7 +916,6 @@
               <button type="button" role="tab" class="settings-tab" id="settings-tab-updates" data-settings-tab="updates" aria-selected="false" aria-controls="settings-panel-updates" tabindex="-1">Updates</button>
               <button type="button" role="tab" class="settings-tab" id="settings-tab-servers" data-settings-tab="servers" aria-selected="false" aria-controls="settings-panel-servers" tabindex="-1">Servers &amp; API</button>
               <button type="button" role="tab" class="settings-tab" id="settings-tab-engines" data-settings-tab="engines" aria-selected="false" aria-controls="settings-panel-engines" tabindex="-1">Engines</button>
-              <button type="button" role="tab" class="settings-tab" id="settings-tab-plugins" data-settings-tab="plugins" aria-selected="false" aria-controls="settings-panel-plugins" tabindex="-1">Plugins</button>
               <button type="button" role="tab" class="settings-tab" id="settings-tab-advanced" data-settings-tab="advanced" aria-selected="false" aria-controls="settings-panel-advanced" tabindex="-1">Advanced</button>
             </div>
             <div class="settings-grid" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general" data-settings-panel="general">
@@ -956,21 +1026,6 @@
                   <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
                 </label>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="backup-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Backup &amp; Restore</h2>
-                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
-                  </div>
-                </header>
-                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
-                <div class="btn-row">
-                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
-                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
-                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
-                </div>
-                <p class="hint" id="backup-status" aria-live="polite"></p>
-              </article>
             </div>
             <div class="settings-grid" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>
               <article class="card settings-collapsible is-collapsed" id="access-security-card">
@@ -1021,62 +1076,6 @@
                   <input type="number" id="web-port" value="443" min="1" max="65535" />
                 </label>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="inference-key-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Inference API Key</h2>
-                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
-                  </div>
-                  <span class="pill" id="inference-key-badge">Off</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Require API key</strong>
-                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <label class="field">
-                  <span>API key</span>
-                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
-                </label>
-                <div class="btn-row key-actions">
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
-                </div>
-                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
-              </article>
-              <article class="card settings-collapsible is-collapsed" id="status-key-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Status key (read-only)</h2>
-                    <p class="card-kicker">Optional key for Boris and other tools to read status when login is required</p>
-                  </div>
-                  <span class="pill" id="status-key-badge">Off</span>
-                </header>
-                <div class="setting-row">
-                  <div>
-                    <strong>Enable status key</strong>
-                    <p>When on, a Bearer key can read server, cluster and update status. It cannot change anything.</p>
-                  </div>
-                  <button type="button" class="toggle" id="toggle-status-key" role="switch" aria-checked="false">
-                    <span class="toggle-thumb"></span>
-                  </button>
-                </div>
-                <label class="field">
-                  <span>Status key</span>
-                  <input type="password" id="status-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
-                </label>
-                <div class="btn-row key-actions">
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-show" disabled>Reveal</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-copy" disabled>Copy</button>
-                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-regenerate">Regenerate</button>
-                </div>
-                <p class="hint" id="status-key-hint">Clients send <code>Authorization: Bearer &lt;key&gt;</code>. It only allows GET on <code>/api/servers</code>, <code>/api/cluster</code>, <code>/api/updates/status</code>, <code>/api/updates/anvil/status</code> and <code>/api/updates/overview</code>.</p>
-              </article>
               <article class="card settings-collapsible is-collapsed" id="tls-card">
                 <header class="card-head">
                   <div>
@@ -1111,23 +1110,7 @@
                     <p class="card-kicker">Anvil-LLM version, llama.cpp core, and official GitHub releases</p>
                   </div>
                 </header>
-                <p class="hint" id="updates-status-hint">Check GitHub for the latest official llama.cpp release for this GPU backend.</p>
-                <div class="backend-picker" role="radiogroup" aria-label="GPU backend">
-                  <span class="backend-label">GPU backend</span>
-                  <p class="field-note" id="backend-detected">Auto-detected: CPU</p>
-                  <div class="segmented" id="backend-switch">
-                    <button type="button" class="segment is-active" data-backend="auto" aria-checked="true">Auto</button>
-                    <button type="button" class="segment" data-backend="cuda" aria-checked="false">CUDA</button>
-                    <button type="button" class="segment" data-backend="vulkan" aria-checked="false">Vulkan</button>
-                    <button type="button" class="segment" data-backend="rocm" aria-checked="false">ROCm</button>
-                    <button type="button" class="segment" data-backend="cpu" aria-checked="false">CPU</button>
-                  </div>
-                </div>
-                <label class="field" id="primary-gpu-field">
-                  <span>Primary GPU (GPU 0)</span>
-                  <select id="primary-gpu" aria-label="Primary GPU"></select>
-                  <span class="hint">In Free mode, every server uses this GPU. Changing it restarts any running servers.</span>
-                </label>
+                <p class="hint" id="updates-status-hint">Check GitHub for the latest official llama.cpp release for this GPU backend. The GPU backend switch is in Settings → Advanced.</p>
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
@@ -1173,6 +1156,7 @@
                   </dl>
                   <div class="btn-row">
                     <button type="button" class="btn btn-accent-outline" id="radar-check">Check GGUF-Radar</button>
+                    <button type="button" class="btn btn-ghost btn-compact info-btn" id="radar-notes-btn" data-notes-for="radar" hidden aria-label="What's changed in GGUF-Radar">Info</button>
                     <button type="button" class="btn btn-accent" id="radar-apply" hidden>Update GGUF-Radar</button>
                     <button type="button" class="btn btn-ghost" id="radar-rollback" hidden>Rollback GGUF-Radar</button>
                   </div>
@@ -1267,6 +1251,80 @@
               </article>
             </div>
             <div class="settings-grid" id="settings-panel-servers" role="tabpanel" aria-labelledby="settings-tab-servers" data-settings-panel="servers" hidden>
+              <article class="card settings-collapsible is-collapsed" id="inference-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Inference API Key</h2>
+                    <p class="card-kicker">Optional key for llama-server and the unified /v1 router</p>
+                  </div>
+                  <span class="pill" id="inference-key-badge">Off</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Require API key</strong>
+                    <p>When on, /v1 clients and direct instance ports must send the key. Off keeps existing clients working.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-inference-key" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>API key</span>
+                  <input type="password" id="inference-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-show" disabled>Show</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="inference-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="inference-key-hint">Clients connect with <code>Authorization: Bearer &lt;key&gt;</code>. Restart a running server to apply a rotated key to its direct llama-server port.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed" id="status-key-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Status key (read-only)</h2>
+                    <p class="card-kicker">Optional key for Boris and other tools to read status when login is required</p>
+                  </div>
+                  <span class="pill" id="status-key-badge">Off</span>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Enable status key</strong>
+                    <p>When on, a Bearer key can read server, cluster and update status. It cannot change anything.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-status-key" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field">
+                  <span>Status key</span>
+                  <input type="password" id="status-key-value" readonly value="" placeholder="No key yet. Turn the switch on to generate one." autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="btn-row key-actions">
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-show" disabled>Reveal</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-copy" disabled>Copy</button>
+                  <button type="button" class="btn btn-ghost btn-compact" id="status-key-regenerate">Regenerate</button>
+                </div>
+                <p class="hint" id="status-key-hint">Clients send <code>Authorization: Bearer &lt;key&gt;</code>. It only allows GET on <code>/api/servers</code>, <code>/api/cluster</code>, <code>/api/updates/status</code>, <code>/api/updates/anvil/status</code> and <code>/api/updates/overview</code>.</p>
+              </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="user-keys-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Per-user API keys</h2>
+                    <p class="card-kicker">Optional extra keys. The main API key and the status key stay unrestricted.</p>
+                  </div>
+                </header>
+                <p class="hint">Each key is stored as a hash. The full key is shown once, when you create it, and is never written to the log.</p>
+                <div class="btn-row">
+                  <input type="text" id="user-key-label" maxlength="80" placeholder="Label, e.g. Boris" aria-label="New API key label" />
+                  <input type="number" id="user-key-token-limit" min="0" placeholder="Token limit (0 = none)" aria-label="Token limit" />
+                  <input type="number" id="user-key-request-limit" min="0" placeholder="Request limit (0 = none)" aria-label="Request limit" />
+                  <select id="user-key-period" aria-label="Limit period"><option value="hour">Hour</option><option value="day" selected>Day</option><option value="week">Week</option><option value="month">Month</option></select>
+                  <button type="button" class="btn btn-accent-outline" id="user-key-create">Create key</button>
+                </div>
+                <p class="hint" id="user-key-once" hidden></p>
+                <div id="user-key-list"></div>
+              </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="token-usage-card">
                 <header class="card-head">
                   <div>
@@ -1368,61 +1426,6 @@
                   <p class="hint" id="switch-status" aria-live="polite"></p>
                 </section>
               </article>
-              <article class="card settings-collapsible is-collapsed card-span-2" id="storage-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Storage · Network Drives</h2>
-                    <p class="card-kicker">Mount an SMB / NFS share as a model folder. Read-only by default; system mounts are never changed.</p>
-                  </div>
-                </header>
-                <div id="system-mounts" class="mount-list" aria-live="polite"></div>
-                <div id="managed-mounts" class="mount-list" aria-live="polite"></div>
-                <form id="mount-form" class="mount-form" action="#" method="post" autocomplete="off">
-                  <div class="mount-grid">
-                    <label class="field">
-                      <span>Protocol</span>
-                      <select id="mount-protocol">
-                        <option value="smb">SMB / CIFS</option>
-                        <option value="nfs">NFS</option>
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Name</span>
-                      <input type="text" id="mount-name" maxlength="48" placeholder="nas-models" required pattern="[A-Za-z0-9][A-Za-z0-9._-]*" />
-                    </label>
-                    <label class="field">
-                      <span>Server / Host</span>
-                      <input type="text" id="mount-host" maxlength="253" placeholder="192.168.1.115" required />
-                    </label>
-                    <label class="field">
-                      <span>Share / Export path</span>
-                      <input type="text" id="mount-share" maxlength="512" placeholder="general/AI/models" required />
-                    </label>
-                    <label class="field field-full">
-                      <span>Local mount point</span>
-                      <input type="text" id="mount-point" maxlength="512" placeholder="/mnt/anvil-mounts/nas-models" />
-                    </label>
-                  </div>
-                  <div class="mount-toggles">
-                    <label class="check-field"><input type="checkbox" id="mount-readonly" checked /><span>Read-only (recommended)</span></label>
-                    <label class="check-field" id="mount-guest-field"><input type="checkbox" id="mount-guest" /><span>Guest / Anonymous</span></label>
-                  </div>
-                  <div class="mount-grid" id="mount-credentials">
-                    <label class="field">
-                      <span>Username</span>
-                      <input type="text" id="mount-username" maxlength="128" autocomplete="off" />
-                    </label>
-                    <label class="field">
-                      <span>Password</span>
-                      <input type="password" id="mount-password" maxlength="256" autocomplete="new-password" />
-                    </label>
-                  </div>
-                  <p class="hint">Passwords are written to a 0600 credentials file on the server and are never returned or logged. Mounted shares are added to the Library scan folders automatically.</p>
-                  <div class="btn-row">
-                    <button type="submit" class="btn btn-accent-outline" id="mount-submit">Mount Network Drive</button>
-                  </div>
-                </form>
-              </article>
               <article class="card settings-collapsible is-collapsed" id="radar-card">
                 <header class="card-head">
                   <div>
@@ -1441,8 +1444,10 @@
                 </div>
                 <div class="btn-row">
                   <button type="button" class="btn btn-accent-outline" id="radar-settings-scan">Scan Library</button>
+                  <button type="button" class="btn btn-ghost" id="radar-show-results" aria-expanded="false" aria-controls="radar-results-list">Show results</button>
                 </div>
                 <p class="hint" id="radar-settings-summary">No library scan yet.</p>
+                <ul class="radar-results-list" id="radar-results-list" hidden></ul>
                 <p class="hint radar-attribution">Built-in scanner rules adapted from <a href="https://github.com/Root0ne/gguf-radar" target="_blank" rel="noopener noreferrer">GGUF Radar by @Root0ne</a> (MIT License). <a href="/licenses#license-gguf-radar">Licence</a></p>
               </article>
               <article id="log-management-card" class="card settings-collapsible is-collapsed card-span-2">
@@ -1749,6 +1754,12 @@
                       <button type="button" class="btn btn-accent-outline btn-compact" id="tts-voice-apply">Use Voice</button>
                     </div>
                     <p class="hint" id="tts-voice-status" aria-live="polite"></p>
+                    <details class="tts-more-voices" id="tts-more-voices">
+                      <summary>Download other voices</summary>
+                      <p class="hint">Additional Piper voices, or Kokoro (one download covers every Kokoro voice). A voice downloads only when you ask.</p>
+                      <div id="tts-voice-catalog"></div>
+                    </details>
+
                     <div class="engine-config" data-engine-config="tts">
                       <label class="field"><span>Backend</span>
                         <select data-engine-field="backend"><option value="piper">Piper</option><option value="kokoro">Kokoro</option></select>
@@ -1831,64 +1842,101 @@
                 <div class="generated-recent" id="generated-recent" aria-label="Recent images"></div>
               </article>
             </div>
-            <div class="settings-grid" id="settings-panel-plugins" role="tabpanel" aria-labelledby="settings-tab-plugins" data-settings-panel="plugins" hidden>
-              <article class="card card-span-2 plugins-card" id="plugins-card">
+            <div class="settings-grid" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" data-settings-panel="advanced" hidden>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="storage-card">
                 <header class="card-head">
                   <div>
-                    <h2>Plugins</h2>
-                    <p class="card-kicker">Add features to Anvil-LLM. Plugins in the catalogue are reviewed and signed by Anvil. A plugin you install by hand without a signature always runs as Free.</p>
+                    <h2>Storage · Network Drives</h2>
+                    <p class="card-kicker">Mount an SMB / NFS share as a model folder. Read-only by default; system mounts are never changed.</p>
                   </div>
-                  <span class="pill" id="plugins-count-pill">0 on</span>
                 </header>
-                <div class="plugins-body" id="plugins-body">
-                  <div class="plugins-toolbar">
-                    <button type="button" class="btn btn-ghost" id="plugins-browse-btn">Browse catalogue</button>
-                    <label class="btn btn-ghost plugins-upload-label" for="plugins-upload-input">Install from zip…</label>
-                    <input type="file" id="plugins-upload-input" accept=".zip,application/zip" hidden>
-                    <button type="button" class="btn btn-ghost" id="plugins-rescan-btn" title="Look for plugins copied into data/plugins">Rescan</button>
-                  </div>
-                  <div class="plugins-catalogue" id="plugins-catalogue" hidden>
-                    <div class="plugins-catalogue-head">
-                      <h3>Catalogue</h3>
-                      <span class="plugins-small" id="plugins-catalogue-repo"></span>
-                      <button type="button" class="btn btn-ghost" id="plugins-catalogue-refresh">Refresh</button>
-                    </div>
-                    <div id="plugins-catalogue-list" class="plugins-grid market-grid"></div>
-                  </div>
-                  <section class="plugins-updates" id="plugins-updates" hidden aria-labelledby="plugins-updates-title">
-                    <h3 class="plugins-section-title" id="plugins-updates-title">Updates available</h3>
-                    <div id="plugins-updates-list" class="plugins-updates-list"></div>
-                  </section>
-                  <div class="setting-row plugins-auto-update-row">
-                    <div>
-                      <strong>Auto-update plugins</strong>
-                      <p>Check the catalogue every few hours and install newer signed versions by themselves. Updates that change a plugin's tier or trust, or ask for new permissions, wait for you here.</p>
-                    </div>
-                    <span class="plugins-auto-update-actions">
-                      <button type="button" class="btn btn-ghost btn-compact" id="plugins-updates-check">Check now</button>
-                      <input type="checkbox" class="switch-input" role="switch" id="plugins-auto-update" aria-label="Auto-update plugins">
-                    </span>
-                  </div>
-                  <h3 class="plugins-section-title">Installed</h3>
-                  <div id="plugins-installed-list" class="plugins-list"><p class="plugins-small">Loading…</p></div>
-                  <section class="settings-subsection" aria-labelledby="plugin-tools-title">
-                    <h3 id="plugin-tools-title">Plugin tools</h3>
-                    <p class="plugins-small">Tools from plugins (for example MCP servers) can be offered to models on <code>/v1/chat/completions</code>. Anvil runs the tool calls itself and returns the final answer.</p>
-                    <label class="form-row">
-                      <span>Offer plugin tools on /v1</span>
-                      <select id="plugin-tools-mode">
-                        <option value="request">Only when the request asks (anvil_tools: true or X-Anvil-Tools: on)</option>
-                        <option value="always">Always, unless the request brings its own tools</option>
-                        <option value="off">Never</option>
+                <div id="system-mounts" class="mount-list" aria-live="polite"></div>
+                <div id="managed-mounts" class="mount-list" aria-live="polite"></div>
+                <form id="mount-form" class="mount-form" action="#" method="post" autocomplete="off">
+                  <div class="mount-grid">
+                    <label class="field">
+                      <span>Protocol</span>
+                      <select id="mount-protocol">
+                        <option value="smb">SMB / CIFS</option>
+                        <option value="nfs">NFS</option>
                       </select>
                     </label>
-                    <label class="switch-row"><span>Allow tools that change things (not marked read-only) to run without asking</span><input type="checkbox" class="switch-input" role="switch" id="plugin-tools-write"></label>
-                    <div id="plugin-tools-list" class="plugins-small"></div>
-                  </section>
-                </div>
+                    <label class="field">
+                      <span>Name</span>
+                      <input type="text" id="mount-name" maxlength="48" placeholder="nas-models" required pattern="[A-Za-z0-9][A-Za-z0-9._-]*" />
+                    </label>
+                    <label class="field">
+                      <span>Server / Host</span>
+                      <input type="text" id="mount-host" maxlength="253" placeholder="192.168.1.115" required />
+                    </label>
+                    <label class="field">
+                      <span>Share / Export path</span>
+                      <input type="text" id="mount-share" maxlength="512" placeholder="general/AI/models" required />
+                    </label>
+                    <label class="field field-full">
+                      <span>Local mount point</span>
+                      <input type="text" id="mount-point" maxlength="512" placeholder="/mnt/anvil-mounts/nas-models" />
+                    </label>
+                  </div>
+                  <div class="mount-toggles">
+                    <label class="check-field"><input type="checkbox" id="mount-readonly" checked /><span>Read-only (recommended)</span></label>
+                    <label class="check-field" id="mount-guest-field"><input type="checkbox" id="mount-guest" /><span>Guest / Anonymous</span></label>
+                  </div>
+                  <div class="mount-grid" id="mount-credentials">
+                    <label class="field">
+                      <span>Username</span>
+                      <input type="text" id="mount-username" maxlength="128" autocomplete="off" />
+                    </label>
+                    <label class="field">
+                      <span>Password</span>
+                      <input type="password" id="mount-password" maxlength="256" autocomplete="new-password" />
+                    </label>
+                  </div>
+                  <p class="hint">Passwords are written to a 0600 credentials file on the server and are never returned or logged. Mounted shares are added to the Library scan folders automatically.</p>
+                  <div class="btn-row">
+                    <button type="submit" class="btn btn-accent-outline" id="mount-submit">Mount Network Drive</button>
+                  </div>
+                </form>
               </article>
-            </div>
-            <div class="settings-grid" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" data-settings-panel="advanced" hidden>
+              <article class="card settings-collapsible is-collapsed" id="backup-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Backup &amp; Restore</h2>
+                    <p class="card-kicker">One JSON file with settings, servers, capability prefs and drive definitions</p>
+                  </div>
+                </header>
+                <p class="hint">Secrets are never exported: user accounts, password hashes, sessions, the inference API key, tokens and share passwords stay on this server. Restore saves a pre-restore snapshot of <code>llm_dash.db</code> first.</p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent-outline" id="backup-export">Download Backup</button>
+                  <label class="btn btn-ghost file-btn" for="backup-file">Restore from File…</label>
+                  <input type="file" id="backup-file" accept="application/json,.json" class="visually-hidden" />
+                </div>
+                <p class="hint" id="backup-status" aria-live="polite"></p>
+              </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="gpu-backend-card">
+                <header class="card-head">
+                  <div>
+                    <h2>GPU backend</h2>
+                    <p class="card-kicker">Auto uses CUDA, ROCm or Vulkan when a GPU is detected, and CPU when it is not</p>
+                  </div>
+                </header>
+                <div class="backend-picker" role="radiogroup" aria-label="GPU backend">
+                  <span class="backend-label">GPU backend</span>
+                  <p class="field-note" id="backend-detected">Auto-detected: CPU</p>
+                  <div class="segmented" id="backend-switch">
+                    <button type="button" class="segment is-active" data-backend="auto" aria-checked="true">Auto</button>
+                    <button type="button" class="segment" data-backend="cuda" aria-checked="false">CUDA</button>
+                    <button type="button" class="segment" data-backend="vulkan" aria-checked="false">Vulkan</button>
+                    <button type="button" class="segment" data-backend="rocm" aria-checked="false">ROCm</button>
+                    <button type="button" class="segment" data-backend="cpu" aria-checked="false">CPU</button>
+                  </div>
+                </div>
+                <label class="field" id="primary-gpu-field">
+                  <span>Primary GPU</span>
+                  <select id="primary-gpu" aria-label="Primary GPU"></select>
+                  <span class="hint" id="primary-gpu-hint">In Free mode, every server uses this GPU. Changing it restarts any running servers. With no GPU this stays on CPU.</span>
+                </label>
+              </article>
               <article class="card settings-collapsible is-collapsed" id="danger-card">
                 <header class="card-head">
                   <div>
@@ -2352,6 +2400,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2l"></script>
+    <script type="module" src="/js/app.js?v=1.6.2m"></script>
   </body>
 </html>

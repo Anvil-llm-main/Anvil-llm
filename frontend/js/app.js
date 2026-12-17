@@ -36,6 +36,10 @@ const VIEWS = {
     title: "Logs",
     subtitle: "Instance output and system events.",
   },
+  plugins: {
+    title: "Plugins",
+    subtitle: "Installed plugins, the catalogue, and plugin tools.",
+  },
   settings: {
     title: "Settings",
     subtitle: "License, appearance, access, web interface, logs, and updates.",
@@ -110,17 +114,9 @@ let serverRuntimes = {};
 let runtimePollTimer = null;
 let seenBackendLogIds = new Set();
 let hostGpus = {
-  gpus: [
-    {
-      index: 0,
-      id: "0",
-      name: "Detected GPU (standby)",
-      memory_mb: 0,
-      label: "GPU 0 — Detected GPU (standby)",
-    },
-  ],
-  count: 1,
-  source: "fallback",
+  gpus: [],
+  count: 0,
+  source: "none",
 };
 let selectedTelemetryGpu = "all";
 let latestTelemetry = null;
@@ -192,6 +188,11 @@ function gpuDisplayLabel(index) {
 }
 
 function primaryServer() {
+  const chosen = String(appSettings.primary_server_id || "");
+  if (chosen) {
+    const match = servers.find((server) => server.id === chosen);
+    if (match) return match;
+  }
   return servers[0] || null;
 }
 
@@ -327,12 +328,22 @@ function applyGpuGates() {
 
 function fillPrimaryGpuSelect() {
   const select = document.getElementById("primary-gpu");
-  const options = (hostGpus.gpus || []).map((gpu) => ({
-    value: String(gpu.index),
-    label: gpu.label || `GPU ${gpu.index}`,
-  }));
-  if (!options.length) options.push({ value: "0", label: "GPU 0" });
-  fillSelectOptions(select, options, String(primaryGpuIndex()));
+  const detected = hostGpus.detected_backend || appSettings.detected_backend || "cpu";
+  const gpus = (hostGpus.gpus || []).filter((gpu) => gpu && gpu.name !== "Detected GPU (standby)");
+  const cpuOnly = detected === "cpu" || hostGpus.source === "none" || !gpus.length;
+  const options = cpuOnly
+    ? [{ value: "0", label: "None (CPU)" }]
+    : gpus.map((gpu) => ({ value: String(gpu.index), label: gpu.label || `GPU ${gpu.index}` }));
+  fillSelectOptions(select, options, cpuOnly ? "0" : String(primaryGpuIndex()));
+}
+
+function formatCheckedAt(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${date.getDate()} ${months[date.getMonth()]}, ${hh}:${mm}`;
 }
 
 function applySettings(payload) {
@@ -743,6 +754,10 @@ function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…"
     option.dataset.storage = storage.toLowerCase();
     if (model.favourite) option.dataset.favourite = "1";
     option.textContent = modelOptionLabel(model);
+    if (model.draft || model.role === "draft") {
+      option.disabled = true;
+      option.textContent = `Draft · ${model.name || model.filename}`;
+    }
     if (kind === "diffusion" && model.video_model) {
       // v1.5.9: Wan 2.x / LTX-Video … are video-only in stable-diffusion.cpp.
       option.disabled = true;
@@ -2235,6 +2250,16 @@ function defaultServer() {
     engine: "llama.cpp",
     chatTemplate: "builtin",
     chatTemplateThinking: "auto",
+    cacheTypeK: false,
+    cacheTypeV: false,
+    specType: "none",
+    specDraft: "",
+    specN: 3,
+    specLayers: 0,
+    cacheReuse: 0,
+    llamaDevice: "auto",
+    idleMinutes: 0,
+    followAutotune: true,
     rpcWorkers: [],
     rpcPolicy: "skip",
     rpcAutoRejoin: false,
@@ -2381,6 +2406,16 @@ function normalizeServer(raw, index = 0) {
     ngramCacheDir: String(raw?.ngramCacheDir ?? raw?.ngram_cache_dir ?? "").slice(0, 4096),
     engine: String(raw?.engine ?? "") === "basalt" ? "basalt" : "llama.cpp",
     chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
+    cacheTypeK: Boolean(raw?.cacheTypeK ?? raw?.cache_type_k_q8),
+    cacheTypeV: Boolean(raw?.cacheTypeV ?? raw?.cache_type_v_q8),
+    specType: String(raw?.specType ?? raw?.spec_type ?? "none"),
+    specDraft: String(raw?.specDraft ?? raw?.spec_draft_model ?? ""),
+    specN: clampNumber(raw?.specN ?? raw?.spec_draft_n_max, 0, 16, 3, true),
+    specLayers: clampNumber(raw?.specLayers ?? raw?.spec_draft_gpu_layers, 0, 999, 0, true),
+    cacheReuse: clampNumber(raw?.cacheReuse ?? raw?.cache_reuse, 0, 1048576, 0, true),
+    llamaDevice: ["auto", "cpu", "gpu", "cuda"].includes(String(raw?.llamaDevice ?? raw?.llama_device ?? "auto")) ? String(raw?.llamaDevice ?? raw?.llama_device ?? "auto") : "auto",
+    idleMinutes: clampNumber(raw?.idleMinutes ?? raw?.idle_minutes, 0, 10080, 0, true),
+    followAutotune: (raw?.followAutotune ?? raw?.follow_autotune) !== false,
     chatTemplateThinking: normalizeTemplateThinking(raw?.chatTemplateThinking ?? raw?.chat_template_thinking),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
@@ -2722,27 +2757,64 @@ async function loadCustomPresets() {
 }
 
 const PRESET_FIELD_MAP = {
-  context: "context",
-  layers: "layers",
-  threads: "threads",
-  temperature: "temperature",
-  main_gpu: "mainGpu",
-  gpu_assignment: "gpuAssignment",
-  tensor_split: "tensorSplit",
-  extra_flags: "extraFlags",
-  thinking: "thinking",
+  context: "context", layers: "layers", threads: "threads", temperature: "temperature",
+  main_gpu: "mainGpu", gpu_assignment: "gpuAssignment", tensor_split: "tensorSplit",
+  extra_flags: "extraFlags", thinking: "thinking", lan_bind: "lanBind", mmproj: "mmproj",
+  model: "model", model_name: "modelName", ubatch_size: "ubatchSize", parallel: "parallelSlots",
+  rope_scaling: "ropeScaling", rope_scale: "ropeScale", yarn_orig_ctx: "yarnOrigCtx",
+  rope_freq_base: "ropeFreqBase", cpu_moe: "moeCpu", n_cpu_moe: "moeNCpu",
+  moe_cache_mib: "moeCacheMib", flash_attn: "flashAttn", op_offload: "opOffload",
+  override_tensor: "overrideTensor", ngram_lookup: "ngramLookup", chat_template: "chatTemplate",
+  chat_template_thinking: "chatTemplateThinking", engine: "engine", cache_type_k_q8: "cacheTypeK",
+  cache_type_v_q8: "cacheTypeV", spec_type: "specType", spec_draft_model: "specDraft",
+  spec_draft_n_max: "specN", spec_draft_gpu_layers: "specLayers", cache_reuse: "cacheReuse",
+  llama_device: "llamaDevice", idle_minutes: "idleMinutes", follow_autotune: "followAutotune",
+  kind: "kind",
 };
 
 function presetFromServer(server) {
+  const model = modelRecordFor(server);
   return {
     context: Number(server.context) || serverDefaults.context,
     layers: numberOr(server.layers, serverDefaults.layers),
     threads: Number(server.threads) || 0,
+    ubatch_size: Number(server.ubatchSize) || 0,
     temperature: Number(server.temperature) || 0.7,
-    ...(Number(server.mainGpu) >= 0 ? { main_gpu: Number(server.mainGpu) } : {}),
-    ...(server.tensorSplit ? { tensor_split: server.tensorSplit } : {}),
-    ...(server.extraFlags ? { extra_flags: server.extraFlags } : {}),
+    gpu_assignment: server.gpuAssignment || "auto",
+    extra_flags: server.extraFlags || "",
     thinking: server.thinking !== false,
+    lan_bind: Boolean(server.lanBind),
+    mmproj: server.mmproj || "auto",
+    model: model?.path || server.model || "",
+    model_name: model?.name || "",
+    main_gpu: Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
+    tensor_split: server.tensorSplit || "",
+    parallel: Number(server.parallelSlots) || 0,
+    rope_scaling: server.ropeScaling || "",
+    rope_scale: Number(server.ropeScale) || 0,
+    yarn_orig_ctx: Number(server.yarnOrigCtx) || 0,
+    rope_freq_base: Number(server.ropeFreqBase) || 0,
+    cpu_moe: Boolean(server.moeCpu),
+    n_cpu_moe: Number(server.moeNCpu) || 0,
+    moe_cache_mib: Number(server.moeCacheMib) || 0,
+    flash_attn: server.flashAttn || "auto",
+    op_offload: server.opOffload || "auto",
+    override_tensor: server.overrideTensor || "",
+    ngram_lookup: Boolean(server.ngramLookup),
+    chat_template: server.chatTemplate || "builtin",
+    chat_template_thinking: server.chatTemplateThinking || "auto",
+    engine: server.engine || "llama.cpp",
+    cache_type_k_q8: Boolean(server.cacheTypeK),
+    cache_type_v_q8: Boolean(server.cacheTypeV),
+    spec_type: server.specType || "none",
+    spec_draft_model: server.specDraft || "",
+    spec_draft_n_max: Number(server.specN) || 3,
+    spec_draft_gpu_layers: Number(server.specLayers) || 0,
+    cache_reuse: Number(server.cacheReuse) || 0,
+    llama_device: server.llamaDevice || "auto",
+    idle_minutes: Number(server.idleMinutes) || 0,
+    follow_autotune: server.followAutotune !== false,
+    kind: serverKind(server),
   };
 }
 
@@ -2750,7 +2822,13 @@ function applyCustomPreset(server, preset, panel) {
   if (!server || !preset) return false;
   Object.entries(preset.values || {}).forEach(([key, value]) => {
     const field = PRESET_FIELD_MAP[key];
-    if (field) server[field] = value;
+    if (!field) return;
+    if (key === "model" && value) {
+      const match = libraryModels.find((model) => model.path === value || model.id === value);
+      server.model = match?.id || value;
+      return;
+    }
+    server[field] = value;
   });
   server.preset = `custom:${preset.id}`;
   persistServers();
@@ -3474,8 +3552,8 @@ function applyThroughput(snapshot) {
   }
   const peakEl = document.getElementById("throughput-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
-  const promptEl = document.getElementById("throughput-prompt");
-  if (promptEl) promptEl.textContent = formatTps((Number(tp.prompt_tokens_per_sec) || 0) > 0 ? tp.prompt_tokens_per_sec : tp.last_prompt_tokens_per_sec);
+  const lastGen = document.getElementById("throughput-last");
+  if (lastGen) lastGen.textContent = formatTps(last);
   const activeEl = document.getElementById("throughput-active");
   if (activeEl) activeEl.textContent = String(Math.max(active, Number(tp.inflight_count) || 0));
   window.dispatchEvent(new CustomEvent("anvil:throughput", { detail: tp }));
@@ -4313,6 +4391,61 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+function renderPresetSwitch() {
+  const row = document.getElementById("preset-switch-row");
+  const select = document.getElementById("primary-server");
+  if (select) {
+    const current = appSettings.primary_server_id || primaryServer()?.id || "";
+    select.replaceChildren(...servers.map((server) => new Option(server.name || server.id, server.id)));
+    if ([...select.options].some((option) => option.value === current)) select.value = current;
+    if (!select.dataset.bound) {
+      select.dataset.bound = "1";
+      select.addEventListener("change", async () => {
+        appSettings.primary_server_id = select.value;
+        try {
+          await api("/api/settings", { method: "POST", body: JSON.stringify({ primary_server_id: select.value }) });
+        } catch { /* the choice still applies in this browser until settings save */ }
+        renderInstances();
+      });
+    }
+  }
+  if (!row) return;
+  row.replaceChildren();
+  customPresets.forEach((preset) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-ghost btn-compact";
+    btn.textContent = preset.name;
+    btn.title = "Load this preset on the primary server";
+    btn.addEventListener("click", () => loadPresetOnPrimary(preset));
+    row.append(btn);
+  });
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn-accent-outline btn-compact";
+  save.textContent = "Save as preset server";
+  save.addEventListener("click", () => {
+    const server = primaryServer();
+    if (server) saveServerAsPreset(server, document);
+  });
+  row.append(save);
+}
+
+async function loadPresetOnPrimary(preset) {
+  const server = primaryServer();
+  if (!server || !preset) return;
+  applyCustomPreset(server, preset, document);
+  persistServers();
+  const runtime = runtimeFor(server.id);
+  showToast(`Loading ${preset.name} on ${server.name}…`, "info");
+  try {
+    if (runtime.status === "running" || runtime.status === "loading") await stopServerInstance(server);
+    await startServerInstance(server);
+  } catch (error) {
+    showToast(error.message || "Could not load that preset.", "error");
+  }
+}
+
 function renderInstances() {
   const list = document.getElementById("instance-list");
   if (!list) return;
@@ -4354,6 +4487,14 @@ function renderInstances() {
     portTag.textContent = `(Port ${server.port})`;
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
+    const loadedName = (runtime.model_name || server.modelName || "").trim();
+    if (loadedName && (status === "running" || status === "loading" || status === "unloaded")) {
+      const modelPill = document.createElement("span");
+      modelPill.className = "pill model-name-pill";
+      modelPill.textContent = loadedName;
+      modelPill.title = loadedName;
+      title.append(modelPill);
+    }
     if (serverKind(server) === "diffusion") {
       const kindPill = document.createElement("span");
       kindPill.className = "pill diffusion-pill";
@@ -4397,7 +4538,8 @@ function renderInstances() {
       pill.textContent = runtime.emulated ? "Running · EMU" : serverKind(server) === "diffusion" ? "Ready" : (degraded ? "Degraded" : "Running");
       if (degraded) pill.classList.add("is-degraded");
     }
-    else if (status === "loading") pill.textContent = "Loading";
+    else if (status === "loading") pill.textContent = runtime.status_text === "Reloading" ? "Reloading" : "Loading";
+    else if (status === "unloaded") pill.textContent = "Unloaded (idle)";
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
     actions.append(pill);
@@ -4547,6 +4689,7 @@ function renderInstances() {
     list.append(block);
   });
 
+  renderPresetSwitch();
   renderLogFilter();
   renderStandbyTable();
   renderLogs();
@@ -4732,7 +4875,12 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
             <span class="context-label-wrap"><span class="label-slot" data-label="context"></span><span class="pill ctx-max-pill" id="ctx-max-pill" hidden></span></span>
             <output id="context-readout" for="context-length">4,096</output>
           </span>
-          <input type="range" id="context-length" min="512" max="32768" step="512" data-slider="context" data-readout="context-readout" />
+          <input type="range" id="context-length" min="256" max="32768" step="1" data-slider="context" data-readout="context-readout" />
+          <label class="field context-exact">
+            <span>Exact context</span>
+            <input type="number" id="context-exact" min="256" max="1048576" step="1" inputmode="numeric" aria-label="Exact context size" />
+          </label>
+          <small class="hint" id="ctx-kv-estimate"></small>
           <small class="hint ctx-warning" id="ctx-warning" role="status" hidden></small>
         </label>
         <label class="field field-full field-slider">
@@ -4886,7 +5034,58 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
               <span>Lookup cache folder</span>
               <input type="text" id="instance-ngram-dir" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="default: data folder / ngram-cache" />
             </label>
-            <small class="hint field-full" id="instance-speed-hint">Applies on next start.</small>
+            <label class="check-field field-full">
+              <input type="checkbox" id="instance-ctk" />
+              <span>Quantise K cache (q8_0)</span>
+            </label>
+            <label class="check-field field-full">
+              <input type="checkbox" id="instance-ctv" />
+              <span>Quantise V cache (q8_0)</span>
+            </label>
+            <small class="hint field-full" id="instance-ctv-hint">V quantisation needs flash attention. It is turned on automatically unless Extra flags already set it.</small>
+            <label class="field field-full">
+              <span>Speculative decoding</span>
+              <select id="instance-spec-type" aria-label="Speculative decoding type">
+                <option value="none">None</option>
+                <option value="draft-mtp">draft-mtp</option>
+                <option value="draft-simple">draft-simple</option>
+                <option value="ngram-simple">ngram-simple</option>
+                <option value="ngram-cache">ngram-cache</option>
+              </select>
+            </label>
+            <label class="field field-full">
+              <span>Draft model</span>
+              <select id="instance-spec-draft" aria-label="Draft model"><option value="">Auto (mtp sidecar)</option></select>
+            </label>
+            <label class="field">
+              <span>Draft tokens (n-max)</span>
+              <input type="number" id="instance-spec-n" min="1" max="16" step="1" value="3" />
+            </label>
+            <label class="field">
+              <span>Draft GPU layers</span>
+              <input type="number" id="instance-spec-layers" min="0" max="999" step="1" value="0" />
+            </label>
+            <label class="field field-full">
+              <span>Cache reuse (0 = off)</span>
+              <input type="number" id="instance-cache-reuse" min="0" max="1048576" step="64" value="0" />
+            </label>
+            <label class="field">
+              <span>llama.cpp device</span>
+              <select id="instance-llama-device" aria-label="llama.cpp CPU or GPU build">
+                <option value="auto">Auto</option>
+                <option value="gpu">GPU build</option>
+                <option value="cpu">CPU build</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Idle unload (minutes, 0 = off)</span>
+              <input type="number" id="instance-idle" min="0" max="10080" step="1" value="0" />
+            </label>
+            <div class="btn-row field-full">
+              <button type="button" class="btn btn-ghost btn-compact" id="instance-autotune">Auto-tune</button>
+              <small class="hint" id="instance-autotune-status" aria-live="polite"></small>
+            </div>
+            <small class="hint field-full" id="instance-speed-hint">Applies on next start. Flags already in Extra flags are not duplicated.</small>
           </div>
         </details>
         <details class="field-full ss-sub ss-sub-template llama-only">
@@ -5190,6 +5389,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   }
   bindChatTemplateFields(panel, server, creating);
   bindSpeedControls(panel, server);
+  bindLaunchExtras(panel, server, { creating });
   ubatch?.addEventListener("change", () => {
     server.ubatchSize = Math.max(0, Math.min(65536, Math.round(Number(ubatch.value) || 0)));
     ubatch.value = server.ubatchSize ? String(server.ubatchSize) : "";
@@ -5262,9 +5462,34 @@ function formatTokens(value) {
 }
 
 /* f16 KV cache estimate; falls back to a generic 160 KB/token when the header lacks it. */
-function estimateKvBytes(model, ctx) {
+const CTX_SNAPS = [2048, 4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 163840, 196608, 262144];
+
+function snapContext(value, max) {
+  const n = Math.max(256, Math.min(1048576, Math.round(Number(value) || 0)));
+  const cap = Math.max(256, Math.min(1048576, Number(max) || 1048576));
+  const steps = CTX_SNAPS.filter((step) => step <= cap);
+  if (!steps.length) return Math.min(n, cap);
+  let best = steps[0];
+  steps.forEach((step) => {
+    if (Math.abs(step - n) < Math.abs(best - n)) best = step;
+  });
+  return best;
+}
+
+function estimateKvBytes(model, ctx, server) {
+  const meta = model?.context_meta || {};
+  const layers = Number(meta.block_count) || 0;
+  const heads = Number(meta.head_count_kv) || 0;
+  const keyLen = Number(meta.key_length) || 0;
+  const valueLen = Number(meta.value_length) || 0;
+  const kBytes = server?.cacheTypeK ? 1 : 2;
+  const vBytes = server?.cacheTypeV ? 1 : 2;
+  if (layers && heads && (keyLen || valueLen)) {
+    return layers * heads * (keyLen * kBytes + valueLen * vBytes) * Math.max(0, Number(ctx) || 0);
+  }
   const perToken = Number(model?.kv_bytes_per_token) || 160 * 1024;
-  return perToken * Math.max(0, Number(ctx) || 0);
+  const scale = ((server?.cacheTypeK ? 0.5 : 1) + (server?.cacheTypeV ? 0.5 : 1)) / 2;
+  return perToken * scale * Math.max(0, Number(ctx) || 0);
 }
 
 function contextMemoryWarning(model, server) {
@@ -5733,6 +5958,8 @@ function bindDiffusionControls(panel, server) {
 
 function bindContextControls(panel, server, { creating = false } = {}) {
   const context = panel.querySelector("#context-length");
+  const exact = panel.querySelector("#context-exact");
+  const kvLine = panel.querySelector("#ctx-kv-estimate");
   const pill = panel.querySelector("#ctx-max-pill");
   const warning = panel.querySelector("#ctx-warning");
   const parallel = panel.querySelector("#instance-parallel");
@@ -5764,6 +5991,11 @@ function bindContextControls(panel, server, { creating = false } = {}) {
       }
       context.value = String(server.context);
       updateSlider(context);
+    }
+    if (exact && document.activeElement !== exact) exact.value = String(server.context || "");
+    if (kvLine) {
+      const bytes = estimateKvBytes(model, server.context, server);
+      kvLine.textContent = bytes ? `KV cache ≈ ${formatGb(bytes / (1024 ** 3))} VRAM at ${formatTokens(server.context)} tokens${server.cacheTypeK || server.cacheTypeV ? " (q8_0)" : ""}.` : "";
     }
     if (pill) {
       if (!model) {
@@ -5797,14 +6029,44 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     if (orig) orig.disabled = !yarn;
   };
   panel.addEventListener("anvil:context-sync", sync);
+  context?.addEventListener("change", () => {
+    const limit = contextLimitFor(modelRecordFor(server), server);
+    server.context = snapContext(context.value, limit.max);
+    context.value = String(server.context);
+    if (exact) exact.value = String(server.context);
+    updateSlider(context);
+    persistServers();
+    sync();
+  });
   context?.addEventListener("input", () => {
     server.context = Number(context.value) || server.context;
+    if (exact && document.activeElement !== exact) exact.value = String(server.context);
     const text = contextMemoryWarning(modelRecordFor(server), server);
     if (warning) {
       warning.hidden = !text;
       warning.textContent = text;
     }
     if (parallelHint && Number(server.parallelSlots) > 1) sync();
+    if (kvLine) {
+      const bytes = estimateKvBytes(modelRecordFor(server), server.context, server);
+      kvLine.textContent = bytes ? `KV cache ≈ ${formatGb(bytes / (1024 ** 3))} VRAM at ${formatTokens(server.context)} tokens.` : "";
+    }
+  });
+  exact?.addEventListener("change", () => {
+    let n = Math.round(Number(exact.value));
+    if (!Number.isFinite(n)) n = server.context;
+    n = Math.max(256, Math.min(1048576, n));
+    const limit = contextLimitFor(modelRecordFor(server), server);
+    if (limit.known) n = Math.min(n, limit.max);
+    server.context = n;
+    exact.value = String(n);
+    if (context) {
+      context.value = String(n);
+      updateSlider(context);
+    }
+    persistServers();
+    sync();
+    restartNote();
   });
 
   parallel?.addEventListener("change", () => {
@@ -6681,10 +6943,79 @@ function speedStartFields(server) {
     ngram_lookup: Boolean(server.ngramLookup),
     ngram_cache_dir: String(server.ngramCacheDir || "").trim(),
     engine: server.engine === "basalt" ? "basalt" : "llama.cpp",
+    cache_type_k_q8: Boolean(server.cacheTypeK),
+    cache_type_v_q8: Boolean(server.cacheTypeV),
+    spec_type: server.specType || "none",
+    spec_draft_model: server.specDraft || "",
+    spec_draft_n_max: clampNumber(server.specN, 0, 16, 3, true),
+    spec_draft_gpu_layers: clampNumber(server.specLayers, 0, 999, 0, true),
+    cache_reuse: clampNumber(server.cacheReuse, 0, 1048576, 0, true),
+    llama_device: server.llamaDevice || "auto",
+    idle_minutes: clampNumber(server.idleMinutes, 0, 10080, 0, true),
+    follow_autotune: server.followAutotune !== false,
   };
 }
 
 let speedFlagsPromise = null;
+
+function bindLaunchExtras(panel, server, { creating = false } = {}) {
+  const wire = (selector, read, write) => {
+    const node = panel.querySelector(selector);
+    if (!node) return;
+    read(node);
+    node.addEventListener("change", () => {
+      write(node);
+      persistServers();
+      panel.dispatchEvent(new CustomEvent("anvil:context-sync"));
+    });
+  };
+  wire("#instance-ctk", (node) => { node.checked = Boolean(server.cacheTypeK); }, (node) => { server.cacheTypeK = node.checked; });
+  wire("#instance-ctv", (node) => { node.checked = Boolean(server.cacheTypeV); }, (node) => {
+    server.cacheTypeV = node.checked;
+    if (node.checked && server.flashAttn !== "on") {
+      server.flashAttn = "on";
+      const flash = panel.querySelector("#instance-flash-attn");
+      if (flash) flash.value = "on";
+    }
+  });
+  wire("#instance-spec-type", (node) => { node.value = server.specType || "none"; }, (node) => { server.specType = node.value || "none"; });
+  wire("#instance-spec-n", (node) => { node.value = String(server.specN || 3); }, (node) => { server.specN = Math.max(1, Math.min(16, Math.round(Number(node.value) || 3))); });
+  wire("#instance-spec-layers", (node) => { node.value = String(server.specLayers || 0); }, (node) => { server.specLayers = Math.max(0, Math.round(Number(node.value) || 0)); });
+  wire("#instance-cache-reuse", (node) => { node.value = String(server.cacheReuse || 0); }, (node) => { server.cacheReuse = Math.max(0, Math.round(Number(node.value) || 0)); });
+  wire("#instance-llama-device", (node) => { node.value = server.llamaDevice || "auto"; }, (node) => { server.llamaDevice = node.value || "auto"; });
+  wire("#instance-idle", (node) => { node.value = String(server.idleMinutes || 0); }, (node) => { server.idleMinutes = Math.max(0, Math.round(Number(node.value) || 0)); });
+  const draft = panel.querySelector("#instance-spec-draft");
+  if (draft) {
+    draft.replaceChildren(new Option("Auto (mtp sidecar)", ""));
+    libraryModels.filter((model) => model.draft || model.role === "draft").forEach((model) => {
+      draft.append(new Option(`Draft · ${model.name}`, model.path || model.id));
+    });
+    draft.value = server.specDraft || "";
+    draft.addEventListener("change", () => { server.specDraft = draft.value; persistServers(); });
+  }
+  panel.querySelector("#instance-autotune")?.addEventListener("click", async () => {
+    const model = modelRecordFor(server);
+    const status = panel.querySelector("#instance-autotune-status");
+    if (!model?.path) {
+      if (status) status.textContent = "Pick a model first.";
+      return;
+    }
+    try {
+      const data = await api("/api/autotune/estimate", { method: "POST", body: JSON.stringify({ model: model.path, server_id: server.id }) });
+      const est = data.estimate || {};
+      server.layers = Number(est.layers) || 0;
+      server.moeNCpu = Number(est.n_cpu_moe) || 0;
+      server.cacheTypeK = Boolean(est.cache_type_k_q8);
+      server.followAutotune = true;
+      persistServers();
+      if (status) status.textContent = `Estimate: ${server.layers} GPU layers, n-cpu-moe ${server.moeNCpu}${est.llama_fit ? " (llama.cpp --fit is available)" : ""}.`;
+      const job = await api("/api/autotune/start", { method: "POST", body: JSON.stringify({ model: model.path, server_id: server.id }) });
+      if (status) status.textContent += job.job?.log?.[0] ? ` ${job.job.log[0]}` : "";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Auto-tune failed.";
+    }
+  });
+}
 
 function bindSpeedControls(panel, server) {
   const box = panel.querySelector("#instance-speed-section");
@@ -7868,7 +8199,7 @@ function applyUpdatesStatus(payload) {
   if (rollback) rollback.disabled = !payload.backup_available;
   const hint = document.getElementById("updates-status-hint");
   if (hint) {
-    if (payload.last_check) hint.textContent = `Last checked ${payload.last_check}.`;
+    if (payload.last_check) hint.textContent = `Last checked ${formatCheckedAt(payload.last_check)}.`;
     else hint.textContent = "Check GitHub for the latest official llama.cpp release for this GPU backend.";
   }
 }
@@ -7915,6 +8246,49 @@ async function rollbackCore() {
   }
 }
 
+
+function bindUserKeys() {
+  const list = document.getElementById("user-key-list");
+  const once = document.getElementById("user-key-once");
+  if (!list) return;
+  const paint = (keys) => {
+    list.replaceChildren(...(keys || []).map((key) => {
+      const row = document.createElement("div");
+      row.className = "btn-row";
+      const label = document.createElement("span");
+      label.textContent = `${key.label} · ${key.prefix}… · read ${key.tokens_read} · written ${key.tokens_written} · ${key.requests_used} requests${key.disabled ? " · disabled" : ""}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "btn btn-ghost btn-compact";
+      toggle.textContent = key.disabled ? "Enable" : "Disable";
+      toggle.addEventListener("click", async () => {
+        const data = await api(`/api/user-keys/${encodeURIComponent(key.id)}`, { method: "PATCH", body: JSON.stringify({ disabled: !key.disabled }) });
+        paint(data.keys);
+      });
+      row.append(label, toggle);
+      return row;
+    }));
+  };
+  api("/api/user-keys").then((data) => paint(data.keys)).catch(() => {});
+  document.getElementById("user-key-create")?.addEventListener("click", async () => {
+    const body = {
+      label: document.getElementById("user-key-label")?.value || "",
+      token_limit: Number(document.getElementById("user-key-token-limit")?.value || 0),
+      request_limit: Number(document.getElementById("user-key-request-limit")?.value || 0),
+      period: document.getElementById("user-key-period")?.value || "day",
+    };
+    try {
+      const data = await api("/api/user-keys", { method: "POST", body: JSON.stringify(body) });
+      if (once) {
+        once.hidden = false;
+        once.textContent = `Copy this key now. It is not shown again: ${data.key?.key || ""}`;
+      }
+      paint(data.keys);
+    } catch (error) {
+      showToast(error.message || "Could not create the key.", "error");
+    }
+  });
+}
 
 function init() {
 
@@ -8208,6 +8582,7 @@ function init() {
   bindLicencePanel();
   bindLicenceBanner();
   initPlugins({ showToast });
+  bindUserKeys();
   document.getElementById("add-server-submit")?.addEventListener("click", addServer);
   document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") addServer(event);
@@ -8393,6 +8768,23 @@ function init() {
   document.getElementById("library-radar-scan")?.addEventListener("click", (event) => {
     event.preventDefault();
     radarScanLibrary();
+  });
+  document.getElementById("radar-show-results")?.addEventListener("click", () => {
+    const list = document.getElementById("radar-results-list");
+    const btn = document.getElementById("radar-show-results");
+    if (!list) return;
+    const open = list.hidden;
+    list.hidden = !open;
+    btn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (btn) btn.textContent = open ? "Hide results" : "Show results";
+    if (!open) return;
+    const rows = libraryModels.filter((model) => model.radar);
+    list.replaceChildren(...(rows.length ? rows : [{ name: "Nothing scanned yet", radar: { verdict: "" } }]).map((model) => {
+      const li = document.createElement("li");
+      const verdict = model.radar?.verdict || "—";
+      li.textContent = `${model.name || "Model"} — ${verdict === "CLEAN" ? "Clean" : verdict === "WARNING" ? "Warning" : verdict === "MALICIOUS" ? "Malicious" : verdict || "Not scanned"}`;
+      return li;
+    }));
   });
   document.getElementById("radar-settings-scan")?.addEventListener("click", (event) => {
     event.preventDefault();

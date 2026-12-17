@@ -480,6 +480,8 @@ function applyRadar(radar) {
   if (pill) pill.hidden = !radar.update_available;
   const ok = $("radar-uptodate-pill");
   if (ok) ok.hidden = !(!radar.update_available && latest?.version);
+  const notes = $("radar-notes-btn");
+  if (notes) notes.hidden = !(latest && (latest.notes || latest.version || radar.update_available));
   const apply = $("radar-apply");
   if (apply) {
     apply.hidden = !radar.update_available;
@@ -871,6 +873,26 @@ function applyTtsVoices(data) {
     else if (chosen && isKokoroVoice(chosen) && !chosen.installed) status.textContent = "Click Install & Configure to install Kokoro (about 340 MB) — all Kokoro voices are included.";
     else if (chosen && !chosen.installed) status.textContent = `Download ${chosen.label} (${chosen.size_hint || "voice"}) to use it.`;
     else status.textContent = "";
+  }
+  const catalog = $("tts-voice-catalog");
+  if (catalog) {
+    const extra = voices.filter((voice) => !voice.active);
+    catalog.replaceChildren(...extra.slice(0, 24).map((voice) => {
+      const row = document.createElement("div");
+      row.className = "btn-row";
+      const label = document.createElement("span");
+      label.textContent = `${voice.label || voice.id}${voice.installed ? "" : " · not downloaded"}`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-ghost btn-compact";
+      button.textContent = voice.installed ? "Use" : "Download";
+      button.addEventListener("click", () => {
+        if (select) select.value = voice.id;
+        applySelectedTtsVoice();
+      });
+      row.append(label, button);
+      return row;
+    }));
   }
 }
 

@@ -139,6 +139,12 @@ async def lifespan(_app: FastAPI):
         start_scheduler()
     except Exception:
         pass
+    try:
+        from backend.runner.idle import start_watcher
+
+        start_watcher()
+    except Exception:
+        pass
     # v1.5.3a: confirm a just-applied update booted, start the Home Assistant MQTT bridge
     # (idle until enabled) and create the first self-signed TLS certificate off the loop.
     try:
@@ -388,6 +394,11 @@ app.include_router(basalt_router)
 from backend.token_usage import router as token_usage_router  # noqa: E402
 
 app.include_router(token_usage_router)
+from backend.user_keys import router as user_keys_router  # noqa: E402
+from backend.runner.autotune import router as autotune_router  # noqa: E402
+
+app.include_router(user_keys_router)
+app.include_router(autotune_router)
 
 
 class SettingsUpdate(BaseModel):

@@ -10,13 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_version_162l():
-    assert backend.__version__ == "1.6.2l"
-    assert 'version = "1.6.2l"' in (ROOT / "pyproject.toml").read_text()
+    # The tree has moved on; this release's notes stay in the changelog.
     assert "## v1.6.2l" in (ROOT / "CHANGELOG.md").read_text()
-    html = (ROOT / "frontend" / "index.html").read_text()
-    assert "app.js?v=1.6.2l" in html and "styles.css?v=1.6.2l" in html
-    assert '"version": "1.6.2l"' in (ROOT / "README.md").read_text()
-    assert '"version": "1.6.2l"' in (ROOT / "backend" / "builtin_plugins" / "mcp" / "backend.py").read_text()
 
 
 def test_plugin_panel_clicks_not_handled_by_card():

@@ -479,6 +479,12 @@ def detect_capabilities(
         # Image/video diffusion weights are not chat models; no LLM badges.
         return []
 
+    if not has_projector and not projector:
+        try:
+            if path.is_file() and find_mmproj(path, check_dims=False) is not None:
+                has_projector = True
+        except Exception:  # noqa: BLE001
+            pass
     vision = has_projector or has("llava", "vision", "-vl-", "_vl_", " vl", "-vl.", "image-text-to-text", "pixtral", "minicpm-v", "moondream")
     if re.search(r"gemma-?3", haystack) or "vl" in arch or bool(meta.get("clip.has_vision_encoder")):
         vision = True
@@ -615,6 +621,43 @@ def find_mmproj(model_path: Path | str, *, check_dims: bool = True) -> Path | No
     return None
 
 
+def is_draft_file(path: Path | str) -> bool:
+    """Sidecar speculative-decoding drafts (``mtp-*.gguf``) are not chat models."""
+    name = Path(str(path)).name.lower()
+    return name.startswith("mtp-") or name.startswith("mtp_") or name.startswith("draft-")
+
+
+def find_draft(model_path: Path | str) -> Path | None:
+    """Pair ``mtp-<model>*.gguf`` the same way mmproj is paired, including split GGUFs."""
+    model = Path(str(model_path))
+    if is_draft_file(model) or is_projector_file(model):
+        return None
+    folder = model.parent
+    try:
+        entries = [entry for entry in folder.iterdir() if entry.is_file() and is_draft_file(entry)]
+    except OSError:
+        return None
+    if not entries:
+        return None
+    base = _model_base(model.name)
+    # Drop the split suffix so mtp-Model-Q4.gguf matches Model-Q4-00001-of-00003.gguf.
+    base = re.sub(r"-\d{5}-of-\d{5}$", "", base)
+    named = [entry for entry in entries if base and base in _model_base(entry.name)]
+    if named:
+        return sorted(named, key=lambda entry: len(entry.name))[0]
+    try:
+        mains = [
+            entry for entry in folder.iterdir()
+            if entry.name.lower().endswith(".gguf") and not is_draft_file(entry) and not is_projector_file(entry)
+        ]
+    except OSError:
+        mains = []
+    roots = {re.sub(r"-\d{5}-of-\d{5}", "", entry.name.lower()) for entry in mains}
+    if len(roots) <= 1 and len(entries) == 1:
+        return entries[0]
+    return None
+
+
 # --- describe_info with an on-disk cache (NAS headers are only read once) ----------------------
 _DISK_CACHE: dict[str, dict[str, Any]] | None = None
 _DISK_DIRTY = False
@@ -734,15 +777,23 @@ def context_meta(metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def kv_bytes_per_token(meta: dict[str, Any] | None, *, bytes_per_value: float = 2.0) -> int:
-    """f16 K+V cache bytes per token: layers × kv_heads × (key_len + value_len) × 2 bytes."""
+def kv_bytes_per_token(meta: dict[str, Any] | None, *, bytes_per_value: float = 2.0,
+                       k_bytes: float | None = None, v_bytes: float | None = None) -> int:
+    """KV cache bytes per token: layers × kv_heads × (key_len × k_bytes + value_len × v_bytes).
+
+    f16 is 2 bytes. ``q8_0`` is 1 byte per value. Pass ``k_bytes`` / ``v_bytes`` when the
+    server quantises K or V (the context slider does this for the q8_0 tick boxes).
+    """
     info = meta or {}
     layers = int(info.get("block_count") or 0)
     kv_heads = int(info.get("head_count_kv") or 0)
-    dims = int(info.get("key_length") or 0) + int(info.get("value_length") or 0)
-    if not (layers and kv_heads and dims):
+    key_len = int(info.get("key_length") or 0)
+    value_len = int(info.get("value_length") or 0)
+    if not (layers and kv_heads and (key_len or value_len)):
         return 0
-    return int(layers * kv_heads * dims * bytes_per_value)
+    kb = bytes_per_value if k_bytes is None else k_bytes
+    vb = bytes_per_value if v_bytes is None else v_bytes
+    return int(layers * kv_heads * (key_len * kb + value_len * vb))
 
 
 def _synthetic_template(flags: dict[str, Any]) -> str:

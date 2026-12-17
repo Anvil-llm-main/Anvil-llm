@@ -39,6 +39,7 @@ TEARDOWN_TIMEOUT = 10.0
 EVENTS = {
     "anvil_started", "anvil_stopping", "server_started", "server_stopped", "server_failed", "model_loaded",
     "model_switched", "download_finished", "download_failed", "request_finished", "worker_connected",
+    "tools_changed",
     "worker_disconnected", "licence_changed", "settings_changed",
 }
 
@@ -485,9 +486,15 @@ class PluginManager:
             ctx = PluginContext(rec, self)
             rec.ctx = ctx
             started = time.monotonic()
-            result = setup(ctx)
-            if inspect.isawaitable(result):
-                await asyncio.wait_for(result, timeout=SETUP_TIMEOUT)
+            from backend.plugins import tools as plugin_tools
+
+            plugin_tools.begin_batch()
+            try:
+                result = setup(ctx)
+                if inspect.isawaitable(result):
+                    await asyncio.wait_for(result, timeout=SETUP_TIMEOUT)
+            finally:
+                plugin_tools.end_batch()
             took = time.monotonic() - started
             if took > 5:
                 ctx.log.warning("setup() took %.1fs; plugins should return in under 5s and use ctx.background()", took)

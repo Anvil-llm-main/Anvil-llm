@@ -435,7 +435,10 @@ function paintWorkerMetrics(worker, scope) {
   scope.querySelector('[data-ram-row="available"] dd')?.replaceChildren(available !== null ? fmt(available) : (total && used !== null ? fmt(Math.max(0, total - used)) : "—"));
 
   const gpu = pickWorkerGpu((tele.gpus || []).filter((item) => item && typeof item === "object"));
-  if (!gpu) {
+  if (!seen) {
+    setGauge("gpu", 0, "–", "–", "no data", "GPU utilisation not reported", scope);
+    setGauge("vram", 0, "–", "–", "no data", "VRAM usage not reported", scope);
+  } else if (!gpu) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected", scope);
     setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected", scope);
   } else {

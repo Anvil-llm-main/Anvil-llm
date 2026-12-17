@@ -166,24 +166,51 @@ def plan_copy(model_id: str, *, include_mmproj: bool = True, entries: list[dict[
         projector = None
     if files and not files[0].get("role"):
         files[0]["role"] = "model"
+    # v1.6.2m: a file that is already local at the same size is skipped, not a blocker.
+    # Only the main model file existing locally disables Copy. An mmproj that is already
+    # here (and the box unticked, or the same size) must not keep the button disabled.
+    skipped: list[str] = []
+    blocked = False
+    copy_files: list[dict[str, Any]] = []
+    for item in files:
+        dest = dest_dir / item["name"]
+        role = item.get("role") or "model"
+        if dest.is_file():
+            try:
+                same_size = dest.stat().st_size == int(item["size_bytes"])
+            except OSError:
+                same_size = False
+            if role == "model":
+                blocked = True
+            elif same_size:
+                skipped.append(item["name"])
+                continue
+            else:
+                skipped.append(item["name"])
+                continue
+        copy_files.append(item)
+    files = copy_files
     total = sum(int(item["size_bytes"]) for item in files)
     free = _disk_free(dest_dir)
-    existing = [item["name"] for item in files if (dest_dir / item["name"]).is_file()]
-    enough = free >= total + SPACE_MARGIN
+    enough = free >= total + SPACE_MARGIN if files else not blocked
     warning = ""
     split_msg = missing_parts_message(source) if inspect_set(source) else ""
     if split_msg:
         warning = split_msg
-    if not enough:
+    if blocked:
+        warning = "The main model file already exists locally. Copy to Local only brings files that are not here yet."
+    elif not enough:
         warning = (
             f"Not enough free space on the local disk: {size_human(free)} available, "
             f"{size_human(total + SPACE_MARGIN)} needed."
         )
-    elif existing:
-        warning = "A local file with the same name already exists: " + ", ".join(existing)
+    elif not files:
+        warning = "Every selected file is already on local disk" + (f" ({', '.join(skipped)} skipped)." if skipped else ".")
+    elif skipped:
+        warning = "Already local, left as they are: " + ", ".join(skipped)
     elif free < total + 1024 * 1024 * 1024:
         warning = f"Local disk space is tight ({size_human(free)} free after this copy: {size_human(max(0, free - total))})."
-    if split_msg and warning and warning != split_msg:
+    if split_msg and warning and warning != split_msg and not blocked:
         warning = f"{warning} {split_msg}"
     return {
         "model_id": model["id"],
@@ -199,7 +226,8 @@ def plan_copy(model_id: str, *, include_mmproj: bool = True, entries: list[dict[
         "free_bytes": free,
         "free_human": size_human(free),
         "enough_space": enough,
-        "can_copy": enough and not existing,
+        "can_copy": bool(files) and enough and not blocked,
+        "skipped": skipped,
         "warning": warning,
         "note": "This is a copy. The original file on the NAS / remote storage is left untouched and is never deleted.",
     }
@@ -440,8 +468,8 @@ def cancel_copy_endpoint(job_id: str) -> dict[str, Any]:
 
 
 @router.get("/{model_id}/copy-local")
-def plan_copy_endpoint(model_id: str) -> dict[str, Any]:
-    return plan_copy(model_id)
+def plan_copy_endpoint(model_id: str, include_mmproj: bool = True) -> dict[str, Any]:
+    return plan_copy(model_id, include_mmproj=include_mmproj)
 
 
 @router.post("/{model_id}/copy-local")

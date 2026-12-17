@@ -155,9 +155,13 @@ class V114ApiTests(unittest.TestCase):
     def test_gpus_include_detected_backend(self):
         status, payload, _ = _request(self.base, "/api/system/gpus")
         self.assertEqual(status, 200)
-        self.assertGreaterEqual(payload["count"], 1)
         self.assertIn(payload["detected_backend"], {"cuda", "rocm", "vulkan", "cpu"})
-        self.assertTrue(payload["gpus"][0]["label"])
+        if payload.get("source") == "none":
+            self.assertEqual(payload["count"], 0)
+            self.assertEqual(payload["gpus"], [])
+        else:
+            self.assertGreaterEqual(payload["count"], 1)
+            self.assertTrue(payload["gpus"][0]["label"])
 
     def test_protocol_port_switch_defaults(self):
         _request(self.base, "/api/settings", "POST", {"web_protocol": "http", "web_port": 80})

@@ -380,6 +380,12 @@ def fire_webhooks(event: str, payload: dict[str, Any]) -> int:
 def touch(server_id: str) -> None:
     if server_id:
         _LAST_USED[server_id] = time.monotonic()
+        try:
+            from backend.runner.idle import note_request
+
+            note_request(server_id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def lock_for(server_id: str) -> asyncio.Lock:

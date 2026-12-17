@@ -405,16 +405,44 @@ class PluginContext:
 
     def register_tool(self, name: str, fn: Callable, *, description: str = "", parameters: dict | None = None,
                       read_only: bool = True) -> str:
-        """Functional form of ``@ctx.tool`` (for tools discovered at runtime). Returns the full name."""
+        """Functional form of ``@ctx.tool`` (for tools discovered at runtime). Returns the full name.
+
+        Registering a name this plugin already registered replaces it and emits ``tools_changed``.
+        """
         self._need("tools")
         from backend.plugins import tools
 
         return tools.register(self.id, name, fn, description=description, parameters=parameters, read_only=read_only)
 
+    def update_tool(self, name: str, *, description: str | None = None, parameters: dict | None = None,
+                    read_only: bool | None = None, fn: Callable | None = None) -> str:
+        """Replace this plugin's live tool (description, schema or handler) without a restart."""
+        self._need("tools")
+        from backend.plugins import tools
+
+        return tools.update(self.id, name, description=description, parameters=parameters, read_only=read_only, fn=fn)
+
     def remove_tool(self, name: str) -> None:
         from backend.plugins import tools
 
         tools.remove(self.id, name)
+
+    async def tools(self) -> list[dict]:
+        """Every tool currently offered to models (namespaced, sorted). No permission: the list is already public to models."""
+        from backend.plugins import tools as registry
+
+        return registry.catalog()
+
+    async def call_tool(self, name: str, args: dict | None = None) -> Any:
+        """Invoke a registered tool through the same path as /v1 tool calling.
+
+        Raises ``ToolNotFound``, ``ToolValidation`` (message lists the current parameter names,
+        types and defaults) or ``ToolFailed``. Write tools (``read_only=False``) still need the
+        owner's approval setting. No extra permission: a plugin can only call tools models can call.
+        """
+        from backend.plugins import tools as registry
+
+        return await registry.dispatch(name, args or {}, caller_plugin=self.id)
 
     # -------------------------------------------------------------- routes
     def public_route(self, path: str, methods: list[str] | None = None, **kwargs: Any):

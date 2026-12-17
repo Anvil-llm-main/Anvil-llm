@@ -6,7 +6,7 @@
 const TAB_KEY = "llm-dash-settings-tab";
 const COLLAPSE_KEY = "llm-dash-settings-open";
 // v1.6.0: Settings split into more tabs (Plugins is new).
-const TABS = ["general", "security", "updates", "servers", "engines", "plugins", "advanced"];
+const TABS = ["general", "security", "updates", "servers", "engines", "advanced"];
 
 const $ = (id) => document.getElementById(id);
 

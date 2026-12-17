@@ -88,6 +88,15 @@ def record(instance_id: str, prompt_tokens: int = 0, completion_tokens: int = 0,
                      completion_tokens = completion_tokens + excluded.completion_tokens""",
                 (day, name, server, kind[:12], prompt, completion),
             )
+            try:
+                from backend.inference_key import current_user_key
+                from backend.user_keys import record_use
+
+                key_id = current_user_key()
+                if key_id:
+                    record_use(key_id, prompt_tokens=prompt, completion_tokens=completion)
+            except Exception:  # noqa: BLE001
+                pass
             if kind == "chat":
                 stamp = time.time() if now is None else now
                 conn.execute(
@@ -253,11 +262,15 @@ def live() -> dict[str, Any]:
                 "write_tps": float(st.get("tokens_per_sec") or 0),
                 "busy": bool(st.get("busy")),
             }
+        rows = inflight.active()
         out["requests"] = [
             {"id": r.get("id"), "client": r.get("client"), "model": r.get("model"), "instance": r.get("instance"),
              "state": r.get("state"), "tokens": r.get("tokens"), "write_tps": r.get("tps")}
-            for r in inflight.active()
+            for r in rows
         ]
+        # Tokens already produced by requests that have not been written to the database yet.
+        out["inflight_written"] = sum(int(r.get("tokens") or 0) for r in rows)
+        out["inflight_read"] = sum(int(r.get("prompt_tokens") or 0) for r in rows)
     except Exception:  # noqa: BLE001
         pass
     return out

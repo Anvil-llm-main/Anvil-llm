@@ -469,9 +469,13 @@ async def generate_images(
         if task.done() and job.get("status") == "completed" and job.get("_result"):
             _save_job_image(job, job["_result"], source=str(body.get("_anvil_source") or "test"), force=True)
         raise
+    if job.get("status") == "cancelled" or job.get("cancel_requested"):
+        raise HTTPException(status_code=409, detail="Cancelled.")
     if job.get("status") == "error":
         if job.get("_exc") is not None:
             raise job["_exc"]
+        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+    if "_result" not in job:
         raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
     return job["_result"]
 
@@ -482,7 +486,10 @@ async def _generate_images_impl(
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
-    binary = registry.find_binary("image")
+    from backend.engines.image_device import run_env, select_binary
+
+    binary = select_binary()
+    image_env = run_env()
     from backend.models.diffusion import is_video_model, video_rejection
 
     requested = str(body.get("model") or "").strip()
@@ -693,7 +700,7 @@ async def _generate_images_impl(
                         argv.extend(["--strength", f"{strength:g}"])
                 argv.extend(lora_argv)
                 argv.extend(extra)
-                code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp)
+                code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
                 if code != 0 or not out.is_file():
                     detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
                     raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {detail}")
