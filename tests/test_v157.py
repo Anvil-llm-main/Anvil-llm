@@ -102,7 +102,7 @@ def test_media_settings_defaults_and_validation(monkeypatch):
         data = env.client.get("/api/media/settings").json()
         assert data["prompt_mode"] == "original" and data["api_prompt_mode"] == "original"
         assert data["enhance_enabled"] is True and data["chat_servers"] == []
-        assert data["generated_max_mb"] == 2048 and data["generated_max_age_days"] == 30
+        assert data["generated_max_mb"] == 15360 and data["generated_max_age_days"] == 30
         assert env.client.post("/api/media/settings", json={"prompt_mode": "wild"}).status_code == 400
         assert env.client.post("/api/media/settings", json={"api_prompt_mode": "advanced"}).status_code == 400
         assert env.client.post("/api/media/settings", json={"generated_max_mb": -5}).status_code == 400

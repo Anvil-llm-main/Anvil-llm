@@ -24,7 +24,7 @@ DEFAULTS: dict[str, Any] = {
     # Generated content (images, audio, scripts, files)
     "save_generated": True,
     "save_api_generated": True,
-    "generated_max_mb": 2048,         # 0 = no size limit
+    "generated_max_mb": 15360,        # 15 GB (v1.7.0d; was 2048). 0 = no size limit
     "generated_max_age_days": 30,     # 0 = keep forever
     # How long the Image Generation tab waits for a picture (seconds). 0 = no limit; max 7200 (2 hours).
     # The engine keeps running after this, so a late image can still be shown.

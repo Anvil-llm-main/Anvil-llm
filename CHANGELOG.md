@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0d
+
+- Generated Content cleanup: new "Video data" row (with its own Clear button) for finished videos saved by the ComfyUI video plugin in `data/plugin_data/comfyui_video/videos/`. It only appears when that folder exists, and videos count towards the size limit and auto-purge. Clear all and Purge now include them.
+- Generated Content size limit now defaults to 15 GB (was 2 GB). A limit you already saved is kept.
+
 ## v1.7.0c
 
 - New Settings > Appearance option "Extra GPU ring colours": pick the colours of rings 2 to 6 (GPU1 to GPU5) on the nested "All GPUs" gauges. GPU utilisation, VRAM, labels, sparklines and the cluster view all follow it, saved on this device. A Default button restores the original colours. The outer ring (GPU0) still follows the theme accent.

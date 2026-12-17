@@ -87,7 +87,7 @@ function applyMediaSettings(data) {
   const api = $("image-api-prompt-mode");
   if (api) api.value = mediaSettings.api_prompt_mode || "original";
   const maxMb = $("generated-max-mb");
-  if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 2048);
+  if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 15360);
   const maxAge = $("generated-max-age");
   if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
   const timeout = $("image-timeout");

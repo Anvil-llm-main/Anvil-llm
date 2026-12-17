@@ -28,6 +28,10 @@ from backend import config
 
 CATEGORIES = ("images", "audio", "scripts", "files")
 LABELS = {"images": "Images", "audio": "Audio", "scripts": "Scripts", "files": "Files"}
+# v1.7.0d: "Video data" = finished videos saved by the comfyui_video plugin. Shown only when its folder exists.
+VIDEO_CATEGORY = "videos"
+VIDEO_LABEL = "Video data"
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".gif", ".avi", ".m4v"}
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
 _LOCK = Lock()
 PURGE_INTERVAL = 3600.0
@@ -39,7 +43,25 @@ def root() -> Path:
     return Path(override) if override else config.DATA_DIR / "generated"
 
 
+def video_dir() -> Path:
+    """<DATA_DIR>/plugin_data/comfyui_video/videos (never created by Anvil)."""
+    return Path(config.DATA_DIR) / "plugin_data" / "comfyui_video" / "videos"
+
+
+def videos_available() -> bool:
+    try:
+        return video_dir().is_dir()
+    except OSError:
+        return False
+
+
+def cleanup_categories() -> tuple[str, ...]:
+    return CATEGORIES + ((VIDEO_CATEGORY,) if videos_available() else ())
+
+
 def category_dir(category: str, *, create: bool = True) -> Path:
+    if category == VIDEO_CATEGORY:
+        return video_dir()
     if category not in CATEGORIES:
         raise ValueError("Unknown category.")
     path = root() / category
@@ -90,6 +112,8 @@ def _items(category: str) -> list[dict[str, Any]]:
     if not folder.is_dir():
         return []
     files = [item for item in folder.iterdir() if item.is_file() and not item.name.startswith(".")]
+    if category == VIDEO_CATEGORY:
+        files = [item for item in files if item.suffix.lower() in VIDEO_EXTS]
     sidecars = {item.name[:-5]: item for item in files if item.name.endswith(".json")}
     names = {item.name for item in files}
     out = []
@@ -134,10 +158,11 @@ def usage() -> dict[str, Any]:
     total_bytes = 0
     total_count = 0
     oldest = None
-    for category in CATEGORIES:
+    for category in cleanup_categories():
         items = _items(category)
         size = sum(item["bytes"] for item in items)
-        cats[category] = {"label": LABELS[category], "count": len(items), "bytes": size}
+        label = VIDEO_LABEL if category == VIDEO_CATEGORY else LABELS[category]
+        cats[category] = {"label": label, "count": len(items), "bytes": size}
         total_bytes += size
         total_count += len(items)
         if items:
@@ -146,6 +171,8 @@ def usage() -> dict[str, Any]:
     cfg = media_settings.get_settings()
     return {
         "root": str(root()),
+        "videos_available": videos_available(),
+        "video_root": str(video_dir()),
         "categories": cats,
         "total_bytes": total_bytes,
         "total_count": total_count,
@@ -179,7 +206,11 @@ def recent(category: str, limit: int = 24) -> list[dict[str, Any]]:
 
 def is_generated_file_name(category: str, name: str) -> bool:
     """True when category/name is a legal generated-file URL (no listing, write, or traversal)."""
-    return category in CATEGORIES and bool(_NAME_RE.match(str(name or ""))) and not str(name).endswith(".tmp")
+    name = str(name or "")
+    if category == VIDEO_CATEGORY:
+        return (videos_available() and bool(_NAME_RE.match(name)) and not name.endswith(".tmp")
+                and Path(name).suffix.lower() in VIDEO_EXTS)
+    return category in CATEGORIES and bool(_NAME_RE.match(name)) and not name.endswith(".tmp")
 
 
 def file_path(category: str, name: str) -> Path | None:
@@ -190,9 +221,10 @@ def file_path(category: str, name: str) -> Path | None:
 
 
 def clear(category: str | None = None) -> dict[str, Any]:
-    targets = [category] if category else list(CATEGORIES)
+    allowed = cleanup_categories()
+    targets = [category] if category else list(allowed)
     for cat in targets:
-        if cat not in CATEGORIES:
+        if cat not in allowed:
             raise ValueError("Unknown category.")
     removed = 0
     freed = 0
@@ -213,7 +245,7 @@ def purge(*, now: float | None = None) -> dict[str, Any]:
     removed = 0
     freed = 0
     with _LOCK:
-        items = [item for cat in CATEGORIES for item in _items(cat)]
+        items = [item for cat in cleanup_categories() for item in _items(cat)]
         days = cfg["generated_max_age_days"]
         if days > 0:
             cutoff = now - days * 86400
