@@ -40,7 +40,7 @@ def test_general_advanced_split():
     for name in ("general", "security", "updates", "servers", "engines", "plugins", "advanced"):
         everywhere += card_ids(panel(name))
     for cid in ["access-security-card", "updates-card", "web-interface-card", "unified-router-card", "inference-key-card",
-                "status-key-card", "switching-card", "storage-card", "radar-card", "log-management-card", "mqtt-card",
+                "status-key-card", "switching-card", "storage-card", "radar-card", "log-management-card",
                 "tls-card", "danger-card", "engines-card", "plugins-card"]:
         assert cid in everywhere
 

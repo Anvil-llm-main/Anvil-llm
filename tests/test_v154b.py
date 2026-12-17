@@ -103,7 +103,6 @@ def test_settings_cards_same_full_width_both_tabs():
         "storage-card",
         "radar-card",
         "log-management-card",
-        "mqtt-card",
         "tls-card",
         "danger-card",
         "engines-card",

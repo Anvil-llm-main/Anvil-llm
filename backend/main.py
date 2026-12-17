@@ -145,18 +145,12 @@ async def lifespan(_app: FastAPI):
         start_watcher()
     except Exception:
         pass
-    # v1.5.3a: confirm a just-applied update booted, start the Home Assistant MQTT bridge
-    # (idle until enabled) and create the first self-signed TLS certificate off the loop.
+    # v1.5.3a: confirm a just-applied update booted and create the first self-signed TLS
+    # certificate off the loop.
     try:
         from backend.updater.anvil import mark_boot_ok
 
         mark_boot_ok()
-    except Exception:
-        pass
-    try:
-        from backend.mqtt.ha import start_service as start_mqtt
-
-        start_mqtt()
     except Exception:
         pass
     try:
@@ -274,12 +268,6 @@ async def lifespan(_app: FastAPI):
             restore_task.cancel()
             await _bounded(restore_task, timeout=1.0)
         try:
-            from backend.mqtt.ha import stop_service as stop_mqtt
-
-            await _bounded(stop_mqtt())
-        except Exception:
-            pass
-        try:
             from backend.updater.anvil import stop_scheduler
 
             await _bounded(stop_scheduler())
@@ -334,14 +322,12 @@ app.include_router(backup_router)
 app.include_router(storage_router)
 app.include_router(setup_router)
 app.include_router(engines_router)
-# v1.5.3a: dynamic model switching, Home Assistant MQTT, SSL/TLS and custom presets.
+# v1.5.3a: dynamic model switching, SSL/TLS and custom presets.
 from backend.switching import router as switching_router
-from backend.mqtt.ha import router as mqtt_router
 from backend.tls import router as tls_router
 from backend.presets import router as presets_router
 
 app.include_router(switching_router)
-app.include_router(mqtt_router)
 app.include_router(tls_router)
 app.include_router(presets_router)
 from backend.inference_key import InvalidInferenceKey, router as inference_key_router, unauthorized_response

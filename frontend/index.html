@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.6.2n" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.7.0a" />
   </head>
   <body>
     <div class="app">
@@ -1481,33 +1481,6 @@
                 </div>
                 <p class="hint">Clear and download act on the current log viewer.</p>
               </article>
-              <article class="card settings-collapsible is-collapsed" id="mqtt-card">
-                <header class="card-head">
-                  <div>
-                    <h2>Home Assistant · MQTT</h2>
-                    <p class="card-kicker">Auto-discovered sensors, Start / Stop / Restart buttons and a model selector</p>
-                  </div>
-                  <span class="pill" id="mqtt-state-pill">Off</span>
-                </header>
-                <form id="mqtt-form" class="mqtt-grid" action="#" autocomplete="off">
-                  <label class="check-field field-full"><input type="checkbox" id="mqtt-enabled" /><span>Enable MQTT bridge</span></label>
-                  <label class="field"><span>Broker host</span><input type="text" id="mqtt-host" maxlength="253" placeholder="192.168.1.10" /></label>
-                  <label class="field"><span>Port</span><input type="number" id="mqtt-port" min="1" max="65535" value="1883" /></label>
-                  <label class="field"><span>Username</span><input type="text" id="mqtt-username" maxlength="128" autocomplete="off" /></label>
-                  <label class="field"><span>Password</span><input type="password" id="mqtt-password" maxlength="256" autocomplete="new-password" placeholder="unchanged" /></label>
-                  <label class="field"><span>Base topic</span><input type="text" id="mqtt-base-topic" maxlength="120" placeholder="anvil_llm" /></label>
-                  <label class="field"><span>Node id</span><input type="text" id="mqtt-node-id" maxlength="64" placeholder="anvil_llm" /></label>
-                  <label class="field"><span>Discovery prefix</span><input type="text" id="mqtt-discovery-prefix" maxlength="120" placeholder="homeassistant" /></label>
-                  <label class="field"><span>Update interval (s)</span><input type="number" id="mqtt-interval" min="5" max="3600" value="15" /></label>
-                  <label class="check-field field-full"><input type="checkbox" id="mqtt-tls" /><span>Use TLS (usually port 8883)</span></label>
-                  <p class="hint field-full">The password is stored in a 0600 file on the server — never in the database, backups or logs.</p>
-                  <div class="btn-row field-full">
-                    <button type="submit" class="btn btn-accent-outline">Save MQTT</button>
-                    <button type="button" class="btn btn-ghost" id="mqtt-test">Test Connection</button>
-                  </div>
-                </form>
-                <p class="hint" id="mqtt-status" aria-live="polite"></p>
-              </article>
             </div>
             <div class="settings-grid" id="settings-panel-engines" role="tabpanel" aria-labelledby="settings-tab-engines" data-settings-panel="engines" hidden>
               <article class="card settings-collapsible is-collapsed card-span-2" id="engines-card">
@@ -2400,6 +2373,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.6.2n"></script>
+    <script type="module" src="/js/app.js?v=1.7.0a"></script>
   </body>
 </html>

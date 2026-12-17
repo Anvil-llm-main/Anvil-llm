@@ -1,4 +1,4 @@
-"""v1.5.3a Stage 4a: dynamic model switching, Home Assistant MQTT, unlimited instances +
+"""v1.5.3a Stage 4a: dynamic model switching, unlimited instances +
 failover + multi-GPU + custom presets, live in-flight requests, SSL/TLS, GGUF-Radar updater,
 Anvil-LLM auto/manual rollback, per-engine Install & Configure add-ons, and UI fixes."""
 
@@ -33,8 +33,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend import __version__, backups, config, inflight, presets, switching, tls  # noqa: E402
 from backend.engines import addons, registry  # noqa: E402
-from backend.mqtt import client as mqtt_client  # noqa: E402
-from backend.mqtt import ha  # noqa: E402
 from backend.runner import llama, manager  # noqa: E402
 from backend.runner.base import ServerRuntime  # noqa: E402
 from backend.updater import anvil, radar  # noqa: E402
@@ -297,7 +295,6 @@ class SwitchingLiveTests(unittest.TestCase):
             "LLM_DASH_EMU_STREAM_DELAY": "0.15",
             "LLM_DASH_UPDATE_SCHEDULER": "0",
             "LLM_DASH_TLS_AUTOGEN": "0",
-            "LLM_DASH_MQTT": "0",
             "LLM_DASH_NO_SELF_RESTART": "1",
             "ANVIL_TEST_PRO": "1",
         })
@@ -496,172 +493,6 @@ class PresetTests(_IsolatedData):
         self.assertEqual(self.client.delete(f"/api/presets/{pid}").status_code, 404)
         backups.restore_backup(export)
         self.assertEqual(presets.list_presets()[0]["values"]["context"], 65536)
-
-
-# =============================================================================================
-# Home Assistant MQTT
-# =============================================================================================
-class _FakeBroker:
-    """Minimal MQTT 3.1.1 broker: CONNACK, records PUBLISH/SUBSCRIBE, can push a command."""
-
-    def __init__(self, refuse: int = 0):
-        self.refuse = refuse
-        self.published: list[tuple[str, bytes, bool]] = []
-        self.subscribed: list[str] = []
-        self.connects: list[bytes] = []
-        self.writers = []
-
-    async def handle(self, reader, writer):
-        self.writers.append(writer)
-        try:
-            while True:
-                header = await reader.readexactly(1)
-                mult, length = 1, 0
-                while True:
-                    byte = (await reader.readexactly(1))[0]
-                    length += (byte & 0x7F) * mult
-                    if not byte & 0x80:
-                        break
-                    mult *= 128
-                body = await reader.readexactly(length) if length else b""
-                kind, flags = header[0] >> 4, header[0] & 0x0F
-                if kind == 1:
-                    self.connects.append(body)
-                    writer.write(bytes([0x20, 2, 0, self.refuse]))
-                    await writer.drain()
-                elif kind == 3:
-                    topic, payload = mqtt_client.parse_publish(flags, body)
-                    self.published.append((topic, payload, bool(flags & 1)))
-                elif kind == 8:
-                    pid = body[:2]
-                    i = 2
-                    while i < len(body):
-                        n = struct.unpack("!H", body[i:i + 2])[0]
-                        self.subscribed.append(body[i + 2:i + 2 + n].decode())
-                        i += 3 + n
-                    writer.write(bytes([0x90, 3]) + pid + b"\x00")
-                    await writer.drain()
-                elif kind == 12:
-                    writer.write(bytes([0xD0, 0]))
-                    await writer.drain()
-                elif kind == 14:
-                    break
-        except (asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            writer.close()
-
-
-class MqttTests(_IsolatedData):
-    def test_packet_encoding(self):
-        self.assertEqual(mqtt_client.encode_length(0), b"\x00")
-        self.assertEqual(mqtt_client.encode_length(127), b"\x7f")
-        self.assertEqual(mqtt_client.encode_length(128), b"\x80\x01")
-        self.assertEqual(mqtt_client.encode_length(16383), b"\xff\x7f")
-        pkt = mqtt_client.connect_packet("anvil", username="u", password="p", will_topic="a/availability", will_payload=b"offline")
-        self.assertEqual(pkt[0], 0x10)
-        self.assertIn(b"MQTT", pkt)
-        topic, payload = mqtt_client.parse_publish(0, mqtt_client.publish_packet("a/b", b"x")[2:])
-        self.assertEqual((topic, payload), ("a/b", b"x"))
-
-    def test_settings_password_never_stored_in_db_or_returned(self):
-        res = self.client.post("/api/mqtt", json={"host": "192.168.1.10", "port": 1883, "username": "ha", "password": "hunter2-secret"})
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertNotIn("hunter2-secret", res.text)
-        self.assertTrue(res.json()["has_password"])
-        with config.connect() as conn:
-            dump = json.dumps([dict(r) for r in conn.execute("SELECT key, value FROM settings").fetchall()])
-        self.assertNotIn("hunter2-secret", dump)
-        pw_file = ha._password_file()
-        self.assertEqual(stat.S_IMODE(pw_file.stat().st_mode), 0o600)
-        self.assertNotIn("hunter2-secret", json.dumps(backups.build_export()))
-        for bad in ({"host": "bad host;rm"}, {"base_topic": "a/#"}, {"node_id": "x y"}, {"enabled": True, "host": ""}):
-            self.assertEqual(self.client.post("/api/mqtt", json=bad).status_code, 400, bad)
-
-    def test_discovery_messages(self):
-        cfg = ha.get_config()
-        msgs = dict(ha.discovery_messages(cfg, servers=[{"id": "srv-1", "name": "Primary"}], models=["Qwen3 8B", "Llama 3.1"]))
-        for key in ("cpu", "ram", "gpu", "vram", "tg_tps", "pp_tps", "active_requests", "active_model", "server_status"):
-            self.assertIn(f"homeassistant/sensor/anvil_llm/{key}/config", msgs)
-        for action in ("start", "stop", "restart"):
-            btn = msgs[f"homeassistant/button/anvil_llm/srv-1_{action}/config"]
-            self.assertEqual(btn["payload_press"], action)
-            self.assertEqual(btn["command_topic"], "anvil_llm/server/srv-1/command")
-        select = msgs["homeassistant/select/anvil_llm/srv-1_model/config"]
-        self.assertEqual(select["options"], ["Qwen3 8B", "Llama 3.1"])
-        self.assertEqual(select["device"]["name"], "Anvil-LLM")
-        state = ha.state_payload()
-        self.assertEqual(state["version"], "1.5.9x")
-
-    def test_command_handler(self):
-        saved = {"id": "srv-1", "name": "Primary", "start_payload": {"model": "/m/a.gguf", "port": 4000, "name": "Primary"}}
-        calls = []
-
-        async def fake_start(sid, body):
-            calls.append(("start", sid, body.model))
-
-        async def fake_stop(sid, user=True):
-            calls.append(("stop", sid))
-
-        async def fake_restart(sid, body):
-            calls.append(("restart", sid))
-
-        cfg = ha.get_config()
-        with mock.patch("backend.servers_store.list_configs", return_value=[saved]), \
-             mock.patch("backend.servers_store.get_config", return_value=saved), \
-             mock.patch.object(manager, "start_server", fake_start), \
-             mock.patch.object(manager, "stop_runtime", fake_stop), \
-             mock.patch.object(manager, "restart_server", fake_restart), \
-             mock.patch.object(manager, "get_runtime", return_value=ServerRuntime(id="srv-1", status="running")):
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/srv-1/command", b"start", cfg)), "start")
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/srv-1/command", b"stop", cfg)), "stopped")
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/srv-1/command", b"restart", cfg)), "restart")
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/srv-1/command", b"rm -rf /", cfg)), "bad-action")
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/nope/command", b"start", cfg)), "unknown-server")
-            self.assertEqual(_run(ha.handle_command("other/topic", b"start", cfg)), "ignored")
-            self.assertEqual(_run(ha.handle_command("anvil_llm/server/srv-1/model/set", b"no-such-model", cfg)), "unknown-model")
-        self.assertEqual([c[0] for c in calls], ["start", "stop", "restart"])
-
-    def test_fake_broker_connection_and_publish(self):
-        async def go():
-            broker = _FakeBroker()
-            server = await asyncio.start_server(broker.handle, "127.0.0.1", 0)
-            port = server.sockets[0].getsockname()[1]
-            cfg = {**ha.get_config(), "host": "127.0.0.1", "port": port, "username": "ha"}
-            result = await ha.test_connection(cfg, "pw")
-            self.assertTrue(result["ok"])
-            client = ha._client(cfg, "pw")
-            await client.connect(will_topic="anvil_llm/availability")
-            count = await ha.publish_discovery(client, cfg)
-            await ha.publish_state(client, cfg)
-            await client.subscribe(["anvil_llm/server/+/command"])
-            await asyncio.sleep(0.1)
-            await client.disconnect()
-            refused = _FakeBroker(refuse=5)
-            server2 = await asyncio.start_server(refused.handle, "127.0.0.1", 0)
-            port2 = server2.sockets[0].getsockname()[1]
-            with self.assertRaises(HTTPException) as ctx:
-                await ha.test_connection({**cfg, "port": port2}, "bad")
-            self.assertEqual(ctx.exception.status_code, 502)
-            server.close()
-            server2.close()
-            return broker, count
-
-        broker, count = _run(go())
-        self.assertGreaterEqual(count, 9)
-        topics = [t for t, _, _ in broker.published]
-        self.assertIn("anvil_llm/test", topics)
-        self.assertIn("homeassistant/sensor/anvil_llm/cpu/config", topics)
-        self.assertIn("anvil_llm/state", topics)
-        self.assertTrue(all(retain for t, _, retain in broker.published if t.endswith("/config")))
-        self.assertIn("anvil_llm/server/+/command", broker.subscribed)
-
-    def test_unreachable_broker_degrades(self):
-        cfg = {**ha.get_config(), "host": "127.0.0.1", "port": _free_port()}
-        with self.assertRaises(HTTPException) as ctx:
-            _run(ha.test_connection(cfg))
-        self.assertEqual(ctx.exception.status_code, 502)
-        self.assertEqual(self.client.get("/api/mqtt").status_code, 200)
 
 
 # =============================================================================================
@@ -1024,7 +855,7 @@ class FrontendTests(unittest.TestCase):
         cls.css = (ROOT / "frontend/css/styles.css").read_text()
 
     def test_settings_cards_present(self):
-        for ident in ("switching-card", "mqtt-card", "tls-card", "radar-update-section", "radar-check", "radar-apply", "radar-rollback",
+        for ident in ("switching-card", "tls-card", "radar-update-section", "radar-check", "radar-apply", "radar-rollback",
                       "auto-update-radar", "anvil-rollback-info", "inflight-toggle", "inflight-panel", "inflight-empty"):
             self.assertIn(f'id="{ident}"', self.index, ident)
         self.assertIn("@Root0ne", self.index)

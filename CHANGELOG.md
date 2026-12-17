@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0a
+
+- Removed the MQTT / Home Assistant bridge.
+
 ## v1.6.2n
 
 - Fixed: the Plugins page was blank after Plugins moved into the main nav, because the Settings sub-tab code hid its content.

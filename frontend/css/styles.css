@@ -6685,7 +6685,7 @@ a.btn[hidden] {
   display: none;
 }
 
-/* Settings cards: switching, MQTT, TLS. */
+/* Settings cards: switching, TLS. */
 .switch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -6738,21 +6738,6 @@ a.btn[hidden] {
 #switching-card.is-locked .mount-toggles,
 #switching-card.is-locked .settings-subsection {
   opacity: 0.6;
-}
-
-.mqtt-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-}
-
-.mqtt-grid .field-full {
-  grid-column: 1 / -1;
-}
-
-.mqtt-grid .hint,
-.mqtt-grid .btn-row {
-  margin: 0;
 }
 
 .mono-wrap {
@@ -6863,10 +6848,6 @@ a.btn[hidden] {
 }
 
 @media (max-width: 640px) {
-  .mqtt-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .switch-client-form {
     grid-template-columns: minmax(0, 1fr);
   }

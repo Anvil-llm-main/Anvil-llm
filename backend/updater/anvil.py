@@ -730,7 +730,7 @@ def self_check(expected_version: str | None = None) -> dict[str, Any]:
         return {"ok": True, "stage": "compile"}
     with tempfile.TemporaryDirectory(prefix="anvil-selfcheck-") as tmp:
         env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_DASH_")}
-        env.update(LLM_DASH_DATA_DIR=tmp, LLM_DASH_UPDATE_SCHEDULER="0", LLM_DASH_MQTT="0", PYTHONDONTWRITEBYTECODE="1")
+        env.update(LLM_DASH_DATA_DIR=tmp, LLM_DASH_UPDATE_SCHEDULER="0", PYTHONDONTWRITEBYTECODE="1")
         try:
             proc = subprocess.run(
                 [sys.executable, "-c", _SELF_CHECK_SCRIPT],

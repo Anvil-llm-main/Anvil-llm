@@ -1,5 +1,4 @@
-/* Anvil-LLM v1.5.3a — Stage 4a UI: in-flight requests, dynamic model switching, Home Assistant
-   MQTT, SSL/TLS, GGUF-Radar updates + Anvil-LLM rollback readout, and per-engine
+/* Anvil-LLM v1.5.3a — Stage 4a UI: in-flight requests, dynamic model switching, SSL/TLS, GGUF-Radar updates + Anvil-LLM rollback readout, and per-engine
    "Install & Configure" add-on buttons. No inline scripts (CSP: script-src 'self'). */
 
 import { TELEMETRY_POLL_MS } from "./telemetry_config.js";
@@ -287,90 +286,6 @@ function bindSwitching() {
       setText("switch-status", `Test delivered · HTTP ${res.status_code}${res.elapsed_ms ? ` · ${res.elapsed_ms} ms` : ""}`);
     } catch (error) {
       setText("switch-status", error.message || "Webhook test failed.");
-    }
-  });
-}
-
-/* ------------------------------------------------------------------------------------------ */
-/* Home Assistant MQTT                                                                         */
-/* ------------------------------------------------------------------------------------------ */
-function applyMqtt(data) {
-  if (!data) return;
-  const st = data.status || {};
-  const pill = $("mqtt-state-pill");
-  if (pill) {
-    pill.textContent = !data.enabled ? "Off" : st.connected ? "Connected" : st.last_error ? "Error" : "Connecting…";
-    pill.classList.toggle("is-live", Boolean(data.enabled && st.connected));
-    pill.classList.remove("is-running");
-  }
-  const set = (id, value, prop = "value") => {
-    const node = $(id);
-    if (node && document.activeElement !== node) node[prop] = value;
-  };
-  set("mqtt-enabled", Boolean(data.enabled), "checked");
-  set("mqtt-host", data.host || "");
-  set("mqtt-port", data.port || 1883);
-  set("mqtt-username", data.username || "");
-  set("mqtt-base-topic", data.base_topic || "anvil_llm");
-  set("mqtt-node-id", data.node_id || "anvil_llm");
-  set("mqtt-discovery-prefix", data.discovery_prefix || "homeassistant");
-  set("mqtt-interval", data.interval || 15);
-  set("mqtt-tls", Boolean(data.tls), "checked");
-  const pw = $("mqtt-password");
-  if (pw) pw.placeholder = data.has_password ? "•••••• (saved — leave blank to keep)" : "optional";
-  const parts = [];
-  if (data.enabled && st.connected) parts.push(`Connected to ${st.broker}`);
-  if (st.last_publish) parts.push(`last publish ${new Date(st.last_publish * 1000).toLocaleTimeString()}`);
-  if (st.last_error && data.enabled) parts.push(`Last error: ${st.last_error}`);
-  setText("mqtt-status", parts.join(" · "));
-}
-
-function mqttForm() {
-  const body = {
-    enabled: $("mqtt-enabled")?.checked || false,
-    host: $("mqtt-host")?.value.trim() || "",
-    port: Number($("mqtt-port")?.value || 1883),
-    username: $("mqtt-username")?.value || "",
-    base_topic: $("mqtt-base-topic")?.value.trim() || "anvil_llm",
-    node_id: $("mqtt-node-id")?.value.trim() || "anvil_llm",
-    discovery_prefix: $("mqtt-discovery-prefix")?.value.trim() || "homeassistant",
-    interval: Number($("mqtt-interval")?.value || 15),
-    tls: $("mqtt-tls")?.checked || false,
-  };
-  const pw = $("mqtt-password")?.value || "";
-  if (pw) body.password = pw;
-  return body;
-}
-
-async function loadMqtt() {
-  try {
-    applyMqtt(await ctx.api("/api/mqtt"));
-  } catch {
-    /* optional */
-  }
-}
-
-function bindMqtt() {
-  $("mqtt-form")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    try {
-      const data = await ctx.api("/api/mqtt", { method: "POST", body: JSON.stringify(mqttForm()) });
-      if ($("mqtt-password")) $("mqtt-password").value = "";
-      applyMqtt(data);
-      toast("MQTT settings saved.", "success");
-      setTimeout(loadMqtt, 2500);
-    } catch (error) {
-      setText("mqtt-status", error.message || "Could not save MQTT settings.");
-      toast(error.message || "Could not save MQTT settings.", "error");
-    }
-  });
-  $("mqtt-test")?.addEventListener("click", async () => {
-    setText("mqtt-status", "Connecting…");
-    try {
-      const res = await ctx.api("/api/mqtt/test", { method: "POST", body: JSON.stringify(mqttForm()) });
-      setText("mqtt-status", `Connected to ${res.broker} in ${res.latency_ms} ms.`);
-    } catch (error) {
-      setText("mqtt-status", error.message || "Connection failed.");
     }
   });
 }
@@ -949,7 +864,6 @@ export function initStage4(nextCtx) {
     bound = true;
     bindInflight();
     bindSwitching();
-    bindMqtt();
     bindTls();
     bindRadar();
     bindAddons();
@@ -957,12 +871,10 @@ export function initStage4(nextCtx) {
   }
   ensureEngineInstallButtons();
   loadSwitching();
-  loadMqtt();
   loadTls();
 }
 
 export function refreshStage4() {
   loadSwitching();
-  loadMqtt();
   loadTls();
 }
