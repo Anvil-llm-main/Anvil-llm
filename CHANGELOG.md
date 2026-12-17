@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0c
+
+- New Settings > Appearance option "Extra GPU ring colours": pick the colours of rings 2 to 6 (GPU1 to GPU5) on the nested "All GPUs" gauges. GPU utilisation, VRAM, labels, sparklines and the cluster view all follow it, saved on this device. A Default button restores the original colours. The outer ring (GPU0) still follows the theme accent.
+
 ## v1.7.0b
 
 - Telemetry: with "All GPUs" picked on a machine with two or more GPUs, the GPU Utilisation and VRAM Usage gauges show one nested ring per GPU, each in its own colour, with per-GPU labels under the gauge and one sparkline line per GPU. Picking a single GPU keeps the single arc.

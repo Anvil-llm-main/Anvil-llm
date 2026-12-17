@@ -8736,3 +8736,8 @@ a.btn[hidden] {
   line-height: 1.2;
   white-space: nowrap;
 }
+
+/* v1.7.0c: extra GPU ring colour pickers in Settings > Appearance. */
+.gpu-ring-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.gpu-ring-color { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85em; }
+.gpu-ring-color input[type="color"] { width: 34px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; }

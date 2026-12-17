@@ -3317,9 +3317,45 @@ function setTelemetryStatus(state) {
 
 /* v1.7.0b: nested per-GPU rings (Apple Watch style) when "All GPUs" is picked and there are 2+ GPUs. */
 const GPU_RING_COLORS = ["var(--accent)", "#2bb5a8", "#e8b04a", "#d96fa8", "#7f9cf5", "#9ccc65"];
+/* v1.7.0c: extra ring colours (GPU1..GPU5) are configurable in Settings > Appearance, stored on this device. */
+const GPU_RING_COLORS_KEY = "llm-dash-gpu-ring-colors";
+const GPU_RING_DEFAULT_EXTRAS = GPU_RING_COLORS.slice(1);
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+function loadExtraRingColors() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(GPU_RING_COLORS_KEY) || "null"); } catch { saved = null; }
+  return GPU_RING_DEFAULT_EXTRAS.map((d, i) => (Array.isArray(saved) && HEX_COLOR.test(String(saved[i] || "")) ? saved[i] : d));
+}
+
+let extraRingColors = loadExtraRingColors();
 
 function gpuRingColor(i) {
-  return GPU_RING_COLORS[i % GPU_RING_COLORS.length];
+  const idx = i % GPU_RING_COLORS.length;
+  return idx === 0 ? GPU_RING_COLORS[0] : extraRingColors[idx - 1];
+}
+
+function setExtraRingColors(colors) {
+  extraRingColors = GPU_RING_DEFAULT_EXTRAS.map((d, i) => (colors && HEX_COLOR.test(String(colors[i] || "")) ? colors[i] : d));
+  localStorage.setItem(GPU_RING_COLORS_KEY, JSON.stringify(extraRingColors));
+  document.querySelectorAll("[data-ring-color]").forEach((input) => {
+    input.value = extraRingColors[Number(input.dataset.ringColor)];
+  });
+  if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
+  paintIdleCharts();
+}
+
+function bindExtraRingColors() {
+  const inputs = document.querySelectorAll("[data-ring-color]");
+  inputs.forEach((input) => {
+    input.value = extraRingColors[Number(input.dataset.ringColor)];
+    input.addEventListener("input", () => {
+      const next = extraRingColors.slice();
+      next[Number(input.dataset.ringColor)] = input.value;
+      setExtraRingColors(next);
+    });
+  });
+  document.getElementById("gpu-ring-colors-default")?.addEventListener("click", () => setExtraRingColors(GPU_RING_DEFAULT_EXTRAS));
 }
 
 function formatWatts(value) {
@@ -8595,6 +8631,7 @@ function init() {
   document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
     btn.addEventListener("click", () => applyTheme(btn.dataset.themeChoice));
   });
+  bindExtraRingColors();
 
   document.getElementById("backend-switch")?.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-backend]");

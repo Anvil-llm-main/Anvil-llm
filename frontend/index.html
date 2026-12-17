@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.7.0b" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.7.0c" />
   </head>
   <body>
     <div class="app">
@@ -993,6 +993,20 @@
                       <small>Yellow on black, larger type</small>
                     </span>
                   </button>
+                </div>
+                <div class="setting-row" id="gpu-ring-colors-row">
+                  <div>
+                    <strong>Extra GPU ring colours</strong>
+                    <p>Colours for the inner rings when &quot;All GPUs&quot; shows nested rings. The outer ring (GPU0) follows the theme accent. Used by the GPU utilisation and VRAM gauges, their labels and sparklines.</p>
+                  </div>
+                  <div class="gpu-ring-colors">
+                    <label class="gpu-ring-color"><span>Ring 2 (GPU1)</span><input type="color" data-ring-color="0" value="#2bb5a8" aria-label="Ring 2 colour (GPU1)" /></label>
+                    <label class="gpu-ring-color"><span>Ring 3 (GPU2)</span><input type="color" data-ring-color="1" value="#e8b04a" aria-label="Ring 3 colour (GPU2)" /></label>
+                    <label class="gpu-ring-color"><span>Ring 4 (GPU3)</span><input type="color" data-ring-color="2" value="#d96fa8" aria-label="Ring 4 colour (GPU3)" /></label>
+                    <label class="gpu-ring-color"><span>Ring 5 (GPU4)</span><input type="color" data-ring-color="3" value="#7f9cf5" aria-label="Ring 5 colour (GPU4)" /></label>
+                    <label class="gpu-ring-color"><span>Ring 6 (GPU5)</span><input type="color" data-ring-color="4" value="#9ccc65" aria-label="Ring 6 colour (GPU5)" /></label>
+                    <button type="button" class="btn btn-accent-outline btn-compact" id="gpu-ring-colors-default">Default</button>
+                  </div>
                 </div>
               </article>
               <article class="card settings-collapsible is-collapsed" id="supervision-card">
@@ -2373,6 +2387,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.7.0b"></script>
+    <script type="module" src="/js/app.js?v=1.7.0c"></script>
   </body>
 </html>
