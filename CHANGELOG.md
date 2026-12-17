@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0g
+- **Plugin tool loop**: the tools-free final call after `MAX_ROUNDS` now tells the model the tool limit is reached and to answer in plain text, and strips any leftover raw `<tool_call>` markup from that answer.
+
 ## v1.7.0f
 - **Plugin tool loop**: when `run_chat_with_tools()` exhausts `MAX_ROUNDS`, perform one final completion without `tools` so the model returns a final answer from the last tool result instead of returning the mid-turn tool-call message.
 

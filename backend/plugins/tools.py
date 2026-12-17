@@ -441,13 +441,36 @@ async def run_chat_with_tools(body: dict, send: Callable[[dict], Any]) -> dict:
                     used.append(tool.full_name)
                 messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "name": fn.get("name"), "content": _result_text(result)})
         final_request = {k: v for k, v in body.items() if k not in ("tools", "tool_choice")}
-        final_request["messages"] = messages
+        final_request["messages"] = messages + [{"role": "user", "content": FINAL_ANSWER_NOTE}]
         final_request["stream"] = False
         reply = await send(final_request)
+        _strip_tool_call_text(reply)
     finally:
         if used:
             _note_tools_used(used, body)
     return reply
+
+
+FINAL_ANSWER_NOTE = (
+    "The tool-call limit for this request has been reached, so no more tools can be called. "
+    "Answer the original request now, directly in plain text, using the tool results above. "
+    "Do not output any <tool_call> tags or attempt any further tool calls."
+)
+
+_TOOL_CALL_TEXT = re.compile(r"<tool_call>.*?(</tool_call>|$)", re.S)
+
+
+def _strip_tool_call_text(reply: Any) -> None:
+    """Remove raw <tool_call> markup the model may still print in its tools-free final answer."""
+    try:
+        message = (reply.get("choices") or [{}])[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str) and "<tool_call>" in content:
+            cleaned = _TOOL_CALL_TEXT.sub("", content).strip()
+            message["content"] = cleaned or "I reached the tool-call limit before finishing. Please ask again or narrow the request."
+        message.pop("tool_calls", None)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _note_tools_used(names: list[str], body: dict) -> None:
