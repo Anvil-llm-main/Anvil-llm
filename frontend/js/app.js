@@ -3266,6 +3266,12 @@ function renderTelemetryTemps(snapshot) {
   });
 }
 
+function hostRingGpus(snapshot) {
+  const gpus = snapshot?.gpus || [];
+  if (!snapshot?.gpu_available || gpus.length < 2 || telemetryGpuSelection() !== "all") return null;
+  return [...gpus].sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+}
+
 function selectedTelemetryGpuView(snapshot) {
   const gpus = snapshot?.gpus || [];
   if (!snapshot?.gpu_available || !gpus.length) {
@@ -3309,6 +3315,88 @@ function setTelemetryStatus(state) {
   }
 }
 
+/* v1.7.0b: nested per-GPU rings (Apple Watch style) when "All GPUs" is picked and there are 2+ GPUs. */
+const GPU_RING_COLORS = ["var(--accent)", "#2bb5a8", "#e8b04a", "#d96fa8", "#7f9cf5", "#9ccc65"];
+
+function gpuRingColor(i) {
+  return GPU_RING_COLORS[i % GPU_RING_COLORS.length];
+}
+
+function formatWatts(value) {
+  const w = Math.round((Number(value) || 0) * 2) / 2;
+  return Number.isInteger(w) ? String(w) : w.toFixed(1);
+}
+
+function gpuRingLabel(index) {
+  return `GPU${index}`;
+}
+
+/* rings: array of { percent, label } (outer first), or null for the normal single arc. */
+function setGaugeRings(key, rings, scope = null) {
+  const root = (scope || document).querySelector(`[data-metric="${key}"]`);
+  if (!root) return;
+  const svg = root.querySelector(".gauge-svg");
+  const gauge = root.querySelector(".gauge");
+  if (!svg || !gauge) return;
+  svg.querySelectorAll(".gauge-ring").forEach((node) => node.remove());
+  const track = svg.querySelector(".gauge-track");
+  const fill = svg.querySelector(".gauge-fill");
+  let labels = gauge.querySelector(".gauge-ring-labels");
+  const multi = Array.isArray(rings) && rings.length >= 2;
+  if (!multi) {
+    [track, fill].forEach((node) => { if (node) { node.style.strokeWidth = ""; node.style.stroke = ""; } });
+    if (track) track.setAttribute("d", "M 16 70 A 54 54 0 0 1 124 70");
+    if (fill) fill.setAttribute("d", "M 16 70 A 54 54 0 0 1 124 70");
+    if (labels) labels.remove();
+    return;
+  }
+  const n = rings.length;
+  const width = n <= 2 ? 6 : n === 3 ? 5 : 4;
+  const gap = 2;
+  const ns = "http://www.w3.org/2000/svg";
+  rings.forEach((ring, i) => {
+    const r = 54 - i * (width + gap);
+    const d = `M ${70 - r} 70 A ${r} ${r} 0 0 1 ${70 + r} 70`;
+    const pct = Math.max(0, Math.min(100, Number(ring.percent) || 0));
+    const color = gpuRingColor(i);
+    let t; let f;
+    if (i === 0) {
+      t = track; f = fill;
+    } else {
+      t = document.createElementNS(ns, "path");
+      t.setAttribute("class", "gauge-track gauge-ring");
+      f = document.createElementNS(ns, "path");
+      f.setAttribute("class", "gauge-fill gauge-ring");
+      f.setAttribute("pathLength", "100");
+      svg.insertBefore(t, svg.querySelector("text"));
+      svg.insertBefore(f, svg.querySelector("text"));
+    }
+    [t, f].forEach((node) => { if (node) { node.setAttribute("d", d); node.style.strokeWidth = String(width); } });
+    if (f) {
+      f.setAttribute("stroke-dasharray", `${pct} 100`);
+      f.style.stroke = color;
+    }
+  });
+  if (!labels) {
+    labels = document.createElement("div");
+    labels.className = "gauge-ring-labels";
+    gauge.append(labels);
+  }
+  labels.replaceChildren(...rings.flatMap((ring, i) => {
+    const span = document.createElement("span");
+    if (i) {
+      const sep = document.createElement("span");
+      sep.textContent = "·";
+      span.append(sep, document.createTextNode(" "));
+    }
+    const val = document.createElement("span");
+    val.style.color = gpuRingColor(i);
+    val.textContent = `${ring.label} ${Math.round(Number(ring.percent) || 0)}%`;
+    span.append(val);
+    return span;
+  }));
+}
+
 function setGauge(key, percent, reading, sub, caption, aria, scope = null) {
   /* v1.6.2e: `scope` lets the Telemetry card's worker view fill its own copy of the gauges. */
   const root = (scope || document).querySelector(`[data-metric="${key}"]`);
@@ -3350,17 +3438,23 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
   renderTelemetryTemps(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
+    setGaugeRings("gpu", null);
+    setGaugeRings("vram", null);
     setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected");
   } else {
     const temp = gpu.temperature_c != null ? `${gpu.temperature_c}°C` : "live";
     const power = gpu.power_w != null
-      ? (gpu.power_limit_w != null ? `${gpu.power_w} W / ${gpu.power_limit_w} W` : `${gpu.power_w} W`)
+      ? (gpu.power_limit_w != null ? `${formatWatts(gpu.power_w)} W / ${formatWatts(gpu.power_limit_w)} W` : `${formatWatts(gpu.power_w)} W`)
       : (gpu.name || "live");
     setGauge("gpu", gpu.util_percent, `${Math.round(Number(gpu.util_percent) || 0)}%`, temp, power, `GPU utilisation ${Math.round(Number(gpu.util_percent) || 0)} percent`);
     const mem = gpu.memory || {};
     const vramSub = `${formatGb((mem.used_mb || 0) / 1024)} / ${formatGb((mem.total_mb || 0) / 1024)}`;
-    setGauge("vram", mem.percent, `${Math.round(Number(mem.percent) || 0)}%`, vramSub, power, `VRAM usage ${Math.round(Number(mem.percent) || 0)} percent`);
+    /* v1.7.0b: power shows only under GPU utilisation. */
+    setGauge("vram", mem.percent, `${Math.round(Number(mem.percent) || 0)}%`, vramSub, gpu.name || "", `VRAM usage ${Math.round(Number(mem.percent) || 0)} percent`);
   }
+  const ringGpus = available ? hostRingGpus(snapshot) : null;
+  setGaugeRings("gpu", ringGpus && ringGpus.map((g) => ({ percent: g.util_percent, label: gpuRingLabel(g.index) })), null);
+  setGaugeRings("vram", ringGpus && ringGpus.map((g) => ({ percent: g.memory?.percent, label: gpuRingLabel(g.index) })), null);
   const ramSub = `${formatGb(ram.used_gb)} / ${formatGb(ram.total_gb)}`;
   const mmapGb = Number(ram.model_mmap_gb) || 0;
   const modelRssGb = Number(ram.model_rss_gb) || 0;
@@ -3774,12 +3868,14 @@ function drawSparkline(canvas, series, seriesKey, look = chartStyles()) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
 
+  const gpuLines = Array.isArray(canvas._gpuLines) && canvas._gpuLines.length >= 2 ? canvas._gpuLines : null;
   const values = series.length ? series : [0];
+  const scaleValues = gpuLines ? values.concat(...gpuLines.map((line) => line.values || [])) : values;
   const maxVal = isNet
     ? networkScaleMax(Math.max(...values, 0))
     : isTps
       ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
-      : sparklineMax(values);
+      : sparklineMax(scaleValues);
   const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
   if (scale) {
     const unit = isNet ? (canvas.dataset.unit || "MB/s") : isTps ? "tok/s" : "%";
@@ -3805,6 +3901,29 @@ function drawSparkline(canvas, series, seriesKey, look = chartStyles()) {
     if (index === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   });
+  const lines = Array.isArray(canvas._gpuLines) && canvas._gpuLines.length >= 2 && !isTps && !isNet ? canvas._gpuLines : null;
+  const drawLine = (vals, color) => {
+    const st = vals.length > 1 ? cssWidth / (60 - 1) : cssWidth;
+    ctx.beginPath();
+    vals.forEach((value, index) => {
+      const x = vals.length === 1 ? 0 : index * st;
+      const y = cssHeight - pad - (cssHeight - pad * 2) * (Math.max(0, Math.min(maxVal, value)) / maxVal);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = Math.max(baselineAlpha, 0.7);
+    ctx.lineWidth = baselineWidth;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+  if (lines) {
+    lines.forEach((line, i) => {
+      const color = i === 0 ? accent : line.color;
+      drawLine(line.values && line.values.length ? line.values : [0], color);
+    });
+    return;
+  }
   ctx.strokeStyle = accent;
   ctx.globalAlpha = Math.max(baselineAlpha, 0.7);
   ctx.lineWidth = baselineWidth;
@@ -3815,8 +3934,20 @@ function drawSparkline(canvas, series, seriesKey, look = chartStyles()) {
 function paintIdleCharts() {
   const look = chartStyles();
   /* Worker-view canvases use .worker-chart (not .idle-chart), so host history never lands on them. */
+  const ringGpus = hostRingGpus(latestTelemetry);
   document.querySelectorAll(".idle-chart").forEach((canvas) => {
-    drawSparkline(canvas, seriesFromHistory(canvas.dataset.series || ""), canvas.dataset.series || "", look);
+    const key = canvas.dataset.series || "";
+    canvas._gpuLines = ringGpus && (key === "gpu" || key === "vram")
+      ? ringGpus.map((g, i) => ({
+        color: gpuRingColor(i),
+        values: telemetryHistory.map((snap) => {
+          const match = (snap.gpus || []).find((x) => String(x.index) === String(g.index));
+          if (!snap.gpu_available || !match) return 0;
+          return key === "gpu" ? Number(match.util_percent || 0) : Number(match.memory?.percent || 0);
+        }),
+      }))
+      : null;
+    drawSparkline(canvas, seriesFromHistory(key), key, look);
   });
 }
 
@@ -8904,6 +9035,8 @@ function loadDashboardData() {
     chartStyles,
     paintHostCharts: () => paintIdleCharts(),
     gpuSelection: () => telemetryGpuSelection(),
+    setGaugeRings,
+    gpuRingColor,
     formatGb,
   });
   initTokenUsage({ api, showToast });

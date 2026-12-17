@@ -8724,3 +8724,15 @@ a.btn[hidden] {
 .telemetry-temps .temp-value.is-ok { color: var(--ok); }
 .telemetry-temps .temp-value.is-warm { color: var(--accent); }
 .telemetry-temps .temp-value.is-hot { color: var(--danger); }
+
+/* v1.7.0b: per-GPU ring labels under the Telemetry gauges (All GPUs, 2+ GPUs). */
+.gauge-ring-labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 6px;
+  margin-top: 2px;
+  font-size: 9px;
+  line-height: 1.2;
+  white-space: nowrap;
+}

@@ -435,6 +435,9 @@ function paintWorkerMetrics(worker, scope) {
   scope.querySelector('[data-ram-row="available"] dd')?.replaceChildren(available !== null ? fmt(available) : (total && used !== null ? fmt(Math.max(0, total - used)) : "—"));
 
   const gpu = pickWorkerGpu((tele.gpus || []).filter((item) => item && typeof item === "object"));
+  const workerGpuList = (tele.gpus || []).filter((item) => item && typeof item === "object")
+    .slice().sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+  const workerRings = ctx.setGaugeRings && gpu && gpu.key === "all" && workerGpuList.length >= 2 ? workerGpuList : null;
   if (!seen) {
     setGauge("gpu", 0, "–", "–", "no data", "GPU utilisation not reported", scope);
     setGauge("vram", 0, "–", "–", "no data", "VRAM usage not reported", scope);
@@ -452,12 +455,26 @@ function paintWorkerMetrics(worker, scope) {
     setGauge("vram", vpct, `${Math.round(vpct)}%`, vtotal > 0 ? `${fmt(vused)} / ${fmt(vtotal)}` : "–", name, `VRAM usage ${Math.round(vpct)} percent`, scope);
   }
 
+  if (ctx.setGaugeRings) {
+    const shown = seen ? workerRings : null;
+    const lbl = (g, i) => `GPU${g.index ?? i}`;
+    ctx.setGaugeRings("gpu", shown && shown.map((g, i) => ({ percent: finiteOr(g.util, 0), label: lbl(g, i) })), scope);
+    ctx.setGaugeRings("vram", shown && shown.map((g, i) => {
+      const vt = finiteOr(g.vram_total, 0);
+      return { percent: vt > 0 ? (finiteOr(g.vram_used, 0) / vt) * 100 : 0, label: lbl(g, i) };
+    }), scope);
+  }
   if (!ctx.drawSparkline) return;
   const history = workerHistory.id === worker.id ? workerHistory.data : null;
   const series = workerSeries(history, gpu, gpu?.count || 0);
   const look = ctx.chartStyles ? ctx.chartStyles() : undefined;
+  const histGpus = history?.gpus || {};
+  const histKeys = Object.keys(histGpus).sort((a, b) => Number(a) - Number(b));
   scope.querySelectorAll("canvas.worker-chart").forEach((canvas) => {
     const key = canvas.dataset.series || "";
+    canvas._gpuLines = workerRings && histKeys.length >= 2 && (key === "gpu" || key === "vram")
+      ? histKeys.map((k, i) => ({ color: ctx.gpuRingColor ? ctx.gpuRingColor(i) : "#2bb5a8", values: (histGpus[k][key === "gpu" ? "util" : "vram"] || []).map((v) => finiteOr(v, 0)) }))
+      : null;
     ctx.drawSparkline(canvas, series[key] || [], key, look);
   });
 }

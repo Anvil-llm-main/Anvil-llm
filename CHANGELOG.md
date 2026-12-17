@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0b
+
+- Telemetry: with "All GPUs" picked on a machine with two or more GPUs, the GPU Utilisation and VRAM Usage gauges show one nested ring per GPU, each in its own colour, with per-GPU labels under the gauge and one sparkline line per GPU. Picking a single GPU keeps the single arc.
+- Telemetry: power now shows only under GPU Utilisation, rounded to the nearest 0.5 W (for example 43.5 W / 70 W).
+
 ## v1.7.0a
 
 - Removed the MQTT / Home Assistant bridge.
