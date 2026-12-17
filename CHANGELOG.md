@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0e
+- **Plugin tool loop**: always emit `request_finished` via `try ... finally` in `run_chat_with_tools()` when plugin tools ran, so plugins like Programmatic Tool Calling reset their per-turn retry counter on normal replies.
+
 ## v1.7.0d
 
 - Generated Content cleanup: new "Video data" row (with its own Clear button) for finished videos saved by the ComfyUI video plugin in `data/plugin_data/comfyui_video/videos/`. It only appears when that folder exists, and videos count towards the size limit and auto-purge. Clear all and Purge now include them.

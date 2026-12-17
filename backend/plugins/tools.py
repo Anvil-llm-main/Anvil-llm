@@ -416,31 +416,33 @@ async def run_chat_with_tools(body: dict, send: Callable[[dict], Any]) -> dict:
     messages = list(body.get("messages") or [])
     reply: dict = {}
     used: list[str] = []
-    for _ in range(MAX_ROUNDS):
-        request = {**body, "messages": messages, "tools": tools_list, "stream": False}
-        reply = await send(request)
-        choice = ((reply.get("choices") or [{}])[0]) if isinstance(reply, dict) else {}
-        message = choice.get("message") or {}
-        calls = [c for c in (message.get("tool_calls") or []) if isinstance(c, dict)]
-        if not calls:
-            return reply
-        if any(((c.get("function") or {}).get("name")) not in ours for c in calls):
-            return reply  # the client's own tools: hand back to the client
-        messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
-        for c in calls:
-            fn = c.get("function") or {}
-            raw = fn.get("arguments")
-            try:
-                args = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw if isinstance(raw, dict) else {})
-            except ValueError:
-                args = {}
-            tool = ours[fn.get("name")]
-            result = await call(tool, args if isinstance(args, dict) else {})
-            if tool.full_name not in used:
-                used.append(tool.full_name)
-            messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "name": fn.get("name"), "content": _result_text(result)})
-    if used:
-        _note_tools_used(used, body)
+    try:
+        for _ in range(MAX_ROUNDS):
+            request = {**body, "messages": messages, "tools": tools_list, "stream": False}
+            reply = await send(request)
+            choice = ((reply.get("choices") or [{}])[0]) if isinstance(reply, dict) else {}
+            message = choice.get("message") or {}
+            calls = [c for c in (message.get("tool_calls") or []) if isinstance(c, dict)]
+            if not calls:
+                return reply
+            if any(((c.get("function") or {}).get("name")) not in ours for c in calls):
+                return reply  # the client's own tools: hand back to the client
+            messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+            for c in calls:
+                fn = c.get("function") or {}
+                raw = fn.get("arguments")
+                try:
+                    args = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw if isinstance(raw, dict) else {})
+                except ValueError:
+                    args = {}
+                tool = ours[fn.get("name")]
+                result = await call(tool, args if isinstance(args, dict) else {})
+                if tool.full_name not in used:
+                    used.append(tool.full_name)
+                messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "name": fn.get("name"), "content": _result_text(result)})
+    finally:
+        if used:
+            _note_tools_used(used, body)
     return reply
 
 
