@@ -440,6 +440,10 @@ async def run_chat_with_tools(body: dict, send: Callable[[dict], Any]) -> dict:
                 if tool.full_name not in used:
                     used.append(tool.full_name)
                 messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "name": fn.get("name"), "content": _result_text(result)})
+        final_request = {k: v for k, v in body.items() if k not in ("tools", "tool_choice")}
+        final_request["messages"] = messages
+        final_request["stream"] = False
+        reply = await send(final_request)
     finally:
         if used:
             _note_tools_used(used, body)

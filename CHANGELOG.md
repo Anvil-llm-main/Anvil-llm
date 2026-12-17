@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.7.0f
+- **Plugin tool loop**: when `run_chat_with_tools()` exhausts `MAX_ROUNDS`, perform one final completion without `tools` so the model returns a final answer from the last tool result instead of returning the mid-turn tool-call message.
+
 ## v1.7.0e
 - **Plugin tool loop**: always emit `request_finished` via `try ... finally` in `run_chat_with_tools()` when plugin tools ran, so plugins like Programmatic Tool Calling reset their per-turn retry counter on normal replies.
 
