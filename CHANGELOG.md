@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0c
+- **Thinking budget:** When Thinking is on, each server can stay unlimited or set a token budget (slider from 256 to 16,384, or any exact value from 1 to 131,072). A budget is passed as `--reasoning-budget N`. Unlimited (`-1`) omits the flag. Thinking off still passes `--reasoning-budget 0`.
+
 ## v1.8.0b
 - **Cluster worker-only fix:** Hide host GPUs via empty `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` / `GGML_VK_VISIBLE_DEVICES` instead of `--device RPC[host:port]`, fixing startup on newer `llama.cpp` builds where RPC devices are named `RPC0`, `RPC1`, etc.
 

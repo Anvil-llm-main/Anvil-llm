@@ -78,6 +78,8 @@ class ServerRuntime:
     mmproj: str = "auto"
     mmproj_path: str = ""
     thinking: bool = True
+    # v1.8.0c: -1 omits --reasoning-budget (unlimited). A positive value is passed when thinking is on.
+    thinking_budget: int = -1
     # v1.5.5: "llama" (llama-server) or "diffusion" (stable-diffusion.cpp image server).
     kind: str = "llama"
     # Stage 4c-5 (Pro: cluster_control): cluster workers this server is split across.
@@ -113,6 +115,7 @@ class ServerRuntime:
             "mmproj": self.mmproj or "auto",
             "mmproj_path": self.mmproj_path or "",
             "thinking": bool(self.thinking),
+            "thinking_budget": int(self.thinking_budget if self.thinking_budget is not None else -1),
             "kind": self.kind or "llama",
             "rpc_workers": list(self.rpc_workers or []),
             "rpc_endpoints": list(self.rpc_endpoints or []),
@@ -148,7 +151,9 @@ class Runner(ABC):
         """Live capability hook for a real llama-server runner.
 
         Thinking off maps to ``--reasoning-budget 0`` / per-request
-        ``enable_thinking: false``. Vision and Tools off should gate
+        ``enable_thinking: false``. A thinking budget of ``-1`` leaves the
+        flag off (unlimited); a positive budget passes ``--reasoning-budget N``.
+        Vision and Tools off should gate
         multimodal and tool-calling parameters. The default is a no-op
         so flags can change immediately and be read on the next request.
         """

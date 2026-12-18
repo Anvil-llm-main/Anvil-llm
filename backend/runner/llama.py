@@ -188,6 +188,34 @@ def thinking_disabled(runtime: ServerRuntime) -> bool:
     return (not runtime.thinking) or flags.get("Thinking") is False
 
 
+def resolved_thinking_budget(runtime: ServerRuntime) -> int:
+    """Token budget for ``--reasoning-budget``. ``-1`` means unlimited (omit the flag)."""
+    raw = getattr(runtime, "thinking_budget", None)
+    if raw is None:
+        raw = (runtime.config or {}).get("thinking_budget", -1)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return -1
+
+
+def reasoning_budget_args(runtime: ServerRuntime) -> list[str]:
+    """``--reasoning-budget`` arguments for this server.
+
+    Thinking off passes ``0`` unless extra flags already set the flag.
+    Thinking on passes a budget of ``0`` or more, and omits the flag when the
+    budget is ``-1`` so older llama.cpp builds keep their unrestricted default.
+    """
+    if _user_flags(runtime.extra_flags) & {"--reasoning-budget"}:
+        return []
+    if thinking_disabled(runtime):
+        return ["--reasoning-budget", "0"]
+    budget = resolved_thinking_budget(runtime)
+    if budget >= 0:
+        return ["--reasoning-budget", str(budget)]
+    return []
+
+
 _EMBEDDING_FLAGS = {"--embedding", "--embeddings"}
 
 
@@ -236,8 +264,7 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     runtime.mmproj_path = str(projector) if projector else ""
     if projector:
         command.extend(["--mmproj", str(projector)])
-    if thinking_disabled(runtime) and not (_user_flags(runtime.extra_flags) & {"--reasoning-budget"}):
-        command.extend(["--reasoning-budget", "0"])
+    command.extend(reasoning_budget_args(runtime))
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
     command.extend(gpu_args(runtime))
