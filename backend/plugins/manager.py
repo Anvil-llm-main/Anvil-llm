@@ -518,11 +518,12 @@ class PluginManager:
             self._purge_modules(rec.module_prefix)
 
     def _drop_temps(self, plugin_id: str) -> None:
-        """v1.6.2j: a stopped plugin's published temperatures leave the Telemetry card."""
+        """v1.6.2j / v1.8.0g: a stopped plugin's temperatures and stats leave the Telemetry card."""
         try:
             from backend.telemetry import collector
 
             collector.clear_plugin_temps(plugin_id)
+            collector.clear_plugin_stats(plugin_id)
         except Exception:  # noqa: BLE001
             pass
 

@@ -802,6 +802,23 @@ export function refreshPlugins() {
   return refresh();
 }
 
+/** Switch the Plugins list to this plugin: open its panel when it has one, otherwise its card. */
+export async function openPlugin(pluginId) {
+  const id = String(pluginId || "");
+  if (!id) return;
+  const find = () => document.querySelector(`#plugins-installed-list [data-plugin="${CSS.escape(id)}"]`);
+  let card = find();
+  if (!card) {
+    try { await refresh(); } catch { /* the list may be offline */ }
+    card = find();
+  }
+  if (!card) return;
+  const box = card.querySelector("[data-extra]");
+  const panelOpen = Boolean(box && !box.hidden && box.dataset.open === "panel");
+  if (!panelOpen) card.querySelector('[data-act="panel"]')?.click();
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 export function initPlugins({ showToast } = {}) {
   if (typeof showToast === "function") toast = showToast;
   const list = $("plugins-installed-list");

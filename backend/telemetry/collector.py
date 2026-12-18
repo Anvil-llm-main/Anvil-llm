@@ -135,6 +135,7 @@ def take_snapshot() -> dict:
         "network": read_network(),
         "worker_gpus": _worker_gpus(),
         "temps": collect_temps(gpu.get("gpus") or []),
+        "plugin_stats": get_plugin_stats(),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
     try:
@@ -290,6 +291,60 @@ def publish_plugin_temps(plugin_id: str, entries: list[dict]) -> int:
 
 def clear_plugin_temps(plugin_id: str) -> None:
     _plugin_temps.pop(str(plugin_id), None)
+
+
+# v1.8.0g: subtle dashboard stats published by plugins. Unlike temperatures, these do not expire;
+# they stay while the plugin is running and are cleared when it stops, is disabled, or unloads.
+_STATS_STATES = {"active", "idle", "warn"}
+_plugin_stats: dict[str, dict] = {}
+
+
+def publish_plugin_stats(plugin_id: str, label: str, items: list[dict], *, state: str = "active") -> int:
+    """Replace this plugin's dashboard stats pill. An empty item list removes it."""
+    plugin_key = str(plugin_id)
+    clean_label = (str(label or "").strip() or plugin_key)[:32]
+    clean_state = str(state or "").strip().lower()
+    if clean_state not in _STATS_STATES:
+        clean_state = "active"
+    clean_items: list[dict] = []
+    seq = items if isinstance(items, (list, tuple)) else []
+    for item in seq:
+        if not isinstance(item, dict):
+            continue
+        raw_value = item.get("value")
+        raw_label = item.get("label")
+        value = "" if raw_value is None else str(raw_value).strip()[:24]
+        item_label = "" if raw_label is None else str(raw_label).strip()[:32]
+        if not value and not item_label:
+            continue
+        accent = item.get("accent", True)
+        clean_items.append({"value": value, "label": item_label, "accent": True if accent is None else bool(accent)})
+        if len(clean_items) >= 6:
+            break
+    if not clean_items:
+        _plugin_stats.pop(plugin_key, None)
+        return 0
+    _plugin_stats[plugin_key] = {
+        "plugin_id": plugin_key,
+        "label": clean_label,
+        "state": clean_state,
+        "items": clean_items,
+        "at": time.time(),
+    }
+    return len(clean_items)
+
+
+def clear_plugin_stats(plugin_id: str) -> None:
+    _plugin_stats.pop(str(plugin_id), None)
+
+
+def get_plugin_stats() -> list[dict]:
+    rows = [
+        {"plugin_id": item["plugin_id"], "label": item["label"], "state": item["state"], "items": list(item["items"])}
+        for item in list(_plugin_stats.values())
+    ]
+    rows.sort(key=lambda row: (str(row["label"]).lower(), str(row["plugin_id"])))
+    return rows
 
 
 def collect_temps(gpus: list[dict] | None = None) -> list[dict]:

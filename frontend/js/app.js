@@ -11,7 +11,7 @@ import { initTokenUsage } from "./token_usage.js";
 import { initUsageCard } from "./usage_card.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
-import { initPlugins } from "./plugins.js";
+import { initPlugins, openPlugin } from "./plugins.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, SERVER_STATS_POLL_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
 
@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0f";
+    const label = data?.version ? `v${data.version}` : "v1.8.0g";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3297,6 +3297,55 @@ function renderTelemetryTemps(snapshot) {
   });
 }
 
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function pluginStatItem(item) {
+  if (!item || typeof item !== "object") return "";
+  const value = String(item.value ?? "").trim();
+  const label = String(item.label ?? "").trim();
+  if (!value && !label) return "";
+  const valueHtml = value
+    ? (item.accent === false ? esc(value) : `<span class="telemetry-plugin-val">${esc(value)}</span>`)
+    : "";
+  return [valueHtml, label ? esc(label) : ""].filter(Boolean).join(" ");
+}
+
+let pluginStatsMarkup = "";
+
+function renderPluginStats(snapshot) {
+  const el = document.getElementById("telemetry-plugin-stats");
+  if (!el) return;
+  const rows = Array.isArray(snapshot?.plugin_stats) ? snapshot.plugin_stats : [];
+  if (!rows.length) {
+    pluginStatsMarkup = "";
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const html = rows.map((row) => {
+    const state = row?.state === "idle" || row?.state === "warn" ? row.state : "active";
+    const items = (Array.isArray(row?.items) ? row.items : []).map(pluginStatItem).filter(Boolean).join(" · ");
+    const name = esc(row?.label || row?.plugin_id || "Plugin");
+    return `<button type="button" class="telemetry-plugin-pill" data-plugin-id="${esc(row?.plugin_id || "")}">`
+      + `<span class="telemetry-plugin-dot is-${state}" aria-hidden="true"></span>`
+      + `<strong>${name}</strong>`
+      + (items ? `<span class="telemetry-plugin-items">${items}</span>` : "")
+      + `</button>`;
+  }).join("");
+  el.hidden = false;
+  if (html !== pluginStatsMarkup) {
+    pluginStatsMarkup = html;
+    el.innerHTML = html;
+  }
+}
+
 const WORKER_RINGS_KEY = "anvil-worker-gpu-rings";
 let clusterRingState = null;
 let clusterRingHistories = {};
@@ -3610,6 +3659,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     kicker.textContent = bits.join(" · ");
   }
   renderTelemetryTemps(snapshot);
+  renderPluginStats(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
     setGaugeRings("gpu", null);
@@ -9032,6 +9082,13 @@ function init() {
   bindLicencePanel();
   bindLicenceBanner();
   initPlugins({ showToast });
+  document.getElementById("telemetry-plugin-stats")?.addEventListener("click", (event) => {
+    const pill = event.target.closest("[data-plugin-id]");
+    if (!pill) return;
+    event.preventDefault();
+    switchTab("plugins");
+    openPlugin(pill.dataset.pluginId);
+  });
   bindUserKeys();
   document.getElementById("add-server-submit")?.addEventListener("click", addServer);
   document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {

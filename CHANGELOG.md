@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0g
+- **Telemetry:** plugins can publish a subtle, centered stats strip under Usage with `ctx.status.publish_stats(label, items, state=...)`. No extra permission. The pills stay while the plugin runs and disappear when it stops, is disabled, or unloads.
+
 ## v1.8.0f
 - **In-app updater:** archive and non-git updates now copy `docs/` and `CHANGELOG.md`, so `/manual.pdf` and `/plugins-guide.pdf` stay available after an in-app update.
 
