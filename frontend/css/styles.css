@@ -8842,3 +8842,69 @@ a.btn[hidden] {
 .gpu-ring-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .gpu-ring-color { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85em; }
 .gpu-ring-color input[type="color"] { width: 34px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; }
+
+/* v1.8.0g: centered plugin stats strip under the Telemetry Usage row. */
+.telemetry-plugin-stats {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.telemetry-plugin-stats[hidden] {
+  display: none !important;
+}
+
+.telemetry-plugin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 11px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card-muted);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+
+.telemetry-plugin-pill strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.telemetry-plugin-pill:hover,
+.telemetry-plugin-pill:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-raised);
+  outline: none;
+}
+
+.telemetry-plugin-items {
+  min-width: 0;
+}
+
+.telemetry-plugin-val {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.telemetry-plugin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.telemetry-plugin-dot.is-active { background: var(--ok); }
+.telemetry-plugin-dot.is-idle { background: var(--text-dim); }
+.telemetry-plugin-dot.is-warn { background: var(--accent); }
