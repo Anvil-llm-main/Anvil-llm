@@ -8650,19 +8650,25 @@ a.btn[hidden] {
 .worker-telemetry .worker-metrics { flex: none; }
 
 /* ---- v1.6.2h: dashboard Usage card (theme variables only) ---- */
+/* v1.8.0j: full box, matching the Active Requests accordion above it */
 .usage-strip {
   display: block;
-  margin-top: 4px;
-  padding: 10px 4px 8px;
-  border-top: var(--border-width) solid var(--border);
-  cursor: pointer;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
+  background: var(--card-muted);
+  cursor: pointer;
 }
 
 .usage-strip:hover,
 .usage-strip:focus-visible {
-  background: var(--accent-softer);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--card-muted));
   outline: none;
+}
+
+.usage-strip:focus-visible {
   box-shadow: var(--focus-ring);
 }
 

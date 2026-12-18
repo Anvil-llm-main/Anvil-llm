@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0j
+- **Telemetry:** the Usage strip is a full card matching Active Requests — boxed border, muted background, and a subtle accent hover and focus state.
+
 ## v1.8.0i
 - **Usage:** the Active Requests count pill uses the Anvil accent while any request is in flight. USAGE · live and the savings counter follow in-flight requests, including tokens not yet written to the database.
 
