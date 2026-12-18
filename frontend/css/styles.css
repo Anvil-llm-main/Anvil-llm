@@ -6415,6 +6415,13 @@ input[type="password"] {
   font-size: 13px;
 }
 
+.wizard-manual-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
 .wizard-manual a {
   font-weight: 600;
 }

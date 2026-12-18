@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Build the printable Anvil-LLM Plugins Guide PDF from the HTML source.
-# Usage:
-#   ./build_plugins_pdf.sh                                  # builds /workspace/Anvil-LLM-Plugins-Guide.pdf
-#   ./build_plugins_pdf.sh /path/to/custom-output.pdf       # builds to a custom path
+# Usage (from anywhere):
+#   docs/manual-source/build_plugins_pdf.sh
+#       writes docs/Anvil-LLM-Plugins-Guide.pdf
+#   docs/manual-source/build_plugins_pdf.sh /path/to/custom-output.pdf
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_HTML="$SCRIPT_DIR/plugins-guide.html"
-OUT_PDF="${1:-/workspace/Anvil-LLM-Plugins-Guide.pdf}"
+OUT_PDF="${1:-$SCRIPT_DIR/../Anvil-LLM-Plugins-Guide.pdf}"
+mkdir -p "$(dirname "$OUT_PDF")"
+OUT_PDF="$(cd "$(dirname "$OUT_PDF")" && pwd)/$(basename "$OUT_PDF")"
 
 CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
 if [[ -z "$CHROME_BIN" ]]; then
