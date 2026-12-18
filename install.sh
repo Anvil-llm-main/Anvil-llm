@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Anvil-LLM Ubuntu/Debian one-line installer
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash
-#   curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash -s -- --beta
-#   curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash -s -- --http
+#   curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --beta
+#   curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --http
 set -euo pipefail
 
-REPO_URL="https://github.com/Benny254565/Anvil-llm.git"
+REPO_URL="https://github.com/Anvil-llm-main/Anvil-llm.git"
 BRANCH="main"
 INSTALL_DIR="/opt/llm-dash"
 USE_HTTPS=1

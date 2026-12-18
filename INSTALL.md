@@ -5,17 +5,17 @@
 On a fresh Ubuntu 22.04 / 24.04 (or Debian 12) VM with `sudo`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash
 ```
 
 ### Optional flags
 - **Install from `beta` branch:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash -s -- --beta
+  curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --beta
   ```
 - **HTTP only (skip nginx/HTTPS, run directly on port 8080):**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Benny254565/Anvil-llm/main/install.sh | sudo bash -s -- --http
+  curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --http
   ```
 
 ## 2. What It Sets Up
