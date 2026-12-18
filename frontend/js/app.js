@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0h";
+    const label = data?.version ? `v${data.version}` : "v1.8.0i";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3871,7 +3871,11 @@ function applyThroughput(snapshot) {
   const lastGen = document.getElementById("throughput-last");
   if (lastGen) lastGen.textContent = formatTps(last);
   const activeEl = document.getElementById("throughput-active");
-  if (activeEl) activeEl.textContent = String(Math.max(active, Number(tp.inflight_count) || 0));
+  if (activeEl) {
+    const activeCount = Math.max(active, Number(tp.inflight_count) || 0);
+    activeEl.textContent = String(activeCount);
+    activeEl.classList.toggle("is-live", activeCount > 0);
+  }
   window.dispatchEvent(new CustomEvent("anvil:throughput", { detail: tp }));
   applyPromptThroughput(tp, generating);
 }

@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0i
+- **Usage:** the Active Requests count pill uses the Anvil accent while any request is in flight. USAGE · live and the savings counter follow in-flight requests, including tokens not yet written to the database.
+
 ## v1.8.0h
 - **Plugins:** `before_chat` hooks now have 45 seconds to finish (was 8), so plugins such as Context Compactor can complete LLM summaries on larger or thinking local models without being skipped.
 
