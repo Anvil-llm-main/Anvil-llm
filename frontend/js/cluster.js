@@ -890,7 +890,7 @@ export function clusterFieldset() {
           <div class="cluster-pick field-full" id="instance-cluster-workers"></div>
           <label class="check-field field-full">
             <input type="checkbox" id="instance-rpc-worker-only" />
-            <span>Worker only (don't use host GPUs) <button type="button" class="help-tip" data-tip="With workers up, llama-server gets --device RPC[host:port] for each one and this machine's GPUs are not pinned. If none of the ticked workers can be used, --device is left off and the unreachable-worker setting applies." aria-label="About worker only" aria-expanded="false">?</button></span>
+            <span>Worker only (don't use host GPUs) <button type="button" class="help-tip" data-tip="With workers up, this host's GPUs are hidden from llama-server so all GPU layers run on the ticked workers. If none of the ticked workers can be used, host GPUs stay enabled and the unreachable-worker setting applies." aria-label="About worker only" aria-expanded="false">?</button></span>
           </label>
           <label class="field field-full">
             <span>If a worker is unreachable</span>

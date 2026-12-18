@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0b
+- **Cluster worker-only fix:** Hide host GPUs via empty `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` / `GGML_VK_VISIBLE_DEVICES` instead of `--device RPC[host:port]`, fixing startup on newer `llama.cpp` builds where RPC devices are named `RPC0`, `RPC1`, etc.
+
 ## v1.8.0a
 - Cluster: a per-server **Worker only** option places the model on the ticked workers (`--device RPC[...]`) and does not pin this machine's GPUs. If no selected worker is available, `--device` is left off and the existing unreachable policy (skip or fail) applies.
 

@@ -686,12 +686,10 @@ def rpc_command_args(runtime: Any, binary: Path | None = None) -> list[str]:
             flags = None
         if flags is not None and "--rpc" not in flags:
             raise HTTPException(status_code=400, detail="This llama.cpp core was built without RPC support (--rpc). Update the core from Settings → Updates.")
-    args = ["--rpc", ",".join(endpoints)]
-    # No workers (or every selected worker skipped) leaves endpoints empty, so --device
-    # is not passed and the skip/fail policy above decides the start.
-    if rpc_worker_only_enabled(runtime) and not (_extra_flag_names(runtime) & {"--device", "-dev"}):
-        args.extend(["--device", ",".join(f"RPC[{ep}]" for ep in endpoints)])
-    return args
+    # Worker-only mode hides host GPUs via CUDA/HIP/GGML_VK_VISIBLE_DEVICES="" in
+    # launch_env(), so llama-server sees only the worker's RPC devices (RPC0, RPC1, ...)
+    # across all llama.cpp versions without relying on --device RPC[...] naming.
+    return ["--rpc", ",".join(endpoints)]
 
 
 # ---------------------------------------------------------------------------------------

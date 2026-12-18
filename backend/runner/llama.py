@@ -511,13 +511,13 @@ def _env_for(binary: Path, api_key: str | None = None, extra: dict[str, str] | N
 def launch_env(runtime: ServerRuntime, binary: Path, api_key: str | None = None) -> dict[str, str]:
     """Process environment for a llama-server (or Basalt) start.
 
-    Worker-only RPC drops any inherited GPU visibility variables. A restricted
-    ``CUDA_VISIBLE_DEVICES`` stops llama.cpp from registering RPC devices.
+    Worker-only RPC sets local GPU visibility variables to empty strings so
+    llama-server hides host GPUs and sees only the RPC worker devices (RPC0, ...).
     """
     env = _env_for(binary, api_key, gpu_env(runtime))
-    if _rpc_worker_only(runtime):
+    if _rpc_worker_only(runtime) and not (_user_flags(runtime.extra_flags) & {"--device", "-dev"}):
         for key in _GPU_VISIBILITY:
-            env.pop(key, None)
+            env[key] = ""
     return env
 
 
