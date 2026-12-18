@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from subprocess import DEVNULL, Popen
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -106,7 +107,7 @@ class V114ApiTests(unittest.TestCase):
         )
 
     def test_health_and_licenses(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
         status, body, _ = _request(self.base, "/licenses")
         self.assertEqual(status, 200)
         self.assertIn("Open-Source Licenses", body)

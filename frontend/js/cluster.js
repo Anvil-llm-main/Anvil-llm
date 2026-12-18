@@ -381,19 +381,28 @@ function pickWorkerGpu(gpus) {
     const match = gpus.find((gpu) => String(gpu.index ?? "") === choice);
     if (match) return { ...match, count: 1, key: String(match.index) };
   }
-  if (gpus.length === 1) return { ...gpus[0], count: 1, key: String(gpus[0].index ?? 0) };
+  const withPower = (gpu, count, key) => {
+    const powers = (count === 1 ? [gpu] : gpus).map((item) => finiteOr(item.power_w)).filter((value) => value !== null);
+    const limits = (count === 1 ? [gpu] : gpus).map((item) => finiteOr(item.power_limit_w)).filter((value) => value !== null);
+    return {
+      ...gpu,
+      count,
+      key,
+      power_w: powers.length ? powers.reduce((sum, value) => sum + value, 0) : null,
+      power_limit_w: limits.length ? limits.reduce((sum, value) => sum + value, 0) : null,
+    };
+  };
+  if (gpus.length === 1) return withPower(gpus[0], 1, String(gpus[0].index ?? 0));
   const used = gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.vram_used, 0)), 0);
   const total = gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.vram_total, 0)), 0);
   const temps = gpus.map((gpu) => finiteOr(gpu.temp)).filter((value) => value !== null);
-  return {
+  return withPower({
     name: `${gpus.length} GPUs`,
     util: gpus.reduce((sum, gpu) => sum + (finiteOr(gpu.util, 0)), 0) / gpus.length,
     vram_used: used,
     vram_total: total,
     temp: temps.length ? Math.max(...temps) : null,
-    count: gpus.length,
-    key: "all",
-  };
+  }, gpus.length, "all");
 }
 
 function workerSeries(history, gpu, count) {
@@ -448,7 +457,10 @@ function paintWorkerMetrics(worker, scope) {
     const util = finiteOr(gpu.util, 0);
     const temp = finiteOr(gpu.temp) !== null ? `${Math.round(gpu.temp)}°C` : "live";
     const name = gpu.name || "GPU";
-    setGauge("gpu", util, `${Math.round(util)}%`, temp, name, `GPU utilisation ${Math.round(util)} percent`, scope);
+    const power = ctx.formatWatts && gpu.power_w != null
+      ? (gpu.power_limit_w != null ? `${ctx.formatWatts(gpu.power_w)} W / ${ctx.formatWatts(gpu.power_limit_w)} W` : `${ctx.formatWatts(gpu.power_w)} W`)
+      : name;
+    setGauge("gpu", util, `${Math.round(util)}%`, temp, power, `GPU utilisation ${Math.round(util)} percent`, scope);
     const vtotal = finiteOr(gpu.vram_total, 0);
     const vused = finiteOr(gpu.vram_used, 0);
     const vpct = vtotal > 0 ? (vused / vtotal) * 100 : 0;

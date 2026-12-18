@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.5.9x";
+    const label = data?.version ? `v${data.version}` : "v1.8.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3266,10 +3266,104 @@ function renderTelemetryTemps(snapshot) {
   });
 }
 
+const WORKER_RINGS_KEY = "anvil-worker-gpu-rings";
+let clusterRingState = null;
+let clusterRingHistories = {};
+let clusterRingTimer = null;
+
+function includeWorkerGpuRings() {
+  return localStorage.getItem(WORKER_RINGS_KEY) === "1";
+}
+
+function alignSeries(values, length) {
+  const nums = (values || []).map((value) => Number(value) || 0);
+  const n = Math.max(1, length);
+  if (nums.length >= n) return nums.slice(nums.length - n);
+  return new Array(n - nums.length).fill(0).concat(nums);
+}
+
+function workerRingEntries() {
+  if (!includeWorkerGpuRings() || telemetryGpuSelection() !== "all") return [];
+  const workers = (clusterRingState?.workers || []).filter((worker) => worker.status === "online");
+  const length = Math.max(telemetryHistory.length, 1);
+  const rows = [];
+  workers.forEach((worker) => {
+    const name = worker.name || worker.id || "worker";
+    const gpus = ((worker.telemetry || {}).gpus || []).filter((gpu) => gpu && typeof gpu === "object")
+      .slice().sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+    const history = clusterRingHistories[worker.id];
+    gpus.forEach((gpu, position) => {
+      const index = gpu.index ?? position;
+      const series = history?.gpus?.[String(index)] || {};
+      const vramTotal = Number(gpu.vram_total) || 0;
+      const vramUsed = Number(gpu.vram_used) || 0;
+      rows.push({
+        index,
+        label: `${name} GPU${index}`,
+        util_percent: Number(gpu.util) || 0,
+        memory: { percent: vramTotal > 0 ? (vramUsed / vramTotal) * 100 : 0 },
+        utilSeries: alignSeries(series.util, length),
+        vramSeries: alignSeries(series.vram, length),
+        remote: true,
+      });
+    });
+  });
+  return rows;
+}
+
 function hostRingGpus(snapshot) {
   const gpus = snapshot?.gpus || [];
-  if (!snapshot?.gpu_available || gpus.length < 2 || telemetryGpuSelection() !== "all") return null;
-  return [...gpus].sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+  if (!snapshot?.gpu_available || telemetryGpuSelection() !== "all") return null;
+  const local = [...gpus].sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0)).map((gpu) => ({
+    ...gpu,
+    label: gpuRingLabel(gpu.index),
+    remote: false,
+  }));
+  const extra = workerRingEntries();
+  const rings = extra.length ? local.concat(extra) : local;
+  return rings.length >= 2 ? rings : null;
+}
+
+async function refreshWorkerRingSources() {
+  if (!includeWorkerGpuRings()) return;
+  try {
+    const data = await api("/api/cluster");
+    clusterRingState = data;
+    const online = (data.workers || []).filter((worker) => worker.status === "online");
+    const next = {};
+    await Promise.all(online.map(async (worker) => {
+      try {
+        next[worker.id] = await api(`/api/cluster/workers/${encodeURIComponent(worker.id)}/history`);
+      } catch {
+        next[worker.id] = clusterRingHistories[worker.id] || null;
+      }
+    }));
+    clusterRingHistories = next;
+    if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
+  } catch {
+    /* Free tier or offline: host rings stay as they are. */
+  }
+}
+
+function bindWorkerGpuRings() {
+  const input = document.getElementById("worker-gpu-rings");
+  if (!input) return;
+  input.checked = includeWorkerGpuRings();
+  const sync = () => {
+    localStorage.setItem(WORKER_RINGS_KEY, input.checked ? "1" : "0");
+    if (!input.checked) {
+      clusterRingState = null;
+      clusterRingHistories = {};
+    }
+    if (latestTelemetry) applyTelemetrySnapshot(latestTelemetry, { record: false });
+    if (input.checked) refreshWorkerRingSources();
+  };
+  input.addEventListener("change", sync);
+  if (clusterRingTimer) window.clearInterval(clusterRingTimer);
+  clusterRingTimer = window.setInterval(() => {
+    if (includeWorkerGpuRings() && document.visibilityState === "visible") refreshWorkerRingSources();
+  }, 5000);
+  if (input.checked) refreshWorkerRingSources();
 }
 
 function selectedTelemetryGpuView(snapshot) {
@@ -3356,11 +3450,20 @@ function bindExtraRingColors() {
     });
   });
   document.getElementById("gpu-ring-colors-default")?.addEventListener("click", () => setExtraRingColors(GPU_RING_DEFAULT_EXTRAS));
+  bindWorkerGpuRings();
 }
 
 function formatWatts(value) {
-  const w = Math.round((Number(value) || 0) * 2) / 2;
-  return Number.isInteger(w) ? String(w) : w.toFixed(1);
+  const halves = Math.round((Number(value) || 0) * 2);
+  return halves % 2 === 0 ? String(halves / 2) : (halves / 2).toFixed(1);
+}
+
+function powerCaption(gpu) {
+  if (!gpu || gpu.power_w == null || !Number.isFinite(Number(gpu.power_w))) return "";
+  const used = `${formatWatts(gpu.power_w)} W`;
+  return gpu.power_limit_w != null && Number.isFinite(Number(gpu.power_limit_w))
+    ? `${used} / ${formatWatts(gpu.power_limit_w)} W`
+    : used;
 }
 
 function gpuRingLabel(index) {
@@ -3389,9 +3492,13 @@ function setGaugeRings(key, rings, scope = null) {
   const n = rings.length;
   const width = n <= 2 ? 6 : n === 3 ? 5 : 4;
   const gap = 2;
+  const outer = 54;
+  const inner = 16;
+  const step = n <= 1 ? width + gap : Math.min(width + gap, (outer - inner) / Math.max(1, n - 1));
+  const stroke = Math.max(2, Math.min(width, step - 0.6));
   const ns = "http://www.w3.org/2000/svg";
   rings.forEach((ring, i) => {
-    const r = 54 - i * (width + gap);
+    const r = outer - i * step;
     const d = `M ${70 - r} 70 A ${r} ${r} 0 0 1 ${70 + r} 70`;
     const pct = Math.max(0, Math.min(100, Number(ring.percent) || 0));
     const color = gpuRingColor(i);
@@ -3407,7 +3514,7 @@ function setGaugeRings(key, rings, scope = null) {
       svg.insertBefore(t, svg.querySelector("text"));
       svg.insertBefore(f, svg.querySelector("text"));
     }
-    [t, f].forEach((node) => { if (node) { node.setAttribute("d", d); node.style.strokeWidth = String(width); } });
+    [t, f].forEach((node) => { if (node) { node.setAttribute("d", d); node.style.strokeWidth = String(stroke); } });
     if (f) {
       f.setAttribute("stroke-dasharray", `${pct} 100`);
       f.style.stroke = color;
@@ -3479,9 +3586,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     setGauge("vram", 0, "0%", "No GPU", "No GPU detected", "VRAM usage 0 percent, no GPU detected");
   } else {
     const temp = gpu.temperature_c != null ? `${gpu.temperature_c}°C` : "live";
-    const power = gpu.power_w != null
-      ? (gpu.power_limit_w != null ? `${formatWatts(gpu.power_w)} W / ${formatWatts(gpu.power_limit_w)} W` : `${formatWatts(gpu.power_w)} W`)
-      : (gpu.name || "live");
+    const power = powerCaption(gpu) || gpu.name || "live";
     setGauge("gpu", gpu.util_percent, `${Math.round(Number(gpu.util_percent) || 0)}%`, temp, power, `GPU utilisation ${Math.round(Number(gpu.util_percent) || 0)} percent`);
     const mem = gpu.memory || {};
     const vramSub = `${formatGb((mem.used_mb || 0) / 1024)} / ${formatGb((mem.total_mb || 0) / 1024)}`;
@@ -3489,8 +3594,8 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     setGauge("vram", mem.percent, `${Math.round(Number(mem.percent) || 0)}%`, vramSub, gpu.name || "", `VRAM usage ${Math.round(Number(mem.percent) || 0)} percent`);
   }
   const ringGpus = available ? hostRingGpus(snapshot) : null;
-  setGaugeRings("gpu", ringGpus && ringGpus.map((g) => ({ percent: g.util_percent, label: gpuRingLabel(g.index) })), null);
-  setGaugeRings("vram", ringGpus && ringGpus.map((g) => ({ percent: g.memory?.percent, label: gpuRingLabel(g.index) })), null);
+  setGaugeRings("gpu", ringGpus && ringGpus.map((g) => ({ percent: g.util_percent, label: g.label || gpuRingLabel(g.index) })), null);
+  setGaugeRings("vram", ringGpus && ringGpus.map((g) => ({ percent: g.memory?.percent, label: g.label || gpuRingLabel(g.index) })), null);
   const ramSub = `${formatGb(ram.used_gb)} / ${formatGb(ram.total_gb)}`;
   const mmapGb = Number(ram.model_mmap_gb) || 0;
   const modelRssGb = Number(ram.model_rss_gb) || 0;
@@ -3912,7 +4017,9 @@ function drawSparkline(canvas, series, seriesKey, look = chartStyles()) {
     : isTps
       ? Math.max(niceCeiling(Math.max(...values, 0) * 1.25), 10)
       : sparklineMax(scaleValues);
-  const scale = parent?.querySelector("[data-chart-scale]") || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
+  const scale = canvas.closest(".chart-block, .throughput-chart")?.querySelector("[data-chart-scale]")
+    || parent?.querySelector("[data-chart-scale]")
+    || document.querySelector(`[data-chart-scale="${seriesKey}"]`);
   if (scale) {
     const unit = isNet ? (canvas.dataset.unit || "MB/s") : isTps ? "tok/s" : "%";
     scale.textContent = `scale: 0–${maxVal} ${unit}`;
@@ -3976,11 +4083,13 @@ function paintIdleCharts() {
     canvas._gpuLines = ringGpus && (key === "gpu" || key === "vram")
       ? ringGpus.map((g, i) => ({
         color: gpuRingColor(i),
-        values: telemetryHistory.map((snap) => {
-          const match = (snap.gpus || []).find((x) => String(x.index) === String(g.index));
-          if (!snap.gpu_available || !match) return 0;
-          return key === "gpu" ? Number(match.util_percent || 0) : Number(match.memory?.percent || 0);
-        }),
+        values: g.remote
+          ? (key === "gpu" ? g.utilSeries : g.vramSeries) || []
+          : telemetryHistory.map((snap) => {
+            const match = (snap.gpus || []).find((x) => String(x.index) === String(g.index));
+            if (!snap.gpu_available || !match) return 0;
+            return key === "gpu" ? Number(match.util_percent || 0) : Number(match.memory?.percent || 0);
+          }),
       }))
       : null;
     drawSparkline(canvas, seriesFromHistory(key), key, look);
@@ -7177,7 +7286,25 @@ function bindLaunchExtras(panel, server, { creating = false } = {}) {
       persistServers();
       if (status) status.textContent = `Estimate: ${server.layers} GPU layers, n-cpu-moe ${server.moeNCpu}${est.llama_fit ? " (llama.cpp --fit is available)" : ""}.`;
       const job = await api("/api/autotune/start", { method: "POST", body: JSON.stringify({ model: model.path, server_id: server.id }) });
-      if (status) status.textContent += job.job?.log?.[0] ? ` ${job.job.log[0]}` : "";
+      const jobId = job.job?.id;
+      if (status) status.textContent = (job.job?.log || []).slice(-1)[0] || "Live test started.";
+      if (!jobId) return;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const cur = await api(`/api/autotune/jobs/${jobId}`);
+        const live = cur.job || {};
+        if (status) status.textContent = (live.log || []).slice(-1)[0] || "Testing…";
+        if (live.status === "done") {
+          const best = live.saved?.values;
+          if (best) {
+            server.layers = Number(best.layers) || 0;
+            server.moeNCpu = Number(best.n_cpu_moe) || 0;
+            persistServers();
+          }
+          if (status) status.textContent = (live.log || []).slice(-1)[0] || "Auto-tune finished.";
+          break;
+        }
+      }
     } catch (error) {
       if (status) status.textContent = error.message || "Auto-tune failed.";
     }
@@ -9075,6 +9202,7 @@ function loadDashboardData() {
     setGaugeRings,
     gpuRingColor,
     formatGb,
+    formatWatts,
   });
   initTokenUsage({ api, showToast });
   initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });

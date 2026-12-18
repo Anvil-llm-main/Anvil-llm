@@ -36,6 +36,7 @@ from backend.marketplace.ollama import (  # noqa: E402
 from backend.marketplace.huggingface import clear_hf_cache  # noqa: E402
 from backend.marketplace.modelscope import list_modelscope_files  # noqa: E402
 from backend.marketplace.sources import RESERVED_IDS  # noqa: E402
+from backend import __version__
 
 
 def _request(base: str, path: str, method: str = "GET", payload=None, timeout=30):
@@ -439,7 +440,7 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
     def test_health_version(self):
         status, payload = _request(self.base, "/api/health")
         self.assertEqual(status, 200, payload)
-        self.assertEqual(payload.get("version"), "1.5.9x")
+        self.assertEqual(payload.get("version"), f"{__version__}")
 
     def test_builtin_sources_listed_and_protected(self):
         status, listed = _request(self.base, "/api/marketplace/sources")
@@ -570,7 +571,7 @@ class MarketplaceOllamaModelscopeApiTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         js = (ROOT / "frontend/js/marketplace.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
+        self.assertIn(f'__version__ = "{__version__}"', init)
         self.assertIn('option value="ollama">Ollama Library', index)
         self.assertIn('option value="modelscope">ModelScope', index)
         self.assertIn("Hugging Face, Ollama Library, and ModelScope are built in", index)

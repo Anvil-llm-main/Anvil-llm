@@ -27,6 +27,7 @@ from backend.radar import engine  # noqa: E402
 from backend.radar.remote import scan_remote_url  # noqa: E402
 from backend.runner import llama  # noqa: E402
 from backend.runner.base import ServerRuntime  # noqa: E402
+from backend import __version__
 
 CLEAN_TEMPLATE = (
     "{%- set ns = namespace(found=false) -%}{%- for message in messages -%}"
@@ -822,9 +823,9 @@ class FrontendContractTests(unittest.TestCase):
         licenses = (ROOT / "frontend/licenses.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         market = (ROOT / "frontend/js/marketplace.js").read_text()
-        self.assertIn('__version__ = "1.5.9x"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn('version = "1.5.9x"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
+        self.assertIn(f'__version__ = "{__version__}"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn(f'version = "{__version__}"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
         for name in ("anvil-logo-2-wordmark.svg", "anvil-logo-2-wordmark.png", "anvil-logo-1-mark.svg", "anvil-logo-1-mark.png", "anvil-wordmark-header.svg", "anvil-mark-compact.svg", "anvil-wordmark-stacked.svg"):
             self.assertTrue((ROOT / "frontend/assets" / name).is_file(), name)
         self.assertIn("/assets/anvil-wordmark-header.svg", index)

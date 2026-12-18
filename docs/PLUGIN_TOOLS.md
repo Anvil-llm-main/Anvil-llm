@@ -43,6 +43,20 @@ uninstall and reload, and when a running plugin replaces a tool. Handlers use `c
 a tool this plugin already registered. Registering the same name again does the same.
 Both emit `tools_changed` with that name in `changed`.
 
+## `before_chat`
+
+```python
+ctx.on("before_chat", handler)
+```
+
+`handler` receives `{"messages": [...]}` just before Anvil sends a chat to llama-server
+(the dashboard's per-server chat route and `/v1/chat/completions`, including tool rounds).
+Return a new list of messages, or `{"messages": [...]}`, to replace them (for example a
+compacted history). Return nothing to leave the messages as they are. If the handler
+raises or takes longer than 8 seconds, Anvil logs a warning and sends the messages it
+already had. The hook runs for enabled plugins only and does not need a proxy port or
+an API key.
+
 ## `request_finished`
 
 When a `/v1` chat actually ran plugin tools, the payload may include

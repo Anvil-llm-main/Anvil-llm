@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMENT = "v1.3.5: telemetry header spacing and sources form alignment"
@@ -63,12 +64,12 @@ class TelemetryHeaderTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
-        self.assertIn('version = "1.5.9x"', pyproject)
-        self.assertIn("v1.5.9x", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
-        self.assertIn('"v1.5.9x"', app)
-        self.assertIn("v1.5.9x", licenses)
+        self.assertIn(f'__version__ = "{__version__}"', init)
+        self.assertIn(f'version = "{__version__}"', pyproject)
+        self.assertIn(f"v{__version__}", index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
+        self.assertIn(f'"v{__version__}"', app)
+        self.assertIn(f"v{__version__}", licenses)
 
     def test_telemetry_header_is_tight_and_tools_stay_on_one_row(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

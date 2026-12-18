@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))
 import licence_testing  # noqa: E402
 from ggufutil import write_gguf_with_metadata  # noqa: E402
+from backend import __version__
 
 
 def _request(base: str, path: str, method: str = "GET", payload=None, timeout=30):
@@ -96,7 +97,7 @@ class StandbySwapAndUxTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
 
     def _wait_running(self, server_id: str):
         deadline = time.time() + 8

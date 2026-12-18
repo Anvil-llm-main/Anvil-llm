@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import backend
-from backend import config, inflight, status_key, throughput, token_usage
+from backend import config, inflight, status_key, throughput, token_usage, __version__
 
 v1 = importlib.import_module("backend.runner.router")
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def client(env):
 
 # ------------------------------------------------------------------------------------- version
 def test_version_162h():
-    assert 'version = "1.6.2' in (ROOT / "pyproject.toml").read_text()
+    assert f'version = "{__version__}' in (ROOT / "pyproject.toml").read_text()
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "## v1.6.2h" in changelog and "Usage" in changelog.split("## v1.6.2h")[1].split("## v1.6.2g")[0]
     html = (ROOT / "frontend" / "index.html").read_text()

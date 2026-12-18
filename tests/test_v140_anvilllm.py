@@ -25,6 +25,7 @@ from ggufutil import write_gguf_with_metadata  # noqa: E402
 from backend.auth import generate_recovery_key, hash_secret, normalize_recovery_key, verify_secret  # noqa: E402
 from backend.marketplace.modelscope import clean_modelscope_error  # noqa: E402
 from backend.updater.core import pick_linux_asset, summarize_notes  # noqa: E402
+from backend import __version__
 
 
 def _request(base, path, method="GET", payload=None, timeout=30, opener=None):
@@ -91,10 +92,10 @@ class UnitTests(unittest.TestCase):
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         auth = (ROOT / "frontend/js/auth.js").read_text()
         init = (ROOT / "backend/__init__.py").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
+        self.assertIn(f'__version__ = "{__version__}"', init)
         self.assertIn("<title>Anvil-LLM</title>", index)
         self.assertIn('brand-name">Anvil-LLM</span>', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
         self.assertNotIn(">LLM Dash<", index)
         self.assertIn('id="password-modal"', index)
         self.assertNotIn('id="auth-screen"', index)
@@ -252,7 +253,7 @@ class ApiTests(unittest.TestCase):
     def test_health_version(self):
         status, health, _ = _request(self.base, "/api/health")
         self.assertEqual(status, 200)
-        self.assertEqual(health.get("version"), "1.5.9x")
+        self.assertEqual(health.get("version"), f"{__version__}")
 
     def test_auth_setup_login_guard_and_recovery_reset(self):
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
@@ -394,7 +395,7 @@ class ApiTests(unittest.TestCase):
 
         status, updates, _ = _request(self.base, "/api/updates/status")
         self.assertEqual(status, 200, updates)
-        self.assertEqual(updates.get("app_version"), "1.5.9x")
+        self.assertEqual(updates.get("app_version"), f"{__version__}")
         status, checked, _ = _request(self.base, "/api/updates/check", "POST", {})
         self.assertEqual(status, 200, checked)
         self.assertEqual(checked["release"]["tag"], "b1234")

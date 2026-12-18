@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ggufutil import write_gguf_with_metadata  # noqa: E402
 
-from backend import inference_key  # noqa: E402
+from backend import __version__, inference_key  # noqa: E402
 from backend.runner import llama  # noqa: E402
 from backend.runner.base import ServerRuntime  # noqa: E402
 
@@ -111,8 +111,8 @@ class UnitTests(unittest.TestCase):
         index = (ROOT / "frontend/index.html").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.9x"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn("Anvil-LLM v1.5.9x", index)
+        self.assertIn(f'__version__ = "{__version__}"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn(f"Anvil-LLM v{__version__}", index)
         for needle in (
             'id="inference-key-card"', 'id="toggle-inference-key"', 'id="inference-key-value"',
             'id="inference-key-show"', 'id="inference-key-copy"', 'id="inference-key-regenerate"',

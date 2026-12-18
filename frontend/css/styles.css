@@ -1,4 +1,4 @@
-/* LLM Dash v1.0 — matte graphite industrial shell */
+/* Anvil-LLM — matte graphite industrial shell */
 
 :root,
 [data-theme="copper"] {
@@ -713,14 +713,18 @@ a {
 }
 
 .chart-scale {
-  position: absolute;
-  right: 6px;
-  top: 4px;
+  position: static;
+  display: block;
+  align-self: flex-end;
+  margin: 0 2px 2px;
+  padding: 0 4px;
   color: var(--text-muted);
   font-size: 9px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   pointer-events: none;
+  background: var(--card, #1a1d21);
+  line-height: 1.4;
 }
 
 .chart-caption {

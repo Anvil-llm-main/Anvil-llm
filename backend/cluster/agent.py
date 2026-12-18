@@ -431,7 +431,7 @@ def gpu_stats() -> list[dict]:
         return []
     try:
         proc = subprocess.run(
-            [exe, "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+            [exe, "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=4, check=False,
         )
@@ -453,6 +453,8 @@ def gpu_stats() -> list[dict]:
             "index": int(num(cols[0]) or 0), "name": cols[1], "util": num(cols[2]),
             "vram_used": int((num(cols[3]) or 0) * 1024 * 1024), "vram_total": int((num(cols[4]) or 0) * 1024 * 1024),
             "temp": num(cols[5]),
+            "power_w": num(cols[6]) if len(cols) > 6 else None,
+            "power_limit_w": num(cols[7]) if len(cols) > 7 else None,
         })
     return gpus
 
@@ -1945,6 +1947,8 @@ class Agent:
                 self.master_error = "This worker was removed on the master. Run 'anvil-worker' and choose 1 to add it again."
                 self.rpc.stop()
                 self.local.stop()
+                stop_rpc_listeners(int(self.cfg.get("rpc_port") or DEFAULT_RPC_PORT))
+                self._stop.set()
                 return False
             self.master_state = "unreachable" if exc.status == 0 else "error"
             self.master_error = str(exc)
@@ -2199,7 +2203,11 @@ class Agent:
         try:
             self.httpd = ThreadingHTTPServer((str(self.cfg.get("agent_bind") or "0.0.0.0"), port), Handler)
         except OSError as exc:
-            print(f"status page disabled: {exc}", file=sys.stderr)
+            print(
+                f"Status page port {port} is already in use ({exc}). "
+                "An older Anvil worker may still be running. Stop it (sudo systemctl stop anvil-worker) instead of starting a second copy.",
+                file=sys.stderr,
+            )
             return
         threading.Thread(target=self.httpd.serve_forever, name="status-page", daemon=True).start()
 
@@ -3785,6 +3793,122 @@ def menu(args) -> int:
             return 0
 
 
+def _proc_cmdline(pid: int) -> str:
+    if is_windows():
+        return ""
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        return ""
+
+
+def listening_pids(port: int) -> list[int]:
+    """PIDs with a TCP listen socket on ``port`` (Linux /proc). Empty when it cannot be read."""
+    if is_windows() or port <= 0:
+        return []
+    hexport = f"{int(port):04X}"
+    inodes: set[str] = set()
+    for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(name).read_text(encoding="utf-8", errors="replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "0A":
+                continue
+            if parts[1].rsplit(":", 1)[-1].upper() != hexport:
+                continue
+            inodes.add(parts[9])
+    if not inodes:
+        return []
+    found: list[int] = []
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            fds = list((entry / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                found.append(int(entry.name))
+                break
+    return found
+
+
+def _probe_status_page(port: int) -> str:
+    """Short identity if something on ``port`` speaks the worker status JSON."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/status", timeout=0.8) as response:  # noqa: S310
+            payload = json.loads(response.read().decode() or "{}")
+    except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    if not (payload.get("agent_version") or payload.get("worker_id") or payload.get("rpc")):
+        return ""
+    name = payload.get("name") or "Anvil worker"
+    version = payload.get("agent_version") or "?"
+    return f"{name}, agent {version}"
+
+
+def existing_agent_conflict(cfg: dict) -> tuple[str, int] | None:
+    """A clear message when an old worker already holds 50070 / 50052. None when the ports are free.
+
+    Exit 0 when that process is an Anvil worker (starting again is not a failure).
+    Exit 1 when the port is taken by something else.
+    """
+    agent_port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    rpc_port = int(cfg.get("rpc_port") or DEFAULT_RPC_PORT)
+    me = os.getpid()
+    pids = [pid for pid in worker_process_pids() if pid != me]
+    ident = _probe_status_page(agent_port) if port_open("127.0.0.1", agent_port, 0.4) else ""
+    rpc_busy = port_open("127.0.0.1", rpc_port, 0.4)
+    rpc_owners = [cmd for pid in listening_pids(rpc_port) if (cmd := _proc_cmdline(pid))]
+    rpc_is_ours = any("rpc-server" in cmd.lower() or "ggml-rpc" in cmd.lower() for cmd in rpc_owners)
+    if not pids and not ident and not rpc_busy:
+        return None
+    bits: list[str] = []
+    if pids:
+        bits.append(f"An Anvil worker is already running (pid {', '.join(map(str, pids))}).")
+    if ident:
+        bits.append(f"Port {agent_port} is already its status page ({ident}).")
+    elif port_open("127.0.0.1", agent_port, 0.3):
+        bits.append(f"Port {agent_port} is already in use.")
+    if rpc_busy and (rpc_is_ours or pids or ident):
+        bits.append(f"Port {rpc_port} is already used by rpc-server from that worker.")
+    elif rpc_busy:
+        bits.append(f"Port {rpc_port} is already in use.")
+    if not bits:
+        return None
+    ours = bool(pids or ident or rpc_is_ours)
+    bits.append("Stop it before starting another copy (sudo systemctl stop anvil-worker, or end that process). This is not an ambiguous startup failure.")
+    return " ".join(bits), (0 if ours else 1)
+
+
+def stop_rpc_listeners(port: int) -> None:
+    """Stop rpc-server processes still listening on ``port`` after the worker is removed."""
+    for pid in listening_pids(port):
+        cmd = _proc_cmdline(pid).lower()
+        if "rpc-server" not in cmd and "ggml-rpc" not in cmd:
+            continue
+        if pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil-worker", description="Anvil-LLM cluster worker agent")
     parser.add_argument("command", nargs="?", default="menu", choices=["menu", "setup", "join", "leave", "uninstall", "status", "run", "server", "autostart", "cache-dir", "cache-clear"])
@@ -3827,6 +3951,11 @@ def main(argv: list[str] | None = None) -> int:
         if not cfg:
             print("Not set up yet. Run 'anvil-worker setup --master … --token …'.", file=sys.stderr)
             return 2
+        existing = existing_agent_conflict(cfg)
+        if existing:
+            message, code = existing
+            print(message, file=sys.stderr)
+            return code
         Agent(cfg).run()
         return 0
     if args.command == "server":

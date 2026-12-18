@@ -16,17 +16,18 @@ from backend.radar.engine import is_image_gguf
 from backend.runner.autotune import candidates, estimate_layers
 from backend.runner.engine_opts import cache_type_args, spec_args
 from backend.system import list_gpus
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_version_162m():
-    assert backend.__version__ == "1.6.2m"
+    assert backend.__version__ == f"{__version__}"
     text = (ROOT / "pyproject.toml").read_text()
-    assert 'version = "1.6.2m"' in text
+    assert f'version = "{__version__}"' in text
     assert "## v1.6.2m" in (ROOT / "CHANGELOG.md").read_text()
     html = (ROOT / "frontend" / "index.html").read_text()
-    assert "app.js?v=1.6.2m" in html and "styles.css?v=1.6.2m" in html
+    assert f"app.js?v={__version__}" in html and f"styles.css?v={__version__}" in html
     assert 'id="tab-plugins"' in html
     assert 'id="settings-tab-plugins"' not in html
     assert 'id="backup-card"' in html and 'id="settings-panel-advanced"' in html

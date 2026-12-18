@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ggufutil import valid_gguf  # noqa: E402
+from backend import __version__
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -111,7 +112,7 @@ class ParallelUploadTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
 
     def test_init_advertises_large_chunks_and_concurrency(self):
         status, init = _request(

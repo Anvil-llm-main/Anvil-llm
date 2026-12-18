@@ -50,10 +50,13 @@ if [[ $USE_HTTPS -eq 1 ]]; then
 fi
 apt-get install -y -qq "${PKGS[@]}"
 
-# Best-effort bubblewrap + Ubuntu 24.04 AppArmor userns profile (for Programmatic Tool Calling)
+# Best-effort bubblewrap + Ubuntu AppArmor userns profile (for Programmatic Tool Calling).
+# A missing package must not fail the install.
 if apt-get install -y -qq bubblewrap >/dev/null 2>&1; then
+  echo "==> bubblewrap installed"
   if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" == "1" ]] \
      && command -v apparmor_parser >/dev/null 2>&1; then
+    echo "==> AppArmor restricts unprivileged user namespaces; writing /etc/apparmor.d/bwrap"
     cat <<'AA' > /etc/apparmor.d/bwrap
 abi <abi/4.0>,
 include <tunables/global>
@@ -64,8 +67,10 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
   include if exists <local/bwrap>
 }
 AA
-    apparmor_parser -r /etc/apparmor.d/bwrap || true
+    apparmor_parser -r /etc/apparmor.d/bwrap || echo "Warning: could not reload the bwrap AppArmor profile (non-fatal)."
   fi
+else
+  echo "Note: bubblewrap is not available from apt; continuing without it (optional sandbox)."
 fi
 
 # Clone or update repo

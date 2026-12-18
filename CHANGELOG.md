@@ -2,6 +2,17 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0
+- Auto-tune launches a short llama-server test for each candidate and keeps the best tok/s that did not run out of memory.
+- Kokoro voice browser lists the official v1 voices, with search and a language filter.
+- Image engine builds stable-diffusion.cpp with CUDA when `nvcc` is installed, and stays on the release binary when it is not.
+- `ctx.run_process` accepts `clean_env`, `memory_mb`, `cpu_seconds` and `timeout`.
+- A worker that is already listening on ports 50070/50052 is reported clearly. Removing a worker stops its `rpc-server`.
+- All GPUs mode draws one concentric ring and one sparkline per GPU. Power (nearest 0.5 W) sits only under GPU utilisation, on the host and on a worker. An Appearance switch (off by default) can add online worker GPUs as extra rings.
+- Sparkline scale labels sit above the plot.
+- Plugins can register `before_chat` to replace `messages` just before they are sent to llama-server, for the dashboard chat path and `/v1/chat/completions`. A hook that fails or times out is skipped.
+- Setup wizard can offer Qwen4 35B A3B Q4_K_M (`bartowski/Qwen4-35B-A3B-GGUF`) when the host has about 24 GB of VRAM. Split GGUF downloads still fetch every shard.
+
 ## v1.7.0g
 - **Plugin tool loop**: the tools-free final call after `MAX_ROUNDS` now tells the model the tool limit is reached and to answer in plain text, and strips any leftover raw `<tool_call>` markup from that answer.
 

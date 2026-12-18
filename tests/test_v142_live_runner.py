@@ -27,6 +27,7 @@ from ggufutil import write_gguf_with_metadata  # noqa: E402
 from backend.runner import llama  # noqa: E402
 from backend.runner.base import ServerRuntime  # noqa: E402
 from backend.updater import core as updater  # noqa: E402
+from backend import __version__
 
 FAKE_SERVER = textwrap.dedent(
     """
@@ -153,12 +154,12 @@ class FrontendContractTests(unittest.TestCase):
         app = (ROOT / "frontend/js/app.js").read_text()
         market = (ROOT / "frontend/js/marketplace.js").read_text()
         css = (ROOT / "frontend/css/styles.css").read_text()
-        self.assertIn('__version__ = "1.5.9x"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn(f'__version__ = "{__version__}"', (ROOT / "backend/__init__.py").read_text())
         for html in (index, login):
             self.assertNotIn("AnvilLLM", html)
             self.assertIn('brand-name">Anvil-LLM</span>', html)
         self.assertIn("<title>Anvil-LLM</title>", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
         self.assertIn("Anvil-LLM ${label}", app)
         # CLI reset hint removed from UI
         for text in (index, login, login_js, (ROOT / "frontend/js/auth.js").read_text()):
@@ -253,7 +254,7 @@ class LiveRunnerApiTests(unittest.TestCase):
         self.assertEqual((live["runner"], live["mode"]), ("llama-server", "live"))
         self.assertEqual(_request(self.base, "/api/servers")[1]["mode"], "live")
         status, health = _request(self.base, "/api/health")
-        self.assertEqual(health["version"], "1.5.9x")
+        self.assertEqual(health["version"], f"{__version__}")
 
     def test_live_start_chat_logs_and_stop(self):
         _request(self.base, "/api/dev-emulator", "POST", {"enabled": False})

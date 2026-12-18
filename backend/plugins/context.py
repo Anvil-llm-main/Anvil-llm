@@ -33,6 +33,40 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _CHAT_EXTRA = {"top_p", "top_k", "stop", "seed", "repeat_penalty", "tool_choice"}
 BACKOFF = (1, 2, 5, 10, 30)
+_CLEAN_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "USER")
+_SECRET_ENV_KEYS = ("LLAMA_API_KEY", "ANVIL_API_KEY", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+
+
+def _process_env(clean_env: bool) -> dict[str, str]:
+    """Environment for a plugin subprocess. ``clean_env`` keeps only a small safe set."""
+    if clean_env:
+        full = {key: os.environ[key] for key in _CLEAN_ENV_KEYS if os.environ.get(key)}
+        if "PATH" not in full:
+            full["PATH"] = r"C:\Windows\System32" if sys.platform == "win32" else "/usr/bin:/bin"
+    else:
+        full = dict(os.environ)
+    for key in _SECRET_ENV_KEYS:
+        full.pop(key, None)
+    return full
+
+
+def _resource_preexec(memory_mb: int | None, cpu_seconds: int | None):
+    """Linux rlimits applied in the child. None on Windows or when no limit was asked for."""
+    mem = int(memory_mb or 0)
+    cpu = int(cpu_seconds or 0)
+    if sys.platform == "win32" or (mem <= 0 and cpu <= 0):
+        return None
+
+    def _apply() -> None:
+        import resource
+
+        if mem > 0:
+            limit = mem * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        if cpu > 0:
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+
+    return _apply
 
 __all__ = ["PluginContext", "PluginUnavailable", "PluginCallError", "Listener"]
 
@@ -566,22 +600,48 @@ class PluginContext:
     # -------------------------------------------------------------- processes
     async def run_process(self, *args: str, env: dict | None = None, cwd: str | None = None,
                           stdin: int | None = asyncio.subprocess.PIPE, stdout: int | None = asyncio.subprocess.PIPE,
-                          stderr: int | None = asyncio.subprocess.PIPE) -> asyncio.subprocess.Process:
-        """Start an external program (permission ``subprocess``). It is stopped when the plugin stops."""
+                          stderr: int | None = asyncio.subprocess.PIPE, clean_env: bool = False,
+                          memory_mb: int | None = None, cpu_seconds: int | None = None,
+                          timeout: float | None = None) -> asyncio.subprocess.Process:
+        """Start an external program (permission ``subprocess``). It is stopped when the plugin stops.
+
+        ``clean_env`` starts from a small environment (PATH, HOME, temp) instead of the
+        Anvil process environment, and always drops API tokens. ``memory_mb`` and
+        ``cpu_seconds`` set Linux ``RLIMIT_AS`` / ``RLIMIT_CPU`` when given. ``timeout``
+        kills the process after that many seconds if it is still running.
+        """
         self._need("subprocess")
         if not args:
             raise ValueError("run_process needs a program to run")
-        full_env = dict(os.environ)
-        for key in ("LLAMA_API_KEY",):
-            full_env.pop(key, None)
+        full_env = _process_env(clean_env)
         full_env.update({str(k): str(v) for k, v in (env or {}).items()})
         kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        limits = _resource_preexec(memory_mb, cpu_seconds)
+        if limits is not None:
+            kwargs["preexec_fn"] = limits
         proc = await asyncio.create_subprocess_exec(*[str(a) for a in args], stdin=stdin, stdout=stdout, stderr=stderr,
                                                     env=full_env, cwd=cwd, **kwargs)
         self._processes.add(proc)
+        if timeout is not None and float(timeout) > 0:
+            self._watch_process_timeout(proc, float(timeout))
         return proc
+
+    def _watch_process_timeout(self, proc: asyncio.subprocess.Process, seconds: float) -> None:
+        async def _watch() -> None:
+            try:
+                await asyncio.sleep(seconds)
+            except asyncio.CancelledError:
+                return
+            if proc.returncode is None:
+                self.log.warning("run_process timed out after %ss; stopping it", seconds)
+                with contextlib.suppress(ProcessLookupError, Exception):
+                    proc.kill()
+
+        task = asyncio.create_task(_watch())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # -------------------------------------------------------------- misc
     @property

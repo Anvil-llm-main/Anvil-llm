@@ -698,7 +698,16 @@ def test_agent_join_run_heartbeat_leave(tmp_path, monkeypatch):
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Master)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    rpc_port, agent_port = free_port(), free_port()
+    held = []
+    ports = []
+    for _ in range(2):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        held.append(sock)
+        ports.append(sock.getsockname()[1])
+    for sock in held:
+        sock.close()
+    rpc_port, agent_port = ports
     fake_rpc = tmp_path / "rpc-server"
     fake_rpc.write_text(textwrap.dedent(f"""\
         #!{sys.executable}

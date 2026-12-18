@@ -57,7 +57,25 @@ STARTER_MODELS = [
         "min_vram_gb": 0,
         "note": "Powers /v1/embeddings for RAG apps.",
     },
+    {
+        "id": "qwen4-35b-a3b",
+        "label": "Qwen4 35B A3B (Q4_K_M · ~37 GB, MoE)",
+        "repo_id": "bartowski/Qwen4-35B-A3B-GGUF",
+        "filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+        "min_vram_gb": 24,
+        "note": "Large MoE (about 3B active). Needs about 24 GB VRAM; the file is a single GGUF on Hugging Face.",
+    },
 ]
+
+
+def starter_models_for(vram_gb: float) -> list[dict[str, Any]]:
+    """Annotate starters with whether this host's VRAM meets ``min_vram_gb`` (0 always fits)."""
+    host = max(0.0, float(vram_gb or 0))
+    rows = []
+    for item in STARTER_MODELS:
+        need = float(item.get("min_vram_gb") or 0)
+        rows.append({**item, "fits_vram": need <= 0 or host + 0.05 >= need, "host_vram_gb": round(host, 1)})
+    return rows
 
 
 def setup_completed() -> bool:
@@ -107,6 +125,8 @@ def setup_status() -> dict:
         users = 1 if has_account() else 0
     except Exception:  # noqa: BLE001
         users = 0
+    hardware = _hardware()
+    vram_gb = sum(int(gpu.get("memory_mb") or 0) for gpu in (hardware.get("gpus") or [])) / 1024
     return {
         "setup_completed": completed,
         # Only a genuinely fresh install auto-opens the wizard.
@@ -118,8 +138,8 @@ def setup_status() -> dict:
         "folders": config.get_folders(),
         "has_users": users > 0,
         "login_required": config._as_bool(config.get_setting("login_required", "false"), False),
-        "starter_models": STARTER_MODELS,
-        "hardware": _hardware(),
+        "starter_models": starter_models_for(vram_gb),
+        "hardware": hardware,
     }
 
 

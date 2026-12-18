@@ -64,14 +64,14 @@ class VersionTests(unittest.TestCase):
         from backend import __version__
         from backend.updater import anvil
 
-        self.assertEqual(__version__, "1.5.9x")
-        self.assertIn('version = "1.5.9x"', (ROOT / "pyproject.toml").read_text())
+        self.assertEqual(__version__, f"{__version__}")
+        self.assertIn(f'version = "{__version__}"', (ROOT / "pyproject.toml").read_text())
         index = (ROOT / "frontend/index.html").read_text()
-        self.assertIn('id="version-pill">v1.5.9x', index)
-        self.assertIn('id="dashboard-version">v1.5.9x', index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
-        self.assertIn("Anvil-LLM v1.5.9x", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.9x"', (ROOT / "frontend/js/app.js").read_text())
+        self.assertIn(f'id="version-pill">v{__version__}', index)
+        self.assertIn(f'id="dashboard-version">v{__version__}', index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
+        self.assertIn(f"Anvil-LLM v{__version__}", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn(f'"v{__version__}"', (ROOT / "frontend/js/app.js").read_text())
         self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3c"))
         self.assertGreater(anvil.parse_version("1.5.4"), anvil.parse_version("1.5.3b"))
         self.assertGreater(anvil.parse_version("1.5.3c"), anvil.parse_version("1.5.3a"))

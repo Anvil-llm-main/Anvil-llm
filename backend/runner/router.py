@@ -176,6 +176,10 @@ async def _relay(runtime, client, response, req=None):
 
 
 async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=None):
+    if path == "/chat/completions" and isinstance(body.get("messages"), list):
+        from backend.plugins.hooks import apply_before_chat
+
+        body = {**body, "messages": await apply_before_chat(body["messages"])}
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
     headers.update(_headers_for(runtime))
@@ -362,6 +366,10 @@ def _completion_chunk(payload: dict[str, Any]) -> dict[str, Any]:
 async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool, req):
     import asyncio
 
+    if kind == "chat" and isinstance(body.get("messages"), list):
+        from backend.plugins.hooks import apply_before_chat
+
+        body = {**body, "messages": await apply_before_chat(body["messages"])}
     inflight.attach(req, runtime)
     try:
         if kind == "chat":

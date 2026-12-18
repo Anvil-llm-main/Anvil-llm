@@ -40,7 +40,7 @@ EVENTS = {
     "anvil_started", "anvil_stopping", "server_started", "server_stopped", "server_failed", "model_loaded",
     "model_switched", "download_finished", "download_failed", "request_finished", "worker_connected",
     "tools_changed",
-    "worker_disconnected", "licence_changed", "settings_changed",
+    "worker_disconnected", "licence_changed", "settings_changed", "before_chat",
 }
 
 

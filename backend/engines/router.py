@@ -252,15 +252,29 @@ def image_device_status() -> dict:
 
 
 @router.post("/image/device")
-def image_device_set(body: ImageDeviceBody) -> dict:
-    from backend.engines.image_device import prepare_message, public_status, save_device
+async def image_device_set(body: ImageDeviceBody) -> dict:
+    from backend.engines import addons
+    from backend.engines.image_device import prepare_message, public_status, save_device, set_notice, variants
+    from backend.engines.stt_device import find_nvcc
 
+    device = str(body.device or "cpu").strip().lower()
     try:
-        save_device(body.device, body.gpu_index)
+        if device == "cuda" and not variants().get("cuda") and not find_nvcc():
+            set_notice(prepare_message("cuda"))
+            save_device("cpu", body.gpu_index)
+            return {**public_status(), "message": prepare_message("cuda"), "building": False}
+        save_device(device, body.gpu_index)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    message = prepare_message(body.device)
-    return {**public_status(), "message": message}
+    building = False
+    message = prepare_message(device)
+    if device == "cuda" and not variants().get("cuda") and find_nvcc():
+        busy = registry._install_tasks.get("image")
+        if not (busy and not busy.done()):
+            addons.start_image_cuda_build()
+            building = True
+            message = "Building stable-diffusion.cpp with CUDA (nvcc found)."
+    return {**public_status(), "message": message, "building": building}
 
 
 @router.get("/image/jobs/{job_id}")

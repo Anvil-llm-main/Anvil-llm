@@ -38,7 +38,7 @@ PIP_PACKAGES = ("kokoro-onnx", "soundfile")
 DEFAULT_VOICE_ID = registry.KOKORO_DEFAULT_VOICE
 SUPPORTED_PYTHONS = ("3.13", "3.12", "3.11", "3.10")  # kokoro-onnx requires >=3.10,<3.14
 
-# (id, label, lang, gender, description)
+# Official Kokoro v1 voices (voices-v1.0.bin). (id, label, lang, gender, description)
 _CATALOG: tuple[tuple[str, str, str, str, str], ...] = (
     ("bf_emma", "UK Female · Emma", "en-gb", "female", "British English, female."),
     ("bf_alice", "UK Female · Alice", "en-gb", "female", "British English, female."),
@@ -51,6 +51,49 @@ _CATALOG: tuple[tuple[str, str, str, str, str], ...] = (
     ("af_sarah", "US Female · Sarah", "en-us", "female", "American English, female."),
     ("am_michael", "US Male · Michael", "en-us", "male", "American English, male."),
     ("am_adam", "US Male · Adam", "en-us", "male", "American English, male."),
+    ("af_alloy", "US Female · Alloy", "en-us", "female", "American English, female."),
+    ("af_aoede", "US Female · Aoede", "en-us", "female", "American English, female."),
+    ("af_jessica", "US Female · Jessica", "en-us", "female", "American English, female."),
+    ("af_kore", "US Female · Kore", "en-us", "female", "American English, female."),
+    ("af_nicole", "US Female · Nicole", "en-us", "female", "American English, female."),
+    ("af_nova", "US Female · Nova", "en-us", "female", "American English, female."),
+    ("af_river", "US Female · River", "en-us", "female", "American English, female."),
+    ("af_sky", "US Female · Sky", "en-us", "female", "American English, female."),
+    ("am_echo", "US Male · Echo", "en-us", "male", "American English, male."),
+    ("am_eric", "US Male · Eric", "en-us", "male", "American English, male."),
+    ("am_fenrir", "US Male · Fenrir", "en-us", "male", "American English, male."),
+    ("am_liam", "US Male · Liam", "en-us", "male", "American English, male."),
+    ("am_onyx", "US Male · Onyx", "en-us", "male", "American English, male."),
+    ("am_puck", "US Male · Puck", "en-us", "male", "American English, male."),
+    ("am_santa", "US Male · Santa", "en-us", "male", "American English, male."),
+    ("bf_lily", "UK Female · Lily", "en-gb", "female", "British English, female."),
+    ("bm_fable", "UK Male · Fable", "en-gb", "male", "British English, male."),
+    ("jf_alpha", "Japanese Female · Alpha", "ja", "female", "Japanese, female."),
+    ("jf_gongitsune", "Japanese Female · Gongitsune", "ja", "female", "Japanese, female."),
+    ("jf_nezumi", "Japanese Female · Nezumi", "ja", "female", "Japanese, female."),
+    ("jf_tebukuro", "Japanese Female · Tebukuro", "ja", "female", "Japanese, female."),
+    ("jm_kumo", "Japanese Male · Kumo", "ja", "male", "Japanese, male."),
+    ("zf_xiaobei", "Chinese Female · Xiaobei", "zh", "female", "Mandarin, female."),
+    ("zf_xiaoni", "Chinese Female · Xiaoni", "zh", "female", "Mandarin, female."),
+    ("zf_xiaoxiao", "Chinese Female · Xiaoxiao", "zh", "female", "Mandarin, female."),
+    ("zf_xiaoyi", "Chinese Female · Xiaoyi", "zh", "female", "Mandarin, female."),
+    ("zm_yunjian", "Chinese Male · Yunjian", "zh", "male", "Mandarin, male."),
+    ("zm_yunxi", "Chinese Male · Yunxi", "zh", "male", "Mandarin, male."),
+    ("zm_yunxia", "Chinese Male · Yunxia", "zh", "male", "Mandarin, male."),
+    ("zm_yunyang", "Chinese Male · Yunyang", "zh", "male", "Mandarin, male."),
+    ("ef_dora", "Spanish Female · Dora", "es", "female", "Spanish, female."),
+    ("em_alex", "Spanish Male · Alex", "es", "male", "Spanish, male."),
+    ("em_santa", "Spanish Male · Santa", "es", "male", "Spanish, male."),
+    ("ff_siwis", "French Female · Siwis", "fr", "female", "French, female."),
+    ("hf_alpha", "Hindi Female · Alpha", "hi", "female", "Hindi, female."),
+    ("hf_beta", "Hindi Female · Beta", "hi", "female", "Hindi, female."),
+    ("hm_omega", "Hindi Male · Omega", "hi", "male", "Hindi, male."),
+    ("hm_psi", "Hindi Male · Psi", "hi", "male", "Hindi, male."),
+    ("if_sara", "Italian Female · Sara", "it", "female", "Italian, female."),
+    ("im_nicola", "Italian Male · Nicola", "it", "male", "Italian, male."),
+    ("pf_dora", "Portuguese Female · Dora", "pt-br", "female", "Brazilian Portuguese, female."),
+    ("pm_alex", "Portuguese Male · Alex", "pt-br", "male", "Brazilian Portuguese, male."),
+    ("pm_santa", "Portuguese Male · Santa", "pt-br", "male", "Brazilian Portuguese, male."),
 )
 KOKORO_VOICES: tuple[dict[str, Any], ...] = tuple(
     {

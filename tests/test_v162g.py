@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import backend
-from backend import config
+from backend import config, __version__
 from backend.engines import registry, runners, tts_providers, voices
 from backend.engines import router as engines_router
 from backend.plugins import bridge, manager as pm
@@ -98,7 +98,7 @@ def _calls(mgr):
 
 # ------------------------------------------------------------------------------------- version
 def test_version_162g():
-    assert 'version = "1.6.2' in (ROOT / "pyproject.toml").read_text()
+    assert f'version = "{__version__}' in (ROOT / "pyproject.toml").read_text()
     assert "## v1.6.2g" in (ROOT / "CHANGELOG.md").read_text()
     assert "register_tts_provider" in (ROOT / "CHANGELOG.md").read_text()
 

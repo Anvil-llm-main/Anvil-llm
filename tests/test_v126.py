@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))
 from ggufutil import write_gguf_with_metadata  # noqa: E402
 
+from backend import __version__  # noqa: E402
 from backend.models.gguf_info import (  # noqa: E402
     detect_capabilities,
     infer_hf_repo_url,
@@ -181,7 +182,7 @@ class EmulatorApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
 
     def test_models_include_info_and_capabilities(self):
         status, payload = _request(self.base, "/api/models")

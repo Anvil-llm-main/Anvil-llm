@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,9 +14,9 @@ class MobileDisplayFixTests(unittest.TestCase):
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
-        self.assertIn('version = "1.5.9x"', pyproject)
-        self.assertIn("v1.5.9x", index)
+        self.assertIn(f'__version__ = "{__version__}"', init)
+        self.assertIn(f'version = "{__version__}"', pyproject)
+        self.assertIn(f"v{__version__}", index)
 
     def test_notify_badge_hidden_is_not_overridden(self):
         css = (ROOT / "frontend/css/styles.css").read_text()
