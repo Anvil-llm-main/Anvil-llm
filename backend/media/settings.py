@@ -19,7 +19,7 @@ DEFAULTS: dict[str, Any] = {
     # Image prompt enhancement
     "enhance_enabled": True,          # master switch: off = prompts are always sent unchanged
     "prompt_mode": "original",        # Image Generation test box: original | enhanced | advanced
-    "api_prompt_mode": "original",    # /v1/images/generations + /v1/images/edits (Boris etc.)
+    "api_prompt_mode": "original",    # /v1/images/generations + /v1/images/edits (API clients)
     "enhance_model": "",              # "" = first running chat server; else a server id / model name
     # Generated content (images, audio, scripts, files)
     "save_generated": True,

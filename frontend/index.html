@@ -1321,7 +1321,7 @@
                 <header class="card-head">
                   <div>
                     <h2>Status key (read-only)</h2>
-                    <p class="card-kicker">Optional key for Boris and other tools to read status when login is required</p>
+                    <p class="card-kicker">Optional key for external tools and dashboards to read status when login is required</p>
                   </div>
                   <span class="pill" id="status-key-badge">Off</span>
                 </header>
@@ -1354,7 +1354,7 @@
                 </header>
                 <p class="hint">Each key is stored as a hash. The full key is shown once, when you create it, and is never written to the log.</p>
                 <div class="btn-row">
-                  <input type="text" id="user-key-label" maxlength="80" placeholder="Label, e.g. Boris" aria-label="New API key label" />
+                  <input type="text" id="user-key-label" maxlength="80" placeholder="Label, e.g. Open WebUI" aria-label="New API key label" />
                   <input type="number" id="user-key-token-limit" min="0" placeholder="Token limit (0 = none)" aria-label="Token limit" />
                   <input type="number" id="user-key-request-limit" min="0" placeholder="Request limit (0 = none)" aria-label="Request limit" />
                   <select id="user-key-period" aria-label="Limit period"><option value="hour">Hour</option><option value="day" selected>Day</option><option value="week">Week</option><option value="month">Month</option></select>
@@ -1661,7 +1661,7 @@
                       <img id="image-test-preview" class="image-preview" alt="Generated image preview" hidden />
                       <label class="field field-full"><span>API prompt mode (<code>/v1/images/generations</code>, <code>/v1/images/edits</code>)</span>
                         <select id="image-api-prompt-mode" aria-label="API prompt mode">
-                          <option value="original">Original — send prompts unchanged (Boris, Open WebUI)</option>
+                          <option value="original">Original — send prompts unchanged (Open WebUI, API clients)</option>
                           <option value="enhanced">Enhanced — rewrite API prompts with the chat model</option>
                         </select>
                       </label>
@@ -1819,7 +1819,7 @@
                   <label class="field"><span>Delete items older than (days, 0 = never)</span><input type="number" id="generated-max-age" min="0" max="3650" step="1" inputmode="numeric" /></label>
                 </div>
                 <label class="check-field"><input type="checkbox" id="generated-save" /><span>Keep what I make in the test boxes (images, speech)</span></label>
-                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Boris, Open WebUI)</span></label>
+                <label class="check-field"><input type="checkbox" id="generated-save-api" /><span>Also keep images and speech made through <code>/v1</code> (Open WebUI, API clients)</span></label>
                 <div class="btn-row">
                   <button type="button" class="btn btn-accent-outline" id="generated-save-settings">Save</button>
                   <button type="button" class="btn btn-ghost" id="generated-purge">Purge now</button>

@@ -1,4 +1,4 @@
-"""Optional read-only status key for dashboard status APIs (e.g. Boris)."""
+"""Optional read-only status key for external dashboard status APIs."""
 
 from __future__ import annotations
 

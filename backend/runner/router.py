@@ -615,7 +615,7 @@ def _api_prompt_mode(body: dict[str, Any]) -> str:
 
 @router.get("/images/sizes")
 def unified_image_sizes():
-    """Supported image size presets for clients such as Boris (Telegram buttons)."""
+    """Supported image size presets for API clients."""
     _require_enabled()
     from backend.media import images as media_images
 
