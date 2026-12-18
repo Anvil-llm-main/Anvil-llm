@@ -69,6 +69,19 @@ def _num(value: Any, default: float, cast=int):
         return default
 
 
+def normalize_thinking_budget(value: Any) -> int:
+    """-1 (unlimited) or a token budget from 1 to 131072. Anything else becomes -1."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return -1
+    if isinstance(value, bool):
+        return -1
+    if number == -1 or 1 <= number <= 131072:
+        return number
+    return -1
+
+
 def _columns_from_card(card: dict[str, Any]) -> dict[str, Any]:
     caps = card.get("enabledCapabilities", card.get("enabled_capabilities")) or {}
     if not isinstance(caps, dict):
@@ -219,6 +232,7 @@ def delete_config(server_id: str) -> bool:
 
 def record_start(server_id: str, payload: dict[str, Any]) -> None:
     """Remember the exact start payload and mark the server as desired-running."""
+    budget = normalize_thinking_budget(payload.get("thinking_budget", payload.get("thinkingBudget", -1)))
     existing = get_config(server_id)
     if existing is None:
         card = {
@@ -236,6 +250,7 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
             "enabledCapabilities": payload.get("enabled_capabilities") or {},
             "mmproj": payload.get("mmproj") or "auto",
             "thinking": payload.get("thinking", True) is not False,
+            "thinkingBudget": normalize_thinking_budget(payload.get("thinking_budget", payload.get("thinkingBudget", -1))),
             "kind": payload.get("kind") or "llama",
             "chatTemplate": payload.get("chat_template") or "builtin",
             "chatTemplateThinking": payload.get("chat_template_thinking") or "auto",
@@ -245,6 +260,16 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
         upsert_card(card)
     with connect() as conn:
         init_schema(conn)
+        row = conn.execute("SELECT card FROM server_configs WHERE id = ?", (server_id,)).fetchone()
+        card_json = None
+        if row is not None:
+            try:
+                parsed = json.loads(row["card"] or "{}")
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("thinkingBudget") != budget:
+                parsed["thinkingBudget"] = budget
+                card_json = json.dumps(parsed)
         conn.execute(
             "UPDATE server_configs SET desired_running = 1, start_payload = ?, lan_bind = ?, mmproj = ?, thinking_enabled = ? WHERE id = ?",
             (
@@ -255,6 +280,8 @@ def record_start(server_id: str, payload: dict[str, Any]) -> None:
                 server_id,
             ),
         )
+        if card_json is not None:
+            conn.execute("UPDATE server_configs SET card = ? WHERE id = ?", (card_json, server_id))
 
 
 def set_desired_running(server_id: str, running: bool) -> None:

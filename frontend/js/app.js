@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0b";
+    const label = data?.version ? `v${data.version}` : "v1.8.0c";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1291,7 +1291,10 @@ async function toggleServerCapability(server, name) {
   if (name === "Thinking") {
     server.thinking = next;
     const box = settingsOpenServerId === server.id ? document.querySelector("#instance-thinking") : null;
-    if (box) box.checked = next;
+    if (box) {
+      box.checked = next;
+      box.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
+    }
     document.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
   }
   persistServers();
@@ -2228,6 +2231,7 @@ function defaultServer() {
     lanBind: false,
     mmproj: "auto",
     thinking: true,
+    thinkingBudget: -1,
     preset: "",
     mainGpu: -1,
     tensorSplit: "",
@@ -2386,6 +2390,7 @@ function normalizeServer(raw, index = 0) {
     lanBind: Boolean(raw?.lanBind ?? raw?.lan_bind),
     mmproj: normalizeMmprojChoice(raw?.mmproj),
     thinking: (raw?.thinking ?? raw?.thinking_enabled) !== false,
+    thinkingBudget: normalizeThinkingBudget(raw?.thinkingBudget ?? raw?.thinking_budget),
     preset: MODEL_PRESETS[raw?.preset] || /^custom:\d+$/.test(String(raw?.preset || "")) ? String(raw.preset) : "",
     mainGpu: Number.isInteger(Number(raw?.mainGpu ?? raw?.main_gpu)) ? Math.max(-1, Math.min(63, Number(raw?.mainGpu ?? raw?.main_gpu))) : -1,
     tensorSplit: normalizeTensorSplit(raw?.tensorSplit ?? raw?.tensor_split),
@@ -2425,6 +2430,28 @@ function normalizeServer(raw, index = 0) {
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
+}
+
+const THINKING_BUDGET_MAX = 131072;
+const THINKING_BUDGET_SLIDER_MIN = 256;
+const THINKING_BUDGET_SLIDER_MAX = 16384;
+const THINKING_BUDGET_SLIDER_STEP = 256;
+const THINKING_BUDGET_SLIDER_DEFAULT = 4096;
+
+function normalizeThinkingBudget(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < 1) return -1;
+  return Math.min(THINKING_BUDGET_MAX, n);
+}
+
+function snapThinkingBudgetSlider(value) {
+  const n = Math.round(Number(value));
+  const clamped = Math.max(
+    THINKING_BUDGET_SLIDER_MIN,
+    Math.min(THINKING_BUDGET_SLIDER_MAX, Number.isFinite(n) ? n : THINKING_BUDGET_SLIDER_DEFAULT),
+  );
+  const snapped = Math.round(clamped / THINKING_BUDGET_SLIDER_STEP) * THINKING_BUDGET_SLIDER_STEP;
+  return Math.max(THINKING_BUDGET_SLIDER_MIN, Math.min(THINKING_BUDGET_SLIDER_MAX, snapped));
 }
 
 function clampNumber(value, min, max, fallback, integer = false) {
@@ -2761,7 +2788,7 @@ async function loadCustomPresets() {
 const PRESET_FIELD_MAP = {
   context: "context", layers: "layers", threads: "threads", temperature: "temperature",
   main_gpu: "mainGpu", gpu_assignment: "gpuAssignment", tensor_split: "tensorSplit",
-  extra_flags: "extraFlags", thinking: "thinking", lan_bind: "lanBind", mmproj: "mmproj",
+  extra_flags: "extraFlags", thinking: "thinking", thinking_budget: "thinkingBudget", lan_bind: "lanBind", mmproj: "mmproj",
   model: "model", model_name: "modelName", ubatch_size: "ubatchSize", parallel: "parallelSlots",
   rope_scaling: "ropeScaling", rope_scale: "ropeScale", yarn_orig_ctx: "yarnOrigCtx",
   rope_freq_base: "ropeFreqBase", cpu_moe: "moeCpu", n_cpu_moe: "moeNCpu",
@@ -2785,6 +2812,7 @@ function presetFromServer(server) {
     gpu_assignment: server.gpuAssignment || "auto",
     extra_flags: server.extraFlags || "",
     thinking: server.thinking !== false,
+    thinking_budget: normalizeThinkingBudget(server.thinkingBudget),
     lan_bind: Boolean(server.lanBind),
     mmproj: server.mmproj || "auto",
     model: model?.path || server.model || "",
@@ -2850,6 +2878,7 @@ function applyCustomPreset(server, preset, panel) {
   });
   const thinkingBox = root.querySelector("#instance-thinking");
   if (thinkingBox && !thinkingBox.disabled) thinkingBox.checked = server.thinking !== false;
+  thinkingBox?.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
   root.querySelectorAll("[data-preset], [data-custom-preset]").forEach((chip) => {
     const active = chip.dataset.customPreset ? server.preset === `custom:${chip.dataset.customPreset}` : false;
     chip.classList.toggle("is-active", active);
@@ -5179,7 +5208,28 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <input type="checkbox" id="instance-thinking" />
           <span>Thinking / Reasoning</span>
         </label>
-        <p class="hint thinking-hint">On = model default. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <p class="hint thinking-hint">On allows thinking. Set a token budget below, or leave it unlimited. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0. On with a budget passes --reasoning-budget N. Unlimited omits the flag." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <div class="thinking-budget field-full" id="thinking-budget" hidden>
+          <div class="thinking-budget-head">
+            <span class="thinking-budget-title">Thinking budget</span>
+            <label class="check-field thinking-budget-unlimited">
+              <input type="checkbox" id="instance-thinking-unlimited" />
+              <span>Unlimited</span>
+            </label>
+          </div>
+          <div class="field field-slider">
+            <span class="slider-label">
+              <span>Tokens</span>
+              <output id="thinking-budget-readout" for="thinking-budget-range">Unlimited</output>
+            </span>
+            <input type="range" id="thinking-budget-range" min="256" max="16384" step="256" value="4096" aria-label="Thinking budget slider" />
+          </div>
+          <label class="field thinking-budget-exact">
+            <span>Custom tokens</span>
+            <input type="number" id="thinking-budget-exact" min="1" max="131072" step="1" inputmode="numeric" placeholder="Unlimited" aria-label="Custom thinking budget in tokens" />
+          </label>
+          <p class="hint">Unlimited omits <code>--reasoning-budget</code>. A number passes <code>--reasoning-budget N</code>. The slider steps by 256 tokens from 256 to 16,384; the box accepts 1 to 131,072. Applies on next start.</p>
+        </div>
       </fieldset>
       <fieldset class="field-full ss-section ss-network llama-only">
         <legend>Network</legend>
@@ -5517,18 +5567,21 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   // checkbox is disabled with a hint (the Thinking icon stays hidden for those models).
   const thinkingHint = panel.querySelector(".thinking-hint");
   const thinkingDefaultHint = thinkingHint ? thinkingHint.innerHTML : "";
+  const syncThinkingBudget = bindThinkingBudget(panel, server, { creating });
   const syncThinkingLocal = () => {
-    if (!thinking) return;
-    const supported = !server.model || modelSupportsThinking(server);
-    thinking.disabled = !supported;
-    thinking.checked = supported ? server.thinking !== false : false;
-    thinking.closest(".thinking-toggle")?.classList.toggle("is-unsupported", !supported);
-    thinking.closest(".thinking-toggle")?.setAttribute("title", supported ? "" : "Not supported by this model");
-    if (thinkingHint) {
-      thinkingHint.classList.toggle("is-unsupported", !supported);
-      if (supported) thinkingHint.innerHTML = thinkingDefaultHint;
-      else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
+    if (thinking) {
+      const supported = !server.model || modelSupportsThinking(server);
+      thinking.disabled = !supported;
+      thinking.checked = supported ? server.thinking !== false : false;
+      thinking.closest(".thinking-toggle")?.classList.toggle("is-unsupported", !supported);
+      thinking.closest(".thinking-toggle")?.setAttribute("title", supported ? "" : "Not supported by this model");
+      if (thinkingHint) {
+        thinkingHint.classList.toggle("is-unsupported", !supported);
+        if (supported) thinkingHint.innerHTML = thinkingDefaultHint;
+        else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
+      }
     }
+    syncThinkingBudget();
   };
   if (!creating) syncThinkingSupport = syncThinkingLocal;
   if (thinking) {
@@ -5538,12 +5591,15 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
       server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
       persistServers();
       refreshServerRowCapabilities(server.id);
+      syncThinkingBudget();
       panel.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
       const status = runtimeFor(server.id).status;
       if (status === "running" || status === "loading") {
         showToast(`Restart ${server.name} to apply Thinking ${server.thinking ? "on" : "off"}.`, "info", "", { notify: false });
       }
     });
+  } else {
+    syncThinkingBudget();
   }
   renderCustomPresetChips(panel, server);
   if (!customPresets.length) loadCustomPresets().then(() => renderCustomPresetChips(panel, server)).catch(() => {});
@@ -5802,7 +5858,7 @@ function contextMemoryWarning(model, server) {
 const LLAMA_ONLY_SELECTORS = [
   ".preset-field", "#instance-port", "#instance-gpu-field", "#instance-main-gpu-field", "#instance-tensor-split-field",
   ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
-  "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
+  "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", "#thinking-budget", ".ctx-rope-fieldset", "#instance-power-enabled",
   "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
   "#instance-standby-wrap", ".moe-fieldset", "#instance-flash-attn-field", "#instance-chat-template-fieldset",
 ];
@@ -6238,6 +6294,95 @@ function bindDiffusionControls(panel, server) {
     });
   });
   sync();
+  return sync;
+}
+
+function bindThinkingBudget(panel, server, { creating = false } = {}) {
+  const wrap = panel.querySelector("#thinking-budget");
+  const unlimited = panel.querySelector("#instance-thinking-unlimited");
+  const slider = panel.querySelector("#thinking-budget-range");
+  const exact = panel.querySelector("#thinking-budget-exact");
+  const readout = panel.querySelector("#thinking-budget-readout");
+  if (!wrap) return () => {};
+
+  const noteRestart = () => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status !== "running" && status !== "loading") return;
+    const label = server.thinkingBudget < 0 ? "unlimited" : `${formatTokens(server.thinkingBudget)} tokens`;
+    showToast(`Restart ${server.name} to apply thinking budget (${label}).`, "info", "", { notify: false });
+  };
+
+  const sync = () => {
+    const box = panel.querySelector("#instance-thinking");
+    const on = Boolean(box) && !box.disabled && server.thinking !== false;
+    wrap.hidden = !on;
+    const budget = normalizeThinkingBudget(server.thinkingBudget);
+    server.thinkingBudget = budget;
+    const isUnlimited = budget < 0;
+    if (!isUnlimited) wrap.dataset.lastBudget = String(budget);
+    wrap.classList.toggle("is-unlimited", isUnlimited);
+    if (unlimited) unlimited.checked = isUnlimited;
+    const sliderValue = snapThinkingBudgetSlider(isUnlimited ? (wrap.dataset.lastBudget || THINKING_BUDGET_SLIDER_DEFAULT) : budget);
+    if (slider) {
+      slider.disabled = isUnlimited;
+      slider.value = String(sliderValue);
+      updateSlider(slider);
+    }
+    if (exact) {
+      exact.disabled = isUnlimited;
+      exact.value = isUnlimited ? "" : String(budget);
+      exact.placeholder = isUnlimited ? "Unlimited" : "";
+    }
+    if (readout) readout.textContent = isUnlimited ? "Unlimited" : formatTokens(budget);
+  };
+
+  unlimited?.addEventListener("change", () => {
+    if (unlimited.checked) {
+      server.thinkingBudget = -1;
+    } else {
+      const typed = Math.round(Number(exact?.value));
+      const remembered = Math.round(Number(wrap.dataset.lastBudget));
+      if (String(exact?.value || "").trim() !== "" && Number.isFinite(typed) && typed >= 1) {
+        server.thinkingBudget = Math.min(THINKING_BUDGET_MAX, typed);
+      } else if (Number.isFinite(remembered) && remembered >= 1) {
+        server.thinkingBudget = Math.min(THINKING_BUDGET_MAX, remembered);
+      } else {
+        server.thinkingBudget = snapThinkingBudgetSlider(slider?.value || THINKING_BUDGET_SLIDER_DEFAULT);
+      }
+    }
+    persistServers();
+    sync();
+    noteRestart();
+  });
+  slider?.addEventListener("input", () => {
+    const n = snapThinkingBudgetSlider(slider.value);
+    server.thinkingBudget = n;
+    if (unlimited) unlimited.checked = false;
+    wrap.classList.remove("is-unlimited");
+    if (exact) {
+      exact.disabled = false;
+      exact.value = String(n);
+      exact.placeholder = "";
+    }
+    if (readout) readout.textContent = formatTokens(n);
+    updateSlider(slider);
+    persistServers();
+  });
+  slider?.addEventListener("change", noteRestart);
+  exact?.addEventListener("change", () => {
+    let n = Math.round(Number(exact.value));
+    if (String(exact.value).trim() === "" || !Number.isFinite(n)) {
+      exact.value = server.thinkingBudget > 0 ? String(server.thinkingBudget) : "";
+      return;
+    }
+    n = Math.max(1, Math.min(THINKING_BUDGET_MAX, n));
+    server.thinkingBudget = n;
+    persistServers();
+    sync();
+    noteRestart();
+  });
+  panel.addEventListener("anvil:thinking-sync", sync);
   return sync;
 }
 
@@ -7191,6 +7336,7 @@ function serverStartPayload(server) {
     lan_bind: Boolean(server.lanBind),
     mmproj: normalizeMmprojChoice(server.mmproj),
     thinking: server.thinking !== false,
+    thinking_budget: normalizeThinkingBudget(server.thinkingBudget),
     main_gpu: featureAllowed("multi_gpu") && Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
     tensor_split: featureAllowed("multi_gpu") ? normalizeTensorSplit(server.tensorSplit) : "",
     failover: featureAllowed("failover") && Boolean(server.failover),

@@ -64,6 +64,8 @@ class ServerStartBody(BaseModel):
     mmproj: str = "auto"
     # v1.5.1: False passes --reasoning-budget 0 (Qwen 3 / Gemma 4 / R1 style models).
     thinking: bool = True
+    # v1.8.0c: -1 (unlimited) omits --reasoning-budget. 1..131072 passes --reasoning-budget N when thinking is on.
+    thinking_budget: int = -1
     # v1.5.3a (Pro): multi-GPU pinning + tensor split, standby / fallback auto-failover.
     main_gpu: int = Field(default=-1, ge=-1, le=63)
     tensor_split: str = Field(default="", max_length=128)
@@ -189,6 +191,21 @@ class ServerStartBody(BaseModel):
         from backend.chat_templates import normalize_thinking
 
         return normalize_thinking(value)
+
+    @field_validator("thinking_budget", mode="before")
+    @classmethod
+    def _check_thinking_budget(cls, value: Any) -> int:
+        if value is None or value == "":
+            return -1
+        if isinstance(value, bool):
+            raise ValueError("thinking_budget must be -1 (unlimited) or an integer from 1 to 131072.")
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("thinking_budget must be -1 (unlimited) or an integer from 1 to 131072.") from None
+        if number == -1 or 1 <= number <= 131072:
+            return number
+        raise ValueError("thinking_budget must be -1 (unlimited) or an integer from 1 to 131072.")
 
     @field_validator("spec_type")
     @classmethod
@@ -420,6 +437,7 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.lan_bind = bool(body.lan_bind)
         current.mmproj = str(body.mmproj or "auto")
         current.thinking = bool(body.thinking)
+        current.thinking_budget = int(body.thinking_budget)
         current.kind = body.kind or "llama"
         current.rpc_worker_only = bool(body.rpc_worker_only)
         _RUNTIMES[server_id] = current
@@ -899,6 +917,7 @@ def _adopt_runtimes() -> None:
             "enabledCapabilities": runtime.enabled_capabilities,
             "chatTemplate": cfg.get("chat_template") or "builtin",
             "chatTemplateThinking": cfg.get("chat_template_thinking") or "auto",
+            "thinkingBudget": int(getattr(runtime, "thinking_budget", -1) if getattr(runtime, "thinking_budget", None) is not None else -1),
         }
         servers_store.upsert_card(card)
         if runtime.status in {"running", "loading"} and cfg:

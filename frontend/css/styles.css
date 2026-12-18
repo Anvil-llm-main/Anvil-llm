@@ -6648,6 +6648,70 @@ a.btn[hidden] {
   font-style: italic;
 }
 
+/* v1.8.0c: per-server thinking budget, shown only while Thinking is on. */
+.thinking-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: var(--border-width) solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--accent-softer);
+}
+
+.thinking-budget[hidden] {
+  display: none !important;
+}
+
+.thinking-budget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.thinking-budget-title {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.thinking-budget-unlimited {
+  margin: 0;
+  min-height: 0;
+}
+
+.thinking-budget-unlimited span {
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.thinking-budget-exact {
+  max-width: 220px;
+}
+
+.thinking-budget .hint {
+  margin: 0;
+}
+
+.thinking-budget.is-unlimited .field-slider,
+.thinking-budget.is-unlimited .thinking-budget-exact {
+  opacity: 0.45;
+}
+
+.thinking-budget input[type="range"]:disabled {
+  cursor: not-allowed;
+}
+
+[data-theme="high-contrast"] .thinking-budget {
+  border-color: #ffd400;
+  background: #000000;
+}
+
 /* Custom presets. */
 .custom-preset-chips {
   display: contents;
