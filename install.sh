@@ -10,6 +10,7 @@ REPO_URL="https://github.com/Anvil-llm-main/Anvil-llm.git"
 BRANCH="main"
 INSTALL_DIR="/opt/llm-dash"
 USE_HTTPS=1
+SKIP_LLAMA=0
 RUN_USER="${SUDO_USER:-$(id -un)}"
 
 while [[ $# -gt 0 ]]; do
@@ -17,10 +18,11 @@ while [[ $# -gt 0 ]]; do
     --beta) BRANCH="beta"; shift ;;
     --http) USE_HTTPS=0; shift ;;
     --https) USE_HTTPS=1; shift ;;
+    --skip-llama) SKIP_LLAMA=1; shift ;;
     --dir) INSTALL_DIR="$2"; shift 2 ;;
     --user) RUN_USER="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: sudo bash install.sh [--beta] [--http|--https] [--dir /opt/llm-dash] [--user <user>]"
+      echo "Usage: sudo bash install.sh [--beta] [--http|--https] [--skip-llama] [--dir /opt/llm-dash] [--user <user>]"
       exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -83,6 +85,12 @@ if [[ ! -x "$INSTALL_DIR/.venv/bin/python" ]]; then
 fi
 sudo -u "$RUN_USER" "$INSTALL_DIR/.venv/bin/pip" install --upgrade -q pip
 sudo -u "$RUN_USER" "$INSTALL_DIR/.venv/bin/pip" install -q -r "$INSTALL_DIR/requirements.txt"
+
+# Pull latest compatible llama.cpp build (auto-detects CUDA / ROCm / Vulkan / CPU)
+if [[ $SKIP_LLAMA -eq 0 ]]; then
+  echo "==> Downloading latest compatible llama.cpp build (auto-detecting CUDA / ROCm / Vulkan / CPU)"
+  sudo -u "$RUN_USER" bash -lc "cd '$INSTALL_DIR' && '$INSTALL_DIR/.venv/bin/python' -c 'import asyncio; from backend.updater.anvil import apply_core; res = asyncio.run(apply_core(restart_servers=False)); print("llama.cpp ready:", res.get("installed_version") or res.get("ok"))'" ||     echo "Warning: automatic llama.cpp install skipped/failed — you can install it from Settings in Anvil."
+fi
 
 # systemd service
 BIND_HOST="127.0.0.1"
