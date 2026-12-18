@@ -372,6 +372,8 @@ Fix: **Windows worker join command, Cluster card layout, and llama.cpp download.
 - The master no longer reports a fake llama.cpp build of `b1` (from `version: 1.1.1`). It now requires a 3–6 digit build number from `llama-server --version` or install metadata. Workers that are given a missing or invalid tag fetch the closest nightly (CUDA 12, then Vulkan, then CPU), warn that RPC versions should match, and print a clear error instead of joining silently without `rpc-server`. GitHub's `/releases/latest` (the v1.x tag, which has no binaries) is not used as the download source.
 
 
+## v1.5.9k
+
 Feature: **Windows cluster worker** so a Windows 11 PC (for example one with an RTX 3060) can join an Anvil-LLM master as an `anvil-worker`.
 
 - New `deploy/anvil-worker.ps1` guided installer and `deploy/anvil-worker.bat` double-click launcher. Installs into `%LOCALAPPDATA%\Anvil-Worker`, uses an existing Python 3.8+ or a portable embeddable Python, fetches the agent from the master, downloads the official llama.cpp **Windows CUDA 12** `rpc-server` plus its **cudart** zip, adds Windows Firewall inbound rules for TCP 50052 and 50070 (elevation prompt), and starts the worker as a **logon scheduled task** (not a Windows service). Menu: 1 add to master, 2 remove, 3 uninstall, 4 status. Local status page stays on port 50070.
@@ -668,3 +670,31 @@ Stage 4c-1 (fixes) + Stage 4c-2 (quick UX wins) in one release.
 ## v1.5.3a
 
 - Stage 4a: dynamic model switching, Home Assistant MQTT, unlimited instances + failover + multi-GPU + custom presets, in-flight requests dropdown, SSL/TLS, GGUF-Radar updater, update rollback, and per-engine Install & Configure.
+
+## v1.5.2
+
+- **Server bar accordion:** click anywhere on a server bar to open/close its settings (buttons and capability icons keep their own actions); the `Settings` button is replaced by a rotating chevron after `Stop` / `Start`.
+- **Library pills:** the `Folder` column is gone; the GGUF-Radar verdict sits at the end of the capability pills, followed by a `LOCAL` / `NAS` pill (full path on hover).
+- **Updates:** checks both the llama.cpp core and Anvil-LLM itself (git checkout or GitHub, with a token option for the private repo); available updates appear in the notifications dropdown with **Info** (What's Changed popup) and **Update** buttons. **Auto-Updates** (off by default) run on a chosen day/time, back up `llm_dash.db` first and keep rollback for both components.
+- **Telemetry History:** click any sparkline (CPU, GPU, VRAM, RAM, `pp tok/s`, `tg tok/s`) for a 5m / 15m / 1h / 2h chart with min/avg/max/current (`GET /api/telemetry/history`).
+- **Network drives:** mount SMB/CIFS or NFS shares from Settings → Storage (read-only by default, guest or 0600 credentials file, auto-added to the Library). System mounts such as `/mnt/models` are shown as system-managed and never touched.
+- **Backup & Restore:** single JSON export (`GET /api/backup/export`) and validated restore (`POST /api/backup/restore`) with an automatic pre-restore DB snapshot; secrets are never exported.
+- **First-Run Setup Wizard** (fresh installs only, or Settings → Re-run) and **Factory Reset** (type `RESET`; optional local-model removal that never touches `/mnt` or network/read-only mounts).
+- **Multi-modal engines:** `/v1/embeddings` (embedding models launch with `--embedding`), `/v1/images/generations` (stable-diffusion.cpp), `/v1/audio/transcriptions` (whisper.cpp) and `/v1/audio/speech` (Piper / Kokoro), with status, path config, download helpers and built-in testers in Settings.
+
+## v1.5.1
+
+- **Vision projectors (`mmproj`):** projector GGUFs get a `Projector` badge, a matching `mmproj*.gguf` in the model's folder is auto-paired (size-checked) and passed with `--mmproj`; per-server *Vision Projector* selector (Auto / None / a specific file).
+- **Capability badges** detected from GGUF metadata, the chat template and the filename: `Chat`, `Vision`, `Tools`, `Thinking`, `Code`, `Embedding`, `MoE`, `Uncensored`.
+- **Thinking / Reasoning toggle** per server (off passes `--reasoning-budget 0`).
+- **Test Server** button (`POST /api/servers/{id}/test`): health, latency, `pp tok/s` and `tg tok/s`; Dashboard shows **Prompt Processing (`pp tok/s`)** above Token Throughput.
+- **RAM card breakdown** (Used / Cached / Model mmap / Available) and a **download ETA** on Marketplace downloads.
+- **Built-in presets:** Coding, Creative, Low VRAM / Fast.
+- Library table rows keep one continuous divider under the Actions buttons.
+
+## v1.5.0
+
+- **GGUF-Radar** static scanner (ported from [Root0ne/gguf-radar](https://github.com/Root0ne/gguf-radar), MIT): pre-download HTTP Range header check (CLEAN / WARNING / MALICIOUS, malicious downloads blocked unless overridden), Library scan with a SQLite cache, and one-click Sanitize for writable local folders only (read-only mounts such as `/mnt/models` are never touched).
+- **Server persistence:** server cards live in SQLite and sync across devices; servers that were running come back after a service restart (Settings → Auto-restore).
+- **Crash auto-restart** with 3s / 6s / 10s backoff and a configurable limit (default 3).
+- **CORS** on `/v1/*` for browser-based OpenAI clients; optional per-server LAN bind.
