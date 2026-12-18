@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0f
+- **In-app updater:** archive and non-git updates now copy `docs/` and `CHANGELOG.md`, so `/manual.pdf` and `/plugins-guide.pdf` stay available after an in-app update.
+
 ## v1.8.0e
 - **Plugins Guide:** the PDF is bundled at `docs/Anvil-LLM-Plugins-Guide.pdf` and served at `/plugins-guide.pdf` (no sign-in required, including during first-run). `?download=1` saves it as `Anvil-LLM-Plugins-Guide.pdf`. The First-Run Setup Wizard and dashboard footer link it beside the User Manual. Editable HTML and the rebuild script live in `docs/manual-source/`.
 
