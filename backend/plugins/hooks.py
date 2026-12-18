@@ -16,7 +16,7 @@ from typing import Any
 
 log = logging.getLogger("anvil.plugins")
 
-BEFORE_CHAT_TIMEOUT = 8.0
+BEFORE_CHAT_TIMEOUT = 45.0
 _depth: contextvars.ContextVar[int] = contextvars.ContextVar("anvil_before_chat", default=0)
 
 

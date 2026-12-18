@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0h
+- **Plugins:** `before_chat` hooks now have 45 seconds to finish (was 8), so plugins such as Context Compactor can complete LLM summaries on larger or thinking local models without being skipped.
+
 ## v1.8.0g
 - **Telemetry:** plugins can publish a subtle, centered stats strip under Usage with `ctx.status.publish_stats(label, items, state=...)`. No extra permission. The pills stay while the plugin runs and disappear when it stops, is disabled, or unloads.
 
