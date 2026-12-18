@@ -6,7 +6,8 @@
   <p>
     <a href="INSTALL.md">Install guide</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
-    <a href="docs/MEDIA.md">Media guide</a>
+    <a href="docs/MEDIA.md">Media guide</a> ·
+    <a href="docs/Anvil-LLM-User-Manual-v1.8.pdf">User Manual (PDF)</a>
   </p>
 </div>
 

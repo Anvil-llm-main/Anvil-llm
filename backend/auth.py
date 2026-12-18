@@ -68,6 +68,8 @@ PUBLIC_API_PATHS = {
     "/cluster/anvil_worker.py",
     "/cluster/anvil-worker.ps1",
     "/cluster/anvil-worker.bat",
+    # Bundled user manual. Public so first-run setup can download it before sign-in.
+    "/manual.pdf",
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}
@@ -454,7 +456,7 @@ def is_html_redirect_path(path: str) -> bool:
         return True
     if path.startswith("/api/") or path.startswith("/ws/") or path.startswith("/js/") or path.startswith("/css/") or path.startswith("/v1"):
         return False
-    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS:
+    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS or path == "/manual.pdf":
         return False
     return True
 

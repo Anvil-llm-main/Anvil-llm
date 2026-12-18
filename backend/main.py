@@ -1,6 +1,7 @@
 """Anvil-LLM FastAPI entrypoint."""
 
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -574,6 +575,44 @@ def _html_page(name: str, request: Request) -> Response:
     return _versioned_response(request, body, etag, "text/html")
 
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
+
+
+_MANUAL_NAME = re.compile(r"^Anvil-LLM-User-Manual-v(\d+(?:\.\d+)*)([a-z]*)\.pdf$")
+
+
+def _latest_user_manual() -> Path | None:
+    """Newest docs/Anvil-LLM-User-Manual-v*.pdf, compared by version then letter suffix."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    if not docs.is_dir():
+        return None
+    best: tuple[tuple[int, ...], str, str, Path] | None = None
+    for path in docs.glob("Anvil-LLM-User-Manual-*.pdf"):
+        resolved = path.resolve()
+        if resolved.parent != docs or not resolved.is_file():
+            continue
+        match = _MANUAL_NAME.match(resolved.name)
+        if match is None:
+            continue
+        key = (tuple(int(part) for part in match.group(1).split(".")), match.group(2), resolved.name, resolved)
+        if best is None or key > best:
+            best = key
+    return None if best is None else best[3]
+
+
+@app.get("/manual.pdf", include_in_schema=False)
+def user_manual(download: str = "") -> FileResponse:
+    """Bundled user manual. Public so first-run can fetch it. ?download=1 saves the file."""
+    path = _latest_user_manual()
+    if path is None:
+        raise HTTPException(status_code=404, detail="User manual not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    # Filename is restricted by _MANUAL_NAME, so it is safe inside the quoted disposition.
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{path.name}"'},
+    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)
