@@ -11,6 +11,7 @@ BRANCH="main"
 INSTALL_DIR="/opt/llm-dash"
 USE_HTTPS=1
 SKIP_LLAMA=0
+SKIP_RADAR=0
 RUN_USER="${SUDO_USER:-$(id -un)}"
 
 while [[ $# -gt 0 ]]; do
@@ -19,10 +20,11 @@ while [[ $# -gt 0 ]]; do
     --http) USE_HTTPS=0; shift ;;
     --https) USE_HTTPS=1; shift ;;
     --skip-llama) SKIP_LLAMA=1; shift ;;
+    --skip-radar) SKIP_RADAR=1; shift ;;
     --dir) INSTALL_DIR="$2"; shift 2 ;;
     --user) RUN_USER="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: sudo bash install.sh [--beta] [--http|--https] [--skip-llama] [--dir /opt/llm-dash] [--user <user>]"
+      echo "Usage: sudo bash install.sh [--beta] [--http|--https] [--skip-llama] [--skip-radar] [--dir /opt/llm-dash] [--user <user>]"
       exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -89,7 +91,29 @@ sudo -u "$RUN_USER" "$INSTALL_DIR/.venv/bin/pip" install -q -r "$INSTALL_DIR/req
 # Pull latest compatible llama.cpp build (auto-detects CUDA / ROCm / Vulkan / CPU)
 if [[ $SKIP_LLAMA -eq 0 ]]; then
   echo "==> Downloading latest compatible llama.cpp build (auto-detecting CUDA / ROCm / Vulkan / CPU)"
-  sudo -u "$RUN_USER" bash -lc "cd '$INSTALL_DIR' && '$INSTALL_DIR/.venv/bin/python' -c 'import asyncio; from backend.updater.anvil import apply_core; res = asyncio.run(apply_core(restart_servers=False)); print("llama.cpp ready:", res.get("installed_version") or res.get("ok"))'" ||     echo "Warning: automatic llama.cpp install skipped/failed — you can install it from Settings in Anvil."
+  sudo -u "$RUN_USER" env INSTALL_DIR="$INSTALL_DIR" "$INSTALL_DIR/.venv/bin/python" - <<'PYEOF' || \
+    echo "Warning: automatic llama.cpp install skipped/failed — you can install it from Settings in Anvil."
+import asyncio, os, sys
+os.chdir(os.environ["INSTALL_DIR"])
+sys.path.insert(0, os.environ["INSTALL_DIR"])
+from backend.updater.anvil import apply_core
+res = asyncio.run(apply_core(restart_servers=False))
+print("llama.cpp ready:", res.get("installed_version") or res.get("ok"))
+PYEOF
+fi
+
+# Pull latest GGUF Radar rules/engine from upstream
+if [[ $SKIP_RADAR -eq 0 ]]; then
+  echo "==> Downloading latest GGUF Radar"
+  sudo -u "$RUN_USER" env INSTALL_DIR="$INSTALL_DIR" "$INSTALL_DIR/.venv/bin/python" - <<'PYEOF' || \
+    echo "Warning: automatic GGUF Radar update skipped/failed — built-in rules remain active and you can update from Settings in Anvil."
+import asyncio, os, sys
+os.chdir(os.environ["INSTALL_DIR"])
+sys.path.insert(0, os.environ["INSTALL_DIR"])
+from backend.updater import radar
+res = asyncio.run(radar.apply())
+print("GGUF Radar ready:", (res.get("installed") or {}).get("version") or res.get("ok"))
+PYEOF
 fi
 
 # systemd service

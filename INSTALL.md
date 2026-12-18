@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/insta
 
 ## 2. What It Sets Up
 - Installs Python 3 venv, build tools (`git`, `cmake`, `build-essential`), and `bubblewrap` (plus Ubuntu 24.04 AppArmor `bwrap` profile for Programmatic Tool Calling).
-- Clones Anvil-LLM into `/opt/llm-dash`, installs Python dependencies in `/opt/llm-dash/.venv`, and downloads the latest matching `llama.cpp` build (auto-detecting CUDA, ROCm, Vulkan, or CPU; pass `--skip-llama` to skip).
+- Clones Anvil-LLM into `/opt/llm-dash`, installs Python dependencies in `/opt/llm-dash/.venv`, and downloads the latest matching `llama.cpp` build (auto-detecting CUDA, ROCm, Vulkan, or CPU; pass `--skip-llama` (skip llama.cpp) and `--skip-radar` (skip GGUF Radar) to skip).
 - Creates and starts the `llm-dash` systemd service (with Anvil drop-ins so running `llama-server` processes survive restarts).
 - Sets up nginx on port 443 with a local self-signed TLS certificate (unless `--http` is passed).
 
