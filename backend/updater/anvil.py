@@ -28,7 +28,7 @@ from backend.updater.channels import ChannelsBody as ChannelsBodyRef
 
 router = core.router
 
-DEFAULT_REPO = "Benny254565/Anvil-llm"
+DEFAULT_REPO = "Anvil-llm-main/Anvil-llm"
 DEFAULT_BRANCH = "main"
 CACHE_NAME = "anvil-update.json"
 DAYS = ("daily", "sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -61,6 +61,8 @@ def install_root() -> Path:
 def repo_slug() -> str:
     value = os.environ.get("LLM_DASH_ANVIL_REPO") or config.get_setting("anvil_update_repo", DEFAULT_REPO) or DEFAULT_REPO
     value = value.strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
+    if value.lower() == "benny254565/anvil-llm":
+        return DEFAULT_REPO
     return value if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) else DEFAULT_REPO
 
 
