@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0a
+- Cluster: a per-server **Worker only** option places the model on the ticked workers (`--device RPC[...]`) and does not pin this machine's GPUs. If no selected worker is available, `--device` is left off and the existing unreachable policy (skip or fail) applies.
+
 ## v1.8.0
 - Auto-tune launches a short llama-server test for each candidate and keeps the best tok/s that did not run out of memory.
 - Kokoro voice browser lists the official v1 voices, with search and a language filter.

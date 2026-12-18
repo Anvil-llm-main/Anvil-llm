@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0";
+    const label = data?.version ? `v${data.version}` : "v1.8.0a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2263,6 +2263,7 @@ function defaultServer() {
     rpcWorkers: [],
     rpcPolicy: "skip",
     rpcAutoRejoin: false,
+    rpcWorkerOnly: false,
     ...DIFFUSION_DEFAULTS,
     kind: "llama",
   };
@@ -2420,6 +2421,7 @@ function normalizeServer(raw, index = 0) {
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
     rpcAutoRejoin: Boolean(raw?.rpcAutoRejoin ?? raw?.rpc_auto_rejoin),
+    rpcWorkerOnly: Boolean(raw?.rpcWorkerOnly ?? raw?.rpc_worker_only),
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
@@ -4776,6 +4778,13 @@ function renderInstances() {
       kindPill.className = "pill diffusion-pill";
       kindPill.textContent = "DIFFUSION";
       title.append(" ", kindPill);
+    }
+    if (serverKind(server) !== "diffusion" && server.rpcWorkerOnly) {
+      const workerPill = document.createElement("span");
+      workerPill.className = "pill worker-only-pill";
+      workerPill.textContent = "Worker only";
+      workerPill.title = "Host GPUs are not used. The model is placed on the ticked cluster workers.";
+      title.append(" ", workerPill);
     }
     const templateChoice = normalizeChatTemplate(server.chatTemplate);
     if (serverKind(server) !== "diffusion" && templateChoice !== "builtin") {

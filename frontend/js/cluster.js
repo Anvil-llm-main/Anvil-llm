@@ -888,6 +888,10 @@ export function clusterFieldset() {
         <fieldset class="field-full cluster-fieldset" id="instance-cluster-fieldset" hidden>
           <legend>Cluster workers <span class="pill" title="Pro feature">PRO</span></legend>
           <div class="cluster-pick field-full" id="instance-cluster-workers"></div>
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-rpc-worker-only" />
+            <span>Worker only (don't use host GPUs) <button type="button" class="help-tip" data-tip="With workers up, llama-server gets --device RPC[host:port] for each one and this machine's GPUs are not pinned. If none of the ticked workers can be used, --device is left off and the unreachable-worker setting applies." aria-label="About worker only" aria-expanded="false">?</button></span>
+          </label>
           <label class="field field-full">
             <span>If a worker is unreachable</span>
             <select id="instance-rpc-policy">
@@ -909,7 +913,15 @@ export function bindClusterControls(panel, server, { save } = {}) {
   const list = box.querySelector("#instance-cluster-workers");
   const policy = box.querySelector("#instance-rpc-policy");
   const autoRejoin = box.querySelector("#instance-rpc-auto-rejoin");
+  const workerOnly = box.querySelector("#instance-rpc-worker-only");
   if (!Array.isArray(server.rpcWorkers)) server.rpcWorkers = [];
+  if (workerOnly) {
+    workerOnly.checked = Boolean(server.rpcWorkerOnly);
+    workerOnly.addEventListener("change", () => {
+      server.rpcWorkerOnly = Boolean(workerOnly.checked);
+      save?.();
+    });
+  }
   if (policy) {
     policy.value = server.rpcPolicy === "fail" ? "fail" : "skip";
     policy.addEventListener("change", () => {
@@ -965,5 +977,10 @@ export function bindClusterControls(panel, server, { save } = {}) {
 export function clusterStartFields(server) {
   if ((server.kind || "llama") !== "llama" || !clusterAllowed()) return {};
   const ids = Array.isArray(server.rpcWorkers) ? server.rpcWorkers.filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(String(id))) : [];
-  return { rpc_workers: ids, rpc_policy: server.rpcPolicy === "fail" ? "fail" : "skip", rpc_auto_rejoin: Boolean(server.rpcAutoRejoin) };
+  return {
+    rpc_workers: ids,
+    rpc_policy: server.rpcPolicy === "fail" ? "fail" : "skip",
+    rpc_auto_rejoin: Boolean(server.rpcAutoRejoin),
+    rpc_worker_only: Boolean(server.rpcWorkerOnly),
+  };
 }

@@ -104,8 +104,18 @@ def placement_label(runtime: Any) -> str:
     names = _rpc_names(runtime)
     rpc_active = bool(names or getattr(runtime, "rpc_endpoints", None) or getattr(runtime, "rpc_workers", None))
     layers = _offload_layers(runtime)
+    worker_only = False
+    if rpc_active and getattr(runtime, "rpc_endpoints", None):
+        try:
+            from backend.cluster.master import rpc_worker_only_enabled
+
+            worker_only = rpc_worker_only_enabled(runtime)
+        except Exception:  # noqa: BLE001
+            worker_only = bool(getattr(runtime, "rpc_worker_only", False) or (getattr(runtime, "config", None) or {}).get("rpc_worker_only"))
     if rpc_active and layers > 0:
         rpc = ", ".join(names) if names else "RPC GPU"
+        if worker_only:
+            local_gpu = False
         if local_gpu:
             return f"GPU + {rpc}"
         if _full_rpc_offload(runtime, layers):

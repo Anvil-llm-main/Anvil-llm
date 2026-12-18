@@ -85,6 +85,8 @@ class ServerStartBody(BaseModel):
     rpc_workers: list[str] = Field(default_factory=list, max_length=32)
     rpc_policy: str = Field(default="skip", max_length=8)
     rpc_auto_rejoin: bool = False
+    # v1.8.0a: don't use this machine's GPUs; offload only onto the selected RPC workers.
+    rpc_worker_only: bool = False
     # v1.5.9m: Flash Attention. "auto" omits the flag so existing servers keep current behaviour.
     flash_attn: str = Field(default="auto", max_length=8)
     # v1.5.10i: chat template. "builtin" omits the flag (template from the GGUF), a llama.cpp
@@ -419,6 +421,7 @@ def upsert_runtime(body: ServerStartBody, server_id: str) -> ServerRuntime:
         current.mmproj = str(body.mmproj or "auto")
         current.thinking = bool(body.thinking)
         current.kind = body.kind or "llama"
+        current.rpc_worker_only = bool(body.rpc_worker_only)
         _RUNTIMES[server_id] = current
         return current
 

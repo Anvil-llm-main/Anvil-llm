@@ -7867,6 +7867,7 @@ a.btn[hidden] {
 .chat-template-upload-btn { cursor: pointer; }
 .chat-template-override { color: var(--warning, #d9a441); }
 .chat-template-pill { font-size: 11px; }
+.worker-only-pill { font-size: 11px; color: var(--muted, #9aa); font-weight: 500; }
 
 /* v1.5.10i: Cluster page "Used by" model + live stats, per-worker Clear cache state */
 .cluster-usedby { display: grid; gap: 3px; min-width: 9rem; }

@@ -86,6 +86,8 @@ class ServerRuntime:
     rpc_skipped: list[str] = field(default_factory=list)
     rpc_skipped_names: list[str] = field(default_factory=list)
     rpc_rejoin_available: list[dict] = field(default_factory=list)
+    # v1.8.0a: place the model only on cluster workers, not this machine's GPUs.
+    rpc_worker_only: bool = False
     # v1.5.10e: live load stage / upload progress while status is "loading" (see runner/loadprogress.py).
     load: dict | None = None
 
@@ -117,6 +119,7 @@ class ServerRuntime:
             "rpc_skipped": list(self.rpc_skipped or []),
             "rpc_skipped_names": list(self.rpc_skipped_names or []),
             "rpc_rejoin_available": list(self.rpc_rejoin_available or []),
+            "rpc_worker_only": bool(self.rpc_worker_only or (self.config or {}).get("rpc_worker_only")),
             "load": dict(self.load) if self.load and self.status in ("loading", "error") else None,
         }
 
