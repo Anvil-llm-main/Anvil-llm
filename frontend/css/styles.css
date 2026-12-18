@@ -3432,6 +3432,13 @@ select:disabled {
   font-size: 12px;
 }
 
+.app-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
 .app-footer a {
   color: var(--text-muted);
   text-decoration: none;
@@ -6397,6 +6404,24 @@ input[type="password"] {
 
 .wizard-model span {
   display: grid;
+}
+
+.wizard-manual {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-softer);
+  font-size: 13px;
+}
+
+.wizard-manual a {
+  font-weight: 600;
+}
+
+.wizard-manual .hint {
+  display: block;
+  margin: 4px 0 0;
 }
 
 #wizard-error {

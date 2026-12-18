@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0d
+- **User Manual:** the v1.8 PDF is bundled at `docs/Anvil-LLM-User-Manual-v1.8.pdf` and served at `/manual.pdf` (no sign-in required, including during first-run). `?download=1` saves it. The First-Run Setup Wizard offers that download, and the dashboard footer links the manual for later. Editable HTML and the rebuild script live in `docs/manual-source/`.
+
 ## v1.8.0c
 - **Thinking budget:** When Thinking is on, each server can stay unlimited or set a token budget (slider from 256 to 16,384, or any exact value from 1 to 131,072). A budget is passed as `--reasoning-budget N`. Unlimited (`-1`) omits the flag. Thinking off still passes `--reasoning-budget 0`.
 
