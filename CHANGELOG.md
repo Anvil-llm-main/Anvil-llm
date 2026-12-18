@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0e
+- **Plugins Guide:** the PDF is bundled at `docs/Anvil-LLM-Plugins-Guide.pdf` and served at `/plugins-guide.pdf` (no sign-in required, including during first-run). `?download=1` saves it as `Anvil-LLM-Plugins-Guide.pdf`. The First-Run Setup Wizard and dashboard footer link it beside the User Manual. Editable HTML and the rebuild script live in `docs/manual-source/`.
+
 ## v1.8.0d
 - **User Manual:** the v1.8 PDF is bundled at `docs/Anvil-LLM-User-Manual-v1.8.pdf` and served at `/manual.pdf` (no sign-in required, including during first-run). `?download=1` saves it. The First-Run Setup Wizard offers that download, and the dashboard footer links the manual for later. Editable HTML and the rebuild script live in `docs/manual-source/`.
 

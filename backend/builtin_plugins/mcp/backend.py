@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT_INFO = {"name": "Anvil-LLM", "version": "1.8.0d"}
+CLIENT_INFO = {"name": "Anvil-LLM", "version": "1.8.0e"}
 TRANSPORTS = ("auto", "http", "sse", "stdio")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 

@@ -615,6 +615,34 @@ def user_manual(download: str = "") -> FileResponse:
     )
 
 
+_PLUGINS_GUIDE_NAME = "Anvil-LLM-Plugins-Guide.pdf"
+
+
+def _plugins_guide() -> Path | None:
+    """docs/Anvil-LLM-Plugins-Guide.pdf, only when it sits directly in docs/."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    path = (docs / _PLUGINS_GUIDE_NAME).resolve()
+    if path.parent != docs or not path.is_file():
+        return None
+    return path
+
+
+@app.get("/plugins-guide.pdf", include_in_schema=False)
+def plugins_guide(download: str = "") -> FileResponse:
+    """Bundled plugins guide. Public so first-run can fetch it. ?download=1 saves the file."""
+    path = _plugins_guide()
+    if path is None:
+        raise HTTPException(status_code=404, detail="Plugins guide not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    # Filename is a fixed constant, so it is safe inside the quoted disposition.
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{_PLUGINS_GUIDE_NAME}"'},
+    )
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 @app.get("/favicon.svg", include_in_schema=False)
 def favicon() -> FileResponse:
