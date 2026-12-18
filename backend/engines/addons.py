@@ -433,6 +433,100 @@ async def build_whisper(engine: str = "stt", device: str = "cpu") -> str:
     return f"Built whisper-cli ({label}) from {addon.repo} {tag or 'master'}"
 
 
+async def build_image(device: str = "cpu") -> str:
+    """Build stable-diffusion.cpp (sd-cli) from source. CUDA when ``device`` is cuda and nvcc exists."""
+    from backend.engines import image_device
+    from backend.engines import stt_device
+
+    device = "cuda" if str(device).lower() == "cuda" else "cpu"
+    nvcc = None
+    if device == "cuda":
+        nvcc = stt_device.find_nvcc()
+        if not nvcc:
+            raise stt_device.CudaToolkitMissing(stt_device.NVCC_MISSING_MESSAGE)
+    await ensure_build_tools("image")
+    work = registry.engine_dir("image")
+    src = work / "src"
+    shutil.rmtree(src, ignore_errors=True)
+    tag = await _latest_tag("leejet/stable-diffusion.cpp")
+    clone = ["git", "clone", "--depth", "1"]
+    if tag:
+        clone += ["--branch", tag]
+    clone += ["https://github.com/leejet/stable-diffusion.cpp.git", str(src)]
+    _set("image", message=f"Cloning stable-diffusion.cpp {tag or 'master'}…", progress=5.0)
+    await _proc(clone, timeout=600.0)
+    flags = image_device.cmake_flags(device)
+    env = None
+    if nvcc:
+        env = {**os.environ, "PATH": f"{Path(nvcc).parent}{os.pathsep}{os.environ.get('PATH', '')}", "CUDACXX": nvcc}
+    label = "CUDA" if device == "cuda" else "CPU"
+    _set("image", message=f"Configuring stable-diffusion.cpp {label} build (cmake)…", progress=15.0)
+    await _proc(["cmake", "-S", str(src), "-B", str(src / "build"), *flags], timeout=600.0, env=env)
+    jobs = str(max(1, min(os.cpu_count() or 2, 16)))
+    _set("image", message=f"Compiling sd-cli {label} ({jobs} jobs)…", progress=30.0)
+    await _proc(["cmake", "--build", str(src / "build"), "--config", "Release", "-j", jobs], timeout=3600.0, env=env)
+    names = {"sd-cli", "sd", "stable-diffusion", "sd-cli.exe", "sd.exe"}
+    built = next((p for p in (src / "build").rglob("*") if p.is_file() and p.name.lower() in names and os.access(p, os.X_OK)), None)
+    if built is None:
+        built = next((p for p in (src / "build").rglob("*") if p.is_file() and p.name.lower() in names), None)
+    if not built:
+        shutil.rmtree(src, ignore_errors=True)
+        raise RuntimeError("stable-diffusion.cpp build finished but sd-cli was not produced.")
+    dest_dir = image_device.bin_dir()
+    target = dest_dir / f"{image_device.PLAIN}.{device}"
+    tmp = target.with_name(f".{target.name}.tmp")
+    shutil.copy2(built, tmp)
+    tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    os.replace(tmp, target)
+    plain = dest_dir / image_device.PLAIN
+    if device == "cpu" and not plain.exists():
+        shutil.copy2(target, plain)
+        plain.chmod(plain.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    for lib in built.parent.glob("*.so*"):
+        shutil.copy2(lib, dest_dir / lib.name)
+    shutil.rmtree(src, ignore_errors=True)
+    image_device.set_notice("")
+    return f"Built sd-cli ({label}) from leejet/stable-diffusion.cpp {tag or 'master'}"
+
+
+async def maybe_build_image_cuda() -> str:
+    """Build the CUDA image binary when nvcc is present. A missing toolkit is a quiet no-op."""
+    from backend.engines import image_device
+    from backend.engines.stt_device import find_nvcc
+
+    if image_device.variants().get("cuda"):
+        return ""
+    if not find_nvcc():
+        return ""
+    try:
+        return await build_image("cuda")
+    except Exception as exc:  # noqa: BLE001
+        image_device.set_notice(f"CUDA build was not used ({exc}). The release binary stays in place.")
+        return image_device.notice()
+
+
+def start_image_cuda_build() -> None:
+    """Background CUDA build used by the image device switch."""
+    registry._install_state["image"] = {
+        "state": "running", "action": "image-cuda", "step": "binary", "steps": ["binary"], "progress": 0.0,
+        "message": "Building stable-diffusion.cpp with CUDA…", "started": time.time(),
+    }
+
+    async def _run() -> None:
+        try:
+            msg = await build_image("cuda")
+            _set("image", state="done", progress=100.0, message=msg, finished=time.time())
+        except Exception as exc:  # noqa: BLE001
+            from backend.engines import image_device
+
+            image_device.set_notice(str(exc)[:400])
+            if image_device.saved_device() == "cuda" and not image_device.variants().get("cuda"):
+                image_device.save_device("cpu")
+            _set("image", state="error", message=str(exc)[:400], finished=time.time())
+
+    registry._install_tasks["image"] = asyncio.create_task(_run())
+
+
 async def ensure_stt_build(engine: str = "stt", device: str | None = None, *, force: bool = False, strict: bool = False) -> str:
     """Build the whisper.cpp variant for the device when it is missing (or always with force)."""
     from backend.engines import stt_device
@@ -615,6 +709,10 @@ async def run_install_configure(engine: str) -> None:
         else:
             msg = await registry._install_binary(engine)
             _set(engine, message=msg)
+        if engine == "image":
+            cuda_msg = await maybe_build_image_cuda()
+            if cuda_msg:
+                _set(engine, message=cuda_msg)
         if not registry.find_binary(engine):
             raise RuntimeError("The binary was installed but could not be found or is not executable.")
         _set(engine, step="model", progress=0.0)

@@ -997,8 +997,11 @@ function fillWizard(status) {
       input.type = "radio";
       input.name = "wizard-model";
       input.value = item.id;
+      const fits = item.fits_vram !== false;
+      input.disabled = !fits;
+      const note = fits ? (item.note || "") : `${item.note || ""} Needs ${item.min_vram_gb} GB VRAM (this host has ${item.host_vram_gb ?? 0} GB).`;
       const text = el("span");
-      text.append(el("strong", "", item.label), el("span", "hint", ` ${item.note || ""}`));
+      text.append(el("strong", "", item.label), el("span", "hint", ` ${note}`));
       label.append(input, text);
       models.append(label);
     });
@@ -1084,6 +1087,10 @@ async function finishWizard(skipped) {
   const starter = (wizardState.status?.starter_models || []).find((item) => item.id === choice);
   closeModal("setup-wizard-modal");
   if (!skipped && starter) {
+    if (starter.fits_vram === false) {
+      toast(`${starter.label} needs ${starter.min_vram_gb} GB VRAM. Pick another model or add it later from the Marketplace.`, "error");
+      return;
+    }
     try {
       await ctx.api("/api/marketplace/downloads", {
         method: "POST",

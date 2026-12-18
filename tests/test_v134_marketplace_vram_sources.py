@@ -26,6 +26,7 @@ from backend.marketplace.huggingface import (  # noqa: E402
     parse_param_billions,
 )
 from backend.marketplace.sources import parse_catalog, validate_http_url  # noqa: E402
+from backend import __version__
 
 
 def _request(base: str, path: str, method: str = "GET", payload=None, timeout=30):
@@ -304,13 +305,13 @@ class MarketplaceVramSourceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_version_is_1_3_6(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
         init = (ROOT / "backend/__init__.py").read_text()
         index = (ROOT / "frontend/index.html").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
-        self.assertIn('version = "1.5.9x"', pyproject)
-        self.assertIn("v1.5.9x", index)
+        self.assertIn(f'__version__ = "{__version__}"', init)
+        self.assertIn(f'version = "{__version__}"', pyproject)
+        self.assertIn(f"v{__version__}", index)
 
     def test_search_filters_by_max_vram_gb(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&max_vram_gb=8&source=huggingface")

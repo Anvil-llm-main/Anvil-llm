@@ -789,25 +789,62 @@ function applyTtsVoices(data) {
     else if (chosen && !chosen.installed) status.textContent = `Download ${chosen.label} (${chosen.size_hint || "voice"}) to use it.`;
     else status.textContent = "";
   }
+  renderVoiceBrowser(voices, backend);
+}
+
+const LANG_LABELS = {
+  "en-us": "English (US)", "en-gb": "English (UK)", ja: "Japanese", zh: "Chinese",
+  es: "Spanish", fr: "French", hi: "Hindi", it: "Italian", "pt-br": "Portuguese",
+};
+
+function voiceQuery() {
+  return ($("tts-voice-filter")?.value || "").trim().toLowerCase();
+}
+
+function renderVoiceBrowser(voices, backend) {
   const catalog = $("tts-voice-catalog");
-  if (catalog) {
-    const extra = voices.filter((voice) => !voice.active);
-    catalog.replaceChildren(...extra.slice(0, 24).map((voice) => {
-      const row = document.createElement("div");
-      row.className = "btn-row";
-      const label = document.createElement("span");
-      label.textContent = `${voice.label || voice.id}${voice.installed ? "" : " · not downloaded"}`;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn btn-ghost btn-compact";
-      button.textContent = voice.installed ? "Use" : "Download";
-      button.addEventListener("click", () => {
-        if (select) select.value = voice.id;
-        applySelectedTtsVoice();
-      });
-      row.append(label, button);
-      return row;
-    }));
+  const lang = $("tts-voice-lang");
+  if (!catalog) return;
+  const kokoro = backend === "kokoro";
+  const previousLang = lang?.value || "";
+  if (lang && kokoro) {
+    const codes = [...new Set(voices.map((voice) => voice.lang || voice.locale).filter(Boolean))];
+    lang.replaceChildren(new Option("All languages", ""), ...codes.map((code) => new Option(LANG_LABELS[code] || code, code)));
+    if ([...lang.options].some((option) => option.value === previousLang)) lang.value = previousLang;
+  }
+  const wanted = lang?.value || "";
+  const query = voiceQuery();
+  const rows = voices.filter((voice) => {
+    if (kokoro && voice.backend !== "kokoro") return false;
+    if (!kokoro && voice.backend === "kokoro") return false;
+    if (wanted && (voice.lang || voice.locale) !== wanted) return false;
+    if (!query) return true;
+    return `${voice.label || ""} ${voice.id || ""} ${voice.description || ""}`.toLowerCase().includes(query);
+  });
+  catalog.replaceChildren(...rows.map((voice) => {
+    const row = document.createElement("div");
+    row.className = "btn-row";
+    const label = document.createElement("span");
+    const langName = LANG_LABELS[voice.lang || voice.locale] || "";
+    label.textContent = `${voice.label || voice.id}${langName && !kokoro ? "" : ""}${voice.installed || kokoro ? "" : " · not downloaded"}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-ghost btn-compact";
+    button.textContent = voice.active ? "In use" : (voice.installed || kokoro || isPluginVoice(voice) ? "Use" : "Download");
+    button.disabled = Boolean(voice.active);
+    button.addEventListener("click", () => {
+      const select = $("tts-voice-select");
+      if (select) select.value = voice.id;
+      applySelectedTtsVoice();
+    });
+    row.append(label, button);
+    return row;
+  }));
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No voices match that filter.";
+    catalog.append(empty);
   }
 }
 
@@ -854,6 +891,16 @@ function bindTtsVoices() {
   if (backendSelect && !backendSelect.dataset.bound) {
     backendSelect.dataset.bound = "1";
     backendSelect.addEventListener("change", () => switchTtsBackend(backendSelect));
+  }
+  const filter = $("tts-voice-filter");
+  const lang = $("tts-voice-lang");
+  if (filter && !filter.dataset.bound) {
+    filter.dataset.bound = "1";
+    filter.addEventListener("input", () => renderVoiceBrowser(cachedTtsVoices, document.querySelector('[data-engine-config="tts"] [data-engine-field="backend"]')?.value || "piper"));
+  }
+  if (lang && !lang.dataset.bound) {
+    lang.dataset.bound = "1";
+    lang.addEventListener("change", () => renderVoiceBrowser(cachedTtsVoices, document.querySelector('[data-engine-config="tts"] [data-engine-field="backend"]')?.value || "piper"));
   }
   window.addEventListener("anvil:engines", (event) => applyTtsVoices(event.detail));
 }

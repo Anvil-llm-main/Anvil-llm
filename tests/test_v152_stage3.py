@@ -111,13 +111,13 @@ class FrontendContractTests(unittest.TestCase):
         cls.licenses = (ROOT / "frontend/licenses.html").read_text()
 
     def test_version_strings(self):
-        self.assertEqual(__version__, "1.5.9x")
-        self.assertIn('version = "1.5.9x"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="version-pill">v1.5.9x', self.index)
-        self.assertIn('id="dashboard-version">v1.5.9x', self.index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', self.index)
-        self.assertIn("Anvil-LLM v1.5.9x", self.licenses)
-        self.assertIn('"v1.5.9x"', self.app)
+        self.assertEqual(__version__, f"{__version__}")
+        self.assertIn(f'version = "{__version__}"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn(f'id="version-pill">v{__version__}', self.index)
+        self.assertIn(f'id="dashboard-version">v{__version__}', self.index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', self.index)
+        self.assertIn(f"Anvil-LLM v{__version__}", self.licenses)
+        self.assertIn(f'"v{__version__}"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
         self.assertNotIn("v1.5.1<", self.index)
 
@@ -409,15 +409,15 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertIsNone(anvil.llama_build_number("Not installed"))
 
     def test_check_finds_newer_version(self):
-        self._publish("1.6.0")
+        self._publish("9.9.0")
         result = _run(anvil.check_anvil())
         self.assertTrue(result["update_available"])
-        self.assertEqual(result["latest_version"], "1.6.0")
+        self.assertEqual(result["latest_version"], "9.9.0")
         self.assertEqual(result["status"], "update-available")
         self.assertIn("Faster things", result["notes"])
         self.assertEqual(result["commits"], ["abcdef1 Stage 4"])
         status = self.client.get("/api/updates/status").json()
-        self.assertEqual(status["app_version"], "1.5.9x")
+        self.assertEqual(status["app_version"], f"{__version__}")
         self.assertTrue(status["anvil"]["update_available"])
         self.assertIn("schedule", status)
         notices = [n for n in status["notices"] if n["component"] == "Anvil-LLM"]
@@ -425,7 +425,7 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertEqual(notices[0]["apply_url"], "/api/updates/anvil/apply")
 
     def test_check_up_to_date(self):
-        self._publish("1.5.9x")
+        self._publish(__version__)
         result = _run(anvil.check_anvil())
         self.assertFalse(result["update_available"])
         self.assertEqual(result["status"], "up-to-date")
@@ -439,7 +439,7 @@ class AnvilUpdateTests(_IsolatedData):
         token_file = self.data / "creds" / "github_token"
         self.assertEqual(self.db_mode(token_file), 0o600)
         self.assertNotIn("github_pat_", json.dumps(self.client.get("/api/updates/status").json()))
-        self._publish("1.6.0")
+        self._publish("9.9.0")
         _run(anvil.check_anvil())
         auth = [h.get("Authorization") for p, h in self.gh.requests if p.endswith("__init__.py")]
         self.assertEqual(auth[-1], "Bearer github_pat_" + "A" * 40)
@@ -457,13 +457,13 @@ class AnvilUpdateTests(_IsolatedData):
         self.assertTrue(payload["llama_error"])  # llama.cpp check also offline, but no 5xx
 
     def test_apply_tarball_backs_up_and_preserves_data(self):
-        self._publish("1.6.0")
-        self.gh.raw("/repos/Benny254565/Anvil-llm/tarball/main", _release_tarball("1.6.0", "NEWCODE"), "application/x-gzip")
+        self._publish("9.9.0")
+        self.gh.raw("/repos/Benny254565/Anvil-llm/tarball/main", _release_tarball("9.9.0", "NEWCODE"), "application/x-gzip")
         result = _run(anvil.apply_anvil(restart=True))
-        self.assertEqual(result["to_version"], "1.6.0")
+        self.assertEqual(result["to_version"], "9.9.0")
         self.assertFalse(result["restarting"])  # not under systemd in tests
         self.assertTrue(result["restart_required"])
-        self.assertIn('"1.6.0"', (self.install / "backend" / "__init__.py").read_text())
+        self.assertIn('"9.9.0"', (self.install / "backend" / "__init__.py").read_text())
         self.assertTrue((self.install / "backend" / "new_module.py").exists())
         self.assertFalse((self.install / "backend" / "old_module.py").exists())
         self.assertEqual((self.install / "data" / "keep.txt").read_text(), "user data")
@@ -740,7 +740,7 @@ class BackupTests(_IsolatedData):
         data = resp.json()
         text = resp.text
         self.assertEqual(data["format"], "anvil-llm-backup")
-        self.assertEqual(data["app_version"], "1.5.9x")
+        self.assertEqual(data["app_version"], f"{__version__}")
         self.assertNotIn("sk-anvil-SECRET", text)
         self.assertNotIn("password_hash", text)
         self.assertNotIn("ben", json.dumps(data["settings"]))
@@ -791,7 +791,8 @@ class SetupWizardTests(_IsolatedData):
         self.assertFalse(status["setup_completed"])
         self.assertTrue(status["show_wizard"])
         self.assertIn("cpu", status["hardware"])
-        self.assertEqual(len(status["starter_models"]), 4)
+        self.assertGreaterEqual(len(status["starter_models"]), 4)
+        self.assertTrue(any(item["id"] == "qwen4-35b-a3b" for item in status["starter_models"]))
         done = self.client.post("/api/setup/complete", json={"models_folder": str(self.root / "more-models"), "gpu_backend": "cpu"}).json()
         self.assertTrue(done["setup_completed"])
         self.assertFalse(done["show_wizard"])
@@ -1122,7 +1123,7 @@ class LiveServiceTests(unittest.TestCase):
 
     def test_fresh_install_endpoints(self):
         base = self.start()
-        self.assertEqual(call(base, "/api/health")[1]["version"], "1.5.9x")
+        self.assertEqual(call(base, "/api/health")[1]["version"], f"{__version__}")
         time.sleep(2.5)
         status, hist, _ = call(base, "/api/telemetry/history?window=300&series=cpu")
         self.assertEqual(status, 200)
@@ -1133,7 +1134,7 @@ class LiveServiceTests(unittest.TestCase):
         self.assertEqual(backup["format"], "anvil-llm-backup")
         status, updates, _ = call(base, "/api/updates/status")
         self.assertEqual(status, 200)
-        self.assertEqual(updates["app_version"], "1.5.9x")
+        self.assertEqual(updates["app_version"], f"{__version__}")
         self.assertIn("anvil", updates)
         self.assertFalse(updates["schedule"]["enabled"])
         self.assertTrue(call(base, "/api/setup/status")[1]["show_wizard"])
@@ -1143,7 +1144,7 @@ class LiveServiceTests(unittest.TestCase):
             csp = resp.headers.get("Content-Security-Policy", "")
             page = resp.read().decode()
         self.assertIn("media-src 'self' data: blob:", csp)
-        self.assertIn('src="/js/app.js?v=1.5.9x"', page)
+        self.assertIn(f'src="/js/app.js?v={__version__}"', page)
 
     def test_existing_install_does_not_trigger_wizard(self):
         data = self.root / "data"

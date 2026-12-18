@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from ggufutil import write_gguf_with_metadata  # noqa: E402
 
 from backend.marketplace.huggingface import infer_quant, vram_fit_badge  # noqa: E402
+from backend import __version__
 
 
 def _request(base: str, path: str, method: str = "GET", payload=None, timeout=30):
@@ -267,7 +268,7 @@ class MarketplaceApiTests(unittest.TestCase):
         cls.tmpdir.cleanup()
 
     def test_health_version(self):
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
 
     def test_search_returns_mocked_cards_and_capabilities(self):
         status, payload = _request(self.base, "/api/marketplace/search?q=qwen&sort=downloads&limit=5&source=huggingface")

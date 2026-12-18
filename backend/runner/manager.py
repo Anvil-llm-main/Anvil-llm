@@ -1516,6 +1516,10 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
         body = {}
     if not isinstance(body, dict):
         body = {}
+    if isinstance(body.get("messages"), list):
+        from backend.plugins.hooks import apply_before_chat
+
+        body = {**body, "messages": await apply_before_chat(body["messages"])}
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

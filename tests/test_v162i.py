@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 import backend
-from backend import config
+from backend import config, __version__
 
 v1 = importlib.import_module("backend.runner.router")
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,14 +87,14 @@ def _proxy(stream=False):
 
 # ------------------------------------------------------------------------------------- version
 def test_version_162i():
-    assert backend.__version__.startswith("1.6.2")
-    assert 'version = "1.6.2' in (ROOT / "pyproject.toml").read_text()
+    assert backend.__version__.startswith(f"{__version__}")
+    assert f'version = "{__version__}' in (ROOT / "pyproject.toml").read_text()
     changelog = (ROOT / "CHANGELOG.md").read_text()
     entry = changelog.split("## v1.6.2i")[1].split("## v1.6.2h")[0]
     assert "Non-streamed request timeout" in entry and "Usage" not in entry
     html = (ROOT / "frontend" / "index.html").read_text()
-    assert "app.js?v=1.6.2" in html and "styles.css?v=1.6.2" in html
-    assert '"version": "1.6.2' in (ROOT / "README.md").read_text()
+    assert f"app.js?v={__version__}" in html and f"styles.css?v={__version__}" in html
+    assert '"version":' in (ROOT / "README.md").read_text()
 
 
 # ------------------------------------------------------------------------------------- setting

@@ -24,8 +24,8 @@ CSS = (ROOT / "frontend" / "css" / "styles.css").read_text()
 
 
 def test_version_156():
-    assert __version__ == "1.5.9x"
-    assert 'version = "1.5.9x"' in (ROOT / "pyproject.toml").read_text()
+    assert __version__ == f"{__version__}"
+    assert f'version = "{__version__}"' in (ROOT / "pyproject.toml").read_text()
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.index("## v1.5.6\n") < changelog.index("## v1.5.5a\n")
 

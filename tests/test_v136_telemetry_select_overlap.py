@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMENT = "v1.3.6: prevent GPU select from overflowing into EMULATED/LIVE"
@@ -16,12 +17,12 @@ class TelemetrySelectOverlapTests(unittest.TestCase):
         pyproject = (ROOT / "pyproject.toml").read_text()
         app = (ROOT / "frontend/js/app.js").read_text()
         licenses = (ROOT / "frontend/licenses.html").read_text()
-        self.assertIn('__version__ = "1.5.9x"', init)
-        self.assertIn('version = "1.5.9x"', pyproject)
-        self.assertIn("v1.5.9x", index)
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', index)
-        self.assertIn('"v1.5.9x"', app)
-        self.assertIn("v1.5.9x", licenses)
+        self.assertIn(f'__version__ = "{__version__}"', init)
+        self.assertIn(f'version = "{__version__}"', pyproject)
+        self.assertIn(f"v{__version__}", index)
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', index)
+        self.assertIn(f'"v{__version__}"', app)
+        self.assertIn(f"v{__version__}", licenses)
 
     def test_gpu_select_is_constrained_and_pills_do_not_shrink(self):
         css = (ROOT / "frontend/css/styles.css").read_text()

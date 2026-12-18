@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 from subprocess import Popen, DEVNULL
 from urllib.parse import urlencode
+from backend import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -115,7 +116,7 @@ class V112ApiTests(unittest.TestCase):
 
     def test_health_version(self):
         self.assertEqual(self.health.get("status"), "ok")
-        self.assertEqual(self.health.get("version"), "1.5.9x")
+        self.assertEqual(self.health.get("version"), f"{__version__}")
 
     def test_root_and_assets(self):
         status, body, headers = _request(self.base, "/")

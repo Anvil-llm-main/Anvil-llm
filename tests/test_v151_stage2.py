@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi import HTTPException  # noqa: E402
 
-from backend import throughput  # noqa: E402
+from backend import __version__, throughput  # noqa: E402
 from backend.marketplace import downloads  # noqa: E402
 from backend.marketplace.huggingface import _matches_category  # noqa: E402
 from backend.models import gguf_info  # noqa: E402
@@ -579,12 +579,12 @@ class FrontendStage2Tests(unittest.TestCase):
         cls.css = (ROOT / "frontend/css/styles.css").read_text()
 
     def test_version_bumped(self):
-        self.assertIn('__version__ = "1.5.9x"', (ROOT / "backend/__init__.py").read_text())
-        self.assertIn('version = "1.5.9x"', (ROOT / "pyproject.toml").read_text())
-        self.assertIn('id="footer-version">Anvil-LLM v1.5.9x', self.index)
-        self.assertIn('id="version-pill">v1.5.9x', self.index)
-        self.assertIn("Anvil-LLM v1.5.9x", (ROOT / "frontend/licenses.html").read_text())
-        self.assertIn('"v1.5.9x"', self.app)
+        self.assertIn(f'__version__ = "{__version__}"', (ROOT / "backend/__init__.py").read_text())
+        self.assertIn(f'version = "{__version__}"', (ROOT / "pyproject.toml").read_text())
+        self.assertIn(f'id="footer-version">Anvil-LLM v{__version__}', self.index)
+        self.assertIn(f'id="version-pill">v{__version__}', self.index)
+        self.assertIn(f"Anvil-LLM v{__version__}", (ROOT / "frontend/licenses.html").read_text())
+        self.assertIn(f'"v{__version__}"', self.app)
         self.assertNotIn("Anvil LLM", self.index)
 
     def test_library_actions_cell_is_a_real_table_cell(self):

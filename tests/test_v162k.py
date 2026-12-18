@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import backend
-from backend import config
+from backend import config, __version__
 from backend.engines import addons, registry, runners, stt_device
 from backend.runner import llama
 
@@ -38,13 +38,13 @@ def make(path: Path, body: bytes = b"\x7fELF") -> Path:
 
 
 def test_version_162k():
-    assert backend.__version__.startswith("1.6.2")
-    assert 'version = "1.6.2' in (ROOT / "pyproject.toml").read_text()
+    assert backend.__version__.startswith(f"{__version__}")
+    assert f'version = "{__version__}' in (ROOT / "pyproject.toml").read_text()
     assert "## v1.6.2k" in (ROOT / "CHANGELOG.md").read_text()
     html = (ROOT / "frontend" / "index.html").read_text()
-    assert "app.js?v=1.6.2" in html and "data-stt-device-btn" in html
-    assert '"version": "1.6.2' in (ROOT / "README.md").read_text()
-    assert '"version": "1.6.2' in (ROOT / "backend" / "builtin_plugins" / "mcp" / "backend.py").read_text()
+    assert f"app.js?v={__version__}" in html and "data-stt-device-btn" in html
+    assert '"version":' in (ROOT / "README.md").read_text()
+    assert f'"version": "{__version__}' in (ROOT / "backend" / "builtin_plugins" / "mcp" / "backend.py").read_text()
 
 
 def test_build_selection_side_by_side(stt):

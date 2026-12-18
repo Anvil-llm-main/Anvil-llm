@@ -2,14 +2,17 @@
 
 The estimate uses GGUF metadata plus free VRAM and RAM. When llama-server lists
 ``--fit`` / ``--fit-target``, that is preferred. A short sweep around the estimate
-tries neighbouring layer / n-cpu-moe values, treats an out-of-memory start as a miss,
-and stores the best verified config keyed by model path and hardware.
+launches llama-server for each candidate (v1.8.0), treats an out-of-memory start as
+a miss, and stores the best verified config keyed by model path and hardware.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import json
+import socket
 import time
 import uuid
 from pathlib import Path
@@ -241,11 +244,14 @@ def get_preset(model: str) -> dict[str, Any]:
 
 
 @router.post("/start")
-def start_tune(body: TuneBody) -> dict[str, Any]:
-    """Record a sweep plan. The live runner tries each candidate and keeps the best that did not OOM."""
+async def start_tune(body: TuneBody) -> dict[str, Any]:
+    """Plan a short sweep and launch llama-server for each candidate in the background."""
     path = Path(body.model)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Model file was not found.")
+    for job in _JOBS.values():
+        if job.get("status") == "running" and job.get("model") == str(path):
+            return {"job": public_job(job), "already_running": True}
     from backend.models.gguf_info import describe_info
 
     info = describe_info(path)
@@ -259,7 +265,149 @@ def start_tune(body: TuneBody) -> dict[str, Any]:
         "best": None, "tok_s": 0, "log": [f"Estimate: {est['layers']} GPU layers, n-cpu-moe {est['n_cpu_moe']}"],
         "server_id": body.server_id,
     }
+    asyncio.create_task(_live_sweep(job_id))
     return {"job": public_job(_JOBS[job_id])}
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _tok_s(data: dict[str, Any], latency: float) -> float:
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    for key in ("predicted_per_second", "predicted_per_token_second"):
+        try:
+            value = float(timings.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            return value
+    try:
+        completion = int(usage.get("completion_tokens") or timings.get("predicted_n") or 0)
+    except (TypeError, ValueError):
+        completion = 0
+    if completion > 0 and latency > 0:
+        return completion / latency
+    return 0.0
+
+
+async def _stop_proc(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except (asyncio.TimeoutError, ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.wait()
+
+
+async def _launch_candidate(binary: str, model: str, candidate: dict[str, Any]) -> tuple[bool, float, str]:
+    """Start llama-server, run one short reply, and return (ok, tok/s, error)."""
+    import tempfile
+
+    import httpx
+
+    port = _free_port()
+    cmd = [
+        binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
+        "--ctx-size", "512", "--n-gpu-layers", str(int(candidate.get("layers") or 0)),
+        "--threads", "4", "--alias", "autotune",
+    ]
+    moe = int(candidate.get("n_cpu_moe") or 0)
+    if moe > 0:
+        cmd += ["--n-cpu-moe", str(moe)]
+    log_path = Path(tempfile.gettempdir()) / f"anvil-autotune-{port}.log"
+    log_handle = log_path.open("wb")
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=log_handle, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
+    )
+    error = ""
+    tok_s = 0.0
+    ok = False
+    try:
+        healthy = False
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            for _ in range(40):
+                if proc.returncode is not None:
+                    break
+                try:
+                    health = await client.get(f"http://127.0.0.1:{port}/health")
+                    if health.status_code == 200:
+                        healthy = True
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(1.5)
+            if not healthy:
+                error = "did not become healthy"
+            else:
+                started = time.perf_counter()
+                try:
+                    response = await client.post(
+                        f"http://127.0.0.1:{port}/v1/chat/completions",
+                        json={
+                            "messages": [{"role": "user", "content": "Reply with exactly the word OK."}],
+                            "max_tokens": 8, "temperature": 0, "stream": False,
+                        },
+                        timeout=90.0,
+                    )
+                    latency = time.perf_counter() - started
+                    if response.status_code >= 400:
+                        error = response.text[:300]
+                    else:
+                        tok_s = _tok_s(response.json(), latency)
+                        ok = True
+                except httpx.HTTPError as exc:
+                    error = str(exc)
+    finally:
+        await _stop_proc(proc)
+        log_handle.close()
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        with contextlib.suppress(OSError):
+            log_path.unlink()
+    if not ok and not error:
+        error = text[-400:]
+    elif _oom(text) or _oom(error):
+        ok = False
+        error = error or text[-400:] or "out of memory"
+    return ok, tok_s, error
+
+
+async def _live_sweep(job_id: str) -> None:
+    job = _JOBS.get(job_id)
+    if not job:
+        return
+    try:
+        from backend.runner.llama import find_binary
+
+        binary = find_binary()
+        if binary is None:
+            job["log"].append("llama-server is not installed; the estimate was kept without a live test.")
+            _finish(job)
+            return
+        job["log"].append("Live test: launching llama-server for each candidate.")
+        for candidate in list(job.get("plan") or []):
+            if job.get("status") == "done":
+                return
+            try:
+                ok, tok_s, error = await _launch_candidate(str(binary), job["model"], candidate)
+            except Exception as exc:  # noqa: BLE001
+                ok, tok_s, error = False, 0.0, str(exc)
+            note_result(job_id, ok=ok, tok_s=tok_s, error=error)
+        if job.get("status") != "done":
+            _finish(job)
+    except Exception as exc:  # noqa: BLE001
+        job["log"].append(f"Live test stopped: {exc}")
+        job["status"] = "done"
 
 
 def public_job(job: dict[str, Any]) -> dict[str, Any]:
