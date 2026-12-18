@@ -628,7 +628,7 @@ async function loadCatalogue(force = false) {
   try {
     const data = await call("GET", `${BASE}/catalog${force ? "?refresh=true" : ""}`);
     const repo = $("plugins-catalogue-repo");
-    if (repo) repo.textContent = data.repo ? `from ${data.repo}` : "";
+    if (repo) repo.textContent = "";
     if (data.error) {
       list.innerHTML = `<p class="plugin-error">${esc(data.error)}</p>`;
       return;
