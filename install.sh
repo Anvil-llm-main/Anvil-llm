@@ -40,7 +40,7 @@ echo "==> Installing Anvil-LLM (branch: $BRANCH) into $INSTALL_DIR as user $RUN_
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-PKGS=(git curl ca-certificates python3 python3-venv python3-pip build-essential cmake openssl)
+PKGS=(git curl ca-certificates python3 python3-venv python3-pip build-essential cmake openssl ffmpeg espeak-ng cifs-utils nfs-common pciutils iproute2 unzip)
 if [[ $USE_HTTPS -eq 1 ]]; then
   PKGS+=(nginx)
 fi
