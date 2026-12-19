@@ -5182,7 +5182,8 @@ input[type="password"] {
 
 .throughput-stats {
   display: flex;
-  gap: 14px;
+  flex-wrap: nowrap;
+  gap: 12px;
   margin: 0;
 }
 
@@ -5198,12 +5199,14 @@ input[type="password"] {
   font-size: 9px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .throughput-stats dd {
   margin: 0;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text);
 }
 
@@ -6952,8 +6955,25 @@ a.btn[hidden] {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .throughput-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .throughput-main {
+    grid-row: 1;
+  }
+
   .throughput-stats {
-    flex-wrap: wrap;
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 12px;
+  }
+
+  .throughput-chart {
+    grid-column: 1;
+    grid-row: 3;
   }
 
   .inflight-row {

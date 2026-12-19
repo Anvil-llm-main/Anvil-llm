@@ -781,7 +781,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0j";
+    const label = data?.version ? `v${data.version}` : "v1.8.0k";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3795,6 +3795,20 @@ function formatRateLabel(value) {
   return { value: valueText, unit: "KB/s", text: `${valueText} KB/s` };
 }
 
+function historyAverage(series) {
+  if (!series.length) return 0;
+  const total = series.reduce((sum, value) => sum + (Number(value) || 0), 0);
+  return total / series.length;
+}
+
+/* tok/s charts sit at 0 between requests; skip those so idle gaps do not drag the average down. */
+function activeHistoryAverage(series, fallback) {
+  const active = series.filter((value) => (Number(value) || 0) > 0);
+  if (active.length) return historyAverage(active);
+  const last = Number(fallback) || 0;
+  return last > 0 ? last : 0;
+}
+
 function networkScaleMax(peak) {
   const grown = Math.max(0, Number(peak) || 0) * 1.15;
   if (grown <= 1) return 1;
@@ -3830,6 +3844,8 @@ function applyNetworkThroughput(snapshot) {
   if (sub) sub.textContent = `↓ rx ${formatRateLabel(rx).text} · ↑ tx ${formatRateLabel(tx).text}`;
   const peakEl = document.getElementById("net-peak");
   if (peakEl) peakEl.textContent = formatRateLabel(historyPeak).text;
+  const avgEl = document.getElementById("net-avg");
+  if (avgEl) avgEl.textContent = formatRateLabel(historyAverage(series)).text;
   const lastEl = document.getElementById("net-last");
   if (lastEl) lastEl.textContent = formatRateLabel(prev).text;
 }
@@ -3868,6 +3884,8 @@ function applyThroughput(snapshot) {
   }
   const peakEl = document.getElementById("throughput-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
+  const avgEl = document.getElementById("throughput-avg");
+  if (avgEl) avgEl.textContent = formatTps(activeHistoryAverage(series, last));
   const lastGen = document.getElementById("throughput-last");
   if (lastGen) lastGen.textContent = formatTps(last);
   const activeEl = document.getElementById("throughput-active");
@@ -3905,6 +3923,8 @@ function applyPromptThroughput(tp, generating) {
   }
   const peakEl = document.getElementById("pp-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
+  const avgEl = document.getElementById("pp-avg");
+  if (avgEl) avgEl.textContent = formatTps(activeHistoryAverage(series, last));
   const lastEl = document.getElementById("pp-last");
   if (lastEl) lastEl.textContent = formatTps(last);
 }

@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0k
+- **Telemetry:** Network, Prompt Processing, and Token Throughput show an Avg beside Peak and Last. Network averages every recorded sample. Prompt and token averages skip idle zeros so gaps do not drag the tok/s figure down.
+
 ## v1.8.0j
 - **Telemetry:** the Usage strip is a full card matching Active Requests — boxed border, muted background, and a subtle accent hover and focus state.
 
