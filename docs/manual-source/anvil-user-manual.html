@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Anvil-LLM User Manual — v1.8 (Comprehensive Edition)</title>
+<title>Anvil-LLM User Manual — v1.8.1 (Comprehensive Edition)</title>
 <!--
   ============================================================================
-  ANVIL-LLM USER MANUAL — EDITABLE HTML/CSS SOURCE (v1.8)
+  ANVIL-LLM USER MANUAL — EDITABLE HTML/CSS SOURCE (v1.8.1)
   ============================================================================
   How to update for future releases (e.g. v1.9, v2.0):
     1. Update the version strings in @top-right, the Cover Page, and <title>.
     2. Edit or append chapters between the marked chapter comments below.
-    3. Run:  /workspace/anvil-manual/build_pdf.sh
+    3. Run:  docs/manual-source/build_pdf.sh
     4. Check the rendered page numbers and update the .toc-pg values on Page 2.
   ============================================================================
 -->
@@ -30,7 +30,7 @@
       margin-bottom: 6pt;
     }
     @top-right {
-      content: "VERSION 1.8";
+      content: "VERSION 1.8.1";
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       font-size: 7.5pt;
       font-weight: 700;
@@ -270,7 +270,7 @@
     display: flex;
     align-items: baseline;
     gap: 10pt;
-    padding: 6.5pt 4pt;
+    padding: 5.5pt 4pt;
     border-bottom: 0.5pt solid #e2e8f0;
   }
 
@@ -543,7 +543,7 @@
       </div>
     </div>
 
-    <div class="cover-pill">Comprehensive User Manual &middot; Version 1.8</div>
+    <div class="cover-pill">Comprehensive User Manual &middot; Version 1.8.1</div>
     <h1 class="cover-title">Anvil-LLM<br><span>Reference Manual</span></h1>
     <p class="cover-subtitle">
       The complete operational guide to installing, tuning, clustering, extending, and troubleshooting Anvil-LLM — your self-hosted <code>llama.cpp</code> inference server, unified OpenAI <code>/v1</code> router, media studio, and plugin platform.
@@ -565,7 +565,7 @@
       </div>
       <div class="cover-card">
         <div class="cover-card-title">Media Studio, Plugins &amp; Recovery</div>
-        <p class="cover-card-desc">CUDA image generation, Kokoro v1 voices, Whisper STT, v1.8 <code>before_chat</code> hooks, rollbacks, and CLI password reset.</p>
+        <p class="cover-card-desc">Built-in Chat tab, CUDA image generation, Kokoro v1 voices, Whisper STT, <code>before_chat</code> hooks, rollbacks, and CLI password reset.</p>
       </div>
     </div>
   </div>
@@ -574,7 +574,7 @@
     <div class="cover-meta-grid">
       <div>
         <div class="cover-meta-label">Release</div>
-        <div class="cover-meta-value">Version 1.8</div>
+        <div class="cover-meta-value">Version 1.8.1</div>
       </div>
       <div>
         <div class="cover-meta-label">Edition</div>
@@ -616,7 +616,7 @@
       <div class="toc-num">03</div>
       <div class="toc-body">
         <div class="toc-name">Dashboard, Telemetry &amp; Appearance</div>
-        <div class="toc-summary">Overview tour, concentric All GPUs rings, per-GPU sparklines, 0.5 W power readout, Active Requests, Live Usage &amp; Cost Savings, and Appearance toggles.</div>
+        <div class="toc-summary">Overview tour, built-in Chat tab, All GPUs rings, Avg / Peak / Last strips, Active Requests, Live Usage, and Appearance toggles.</div>
       </div>
       <div class="toc-pg">07</div>
     </li>
@@ -624,7 +624,7 @@
       <div class="toc-num">04</div>
       <div class="toc-body">
         <div class="toc-name">Servers, Models &amp; Performance Tuning Reference</div>
-        <div class="toc-summary">Complete server settings reference table (layers, splits, context, batch/ubatch, Flash Attention, KV cache, MoE, speculative, thinking), Auto-Tune, Presets, GGUF-Radar, and LoRAs.</div>
+        <div class="toc-summary">Complete server settings reference table (layers, splits, context, batch/ubatch, Flash Attention, KV cache, MoE, speculative, thinking), Auto-Tune, Presets, GGUF-Radar Scan, and LoRAs.</div>
       </div>
       <div class="toc-pg">09</div>
     </li>
@@ -908,6 +908,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <h2>2.5 First-Run Setup Wizard &amp; Starter Model</h2>
   <ol>
     <li><strong>Create Admin Account:</strong> Pick your username and strong password. Immediately save the <strong>one-time recovery key</strong> shown on screen in your password manager.</li>
+    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.8.1 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in.</li>
     <li><strong>Download a Starter Model:</strong> On machines with ~24 GB of VRAM, the wizard can suggest <code>Qwen4-35B-A3B-Q4_K_M</code> (<code>bartowski/Qwen4-35B-A3B-GGUF</code>) — a fast, capable Mixture-of-Experts model. Multi-part split GGUF models automatically download all shards.</li>
     <li><strong>Install Multi-Modal Engines (Optional):</strong> Open <strong>Settings &rarr; Engines</strong> and click <strong>Install &amp; Configure</strong> on Image Generation, Text-to-Speech, or Speech-to-Text if you plan to use them.</li>
   </ol>
@@ -943,12 +944,13 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
       </tr>
     </thead>
     <tbody>
-      <tr><td><strong>Overview / Servers</strong></td><td>Live CPU/GPU/VRAM/RAM telemetry, Active Requests, Live Usage &amp; Savings, Quick-Switch Presets, and per-server start/stop/settings bars.</td></tr>
-      <tr><td><strong>Library / Marketplace</strong></td><td>Local GGUF/safetensors inventory, Hugging Face downloads, GGUF-Radar scan results, SMB/NFS shares, and Copy to Local jobs.</td></tr>
-      <tr><td><strong>Chat / Playground</strong></td><td>Built-in browser chat interface with model picker, vision attachments, reasoning display, and plugin tool/hook support.</td></tr>
+      <tr><td><strong>Dashboard</strong></td><td>Live CPU/GPU/VRAM/RAM telemetry, Active Requests, Live Usage &amp; Savings, Quick-Switch Presets, and per-server start/stop/settings bars.</td></tr>
+      <tr><td><strong>Models / Marketplace</strong></td><td>Local GGUF/safetensors inventory, Hugging Face downloads, GGUF-Radar scan results, SMB/NFS shares, and Copy to Local jobs.</td></tr>
       <tr><td><strong>Cluster</strong> <span class="tag tag-pro">Pro</span></td><td>Remote Linux &amp; Windows RPC workers, join commands, live per-worker telemetry, Used-By server stats, and RPC cache clearing.</td></tr>
+      <tr><td><strong>Logs</strong></td><td>Live and historical Anvil-LLM, llama-server, download, and GGUF-Radar log lines.</td></tr>
       <tr><td><strong>Plugins</strong></td><td>Installed plugins, Browse plugins catalogue, zip upload, per-plugin Settings, custom UI panels, logs, and MCP server connections.</td></tr>
-      <tr><td><strong>Settings</strong></td><td>Tabbed administration: <strong>General</strong>, <strong>Security</strong>, <strong>Updates</strong>, <strong>Servers &amp; API</strong>, <strong>Engines</strong>, and <strong>Advanced</strong> (Danger Zone).</td></tr>
+      <tr><td><strong>Chat</strong> <span class="tag tag-new">v1.8.1</span></td><td>Built-in Chat tab between Plugins and Settings. Uses the dashboard session (no API key) and the same pipeline as <code>/v1/chat/completions</code>.</td></tr>
+      <tr><td><strong>Settings</strong></td><td>Tabbed administration: <strong>General</strong>, <strong>Security</strong>, <strong>Updates</strong>, <strong>Servers &amp; API</strong>, <strong>Engines</strong>, <strong>Plugins</strong>, and <strong>Advanced</strong> (Danger Zone).</td></tr>
     </tbody>
   </table>
 
@@ -975,22 +977,34 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   </div>
 
   <ul>
-    <li><strong>Active Requests &amp; Server Bars:</strong> Each running server bar displays its loaded model as a muted pill plus live prompt-processing and token-generation rates while a request is in flight (e.g. <code>&darr; 420 &middot; &uarr; 38 tok/s</code>).</li>
-    <li><strong>Token Throughput Gauge:</strong> Displays both <strong>Peak</strong> and <strong>Last</strong> generation <code>tok/s</code> so you can benchmark tuning changes without opening a terminal.</li>
+    <li><strong>Active Requests &amp; Server Bars:</strong> Each running server bar displays its loaded model as a muted pill plus live prompt-processing and token-generation rates while a request is in flight (e.g. <code>&darr; 420 &middot; &uarr; 38 tok/s</code>). The Active Requests count pill uses the Anvil accent while any request is in flight.</li>
+    <li><strong>Network, Prompt Processing &amp; Token Throughput:</strong> Each strip shows <strong>Peak</strong>, <strong>Avg</strong>, and <strong>Last</strong>. Network averages every recorded sample. Prompt and token averages skip idle zeros so gaps do not drag the <code>tok/s</code> figure down.</li>
+    <li><strong>Plugin stats strip <span class="tag tag-new">v1.8.1</span>:</strong> Plugins can publish a subtle, centred stats row under Usage. The pills stay while the plugin runs and disappear when it stops, is disabled, or unloads.</li>
   </ul>
 
-  <h2>3.4 Live Usage &amp; API Cost-Savings Card</h2>
+  <h2>3.4 Built-in Chat Tab <span class="tag tag-new">v1.8.1</span></h2>
+  <p>
+    Open <strong>Chat</strong> in the top navigation (between Plugins and Settings) to talk to a loaded model without an Inference API key. The tab uses your dashboard session and the same chat pipeline as <code>/v1/chat/completions</code>, so Prompt Profiles, plugin tools, Active Requests, and token usage all apply.
+  </p>
+  <ul>
+    <li><strong>Model picker:</strong> Choose any currently loaded chat model. If none is running, the picker shows <em>No model loaded</em>.</li>
+    <li><strong>Conversations:</strong> The sidebar keeps recent chats on this browser. <strong>New Chat</strong> starts a fresh thread; <strong>Clear</strong> empties the current one.</li>
+    <li><strong>System prompt:</strong> Optional. Leave it blank to use Prompt Profiles and the model defaults.</li>
+    <li><strong>Thinking &amp; tools:</strong> Reasoning appears in a collapsible <strong>Thinking</strong> block. A Tools badge appears when plugin or MCP tools are available. <strong>Stop</strong> cancels a reply in flight.</li>
+  </ul>
+
+  <h2>3.5 Live Usage &amp; API Cost-Savings Card</h2>
   <p>
     Located first under <strong>Settings &rarr; Servers &amp; API</strong> (and surfaced on the dashboard), the <strong>Token Usage</strong> card tracks every chat completion and image request flowing through Anvil-LLM in a persistent local database:
   </p>
   <ul>
-    <li><strong>Live In-Flight Ticking:</strong> Updates roughly once per second while requests are streaming, including in-flight tokens before a reply finishes.</li>
+    <li><strong>Live In-Flight Ticking:</strong> The Usage strip is a full card matching Active Requests. It updates roughly once per second while requests are streaming, including in-flight tokens before a reply finishes.</li>
     <li><strong>Per-Client Attribution:</strong> Automatically tracks usage per client using the <code>X-Anvil-Client</code> header (falling back to <code>User-Agent</code>), separating Open WebUI, Cline, OpenHands, and custom scripts.</li>
     <li><strong>Savings Estimator:</strong> Estimates what the same local token volume would have cost on a paid cloud API using configurable input/output prices per 1M tokens and currency symbol (defaults to a Sonnet-class reference rate; editable via UI or <code>PUT /api/usage/prices</code>).</li>
     <li><strong>Pro Breakdowns:</strong> On Pro, the card adds per-day and per-model breakdown tables and exposes them via <code>GET /api/usage/tokens?days=N</code>. Click <strong>Reset counts</strong> (or <code>DELETE /api/usage/tokens</code>) to clear counters.</li>
   </ul>
 
-  <h2>3.5 Appearance Settings</h2>
+  <h2>3.6 Appearance Settings</h2>
   <p>Customise the browser UI per device under <strong>Settings &rarr; General &rarr; Appearance</strong>:</p>
   <ul>
     <li><strong>Theme Accent:</strong> Switch between industrial <strong>Copper</strong> and <strong>Steel</strong> accents.</li>
@@ -1088,8 +1102,8 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
         <td>Can boost decode <code>tok/s</code> by 1.3&times;–2&times; on code and structured output when draft &amp; target share the exact same tokenizer.</td>
       </tr>
       <tr>
-        <td><strong>Thinking / Reasoning</strong><br><code>--reasoning-budget 0</code></td>
-        <td>Master toggle for reasoning models (Qwen3/4, DeepSeek-R1, Gemma 4). Turning it <strong>Off</strong> passes <code>--reasoning-budget 0</code>.</td>
+        <td><strong>Thinking / Reasoning</strong> <span class="tag tag-new">v1.8.1</span><br><code>--reasoning-budget</code></td>
+        <td>Master toggle for reasoning models (Qwen3/4, DeepSeek-R1, Gemma 4). <strong>Off</strong> passes <code>--reasoning-budget 0</code>. <strong>On</strong> can stay unlimited or set a token budget (slider 256–16,384, or any exact value from 1 to 131,072). A budget is passed as <code>--reasoning-budget N</code>; unlimited (<code>-1</code>) omits the flag.</td>
         <td>Per workload</td>
         <td>Keep aligned with <em>Template thinking</em> below — Anvil-LLM displays a warning if the two settings disagree.</td>
       </tr>
@@ -1125,7 +1139,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <h2>4.3 Model Library, GGUF-Radar, Network Shares &amp; LoRAs</h2>
   <ul>
     <li><strong>Resumable Downloads &amp; Split GGUFs:</strong> Paste any Hugging Face repo or browse the Marketplace. Downloads use resumable parallel connections and automatically fetch every shard of multi-part GGUF files (<code>-00001-of-00003.gguf</code>, etc.).</li>
-    <li><strong>GGUF-Radar Security Scanning:</strong> Every model is statically scanned before download and inside your Library. Files flagged as malicious are blocked automatically unless you explicitly override them. Image diffusion GGUFs (SD, Flux, Qwen-Image) skip false-positive LLM warnings.</li>
+    <li><strong>GGUF-Radar Security Scanning:</strong> GGUF-Radar statically inspects <code>.gguf</code> files before download and in the Library. Click <strong>GGUF-Radar Scan</strong> on the Models library card or under <strong>Settings &rarr; Servers &amp; API &rarr; GGUF-Radar</strong> to scan every local <code>.gguf</code> — this is a security scan, not a folder refresh. Non-<code>.gguf</code> library files (<code>.safetensors</code>, <code>.ckpt</code>, <code>.sft</code>, and other image/diffusion weights) are skipped rather than flagged. Corrupt <code>.gguf</code> files are still scanned. Files flagged as malicious are blocked automatically unless you explicitly override them. Image diffusion GGUFs (SD, Flux, Qwen-Image) skip false-positive LLM warnings.</li>
     <li><strong>Vision Models (<code>mmproj</code>):</strong> When you download or place a vision projector alongside a multimodal GGUF, Anvil-LLM pairs them automatically and tags the model with the <em>Vision</em> capability badge.</li>
     <li><strong>SMB/CIFS &amp; NFS Shares + Copy to Local:</strong> Mount NAS model libraries under <strong>Settings &rarr; Servers &amp; API &rarr; Storage</strong>. Use <strong>Copy to Local</strong> to stage frequently used models onto local NVMe storage (skips files already present at the same size and tracks paired <code>mmproj</code> files).</li>
     <li><strong>LoRA Downloads &amp; Adapters:</strong> Download or store LoRA adapter files in your library. LLM LoRAs can be attached via <code>--lora</code> in Extra Flags; Image Generation LoRAs are automatically discovered and invoked via <code>&lt;lora:name:weight&gt;</code> prompt tags or the <code>"loras"</code> JSON array on <code>/v1/images/generations</code>.</li>
@@ -1191,7 +1205,7 @@ Stop-Process -Name "rpc-server" -Force -ErrorAction SilentlyContinue</code></pre
   <h2>5.4 Splitting Models vs. Worker-Only Mode <span class="tag tag-new">v1.8</span></h2>
   <ul>
     <li><strong>Split Across Host + Workers:</strong> Open a server's settings &rarr; <strong>Cluster</strong>, tick one or more workers, and start/restart the server. Layers are split across local GPUs and ticked RPC endpoints.</li>
-    <li><strong>Worker Only (Don't Use Host GPUs):</strong> Tick <strong>Worker only</strong> to run the model exclusively on the selected remote worker(s) while leaving your master's GPUs completely free for other models or media engines. In v1.8, Anvil-LLM hides host GPUs via empty <code>CUDA_VISIBLE_DEVICES</code> / <code>HIP_VISIBLE_DEVICES</code> / <code>GGML_VK_VISIBLE_DEVICES</code> so newer <code>llama.cpp</code> builds cleanly target <code>RPC0</code>, <code>RPC1</code>, etc.</li>
+    <li><strong>Worker Only (Don't Use Host GPUs):</strong> Tick <strong>Worker only</strong> to run the model exclusively on the selected remote worker(s) while leaving your master's GPUs completely free for other models or media engines. Anvil-LLM hides host GPUs via empty <code>CUDA_VISIBLE_DEVICES</code> / <code>HIP_VISIBLE_DEVICES</code> / <code>GGML_VK_VISIBLE_DEVICES</code> so newer <code>llama.cpp</code> builds cleanly target <code>RPC0</code>, <code>RPC1</code>, etc. If no selected worker is available, <code>--device</code> is left off and the existing unreachable policy (skip or fail) applies.</li>
     <li><strong>Unreachable Worker Policy:</strong> If a ticked worker is offline at launch, Anvil-LLM follows your server's unreachable policy (either skip the offline worker or fail the start cleanly).</li>
   </ul>
 
@@ -1424,7 +1438,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       </tr>
     </thead>
     <tbody>
-      <tr><td><code>status</code></td><td>Read CPU, RAM, GPU stats &amp; publish custom temps</td><td><code>network</code></td><td>Make outbound internet / LAN requests</td></tr>
+      <tr><td><code>status</code></td><td>Read CPU, RAM, GPU stats (including power and live server <code>tok/s</code>), publish custom temps, and show a dashboard stats strip</td><td><code>network</code></td><td>Make outbound internet / LAN requests</td></tr>
       <tr><td><code>servers.read</code></td><td>Inspect servers and cluster workers</td><td><code>routes.public</code></td><td>Expose web routes without Anvil login</td></tr>
       <tr><td><code>servers.control</code></td><td>Start, stop, and switch models on servers</td><td><code>subprocess</code></td><td>Launch local OS processes via <code>ctx.run_process</code></td></tr>
       <tr><td><code>chat</code></td><td>Send chat completions to local models</td><td><code>speech</code></td><td>Use Speech-to-Text and Text-to-Speech (Pro)</td></tr>
@@ -1450,7 +1464,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       <li>Open its <strong>Settings</strong> and choose your target token threshold (e.g. 75% of server context) and how many recent turns to preserve verbatim.</li>
       <li>Point Cline, OpenHands, or Open WebUI directly at Anvil-LLM's normal <code>/v1</code> URL — no sidecar proxy or port remapping required.</li>
       <li>When a long conversation nears your context cap, the plugin's <code>before_chat</code> handler intercepts <code>messages</code>, summarises older turns into a compact system/context block, and returns the trimmed list to <code>llama-server</code>.</li>
-      <li><strong>Fail-safe guarantee:</strong> If any <code>before_chat</code> hook throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
+      <li><strong>Fail-safe guarantee:</strong> Each <code>before_chat</code> hook has 45 seconds to finish. If it throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
     </ol>
   </div>
 
@@ -1503,7 +1517,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       </tr>
     </tbody>
   </table>
-  <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing.</p>
+  <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing. Archive and non-git updates also copy <code>docs/</code> and <code>CHANGELOG.md</code>, so <code>/manual.pdf</code> and <code>/plugins-guide.pdf</code> stay available after an in-app update.</p>
 
   <h2>9.2 Automatic &amp; Manual Rollback</h2>
   <ul>
@@ -1542,7 +1556,7 @@ python3 -m backend.reset_password --username admin --rotate-recovery-key</code><
       <li><strong>Separate keys per client:</strong> Issue individual <strong>per-user Inference keys</strong> with limits for Open WebUI, Cline, OpenHands, and scripts so a compromised or retired client can be revoked in one click.</li>
       <li><strong>Least-privilege monitoring:</strong> Always give Homarr, Grafana, and uptime scripts the read-only <strong>Status key</strong> (<code>anvil-st-...</code>), never an Inference key or admin session cookie.</li>
       <li><strong>Keep RPC private:</strong> Restrict cluster ports <strong>TCP 50052</strong> and <strong>50070</strong> strictly to your LAN or Tailscale tailnet — never port-forward them to the public internet.</li>
-      <li><strong>Verify untrusted models &amp; plugins:</strong> Leave <strong>GGUF-Radar</strong> enabled and avoid overriding malicious warnings; prefer signed Catalogue plugins over unsigned zips.</li>
+      <li><strong>Verify untrusted models &amp; plugins:</strong> Leave <strong>GGUF-Radar</strong> enabled, run <strong>GGUF-Radar Scan</strong> on local <code>.gguf</code> files, and avoid overriding malicious warnings; prefer signed Catalogue plugins over unsigned zips.</li>
     </ul>
   </div>
 </div>
