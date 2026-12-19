@@ -7628,7 +7628,7 @@ a.btn[hidden] {
 .img2img-preview { max-width: 160px; max-height: 160px; border-radius: var(--radius-sm); border: var(--border-width) solid var(--border); object-fit: contain; }
 .img2img-source { display: grid; gap: 8px; }
 .img2img-preview-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.image-generate-bar { align-items: center; }
+.image-generate-bar { align-items: center; flex-wrap: wrap; }
 .image-options-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .image-options-grid .field-full { grid-column: 1 / -1; }
 .image-options-img2img { display: grid; gap: 8px; margin-top: 8px; }

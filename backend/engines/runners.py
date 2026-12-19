@@ -571,6 +571,8 @@ async def _generate_images_impl(
             or str(body.get("model") or "")
         )
         enabled = bool(media_settings.get_settings().get("pony_quality_tags", True))
+        if "pony_quality_tags" in body and body.get("pony_quality_tags") is not None:
+            enabled = bool(body.get("pony_quality_tags"))
         body = apply_pony_quality_tags(dict(body), model_name, enabled=enabled)
         prompt = str(body.get("prompt") or "").strip()
         if not prompt:

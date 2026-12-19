@@ -218,6 +218,7 @@ class ImageTestBody(BaseModel):
     # v1.6.1 (LDP-107): active LoRAs and CLIP skip from the LoRA picker.
     loras: list[dict] | None = Field(default=None, max_length=6)
     clip_skip: int | None = Field(default=None, ge=0, le=12)
+    pony_quality_tags: bool | None = None
 
 
 @router.post("/image/test")

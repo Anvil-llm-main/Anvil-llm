@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1b
+- **Image Generation:** **txt2img Options** and **img2img Options** are separate popups with independently saved settings. Generate uses the txt2img set when no source picture is attached, and the img2img set when one is attached.
+
 ## v1.8.1a
 - **img2img:** prompt enhancement never rewrites an edit instruction. `/v1/images/edits`, `/v1/images/generations` with a source picture, and the dashboard img2img flow send the user's prompt unchanged. Default strength is `0.45`. With no `size`, the output keeps the source picture's aspect ratio. Edit responses include `revised_prompt` and `strength` when they apply.
 - **Image Generation:** the test box keeps the prompt, optional source picture, **Generate**, and a single **Options** button. Options opens a centered modal for size, steps, CFG, seed, sampler, negative prompt, CLIP skip, txt2img prompt mode, and img2img strength / match-aspect controls.
