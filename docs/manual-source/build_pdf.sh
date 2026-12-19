@@ -2,13 +2,13 @@
 # Build the printable Anvil-LLM User Manual PDF from the HTML source.
 # Usage (from anywhere):
 #   docs/manual-source/build_pdf.sh
-#       writes docs/Anvil-LLM-User-Manual-v1.8.pdf
+#       writes docs/Anvil-LLM-User-Manual-v1.8.1.pdf
 #   docs/manual-source/build_pdf.sh /path/to/custom-output.pdf
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_HTML="$SCRIPT_DIR/anvil-user-manual.html"
-OUT_PDF="${1:-$SCRIPT_DIR/../Anvil-LLM-User-Manual-v1.8.pdf}"
+OUT_PDF="${1:-$SCRIPT_DIR/../Anvil-LLM-User-Manual-v1.8.1.pdf}"
 mkdir -p "$(dirname "$OUT_PDF")"
 OUT_PDF="$(cd "$(dirname "$OUT_PDF")" && pwd)/$(basename "$OUT_PDF")"
 

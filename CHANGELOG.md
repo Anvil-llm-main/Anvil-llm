@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1
+- **Release:** clean `v1.8.1` roll-up of `v1.8.0a`–`v1.8.0n`. Highlights: built-in **Chat** tab, GGUF-Radar scans `.gguf` files only, cluster **Worker only**, per-server thinking budget, User Manual and Plugins Guide PDFs, plugin telemetry stats, and live Usage / Avg telemetry.
+- **Library / Settings:** the GGUF-Radar action is labelled **GGUF-Radar Scan**, with a tooltip that it security-scans `.gguf` files and does not refresh folders.
+- **User Guide:** the bundled manual is updated to `v1.8.1` (`docs/Anvil-LLM-User-Manual-v1.8.1.pdf`, served at `/manual.pdf`).
+
 ## v1.8.0n
 - **GGUF-Radar:** library scans skip non-`.gguf` files (`.safetensors`, `.ckpt`, `.sft`, `.basalt`, and other image/diffusion weights) instead of flagging them as WARNING. Corrupt `.gguf` files are still scanned and flagged. The Library hides the Radar badge and Scan button on those rows.
 
