@@ -36,7 +36,15 @@ DEFAULTS: dict[str, Any] = {
     "img2img_model": "",
     # v1.8.1c: sd-cli GPU. "auto" = most free VRAM; else a GPU index such as "0" or "1".
     "image_gpu": "auto",
+    # v1.8.1d: VAE placement. auto = CPU when free VRAM is below the cutoff; gpu / cpu force it.
+    "image_vae_mode": "auto",
+    "image_vae_cpu_threshold_gb": 3.0,
 }
+
+
+VAE_MODES = ("auto", "gpu", "cpu")
+VAE_THRESHOLD_GB_MIN = 0.0
+VAE_THRESHOLD_GB_MAX = 32.0
 
 
 def _key(name: str) -> str:
@@ -59,6 +67,16 @@ def _as_int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
+def _as_float(value: Any, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if number != number:  # NaN
+        return default
+    return max(low, min(high, number))
+
+
 def get_settings() -> dict[str, Any]:
     raw = {name: config.get_setting(_key(name), None) for name in DEFAULTS}
     mode = str(raw["prompt_mode"] or DEFAULTS["prompt_mode"]).lower()
@@ -77,7 +95,19 @@ def get_settings() -> dict[str, Any]:
         "txt2img_model": str(raw["txt2img_model"] or "")[:4096],
         "img2img_model": str(raw["img2img_model"] or "")[:4096],
         "image_gpu": _as_image_gpu(raw["image_gpu"], DEFAULTS["image_gpu"]),
+        "image_vae_mode": _as_vae_mode(raw["image_vae_mode"], DEFAULTS["image_vae_mode"]),
+        "image_vae_cpu_threshold_gb": _as_float(
+            raw["image_vae_cpu_threshold_gb"],
+            DEFAULTS["image_vae_cpu_threshold_gb"],
+            VAE_THRESHOLD_GB_MIN,
+            VAE_THRESHOLD_GB_MAX,
+        ),
     }
+
+
+def _as_vae_mode(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    return text if text in VAE_MODES else default
 
 
 def _as_image_gpu(value: Any, default: str) -> str:
@@ -152,4 +182,19 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
                 pass
         else:
             raise ValueError('image_gpu must be "auto" or a GPU index.')
+    if patch.get("image_vae_mode") is not None:
+        mode = str(patch["image_vae_mode"]).strip().lower()
+        if mode not in VAE_MODES:
+            raise ValueError('image_vae_mode must be "auto", "gpu" or "cpu".')
+        config.set_setting(_key("image_vae_mode"), mode)
+    if patch.get("image_vae_cpu_threshold_gb") is not None:
+        try:
+            gb = float(patch["image_vae_cpu_threshold_gb"])
+        except (TypeError, ValueError):
+            raise ValueError("image_vae_cpu_threshold_gb must be a number of GB.") from None
+        if gb != gb or not VAE_THRESHOLD_GB_MIN <= gb <= VAE_THRESHOLD_GB_MAX:
+            raise ValueError(
+                f"image_vae_cpu_threshold_gb must be between {VAE_THRESHOLD_GB_MIN:g} and {VAE_THRESHOLD_GB_MAX:g}."
+            )
+        config.set_setting(_key("image_vae_cpu_threshold_gb"), str(gb))
     return get_settings()

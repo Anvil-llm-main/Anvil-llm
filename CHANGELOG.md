@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1d
+- **Low-VRAM VAE cutoff:** the free-VRAM threshold that moves the VAE to CPU defaults to **3 GiB** (was 8 GiB), so a card with about 5–6 GB free can run the FLUX.2 VAE on the GPU with `--vae-tiling`.
+- **VAE settings:** Image Engine settings include **VAE device** (`auto` / `gpu` / `cpu`, saved as `image_vae_mode`) and **Low-VRAM VAE cutoff (GB)** (`image_vae_cpu_threshold_gb`, default `3`, range 0–32). Auto uses the CPU VAE only when free VRAM is below the cutoff.
+- **CPU-VAE retry:** if `sd-cli` fails with a VAE or CUDA out-of-memory error and the CPU-VAE flag was not already set, Anvil logs a warning and retries that run once with `--vae-on-cpu` (or `--backend vae=cpu`).
+
 ## v1.8.1c
 - **Image Generation GPU:** `sd-cli` now sets `CUDA_VISIBLE_DEVICES` to one GPU. **Auto (most free VRAM)** is the default, so a dual-GPU host with an LLM on GPU 0 uses the free card instead of failing VAE weight preparation. Image Engine settings include a GPU dropdown (Auto plus each detected card). The choice is saved as `image_gpu` in `/api/media/settings`.
 - **Low-VRAM VAE:** when the chosen GPU has under 8 GiB free, `sd-cli` is launched with `--vae-on-cpu` (or `--backend vae=cpu` on builds that only list the newer flag) so VAE encode/decode does not OOM during weight preparation.

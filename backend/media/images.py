@@ -2,6 +2,7 @@
 
 v1.8.1c: pick the ``sd-cli`` GPU (most free VRAM, or a saved index) and keep the VAE on
 CPU when that card is tight on memory.
+v1.8.1d: VAE mode and the free-VRAM cutoff are Image Engine settings (default Auto / 3 GiB).
 """
 
 from __future__ import annotations
@@ -200,9 +201,11 @@ def image_flag(mode: Any, model_name: str) -> str:
 
 # --------------------------------------------------------------------------------------------
 # v1.8.1c: GPU pin + low-VRAM VAE for sd-cli
+# v1.8.1d: cutoff defaults to 3 GiB and is configurable in Image Engine settings
 # --------------------------------------------------------------------------------------------
-LOW_VRAM_MIB = 8 * 1024  # under 8 GiB free → keep the VAE on CPU
+LOW_VRAM_MIB = 3 * 1024  # default: under 3 GiB free → keep the VAE on CPU
 _SD_HELP: dict[str, str] = {}
+_VAE_OOM_MARKERS = ("vae", "out of memory", "failed during weight preparation")
 
 
 def list_image_gpus() -> list[dict[str, Any]]:
@@ -345,28 +348,96 @@ def _sd_cli_help(binary: Path | str | None) -> str:
     return text
 
 
+def saved_vae_mode() -> str:
+    try:
+        from backend.media import settings as media_settings
+
+        value = str(media_settings.get_settings().get("image_vae_mode") or "auto").strip().lower()
+    except Exception:  # noqa: BLE001
+        value = "auto"
+    return value if value in {"auto", "gpu", "cpu"} else "auto"
+
+
+def saved_vae_threshold_mib() -> int:
+    try:
+        from backend.media import settings as media_settings
+
+        raw = media_settings.get_settings().get("image_vae_cpu_threshold_gb")
+        gb = float(LOW_VRAM_MIB / 1024 if raw is None else raw)
+    except Exception:  # noqa: BLE001
+        gb = LOW_VRAM_MIB / 1024
+    gb = max(0.0, min(32.0, gb))
+    return int(round(gb * 1024))
+
+
+def cpu_vae_already(args: list[str] | None) -> bool:
+    """True when ``--vae-on-cpu`` or ``--backend vae=cpu`` is already on the command."""
+    items = [str(item) for item in (args or [])]
+    if "--vae-on-cpu" in items:
+        return True
+    for index, item in enumerate(items):
+        compact = item.replace(" ", "")
+        if item == "--backend" and index + 1 < len(items) and "vae=cpu" in items[index + 1].replace(" ", ""):
+            return True
+        if compact.startswith("--backend=") and "vae=cpu" in compact:
+            return True
+        if compact == "vae=cpu":
+            return True
+    return False
+
+
+def vae_oom_failure(text: str) -> bool:
+    """True when sd-cli output looks like a VAE or CUDA out-of-memory failure."""
+    lower = (text or "").lower()
+    return any(marker in lower for marker in _VAE_OOM_MARKERS)
+
+
+def cpu_vae_flag_args(
+    binary: Path | str | None,
+    extra: list[str] | None,
+    *,
+    fallback_unknown: bool = False,
+) -> list[str]:
+    """Flags that put the VAE on CPU. Empty when they are already present."""
+    flags = list(extra or [])
+    if cpu_vae_already(flags):
+        return []
+    help_text = _sd_cli_help(binary)
+    if "--vae-on-cpu" in help_text:
+        return ["--vae-on-cpu"]
+    flag_set = set(flags)
+    if "--backend" in help_text and "--backend" not in flag_set and not any(
+        str(item).startswith("--backend=") for item in flags
+    ):
+        return ["--backend", "vae=cpu"]
+    if fallback_unknown:
+        return ["--vae-on-cpu"]
+    return []
+
+
 def low_vram_vae_args(
     binary: Path | str | None,
     extra: list[str],
     free_mib: int | None,
 ) -> list[str]:
-    """``--vae-on-cpu`` when the chosen GPU has under ~8 GiB free.
+    """CPU-VAE flags from Image Engine settings.
 
-    Also applied when ``--offload-to-cpu`` is already on (FLUX.2 Klein / large
-    diffusion models) and VRAM is tight. Prefers ``--vae-on-cpu`` when ``sd-cli
-    --help`` lists it; newer builds that dropped the alias get ``--backend vae=cpu``.
-    Existing ``--diffusion-fa`` / ``--flash-attn`` flags are left alone.
+    ``auto`` (default) keeps the VAE on CPU when free VRAM is below the cutoff
+    (default 3 GiB). ``cpu`` always uses the CPU VAE. ``gpu`` leaves the VAE on
+    the GPU so a later OOM retry can move it. Prefers ``--vae-on-cpu`` when
+    ``sd-cli --help`` lists it; newer builds that dropped the alias get
+    ``--backend vae=cpu``. Existing ``--diffusion-fa`` / ``--flash-attn`` flags
+    are left alone.
     """
-    flags = set(extra or [])
-    if "--vae-on-cpu" in flags:
+    if cpu_vae_already(extra):
         return []
-    tight = free_mib is not None and int(free_mib) < LOW_VRAM_MIB
-    # --offload-to-cpu (FLUX.2 Klein / large models) still needs the VAE on CPU when VRAM is tight.
-    if not tight:
+    mode = saved_vae_mode()
+    if mode == "gpu":
         return []
-    help_text = _sd_cli_help(binary)
-    if "--vae-on-cpu" in help_text:
-        return ["--vae-on-cpu"]
-    if "--backend" in help_text and "--backend" not in flags:
-        return ["--backend", "vae=cpu"]
-    return []
+    if mode != "cpu":
+        threshold = saved_vae_threshold_mib()
+        tight = free_mib is not None and int(free_mib) < threshold
+        # --offload-to-cpu (FLUX.2 Klein / large models) still needs the VAE on CPU when VRAM is tight.
+        if not tight:
+            return []
+    return cpu_vae_flag_args(binary, extra)
