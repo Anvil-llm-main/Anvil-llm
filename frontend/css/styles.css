@@ -8421,6 +8421,8 @@ a.btn[hidden] {
 .image-params-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
 .image-timeout-field small { font-size: 0.78rem; line-height: 1.35; }
 .image-gpu-field small { font-size: 0.78rem; line-height: 1.35; }
+.image-vae-field small,
+.image-vae-threshold-field small { font-size: 0.78rem; line-height: 1.35; }
 @media (max-width: 720px) { .image-params-grid { grid-template-columns: 1fr; } }
 
 /* LDP-107: LoRA picker. */

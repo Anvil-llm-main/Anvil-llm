@@ -489,7 +489,13 @@ async def _generate_images_impl(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     from backend.engines.image_device import run_env, select_binary
-    from backend.media.images import low_vram_vae_args, resolve_image_gpu
+    from backend.media.images import (
+        cpu_vae_already,
+        cpu_vae_flag_args,
+        low_vram_vae_args,
+        resolve_image_gpu,
+        vae_oom_failure,
+    )
 
     binary = select_binary()
     gpu_choice = resolve_image_gpu()
@@ -585,7 +591,7 @@ async def _generate_images_impl(
                     extra.append(flag)
     if not binary or not model:
         raise _not_ready("image")
-    # v1.8.1c: pin sd-cli to the chosen GPU and keep the VAE on CPU when that card is tight.
+    # v1.8.1c: pin sd-cli to the chosen GPU. v1.8.1d: VAE mode / cutoff come from Image Engine settings.
     gpu_index = gpu_choice.get("index")
     gpu_free = gpu_choice.get("free_mib")
     if image_env.get("CUDA_VISIBLE_DEVICES"):
@@ -601,7 +607,7 @@ async def _generate_images_impl(
     vae_args = low_vram_vae_args(binary, extra, gpu_free if isinstance(gpu_free, int) else None)
     if vae_args:
         extra = [*extra, *vae_args]
-        vae_note = f"Low free VRAM on GPU {gpu_index}: passing {' '.join(vae_args)}"
+        vae_note = f"VAE on CPU for GPU {gpu_index}: passing {' '.join(vae_args)}"
         log.info("%s", vae_note)
         try:
             from backend.runner.manager import append_log
@@ -756,6 +762,25 @@ async def _generate_images_impl(
                 argv.extend(lora_argv)
                 argv.extend(extra)
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
+                if (code != 0 or not out.is_file()) and not cpu_vae_already(argv):
+                    fail_text = f"{_tail(err, error_chars)}\n{_tail(std_out, error_chars)}"
+                    retry_args = cpu_vae_flag_args(binary, argv, fallback_unknown=True) if vae_oom_failure(fail_text) else []
+                    if retry_args:
+                        retry_note = (
+                            f"sd-cli VAE/OOM failure; retrying once with {' '.join(retry_args)}"
+                        )
+                        log.warning("%s: %s", retry_note, fail_text.strip() or f"exit {code}")
+                        try:
+                            from backend.runner.manager import append_log
+
+                            append_log("WARN", "image", "image", retry_note)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        if out.is_file():
+                            out.unlink(missing_ok=True)
+                        argv = [*argv, *retry_args]
+                        extra = [*extra, *retry_args]
+                        code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
                 if code != 0 or not out.is_file():
                     detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
                     log.error("sd-cli failed (exit %s): %s", code, detail)

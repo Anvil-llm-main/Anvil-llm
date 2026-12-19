@@ -231,6 +231,12 @@ function applyMediaSettings(data) {
   const timeout = $("image-timeout");
   if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 5400);
   fillImageGpuSelect(mediaSettings);
+  const vaeMode = $("image-vae-mode");
+  if (vaeMode && document.activeElement !== vaeMode) vaeMode.value = mediaSettings.image_vae_mode || "auto";
+  const vaeCutoff = $("image-vae-cpu-threshold");
+  if (vaeCutoff && document.activeElement !== vaeCutoff) {
+    vaeCutoff.value = String(mediaSettings.image_vae_cpu_threshold_gb ?? 3);
+  }
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
   applySizePresets(mediaSettings.image_sizes);
@@ -1233,6 +1239,17 @@ function bind() {
   $("image-gpu")?.addEventListener("change", (event) => {
     const value = String(event.target.value || "auto");
     saveMediaSettings({ image_gpu: value }, value === "auto" ? "Image GPU: Auto (most free VRAM)." : `Image GPU: GPU ${value}.`);
+  });
+  $("image-vae-mode")?.addEventListener("change", (event) => {
+    const value = String(event.target.value || "auto");
+    const labels = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
+    saveMediaSettings({ image_vae_mode: value }, `VAE device: ${labels[value] || value}.`);
+  });
+  $("image-vae-cpu-threshold")?.addEventListener("change", (event) => {
+    const raw = Number(event.target.value);
+    const gb = Number.isFinite(raw) ? Math.max(0, Math.min(32, Math.round(raw * 2) / 2)) : 3;
+    event.target.value = String(gb);
+    saveMediaSettings({ image_vae_cpu_threshold_gb: gb }, `Low-VRAM VAE cutoff set to ${gb} GB.`);
   });
   $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
   $("image-test-btn")?.addEventListener("click", () => generateImage());
