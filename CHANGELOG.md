@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0n
+- **GGUF-Radar:** library scans skip non-`.gguf` files (`.safetensors`, `.ckpt`, `.sft`, `.basalt`, and other image/diffusion weights) instead of flagging them as WARNING. Corrupt `.gguf` files are still scanned and flagged. The Library hides the Radar badge and Scan button on those rows.
+
 ## v1.8.0m
 - **Plugins:** `ctx.status.system()` now includes each GPU's `index`, `power_w`, and `power_limit_w`. `ctx.status.servers()` now includes `pp_tps` and `active_requests` beside `tok_s`.
 

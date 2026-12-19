@@ -786,7 +786,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0m";
+    const label = data?.version ? `v${data.version}` : "v1.8.0n";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1345,6 +1345,13 @@ function fallbackInfoUrl(model) {
 /* === v1.5.0: GGUF-RADAR (MIT-credited to Root0ne/gguf-radar) === */
 const RADAR_LABELS = { CLEAN: "CLEAN", WARNING: "WARNING", MALICIOUS: "MALICIOUS", ERROR: "ERROR" };
 
+function radarApplies(model) {
+  const format = String(model?.format || "").toLowerCase();
+  if (format) return format === "gguf";
+  const name = String(model?.filename || model?.path || model?.name || "").toLowerCase();
+  return name.endsWith(".gguf");
+}
+
 function radarBadge(radar, { compact = false } = {}) {
   const badge = document.createElement("span");
   const verdict = radar?.verdict && RADAR_LABELS[radar.verdict] ? radar.verdict : "";
@@ -1430,9 +1437,10 @@ function applyRadarResults(results) {
   });
 }
 
-function radarTotalsText(totals, count) {
+function radarTotalsText(totals, count, skipped = 0) {
   const t = totals || {};
-  return `${count} model${count === 1 ? "" : "s"} scanned · ${t.CLEAN || 0} clean · ${t.WARNING || 0} warning · ${t.MALICIOUS || 0} malicious${t.ERROR ? ` · ${t.ERROR} error` : ""}`;
+  const skippedNote = skipped ? ` · ${skipped} skipped (not GGUF)` : "";
+  return `${count} model${count === 1 ? "" : "s"} scanned · ${t.CLEAN || 0} clean · ${t.WARNING || 0} warning · ${t.MALICIOUS || 0} malicious${t.ERROR ? ` · ${t.ERROR} error` : ""}${skippedNote}`;
 }
 
 async function radarScanLibrary({ force = false } = {}) {
@@ -1444,7 +1452,7 @@ async function radarScanLibrary({ force = false } = {}) {
     applyRadarResults(data?.results);
     renderLibraryTable();
     renderInstances();
-    const text = radarTotalsText(data?.totals, data?.count || 0);
+    const text = radarTotalsText(data?.totals, data?.count || 0, data?.skipped_not_gguf || 0);
     const summary = document.getElementById("radar-settings-summary");
     if (summary) summary.textContent = `Last scan: ${text}.`;
     const kind = data?.totals?.MALICIOUS ? "error" : data?.totals?.WARNING ? "warning" : "success";
@@ -1669,7 +1677,8 @@ function renderLibraryTable() {
     // v1.5.2: one pill row — capabilities, then the GGUF-Radar verdict, then LOCAL / NAS.
     const pills = makeCapabilityPills(caps);
     pills.classList.add("library-pills");
-    pills.append(radarBadge(model.radar, { compact: true }), makeLocationPill(model));
+    if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
+    pills.append(makeLocationPill(model));
     if (isDiffusionModel(model)) {
       const diffusionPill = document.createElement("span");
       diffusionPill.className = "pill diffusion-pill";
@@ -1692,8 +1701,10 @@ function renderLibraryTable() {
       paired.title = model.mmproj;
       name.append(paired);
     }
-    const radarExtra = radarDetails(model.radar, { badge: false });
-    if (radarExtra.childElementCount) name.append(radarExtra);
+    if (radarApplies(model)) {
+      const radarExtra = radarDetails(model.radar, { badge: false });
+      if (radarExtra.childElementCount) name.append(radarExtra);
+    }
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
     pillEl.className = "quant-pill";
@@ -1748,16 +1759,19 @@ function renderLibraryTable() {
     info.rel = "noopener noreferrer";
     info.textContent = "Info ↗";
     info.setAttribute("aria-label", `Model info for ${model.name}`);
-    const scan = document.createElement("button");
-    scan.type = "button";
-    scan.className = "btn btn-ghost btn-compact radar-scan-btn";
-    scan.textContent = "Scan";
-    scan.title = "Scan this file with GGUF-Radar";
-    scan.addEventListener("click", (event) => {
-      event.preventDefault();
-      radarScanModel(model);
-    });
-    actions.append(load, info, scan);
+    actions.append(load, info);
+    if (radarApplies(model)) {
+      const scan = document.createElement("button");
+      scan.type = "button";
+      scan.className = "btn btn-ghost btn-compact radar-scan-btn";
+      scan.textContent = "Scan";
+      scan.title = "Scan this file with GGUF-Radar";
+      scan.addEventListener("click", (event) => {
+        event.preventDefault();
+        radarScanModel(model);
+      });
+      actions.append(scan);
+    }
     if (canCopyToLocal(model)) {
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
@@ -1771,7 +1785,7 @@ function renderLibraryTable() {
       });
       actions.append(copyBtn);
     }
-    const verdict = model.radar?.verdict;
+    const verdict = radarApplies(model) ? model.radar?.verdict : "";
     if (verdict === "WARNING" || verdict === "MALICIOUS") {
       const sanitize = document.createElement("button");
       sanitize.type = "button";
