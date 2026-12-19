@@ -75,7 +75,12 @@ function applyOptionsModeUi() {
   if (promptBox) promptBox.hidden = img2img;
   if (imgBox) imgBox.hidden = !img2img;
   if (kicker) kicker.textContent = img2img ? "Image to image" : "Text to image";
-  if (size) size.disabled = matchSourceAspect();
+  if (size) {
+    const blank = size.querySelector('option[value=""]');
+    if (blank) blank.hidden = !img2img;
+    if (!img2img && !size.value) size.value = "512x512";
+    size.disabled = matchSourceAspect();
+  }
 }
 
 function applyPromptModeUi() {

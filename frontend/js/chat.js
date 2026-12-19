@@ -662,6 +662,9 @@ function wire() {
     if (renaming) finishRename({ save: true });
     else startRename();
   });
+  $("chat-delete")?.addEventListener("mousedown", (event) => {
+    if (renaming) event.preventDefault();
+  });
   $("chat-delete")?.addEventListener("click", () => deleteConversation(active()?.id));
   $("chat-title-input")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
