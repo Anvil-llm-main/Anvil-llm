@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1e
+- **Account menu:** tapping the top-bar user icon opens the account popover on phones as well as desktop. The menu is placed on `document.body` so the single-row mobile top bar (`overflow: hidden`) no longer clips it. It closes on outside click, Escape, or when Notifications opens.
+
 ## v1.8.1d
 - **Low-VRAM VAE cutoff:** the free-VRAM threshold that moves the VAE to CPU defaults to **3 GiB** (was 8 GiB), so a card with about 5–6 GB free can run the FLUX.2 VAE on the GPU with `--vae-tiling`.
 - **VAE settings:** Image Engine settings include **VAE device** (`auto` / `gpu` / `cpu`, saved as `image_vae_mode`) and **Low-VRAM VAE cutoff (GB)** (`image_vae_cpu_threshold_gb`, default `3`, range 0–32). Auto uses the CPU VAE only when free VRAM is below the cutoff.

@@ -2,7 +2,7 @@ import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { initLoraMarket } from "./lora_market.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.js";
-import { handleUnauthorized, initAuth } from "./auth.js";
+import { closeUserMenu, handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
@@ -786,7 +786,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.1d";
+    const label = data?.version ? `v${data.version}` : "v1.8.1e";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -9378,6 +9378,7 @@ function init() {
     formatDataSize,
     getUploadJob: () => uploadJob,
     cancelUpload: cancelActiveUpload,
+    closeUserMenu,
   });
   initCopyLocal({
     api,

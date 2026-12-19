@@ -826,6 +826,7 @@ export function openNotifications() {
   const pop = document.getElementById("notify-popover");
   const btn = document.getElementById("notify-btn");
   if (!pop || !btn) return;
+  hooks.closeUserMenu?.();
   mountPopover();
   pop.hidden = false;
   btn.setAttribute("aria-expanded", "true");

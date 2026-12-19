@@ -4636,14 +4636,17 @@ button.cap-icon[aria-pressed="false"]:hover {
 
 .user-wrap {
   position: relative;
+  flex: 0 0 auto;
 }
 
 .user-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 40;
+  position: fixed;
+  top: var(--user-top, 56px);
+  left: var(--user-left, auto);
+  right: auto;
+  z-index: 200;
   min-width: 220px;
+  max-width: calc(100vw - 16px);
   padding: 12px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
@@ -4730,8 +4733,7 @@ body.auth-locked .auth-screen {
   }
 
   .user-popover {
-    right: 0;
-    left: auto;
+    right: auto;
   }
 }
 
