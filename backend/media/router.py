@@ -28,6 +28,7 @@ class MediaSettingsBody(BaseModel):
     pony_quality_tags: bool | None = None
     txt2img_model: str | None = Field(default=None, max_length=4096)
     img2img_model: str | None = Field(default=None, max_length=4096)
+    image_gpu: str | None = Field(default=None, max_length=8)
 
 
 @router.get("/settings")
@@ -39,7 +40,16 @@ def read_media_settings() -> dict:
         {"id": item.id, "name": item.name, "model": item.model_name or Path(str(item.model or "")).name}
         for item in enhance.chat_runtimes()
     ]
-    return {**media_settings.get_settings(), "chat_servers": chat, "image_sizes": media_images.sizes_payload()}
+    payload = {
+        **media_settings.get_settings(),
+        "chat_servers": chat,
+        "image_sizes": media_images.sizes_payload(),
+        "image_gpus": media_images.list_image_gpus(),
+    }
+    choice = media_images.resolve_image_gpu()
+    payload["image_gpu_resolved"] = choice.get("index")
+    payload["image_gpu_free_mib"] = choice.get("free_mib")
+    return payload
 
 
 @router.post("/settings")

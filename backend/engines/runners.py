@@ -489,8 +489,10 @@ async def _generate_images_impl(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     from backend.engines.image_device import run_env, select_binary
+    from backend.media.images import low_vram_vae_args, resolve_image_gpu
 
     binary = select_binary()
+    gpu_choice = resolve_image_gpu()
     image_env = run_env()
     from backend.models.diffusion import is_video_model, video_rejection
 
@@ -583,6 +585,30 @@ async def _generate_images_impl(
                     extra.append(flag)
     if not binary or not model:
         raise _not_ready("image")
+    # v1.8.1c: pin sd-cli to the chosen GPU and keep the VAE on CPU when that card is tight.
+    gpu_index = gpu_choice.get("index")
+    gpu_free = gpu_choice.get("free_mib")
+    if image_env.get("CUDA_VISIBLE_DEVICES"):
+        free_text = f"{gpu_free} MiB free" if gpu_free is not None else "free VRAM unknown"
+        gpu_note = f"sd-cli GPU {gpu_index} ({free_text}), CUDA_VISIBLE_DEVICES={image_env['CUDA_VISIBLE_DEVICES']}"
+        log.info("%s", gpu_note)
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("INFO", "image", "image", gpu_note)
+        except Exception:  # noqa: BLE001
+            pass
+    vae_args = low_vram_vae_args(binary, extra, gpu_free if isinstance(gpu_free, int) else None)
+    if vae_args:
+        extra = [*extra, *vae_args]
+        vae_note = f"Low free VRAM on GPU {gpu_index}: passing {' '.join(vae_args)}"
+        log.info("%s", vae_note)
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("INFO", "image", "image", vae_note)
+        except Exception:  # noqa: BLE001
+            pass
     # v1.5.9u: Pony quality tags, applied once the resolved model name is known,
     # after any prompt rewrite, so Telegram / WebUI / OpenBot / the API all get them.
     try:
@@ -759,6 +785,7 @@ async def _generate_images_impl(
         "sampler": sampler,
         "applied_defaults": {k: profile[k] for k in ("architecture", "cfg_scale", "sampler", "steps", "hint")},
         "hint": profile.get("hint") or "",
+        **({"gpu": gpu_index, "gpu_free_mib": gpu_free} if gpu_index is not None else {}),
     }
     if strength is not None and init_flag == "--init-img":
         result["strength"] = strength

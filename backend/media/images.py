@@ -1,14 +1,24 @@
-"""v1.5.7: img2img input handling (no Pillow): decode, validate and size an init image."""
+"""v1.5.7: img2img input handling (no Pillow): decode, validate and size an init image.
+
+v1.8.1c: pick the ``sd-cli`` GPU (most free VRAM, or a saved index) and keep the VAE on
+CPU when that card is tight on memory.
+"""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import re
+import shutil
 import struct
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+
+log = logging.getLogger("anvil.image")
 
 MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 3840  # largest generated side (4K presets); init pictures are still fitted to INIT_MAX_SIDE
@@ -186,3 +196,177 @@ def image_flag(mode: Any, model_name: str) -> str:
     if REF_IMAGE_RE.search(model_name or ""):
         return "-r"
     return "--ref-image" if EDIT_MODEL_RE.search(model_name or "") else "--init-img"
+
+
+# --------------------------------------------------------------------------------------------
+# v1.8.1c: GPU pin + low-VRAM VAE for sd-cli
+# --------------------------------------------------------------------------------------------
+LOW_VRAM_MIB = 8 * 1024  # under 8 GiB free → keep the VAE on CPU
+_SD_HELP: dict[str, str] = {}
+
+
+def list_image_gpus() -> list[dict[str, Any]]:
+    """NVIDIA GPUs for the Image Engine dropdown (existing Anvil discovery)."""
+    try:
+        from backend.engines.stt_device import gpu_list
+
+        return list(gpu_list())
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def query_free_vram() -> list[tuple[int, int]]:
+    """``[(index, free_mib), ...]`` from nvidia-smi, or ``[]`` when it is missing or fails."""
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    try:
+        proc = subprocess.run(
+            [smi, "--query-gpu=index,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    rows: list[tuple[int, int]] = []
+    for line in proc.stdout.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 2:
+            continue
+        try:
+            rows.append((int(parts[0]), int(float(parts[1]))))
+        except ValueError:
+            continue
+    return rows
+
+
+def saved_image_gpu() -> str:
+    try:
+        from backend.media import settings as media_settings
+
+        value = str(media_settings.get_settings().get("image_gpu") or "auto").strip().lower()
+    except Exception:  # noqa: BLE001
+        value = "auto"
+    if value in {"", "auto"}:
+        return "auto"
+    if value.isdigit():
+        return str(int(value))
+    return "auto"
+
+
+def resolve_image_gpu() -> dict[str, Any]:
+    """Target GPU for the next ``sd-cli`` run.
+
+    ``auto`` picks the index with the most free MiB. A saved index is used as-is.
+    Falls back to the first detected GPU (or ``None``) when nvidia-smi is missing
+    or the host has a single card.
+    """
+    wanted = saved_image_gpu()
+    free_rows = query_free_vram()
+    free_map = {index: free for index, free in free_rows}
+    gpus = list_image_gpus()
+    known = [int(item["index"]) for item in gpus] or [index for index, _ in free_rows]
+
+    index: int | None = None
+    if wanted != "auto":
+        try:
+            index = int(wanted)
+        except ValueError:
+            index = None
+        if index is not None and known and index not in known:
+            index = None
+    if index is None:
+        if free_rows:
+            index = max(free_rows, key=lambda row: row[1])[0]
+        elif known:
+            index = known[0]
+        elif wanted != "auto":
+            try:
+                index = max(0, int(wanted))
+            except ValueError:
+                index = 0
+    free_mib = free_map.get(index) if index is not None else None
+    if free_mib is None and index is not None and len(free_rows) == 1 and free_rows[0][0] == index:
+        free_mib = free_rows[0][1]
+    return {
+        "mode": wanted,
+        "index": index,
+        "free_mib": free_mib,
+        "gpus": gpus,
+    }
+
+
+def sd_cli_gpu_env() -> dict[str, str]:
+    """``CUDA_VISIBLE_DEVICES`` for one ``sd-cli`` process. Empty on CPU-only hosts."""
+    try:
+        from backend.engines.image_device import cuda_available, saved_device
+    except Exception:  # noqa: BLE001
+        saved_device = lambda: ""  # noqa: E731
+        cuda_available = lambda: False  # noqa: E731
+
+    if saved_device() == "cpu":
+        return {"CUDA_VISIBLE_DEVICES": ""}
+    choice = resolve_image_gpu()
+    index = choice.get("index")
+    if index is None:
+        return {}
+    if saved_device() == "cuda" or cuda_available() or choice.get("free_mib") is not None or choice.get("gpus"):
+        env = {"CUDA_VISIBLE_DEVICES": str(int(index))}
+        free = choice.get("free_mib")
+        free_text = f"{free} MiB free" if free is not None else "free VRAM unknown"
+        log.info("sd-cli GPU %s (%s, mode %s) → CUDA_VISIBLE_DEVICES=%s", index, free_text, choice.get("mode"), index)
+        return env
+    return {}
+
+
+def _sd_cli_help(binary: Path | str | None) -> str:
+    if not binary:
+        return ""
+    key = str(binary)
+    if key in _SD_HELP:
+        return _SD_HELP[key]
+    text = ""
+    try:
+        proc = subprocess.run(
+            [key, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+    except (OSError, subprocess.TimeoutExpired):
+        text = ""
+    _SD_HELP[key] = text
+    return text
+
+
+def low_vram_vae_args(
+    binary: Path | str | None,
+    extra: list[str],
+    free_mib: int | None,
+) -> list[str]:
+    """``--vae-on-cpu`` when the chosen GPU has under ~8 GiB free.
+
+    Also applied when ``--offload-to-cpu`` is already on (FLUX.2 Klein / large
+    diffusion models) and VRAM is tight. Prefers ``--vae-on-cpu`` when ``sd-cli
+    --help`` lists it; newer builds that dropped the alias get ``--backend vae=cpu``.
+    Existing ``--diffusion-fa`` / ``--flash-attn`` flags are left alone.
+    """
+    flags = set(extra or [])
+    if "--vae-on-cpu" in flags:
+        return []
+    tight = free_mib is not None and int(free_mib) < LOW_VRAM_MIB
+    # --offload-to-cpu (FLUX.2 Klein / large models) still needs the VAE on CPU when VRAM is tight.
+    if not tight:
+        return []
+    help_text = _sd_cli_help(binary)
+    if "--vae-on-cpu" in help_text:
+        return ["--vae-on-cpu"]
+    if "--backend" in help_text and "--backend" not in flags:
+        return ["--backend", "vae=cpu"]
+    return []

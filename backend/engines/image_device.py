@@ -65,6 +65,14 @@ def saved_device() -> str:
 
 def gpu_index() -> int:
     try:
+        from backend.media.images import resolve_image_gpu
+
+        resolved = resolve_image_gpu().get("index")
+        if resolved is not None:
+            return max(0, int(resolved))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         return max(0, int(config.get_setting(KEY_GPU, "0") or 0))
     except (TypeError, ValueError):
         return 0
@@ -87,12 +95,10 @@ def select_binary() -> Path | None:
 
 
 def run_env() -> dict[str, str]:
-    device = saved_device()
-    if not device:
-        return {}
-    if device == "cpu":
-        return {"CUDA_VISIBLE_DEVICES": ""}
-    return {"CUDA_VISIBLE_DEVICES": str(gpu_index())}
+    """Pin ``sd-cli`` to one GPU. v1.8.1c: Auto picks the card with the most free VRAM."""
+    from backend.media.images import sd_cli_gpu_env
+
+    return sd_cli_gpu_env()
 
 
 def cmake_flags(device: str) -> list[str]:

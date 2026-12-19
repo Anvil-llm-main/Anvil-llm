@@ -2,6 +2,10 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1c
+- **Image Generation GPU:** `sd-cli` now sets `CUDA_VISIBLE_DEVICES` to one GPU. **Auto (most free VRAM)** is the default, so a dual-GPU host with an LLM on GPU 0 uses the free card instead of failing VAE weight preparation. Image Engine settings include a GPU dropdown (Auto plus each detected card). The choice is saved as `image_gpu` in `/api/media/settings`.
+- **Low-VRAM VAE:** when the chosen GPU has under 8 GiB free, `sd-cli` is launched with `--vae-on-cpu` (or `--backend vae=cpu` on builds that only list the newer flag) so VAE encode/decode does not OOM during weight preparation.
+
 ## v1.8.1b
 - **Image Generation:** **txt2img Options** and **img2img Options** are separate popups with independently saved settings. Generate uses the txt2img set when no source picture is attached, and the img2img set when one is attached.
 - **img2img:** Match source aspect ratio fits the long side to at most 1024 px, so a full-resolution phone photo does not launch SDXL at 1536×2048.
