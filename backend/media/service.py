@@ -36,10 +36,17 @@ async def generate(
     from backend.media.prompts import apply_negative_prompt
 
     body = apply_negative_prompt(dict(body))
+    cfg = media_settings.get_settings()
+    if not str(body.get("model") or "").strip():
+        if has_source_image(body):
+            chosen = str(cfg.get("img2img_model") or "").strip() or str(cfg.get("txt2img_model") or "").strip()
+        else:
+            chosen = str(cfg.get("txt2img_model") or "").strip()
+        if chosen:
+            body["model"] = chosen
     mode = str(prompt_mode or "original").strip().lower()
     if mode not in RENDER_MODES:
         mode = "original"
-    cfg = media_settings.get_settings()
     if not cfg["enhance_enabled"]:
         mode = "original"
     if has_source_image(body):

@@ -92,7 +92,7 @@ def classify(path: Path | str, architecture: str = "", *, legacy: bool = False) 
         return ""
     elif lower == "model.safetensors" and (file.parent / "config.json").is_file() and not _folder_role(file):
         return ""  # a Hugging Face transformers repo, not a diffusion checkpoint
-    if _VAE_NAME_RE.search(lower):
+    if _VAE_NAME_RE.search(lower) or re.search(r"flux[-_.]?2[-_.]?(?:vae|ae)", lower):
         return "vae"
     if _TEXT_ENCODER_NAME_RE.search(lower):
         return "text_encoder"
@@ -242,6 +242,7 @@ def migrate_legacy(target: Path | None = None) -> dict[str, Any]:
 # Component slots: id -> (label, sd.cpp flag, filename regex used to find it in the models dir).
 COMPONENTS: dict[str, tuple[str, str, str]] = {
     "vae_sd": ("VAE (optional, baked in)", "--vae", r"(?:^|[^a-z0-9])(?:sd|sdxl|sd15|sd-?v?1[-_.]?5)?[-_]?vae|taesd"),
+    "vae_flux2": ("FLUX.2 VAE", "--vae", r"flux[-_.]?2[-_.]?(?:vae|ae)"),
     "vae_ae": ("VAE (ae.safetensors)", "--vae", r"^ae\.(?:safetensors|sft|gguf)$|flux.*(?:^|[^a-z])vae|(?:^|[^a-z])ae[-_.]"),
     "vae_qwen": ("Qwen-Image VAE", "--vae", r"qwen[-_]?image.*vae|vae.*qwen"),
     "vae_wan": ("Wan VAE", "--vae", r"wan.*vae|vae.*wan"),
@@ -252,6 +253,7 @@ COMPONENTS: dict[str, tuple[str, str, str]] = {
     "qwen25vl": ("Qwen2.5-VL 7B text encoder", "--llm", r"qwen[-_]?2[._]?5[-_]?vl"),
     "llama31": ("Llama 3.1 8B text encoder", "--llm", r"llama[-_]?3[._]?1[-_].*8b|llama-3\.1-8b"),
     "qwen3_4b": ("Qwen3 4B text encoder", "--llm", r"qwen[-_]?3[-_]?4b"),
+    "qwen3_8b": ("Qwen3 8B text encoder", "--llm", r"qwen[-_]?3[-_]?8b"),
 }
 # Architecture label, detection regex on the file name, arch keys, and (component, required).
 ARCHITECTURES: list[tuple[str, str, tuple[str, ...], list[tuple[str, bool]]]] = [
@@ -259,6 +261,7 @@ ARCHITECTURES: list[tuple[str, str, tuple[str, ...], list[tuple[str, bool]]]] = 
     ("Z-Image", r"z[-_]image", ("z_image",), [("vae_ae", True), ("qwen3_4b", True)]),
     ("HiDream", r"hidream", ("hidream",), [("vae_ae", True), ("clip_l", True), ("clip_g", True), ("t5xxl", True), ("llama31", True)]),
     ("Chroma", r"chroma", ("chroma",), [("vae_ae", True), ("t5xxl", True)]),
+    ("FLUX.2 Klein", r"flux[-_.]?2[-_.]?klein", ("flux2_klein",), [("vae_flux2", True), ("qwen3_4b", True)]),
     ("Flux", r"flux|kontext", ("flux", "flux2"), [("vae_ae", True), ("clip_l", True), ("t5xxl", True)]),
     ("Wan", r"wan2|(?:^|[^a-z])wan[-_]", ("wan",), [("vae_wan", True), ("umt5", True)]),
     ("SD3", r"(?:^|[^a-z0-9])sd[-_]?3|stable[-_]?diffusion[-_]?3", ("sd3", "sd3.5"), [("clip_l", True), ("clip_g", True), ("t5xxl", True)]),
@@ -272,6 +275,8 @@ _SD3_BUNDLED_RE = re.compile(r"incl[-_]?clips|with[-_]?clips|all[-_]?in[-_]?one|
 def architecture_for(name: str, architecture: str = "") -> str:
     arch = str(architecture or "").lower()
     lower = Path(str(name or "")).name.lower()
+    if re.search(r"flux[-_.]?2[-_.]?klein", lower) or arch in {"flux2_klein", "flux2-klein"}:
+        return "FLUX.2 Klein"
     for label, pattern, keys, _ in ARCHITECTURES:
         if arch in keys:
             return label
@@ -296,7 +301,10 @@ def generation_defaults(name: str, architecture: str = "") -> dict[str, Any]:
     arch = architecture_for(name, architecture)
     lower = Path(str(name or "")).name.lower()
     cfg, sampler, steps, hint = STOCK_CFG, "", STOCK_STEPS, ""
-    if arch == "Flux":
+    if arch == "FLUX.2 Klein":
+        cfg, sampler, steps = 1.0, "euler", 4
+        hint = "FLUX.2 Klein: CFG 1, euler and 4 steps applied automatically"
+    elif arch == "Flux":
         if re.search(r"schnell", lower):
             cfg, sampler, steps = 1.0, "euler", 4
             hint = "Flux schnell: CFG 1, euler and 4 steps applied automatically"
@@ -337,6 +345,8 @@ def required_components(name: str, architecture: str = "") -> list[tuple[str, bo
         if arch_label == label:
             if label == "SD3" and _SD3_BUNDLED_RE.search(Path(str(name)).name):
                 return [(cid, False) for cid, _ in components]
+            if label == "FLUX.2 Klein" and re.search(r"9b", Path(str(name)).name, re.I):
+                return [("vae_flux2", True), ("qwen3_8b", True)]
             return list(components)
     return []
 
@@ -355,7 +365,7 @@ def component_for_file(name: str) -> str:
 
 # v1.5.9b: architectures whose weights are normally split (transformer + separate encoders/VAE) and
 # so load with --diffusion-model; SD 1.x / 2.x / SDXL checkpoints always load with -m.
-SPLIT_ARCHS = {"Qwen-Image", "Z-Image", "HiDream", "Chroma", "Flux", "Wan", "SD3"}
+SPLIT_ARCHS = {"Qwen-Image", "Z-Image", "HiDream", "Chroma", "Flux", "FLUX.2 Klein", "Wan", "SD3"}
 CHECKPOINT_ARCHS = {"SD1.5", "SD2", "SDXL"}
 
 

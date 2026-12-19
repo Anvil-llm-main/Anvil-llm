@@ -246,7 +246,7 @@ def test_image_header_dimensions_and_fit():
     webp = b"RIFF" + b"\0" * 4 + b"WEBPVP8X" + b"\0" * 8 + (1023).to_bytes(3, "little") + (767).to_bytes(3, "little")
     assert images.dimensions(webp) == (1024, 768)
     assert images.fit_size(640, 480) == (640, 512)
-    assert images.fit_size(4000, 3000) == (2048, 1536)
+    assert images.fit_size(4000, 3000) == (1024, 768)
     assert images.image_flag("auto", "/m/Qwen-Image-Edit-2509-Q4.gguf") == "--ref-image"
     assert images.image_flag("auto", "/m/sd_xl.safetensors") == "--init-img"
     with pytest.raises(Exception):

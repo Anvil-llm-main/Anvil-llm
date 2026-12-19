@@ -37,13 +37,13 @@ If an image server (Servers tab) is running, it serves image requests. The picke
 
 ## img2img
 
-In the test box, choose a source picture (PNG/JPEG/WebP/BMP, 20 MB max). Open **Options** to set **Strength** (default `0.45`):
+In the test box, choose a source picture (PNG/JPEG/WebP/BMP, 20 MB max). Open **img2img Options** to set **Strength** (default `0.45`). txt2img and img2img keep separate saved options:
 
 - **Subtle 0.30** stays close to your picture
 - **Balanced 0.45** is the default
 - **Creative 0.65** follows the prompt more
 
-**Match source aspect ratio** is on by default, so the output keeps the picture's shape unless you pick a size. img2img always uses your prompt as typed.
+**Match source aspect ratio** is on by default, so the output keeps the picture's shape unless you pick a size. The long side is fitted to at most 1024 px. img2img always uses your prompt as typed.
 
 API (OpenAI-style):
 
