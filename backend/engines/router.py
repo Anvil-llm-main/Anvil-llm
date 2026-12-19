@@ -219,6 +219,8 @@ class ImageTestBody(BaseModel):
     loras: list[dict] | None = Field(default=None, max_length=6)
     clip_skip: int | None = Field(default=None, ge=0, le=12)
     pony_quality_tags: bool | None = None
+    match_source_aspect: bool | None = None
+    model: str | None = Field(default=None, max_length=4096)
 
 
 @router.post("/image/test")
@@ -234,7 +236,10 @@ async def test_image(body: ImageTestBody) -> dict:
         payload.pop("strength", None)
         payload.pop("image_mode", None)
     if body.init_image and ("size" not in body.model_fields_set or not str(body.size or "").strip()):
-        payload.pop("size", None)  # img2img keeps the init image's shape unless a size was picked
+        if body.match_source_aspect is False:
+            payload["size"] = "768x768"
+        else:
+            payload.pop("size", None)  # img2img keeps the init image's shape unless a size was picked
     prompt_mode = "original" if body.init_image else body.prompt_mode
     result = await service.generate({**payload, "n": 1}, prompt_mode=prompt_mode, source="test")
     image = (result.get("data") or [{}])[0].get("b64_json") or ""

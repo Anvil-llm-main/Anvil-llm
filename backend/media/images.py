@@ -76,6 +76,7 @@ def sizes_payload() -> dict[str, Any]:
 
 _DATA_URL_RE = re.compile(r"^data:image/[a-z0-9.+-]+;base64,", re.I)
 EDIT_MODEL_RE = re.compile(r"edit|kontext", re.I)
+REF_IMAGE_RE = re.compile(r"flux[-_.]?2[-_.]?klein|kontext", re.I)
 
 
 def sniff(data: bytes) -> str:
@@ -176,10 +177,12 @@ def parse_strength(value: Any) -> float:
 
 
 def image_flag(mode: Any, model_name: str) -> str:
-    """``--init-img`` (img2img) or ``--ref-image`` (edit models such as Qwen-Image-Edit / Kontext)."""
+    """``--init-img`` (img2img), ``-r`` (FLUX.2 Klein / FLUX.1 Kontext), or ``--ref-image`` (Qwen-Image-Edit)."""
     text = str(mode or "auto").strip().lower()
     if text in {"reference", "ref", "edit"}:
-        return "--ref-image"
+        return "-r" if REF_IMAGE_RE.search(model_name or "") else "--ref-image"
     if text in {"init", "img2img"}:
         return "--init-img"
+    if REF_IMAGE_RE.search(model_name or ""):
+        return "-r"
     return "--ref-image" if EDIT_MODEL_RE.search(model_name or "") else "--init-img"

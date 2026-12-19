@@ -7,6 +7,7 @@ import base64
 import contextvars
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +25,7 @@ from fastapi import HTTPException
 
 from backend.engines import registry
 
+log = logging.getLogger("anvil.image")
 IMAGE_TIMEOUT = 5400.0  # default wait; the media setting image_timeout_seconds overrides this
 IMAGE_TIMEOUT_MAX = 7200.0  # 2 hours
 AUDIO_TIMEOUT = 300.0
@@ -498,6 +500,11 @@ async def _generate_images_impl(
         raise HTTPException(status_code=400, detail=video_rejection(requested))
     notice = ""
     server = server_override if server_override is not None else resolve_image_server(body.get("model"))
+    requested_model = str(body.get("model") or "").strip()
+    if server is not None and requested_model:
+        names = {server.id, server.name, server.model_name, server.model, Path(str(server.model or "")).name, Path(str(server.model or "")).stem}
+        if requested_model not in {name for name in names if name}:
+            server = None  # configured txt2img / img2img model is not the running image server
     if server is not None:
         from backend.runner import diffusion
 
@@ -509,6 +516,10 @@ async def _generate_images_impl(
         _, ignored = diffusion.plan_model_args(str(server.model), diffusion.settings(server))
         notice = diffusion.companion_notice(str(server.model), ignored)
         extra = diffusion.extra_args(server)
+        if re.search(r"flux[-_.]?2[-_.]?klein", model.name, re.I):
+            for flag in ("--offload-to-cpu", "--vae-tiling", "--diffusion-fa"):
+                if flag not in extra:
+                    extra.append(flag)
         if not model.is_file():
             raise HTTPException(status_code=503, detail=f"{server.name or 'Diffusion server'}: model file not found ({model}).")
     else:
@@ -516,11 +527,20 @@ async def _generate_images_impl(
         defaults = dict(_LEGACY_IMAGE_DEFAULTS)
         model = registry.find_model("image")
         model_argv = []
+        chosen = str(body.get("model") or "").strip()
+        if chosen and Path(chosen).is_file():
+            model = Path(chosen)
         if model:
             # v1.5.7: the built-in engine can carry companions too (Qwen-Image / FLUX split weights).
             from backend.runner import diffusion
 
             sd_cfg = registry.image_sd_config()
+            configured = str(registry.get_config("image").get("model") or "")
+            if str(model) != configured:
+                from backend.models.diffusion import sd_config_for
+                from backend.models.scanner import scan_all_models
+
+                sd_cfg = sd_config_for(str(model), scan_all_models())
             if is_video_model(str(model)):
                 # v1.5.9: a video model saved as the image model (picked before this check existed):
                 # fall back to the best image model in the library, and say so.
@@ -557,6 +577,10 @@ async def _generate_images_impl(
                     },
                 )
         extra = _extra("image")
+        if model and re.search(r"flux[-_.]?2[-_.]?klein", model.name, re.I):
+            for flag in ("--offload-to-cpu", "--vae-tiling", "--diffusion-fa"):
+                if flag not in extra:
+                    extra.append(flag)
     if not binary or not model:
         raise _not_ready("image")
     # v1.5.9u: Pony quality tags, applied once the resolved model name is known,
@@ -611,9 +635,12 @@ async def _generate_images_impl(
     if body.get("width") and body.get("height"):
         width, height = parse_size(f"{body['width']}x{body['height']}")
     elif init_bytes and not body.get("size"):
-        dims = media_images.dimensions(init_bytes)
-        if dims:
-            width, height = media_images.fit_size(*dims)
+        if body.get("match_source_aspect") is False:
+            width, height = 768, 768
+        else:
+            dims = media_images.dimensions(init_bytes)
+            if dims:
+                width, height = media_images.fit_size(*dims)
     from backend.models.diffusion import STOCK_CFG, STOCK_STEPS, generation_defaults
 
     # v1.5.9h: architecture-aware cfg / sampler / steps when the caller did not set them
@@ -705,6 +732,13 @@ async def _generate_images_impl(
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
                 if code != 0 or not out.is_file():
                     detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
+                    log.error("sd-cli failed (exit %s): %s", code, detail)
+                    try:
+                        from backend.runner.manager import append_log
+
+                        append_log("ERROR", "image", "image", f"sd-cli failed (exit {code}): {detail}")
+                    except Exception:  # noqa: BLE001
+                        pass
                     raise HTTPException(status_code=500, detail=f"stable-diffusion.cpp failed: {detail}")
                 images.append(base64.b64encode(out.read_bytes()).decode("ascii"))
     fmt = str(body.get("response_format") or "b64_json")
@@ -720,7 +754,7 @@ async def _generate_images_impl(
         "steps": steps,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
         "seed": seed,
-        "mode": ("edit" if init_flag == "--ref-image" else "img2img") if init_bytes else "txt2img",
+        "mode": ("edit" if init_flag in {"--ref-image", "-r"} else "img2img") if init_bytes else "txt2img",
         "cfg_scale": cfg,
         "sampler": sampler,
         "applied_defaults": {k: profile[k] for k in ("architecture", "cfg_scale", "sampler", "steps", "hint")},

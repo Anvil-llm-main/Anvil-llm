@@ -22,8 +22,8 @@ const $ = (id) => document.getElementById(id);
 const CHUNK = 8 * 1024 * 1024;
 const OPTIONS_STORE = "anvil-image-options";
 const OPTION_DEFAULTS = {
-  txt2img: { size: "512x512", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, promptMode: "original" },
-  img2img: { size: "", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, strength: "0.45", matchAspect: true },
+  txt2img: { model: "", size: "512x512", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, promptMode: "original" },
+  img2img: { model: "", size: "", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, strength: "0.45", matchAspect: true },
 };
 let imageOptions = loadImageOptions();
 const MODE_HINTS = {
@@ -90,6 +90,7 @@ function saveImageOptions() {
 
 function optionIds(kind) {
   return {
+    model: `${kind}-model`,
     size: `${kind}-size`,
     steps: `${kind}-steps`,
     cfg: `${kind}-cfg`,
@@ -106,6 +107,7 @@ function optionIds(kind) {
 function readOptionsFromForm(kind) {
   const ids = optionIds(kind);
   const next = {
+    model: $(ids.model)?.value || "",
     size: $(ids.size)?.value ?? OPTION_DEFAULTS[kind].size,
     steps: $(ids.steps)?.value || OPTION_DEFAULTS[kind].steps,
     cfg: $(ids.cfg)?.value || OPTION_DEFAULTS[kind].cfg,
@@ -128,6 +130,7 @@ function readOptionsFromForm(kind) {
 function writeOptionsToForm(kind) {
   const ids = optionIds(kind);
   const opts = imageOptions[kind] || OPTION_DEFAULTS[kind];
+  if ($(ids.model) && [...($(ids.model).options || [])].some((opt) => opt.value === String(opts.model ?? ""))) $(ids.model).value = String(opts.model ?? "");
   if ($(ids.size) && [...($(ids.size).options || [])].some((opt) => opt.value === String(opts.size ?? ""))) $(ids.size).value = String(opts.size ?? "");
   if ($(ids.steps)) $(ids.steps).value = String(opts.steps || "20");
   if ($(ids.cfg)) $(ids.cfg).value = String(opts.cfg || "7");
@@ -151,6 +154,14 @@ function writeOptionsToForm(kind) {
 function persistOptions(kind) {
   imageOptions[kind] = { ...imageOptions[kind], ...readOptionsFromForm(kind) };
   saveImageOptions();
+}
+
+async function saveOptionModel(kind) {
+  persistOptions(kind);
+  const patch = kind === "txt2img"
+    ? { txt2img_model: imageOptions.txt2img.model || "" }
+    : { img2img_model: imageOptions.img2img.model || "" };
+  await saveMediaSettings(patch);
 }
 
 function activeOptionKind() {
@@ -211,6 +222,8 @@ function applyMediaSettings(data) {
   }
   const api = $("image-api-prompt-mode");
   if (api) api.value = mediaSettings.api_prompt_mode || "original";
+  if ("txt2img_model" in mediaSettings) imageOptions.txt2img.model = mediaSettings.txt2img_model || "";
+  if ("img2img_model" in mediaSettings) imageOptions.img2img.model = mediaSettings.img2img_model || "";
   const maxMb = $("generated-max-mb");
   if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 15360);
   const maxAge = $("generated-max-age");
@@ -426,7 +439,8 @@ async function generateImage() {
   if (btn) btn.disabled = true;
   persistOptions(activeOptionKind());
   const opts = imageOptions[activeOptionKind()];
-  const size = initImage && opts.matchAspect !== false ? "" : (opts.size || (initImage ? "" : "512x512"));
+  let size = initImage && opts.matchAspect !== false ? "" : (opts.size || (initImage ? "" : "512x512"));
+  if (initImage && opts.matchAspect === false && !size) size = "768x768";
   setText("image-test-result", mode === "enhanced" ? "Rewriting the prompt, then generating… (this can take a while on CPU)" : "Generating… (this can take a while on CPU)");
   const started = Date.now();
   try {
@@ -436,6 +450,11 @@ async function generateImage() {
       seed: opts.seed, sampler: opts.sampler, negative: opts.negative,
     });
     body.pony_quality_tags = opts.pony !== false;
+    if (initImage) body.match_source_aspect = opts.matchAspect !== false;
+    const chosenModel = initImage
+      ? (imageOptions.img2img.model || imageOptions.txt2img.model || "")
+      : (imageOptions.txt2img.model || "");
+    if (chosenModel) body.model = chosenModel;
     // v1.6.1 (LDP-107): active LoRAs (sent as a list; the server adds the <lora:…> tags) and CLIP skip.
     const loras = activeLoras();
     if (loras.length) body.loras = loras;
@@ -560,6 +579,30 @@ export function modelOptionLabel(model) {
   const missing = model.missing?.length ? ` — needs ${model.missing.join(", ")}` : "";
   const arch = model.architecture && model.architecture !== "Unknown" ? ` · ${model.architecture}` : "";
   return `${model.current ? "● " : ""}${model.name} (${model.size_human || "?"})${arch}${missing}`;
+}
+
+function renderOptionModelSelects() {
+  const models = (imageModels.models || []).filter((item) => item.selectable !== false && !item.video);
+  const fill = (select, blank) => {
+    if (!select) return;
+    const keep = select.value;
+    select.replaceChildren();
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = blank;
+    select.append(empty);
+    for (const model of models) {
+      const option = document.createElement("option");
+      option.value = model.path;
+      option.textContent = modelOptionLabel(model);
+      select.append(option);
+    }
+    if ([...select.options].some((opt) => opt.value === keep)) select.value = keep;
+  };
+  fill($("txt2img-model"), "Current image model");
+  fill($("img2img-model"), "Same as txt2img");
+  writeOptionsToForm("txt2img");
+  writeOptionsToForm("img2img");
 }
 
 function renderModelSelect() {
@@ -878,6 +921,7 @@ async function loadImageModels() {
     }
     imageModels = (await ctx.api("/api/media/image-models")) || imageModels;
     renderModelSelect();
+    renderOptionModelSelects();
     const served = imageModels.served_by;
     if (imageModels.notice) {
       // v1.5.9: the saved image model is a video model — say what is used instead.
@@ -1155,6 +1199,7 @@ function bind() {
       field.addEventListener("input", () => persistOptions(kind));
     });
     $(`${kind}-cfg`)?.addEventListener("input", (event) => syncCfgReadout(event.target, `${kind}-cfg-readout`));
+    $(`${kind}-model`)?.addEventListener("change", () => saveOptionModel(kind));
   });
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
   $("image-timeout")?.addEventListener("change", (event) => {

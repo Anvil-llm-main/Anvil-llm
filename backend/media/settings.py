@@ -31,6 +31,9 @@ DEFAULTS: dict[str, Any] = {
     "image_timeout_seconds": 5400,
     # When the image model name looks like a Pony model, add quality / negative score tags.
     "pony_quality_tags": True,
+    # v1.8.1b: separate built-in models. Empty img2img_model means "same as txt2img".
+    "txt2img_model": "",
+    "img2img_model": "",
 }
 
 
@@ -69,6 +72,8 @@ def get_settings() -> dict[str, Any]:
         "generated_max_age_days": _as_int(raw["generated_max_age_days"], DEFAULTS["generated_max_age_days"], 0, MAX_AGE_DAYS),
         "image_timeout_seconds": _as_int(raw["image_timeout_seconds"], DEFAULTS["image_timeout_seconds"], 0, 7200),
         "pony_quality_tags": _as_bool(raw["pony_quality_tags"], DEFAULTS["pony_quality_tags"]),
+        "txt2img_model": str(raw["txt2img_model"] or "")[:4096],
+        "img2img_model": str(raw["img2img_model"] or "")[:4096],
     }
 
 
@@ -101,6 +106,12 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         if not 0 <= days <= MAX_AGE_DAYS:
             raise ValueError(f"generated_max_age_days must be between 0 (keep forever) and {MAX_AGE_DAYS}.")
         config.set_setting(_key("generated_max_age_days"), str(days))
+    for name in ("txt2img_model", "img2img_model"):
+        if patch.get(name) is not None:
+            value = str(patch[name] or "").strip()
+            if len(value) > 4096 or "\x00" in value:
+                raise ValueError(f"{name} is too long.")
+            config.set_setting(_key(name), value)
     if patch.get("image_timeout_seconds") is not None:
         seconds = _as_int(patch["image_timeout_seconds"], -1, -1, 7201)
         if not 0 <= seconds <= 7200:

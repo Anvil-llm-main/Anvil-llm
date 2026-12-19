@@ -2034,6 +2034,9 @@
           </div>
           <button type="button" class="btn btn-ghost btn-compact" data-close-txt2img-options aria-label="Close">Close</button>
         </header>
+        <label class="field field-full"><span>Model</span>
+          <select id="txt2img-model" aria-label="txt2img model"><option value="">Current image model</option></select>
+        </label>
         <div class="image-options-grid">
           <label class="field"><span>Size / aspect ratio</span>
             <select id="txt2img-size"><option selected>512x512</option><option>256x256</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option><option value="3840x2160">4K landscape 3840×2160 (very slow)</option><option value="2160x3840">4K portrait 2160×3840 (very slow)</option><option value="1080x1080">Instagram / Facebook square 1080×1080</option><option value="1080x1350">Instagram portrait 1080×1350</option><option value="1080x1920">TikTok / Reels / Stories 1080×1920</option><option value="1600x900">X (Twitter) post 1600×900</option><option value="1200x630">Facebook / link preview 1200×630</option></select>
@@ -2104,6 +2107,9 @@
         </div>
         <label class="check-field"><input type="checkbox" id="img2img-match-aspect" checked /><span>Match source aspect ratio</span></label>
         <p class="hint">Low strength stays close to your picture; high strength follows the prompt more. img2img always uses your prompt as typed.</p>
+        <label class="field field-full"><span>Model</span>
+          <select id="img2img-model" aria-label="img2img model"><option value="">Same as txt2img</option></select>
+        </label>
         <div class="image-options-grid">
           <label class="field"><span>Size / aspect ratio</span>
             <select id="img2img-size"><option value="">Same as source picture</option><option selected>512x512</option><option>256x256</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option><option value="3840x2160">4K landscape 3840×2160 (very slow)</option><option value="2160x3840">4K portrait 2160×3840 (very slow)</option><option value="1080x1080">Instagram / Facebook square 1080×1080</option><option value="1080x1350">Instagram portrait 1080×1350</option><option value="1080x1920">TikTok / Reels / Stories 1080×1920</option><option value="1600x900">X (Twitter) post 1600×900</option><option value="1200x630">Facebook / link preview 1200×630</option></select>
