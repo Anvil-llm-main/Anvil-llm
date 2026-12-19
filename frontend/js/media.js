@@ -56,23 +56,43 @@ export function formatBytes(bytes) {
 /* Prompt modes                                                                                */
 /* ------------------------------------------------------------------------------------------ */
 export function currentPromptMode() {
+  if (initImage) return "original";
   const enabled = $("image-enhance-enabled")?.checked !== false;
   const picked = document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
   return enabled ? picked : "original";
 }
 
+function matchSourceAspect() {
+  return Boolean(initImage) && $("img2img-match-aspect")?.checked !== false;
+}
+
+function applyOptionsModeUi() {
+  const img2img = Boolean(initImage);
+  const promptBox = $("image-prompt-mode-box");
+  const imgBox = $("image-options-img2img");
+  const kicker = $("image-options-kicker");
+  const size = $("image-test-size");
+  if (promptBox) promptBox.hidden = img2img;
+  if (imgBox) imgBox.hidden = !img2img;
+  if (kicker) kicker.textContent = img2img ? "Image to image" : "Text to image";
+  if (size) size.disabled = matchSourceAspect();
+}
+
 function applyPromptModeUi() {
   const enabled = $("image-enhance-enabled")?.checked !== false;
   document.querySelectorAll('input[name="image-prompt-mode"]').forEach((radio) => {
-    radio.disabled = !enabled && radio.value !== "original";
+    radio.disabled = Boolean(initImage) || (!enabled && radio.value !== "original");
   });
   const mode = currentPromptMode();
   const advanced = $("image-advanced-box");
-  if (advanced) advanced.hidden = mode !== "advanced";
-  const hint = enabled ? MODE_HINTS[mode] : "Prompt enhancement is off — every prompt (test box and API) is sent unchanged.";
+  if (advanced) advanced.hidden = Boolean(initImage) || mode !== "advanced";
+  const hint = initImage
+    ? "img2img sends your edit prompt unchanged."
+    : (enabled ? MODE_HINTS[mode] : "Prompt enhancement is off — every prompt (test box and API) is sent unchanged.");
   setText("image-prompt-mode-hint", hint);
   const api = $("image-api-prompt-mode");
   if (api) api.disabled = !enabled;
+  applyOptionsModeUi();
 }
 
 function applyMediaSettings(data) {
@@ -114,9 +134,10 @@ function applySizePresets(payload) {
     opt.textContent = item.note ? `${base} (${item.note})` : base;
     select.append(opt);
   }
-  const preferred = current || "512x512";
+  const preferred = current === "" ? "" : (current || "512x512");
   if ([...select.options].some((opt) => opt.value === preferred)) select.value = preferred;
   else if ([...select.options].some((opt) => opt.value === "512x512")) select.value = "512x512";
+  applyOptionsModeUi();
 }
 
 async function loadMediaSettings() {
@@ -163,20 +184,30 @@ async function rewritePrompt() {
 }
 
 /** Body for /api/engines/image/test from the test box (exported for tests). */
-export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength, cfg }) {
-  const body = { prompt, size, prompt_mode: mode };
+export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength, cfg, seed, sampler, negative }) {
+  const img2img = Boolean(init);
+  const body = { prompt, size, prompt_mode: img2img ? "original" : mode };
   const stepNum = Number(steps);
   if (Number.isFinite(stepNum) && stepNum > 0) body.steps = stepNum;
   const cfgNum = Number(cfg);
   if (cfg !== undefined && cfg !== null && String(cfg).trim() !== "" && Number.isFinite(cfgNum)) body.cfg_scale = cfgNum;
-  if (mode === "advanced") {
+  if (!img2img && mode === "advanced") {
     body.prompt = (enhanced || "").trim() || prompt;
     body.original_prompt = prompt;
   }
-  if (init) {
+  if (img2img) {
     body.init_image = init;
     body.strength = Number(strength);
+    body.prompt_mode = "original";
   }
+  if (seed !== undefined && seed !== null && String(seed).trim() !== "") {
+    const seedNum = Number(seed);
+    if (Number.isFinite(seedNum)) body.seed = seedNum;
+  }
+  const samplerName = String(sampler || "").trim();
+  if (samplerName) body.sampler = samplerName;
+  const negativePrompt = String(negative || "").trim();
+  if (negativePrompt) body.negative_prompt = negativePrompt;
   if (!body.size) delete body.size;
   return body;
 }
@@ -268,20 +299,21 @@ async function generateImage() {
     setText("image-test-result", "Type a prompt first.", "error");
     return;
   }
-  if (mode === "advanced" && !($("image-enhanced-prompt")?.value || "").trim()) {
+  if (!initImage && mode === "advanced" && !($("image-enhanced-prompt")?.value || "").trim()) {
     const rewritten = await rewritePrompt();
     if (!rewritten) return;
     setText("image-test-result", "Here's the rewritten prompt — edit it if you like, then press Generate again.", "ok");
     return;
   }
   if (btn) btn.disabled = true;
-  const size = $("image-test-size")?.value || (initImage ? "" : "512x512");
+  const size = matchSourceAspect() ? "" : ($("image-test-size")?.value || (initImage ? "" : "512x512"));
   setText("image-test-result", mode === "enhanced" ? "Rewriting the prompt, then generating… (this can take a while on CPU)" : "Generating… (this can take a while on CPU)");
   const started = Date.now();
   try {
     const body = buildImageRequest({
       mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
       init: initImage, strength: $("img2img-strength")?.value, cfg: $("image-test-cfg")?.value,
+      seed: $("image-test-seed")?.value, sampler: $("image-test-sampler")?.value, negative: $("image-test-negative")?.value,
     });
     // v1.6.1 (LDP-107): active LoRAs (sent as a list; the server adds the <lora:…> tags) and CLIP skip.
     const loras = activeLoras();
@@ -345,7 +377,12 @@ async function pickInitImage() {
   }
   const size = $("image-test-size");
   if (size) size.value = "";
-  setText("image-test-result", `Source picture: ${file.name} — Generate makes a new image from it.`, "ok");
+  const match = $("img2img-match-aspect");
+  if (match) match.checked = true;
+  const clear = $("img2img-clear");
+  if (clear) clear.hidden = false;
+  applyPromptModeUi();
+  setText("image-test-result", `Source picture: ${file.name} — Generate edits this picture.`, "ok");
 }
 
 function clearInitImage() {
@@ -357,8 +394,35 @@ function clearInitImage() {
     preview.hidden = true;
     preview.removeAttribute("src");
   }
+  const clear = $("img2img-clear");
+  if (clear) clear.hidden = true;
   const size = $("image-test-size");
-  if (size && !size.value) size.value = "512x512";
+  if (size) {
+    size.disabled = false;
+    if (!size.value) size.value = "512x512";
+  }
+  applyPromptModeUi();
+}
+
+function setStrength(value) {
+  const slider = $("img2img-strength");
+  if (!slider) return;
+  slider.value = String(value);
+  setText("img2img-strength-readout", Number(slider.value).toFixed(2));
+}
+
+function openImageOptions() {
+  const modal = $("image-options-modal");
+  if (!modal) return;
+  applyPromptModeUi();
+  modal.hidden = false;
+  modal.querySelector("select, input, textarea, button")?.focus();
+}
+
+function closeImageOptions() {
+  const modal = $("image-options-modal");
+  if (modal) modal.hidden = true;
+  $("image-options-btn")?.focus();
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -973,9 +1037,20 @@ function bind() {
   });
   $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
   $("image-test-btn")?.addEventListener("click", () => generateImage());
+  $("image-options-btn")?.addEventListener("click", () => openImageOptions());
+  $("image-options-modal")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-image-options]")) closeImageOptions();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("image-options-modal")?.hidden) closeImageOptions();
+  });
   $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));
   $("img2img-clear")?.addEventListener("click", () => clearInitImage());
   $("img2img-strength")?.addEventListener("input", (event) => setText("img2img-strength-readout", Number(event.target.value).toFixed(2)));
+  $("img2img-match-aspect")?.addEventListener("change", () => applyOptionsModeUi());
+  document.querySelectorAll("[data-strength-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => setStrength(btn.dataset.strengthPreset));
+  });
   $("image-test-cfg")?.addEventListener("input", (event) => syncCfgReadout(event.target));
   $("image-model-select")?.addEventListener("change", () => { renderRequirements(); applyArchitectureHints(); });
   $("image-model-use")?.addEventListener("click", () => useModel($("image-model-select")?.value));

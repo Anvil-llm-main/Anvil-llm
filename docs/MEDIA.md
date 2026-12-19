@@ -16,7 +16,7 @@ Enhancement uses the first running LLM server that is not an embedding server. N
 
 ### API
 
-`POST /v1/images/generations` and `POST /v1/images/edits` follow **API prompt mode** (default **Original**), so Boris, Open WebUI and other clients see no change. A single request can override it:
+`POST /v1/images/generations` follows **API prompt mode** (default **Original**) for txt2img, so Boris, Open WebUI and other clients see no change. A single txt2img request can override it. img2img and `POST /v1/images/edits` always send the prompt unchanged:
 
 ```json
 {"prompt": "a cosy workshop", "prompt_mode": "enhanced"}
@@ -37,12 +37,13 @@ If an image server (Servers tab) is running, it serves image requests. The picke
 
 ## img2img
 
-In the test box, open **Start from a picture**, choose a PNG/JPEG/WebP/BMP (20 MB max) and set **Strength**:
+In the test box, choose a source picture (PNG/JPEG/WebP/BMP, 20 MB max). Open **Options** to set **Strength** (default `0.45`):
 
-- around 0.3 stays close to your picture
-- around 0.8 mostly follows the prompt
+- **Subtle 0.30** stays close to your picture
+- **Balanced 0.45** is the default
+- **Creative 0.65** follows the prompt more
 
-With **Size = Same as source picture**, the output keeps the picture's shape, with the long side at most 1024 px.
+**Match source aspect ratio** is on by default, so the output keeps the picture's shape unless you pick a size. img2img always uses your prompt as typed.
 
 API (OpenAI-style):
 

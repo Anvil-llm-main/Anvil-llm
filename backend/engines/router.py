@@ -232,9 +232,10 @@ async def test_image(body: ImageTestBody) -> dict:
     if not body.init_image:
         payload.pop("strength", None)
         payload.pop("image_mode", None)
-    if body.init_image and "size" not in body.model_fields_set:
+    if body.init_image and ("size" not in body.model_fields_set or not str(body.size or "").strip()):
         payload.pop("size", None)  # img2img keeps the init image's shape unless a size was picked
-    result = await service.generate({**payload, "n": 1}, prompt_mode=body.prompt_mode, source="test")
+    prompt_mode = "original" if body.init_image else body.prompt_mode
+    result = await service.generate({**payload, "n": 1}, prompt_mode=prompt_mode, source="test")
     image = (result.get("data") or [{}])[0].get("b64_json") or ""
     return {**{k: v for k, v in result.items() if k != "data"}, "image": f"data:image/png;base64,{image}"}
 

@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.8.1" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.8.1a" />
   </head>
   <body>
     <div class="app">
@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.8.1</span>
+          <span class="pill version-pill" id="version-pill">v1.8.1a</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
           <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
             <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
@@ -916,14 +916,19 @@
           </section>
           <section id="view-chat" class="view" role="tabpanel" aria-labelledby="tab-chat" data-view="chat" hidden>
             <div class="chat-shell" id="chat-shell">
-              <aside class="chat-sidebar" id="chat-sidebar">
-                <div class="chat-sidebar-head">
-                  <h2>Conversations</h2>
-                  <button type="button" class="btn btn-ghost btn-compact" id="chat-sidebar-toggle" aria-expanded="true" aria-controls="chat-convo-list">Hide</button>
-                </div>
-                <div id="chat-convo-list" class="chat-convo-list" role="list"></div>
-              </aside>
               <div class="chat-main">
+                <div class="chat-convo-bar">
+                  <label class="field field-inline chat-convo-field">
+                    <span>Chat</span>
+                    <select id="chat-convo-select" aria-label="Conversations"></select>
+                  </label>
+                  <input type="text" class="chat-title-input" id="chat-title-input" maxlength="80" hidden aria-label="Chat title" />
+                  <div class="chat-convo-actions">
+                    <button type="button" class="btn btn-ghost btn-compact" id="chat-new">New Chat</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="chat-rename">Rename</button>
+                    <button type="button" class="btn btn-ghost btn-compact" id="chat-delete">Delete</button>
+                  </div>
+                </div>
                 <header class="chat-topbar">
                   <label class="field field-inline chat-model-field">
                     <span>Model</span>
@@ -935,7 +940,6 @@
                   <span class="pill" id="chat-tools-badge" title="Plugin tools">Tools</span>
                   <button type="button" class="btn btn-ghost btn-compact" id="chat-system-toggle" aria-expanded="false" aria-controls="chat-system-wrap">System prompt</button>
                   <div class="chat-topbar-actions">
-                    <button type="button" class="btn btn-ghost" id="chat-new">New Chat</button>
                     <button type="button" class="btn btn-ghost" id="chat-clear">Clear</button>
                   </div>
                 </header>
@@ -1183,7 +1187,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.8.1</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.8.1a</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1612,47 +1616,32 @@
                       <p class="hint" id="image-model-status" aria-live="polite"></p>
                     </div>
                     <div class="engine-tester">
-                      <fieldset class="prompt-mode-box" id="image-prompt-mode-box">
-                        <legend>Prompt mode</legend>
-                        <div class="segmented" role="radiogroup" aria-label="Prompt mode">
-                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="original" checked /><span>Original</span></label>
-                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="enhanced" /><span>Enhanced</span></label>
-                          <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="advanced" /><span>Advanced</span></label>
-                        </div>
-                        <label class="check-field"><input type="checkbox" id="image-enhance-enabled" checked /><span>Prompt enhancement on (off = always send my prompt unchanged)</span></label>
-                        <label class="check-field"><input type="checkbox" id="image-pony-tags" checked /><span>Auto-add Pony quality tags</span></label>
-                        <p class="hint" id="image-prompt-mode-hint">Original sends your prompt exactly as typed.</p>
-                      </fieldset>
                       <label class="field field-full"><span>Prompt</span><textarea id="image-test-prompt" rows="2" maxlength="4000">a cosy workshop anvil, warm copper light, detailed</textarea></label>
                       <div class="image-advanced-box" id="image-advanced-box" hidden>
                         <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="image-enhance-btn">Rewrite prompt</button></div>
                         <label class="field field-full"><span>Rewritten prompt — edit it, then Generate</span><textarea id="image-enhanced-prompt" rows="4" maxlength="4000" placeholder="Click Rewrite prompt and the loaded chat model writes a detailed version here."></textarea></label>
                       </div>
-                      <details class="img2img-box" id="img2img-box">
-                        <summary>Start from a picture (img2img)</summary>
-                        <div class="img2img-body">
-                          <label class="field field-full"><span>Source picture</span><input type="file" id="img2img-file" accept="image/png,image/jpeg,image/webp,image/bmp" /></label>
+                      <div class="img2img-source" id="img2img-box">
+                        <label class="field field-full"><span>Source picture (optional, img2img)</span><input type="file" id="img2img-file" accept="image/png,image/jpeg,image/webp,image/bmp" /></label>
+                        <div class="img2img-preview-row">
                           <img id="img2img-preview" class="img2img-preview" alt="Source picture" hidden />
-                          <label class="field field-slider field-full">
-                            <span class="slider-label"><span>Strength</span><output id="img2img-strength-readout" for="img2img-strength">0.75</output></span>
-                            <input type="range" id="img2img-strength" min="0.05" max="1" step="0.05" value="0.75" />
-                          </label>
-                          <p class="hint">Low strength stays close to your picture; high strength follows the prompt more. Edit models (Qwen-Image-Edit, Kontext) use the picture as a reference instead. API: <code>POST /v1/images/edits</code>.</p>
-                          <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="img2img-clear">Remove picture</button></div>
+                          <button type="button" class="btn btn-ghost btn-compact" id="img2img-clear" hidden>Remove picture</button>
                         </div>
-                      </details>
+                      </div>
+                      <div class="btn-row image-generate-bar">
+                        <button type="button" class="btn btn-accent-outline" id="image-test-btn">Generate</button>
+                        <button type="button" class="btn btn-ghost" id="image-options-btn" aria-haspopup="dialog" aria-controls="image-options-modal">Options</button>
+                      </div>
+                      <p class="hint engine-result" id="image-test-result" aria-live="polite"></p>
+                      <p class="hint image-used-prompt" id="image-used-prompt" hidden></p>
+                      <img id="image-test-preview" class="image-preview" alt="Generated image preview" hidden />
                       <details class="lora-box" id="lora-box">
                         <summary><span>LoRAs</span> <span class="pill" id="lora-active-pill">0 on</span></summary>
                         <div class="lora-body">
                           <p class="hint" id="lora-status">Loading LoRAs…</p>
-                          <p class="hint lora-pony-hint" id="lora-pony-hint" hidden>Pony model: use CLIP skip 2 and start the prompt with score tags (<code>score_9, score_8_up, score_7_up</code>). “Auto-add Pony quality tags” above does the tags for you.</p>
+                          <p class="hint lora-pony-hint" id="lora-pony-hint" hidden>Pony model: use CLIP skip 2 and start the prompt with score tags (<code>score_9, score_8_up, score_7_up</code>). “Auto-add Pony quality tags” in Options does the tags for you.</p>
                           <div class="lora-list" id="lora-list"></div>
                           <p class="hint lora-strength-hint" id="lora-strength-hint" hidden></p>
-                          <div class="lora-row-tools">
-                            <label class="field lora-clip-skip"><span>CLIP skip</span>
-                              <select id="lora-clip-skip"><option value="">Server default</option><option value="1">1</option><option value="2">2 (Pony, most anime SDXL)</option><option value="3">3</option></select>
-                            </label>
-                          </div>
                           <div class="lora-drop" id="lora-drop" tabindex="0" role="button" aria-label="Add a LoRA: drop a .safetensors file here or browse">
                             <span>Drop a <code>.safetensors</code> LoRA here, or</span>
                             <label class="btn btn-ghost btn-compact" for="lora-file">Browse…</label>
@@ -1697,29 +1686,16 @@
                           </details>
                         </div>
                       </details>
-                      <div class="auto-update-grid image-params-grid">
-                        <label class="field"><span>Size</span>
-                          <select id="image-test-size"><option value="">Same as source picture</option><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option><option value="3840x2160">4K landscape 3840×2160 (very slow)</option><option value="2160x3840">4K portrait 2160×3840 (very slow)</option><option value="1080x1080">Instagram / Facebook square 1080×1080</option><option value="1080x1350">Instagram portrait 1080×1350</option><option value="1080x1920">TikTok / Reels / Stories 1080×1920</option><option value="1600x900">X (Twitter) post 1600×900</option><option value="1200x630">Facebook / link preview 1200×630</option></select>
-                        </label>
-                        <label class="field"><span>Steps</span><input type="number" id="image-test-steps" min="1" max="150" value="20" /></label>
-                        <label class="field image-timeout-field"><span>Timeout (seconds)</span><input type="number" id="image-timeout" min="0" max="7200" step="60" value="5400" />
-                          <small class="hint">How long the tab waits for a picture. Default 5400 (90 min), 0 = no limit, max 7200. If it runs out, the picture still appears here when it finishes.</small></label>
-                      </div>
-                      <label class="field field-slider field-full">
-                        <span class="slider-label"><span>CFG</span><output id="image-test-cfg-readout" for="image-test-cfg">7</output></span>
-                        <input type="range" id="image-test-cfg" min="1" max="15" step="0.5" value="7" />
-                      </label>
-                      <p class="hint" id="image-arch-defaults" hidden></p>
-                      <div class="btn-row"><button type="button" class="btn btn-accent-outline" id="image-test-btn">Generate</button></div>
-                      <p class="hint engine-result" id="image-test-result" aria-live="polite"></p>
-                      <p class="hint image-used-prompt" id="image-used-prompt" hidden></p>
-                      <img id="image-test-preview" class="image-preview" alt="Generated image preview" hidden />
-                      <label class="field field-full"><span>API prompt mode (<code>/v1/images/generations</code>, <code>/v1/images/edits</code>)</span>
+                      <label class="field image-timeout-field"><span>Timeout (seconds)</span><input type="number" id="image-timeout" min="0" max="7200" step="60" value="5400" />
+                        <small class="hint">How long the tab waits for a picture. Default 5400 (90 min), 0 = no limit, max 7200. If it runs out, the picture still appears here when it finishes.</small></label>
+                      <label class="check-field"><input type="checkbox" id="image-enhance-enabled" checked /><span>Prompt enhancement on (off = always send my prompt unchanged)</span></label>
+                      <label class="field field-full"><span>API prompt mode (<code>/v1/images/generations</code> txt2img only)</span>
                         <select id="image-api-prompt-mode" aria-label="API prompt mode">
                           <option value="original">Original — send prompts unchanged (Open WebUI, API clients)</option>
-                          <option value="enhanced">Enhanced — rewrite API prompts with the chat model</option>
+                          <option value="enhanced">Enhanced — rewrite txt2img API prompts with the chat model</option>
                         </select>
                       </label>
+                      <p class="hint">img2img and <code>POST /v1/images/edits</code> always send your edit prompt unchanged.</p>
                     </div>
                   </section>
 
@@ -2003,7 +1979,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.8.1</span>
+            <span id="footer-version">Anvil-LLM v1.8.1a</span>
             <nav class="app-footer-links" aria-label="Footer">
               <a href="/manual.pdf" target="_blank" rel="noopener">User Manual (PDF)</a>
               <a href="/plugins-guide.pdf" target="_blank" rel="noopener">Plugins Guide (PDF)</a>
@@ -2046,6 +2022,78 @@
     </div>
     <div class="float-tip" id="float-tip" role="tooltip" hidden></div>
     <div class="menu" id="app-menu" role="menu" hidden></div>
+
+    <div class="modal" id="image-options-modal" hidden>
+      <div class="modal-backdrop" data-close-image-options></div>
+      <div class="modal-dialog modal-dialog--wide image-options-dialog" role="dialog" aria-modal="true" aria-labelledby="image-options-title">
+        <header class="modal-head">
+          <div>
+            <h2 id="image-options-title">Image options</h2>
+            <p class="card-kicker" id="image-options-kicker">Text to image</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-compact" data-close-image-options aria-label="Close">Close</button>
+        </header>
+        <div class="image-options-grid">
+          <label class="field"><span>Size / aspect ratio</span>
+            <select id="image-test-size"><option value="">Same as source picture</option><option>256x256</option><option selected>512x512</option><option>768x768</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option><option>1280x1280</option><option>1536x1536</option><option value="2048x2048">2048x2048 (slow on CPU)</option><option value="3840x2160">4K landscape 3840×2160 (very slow)</option><option value="2160x3840">4K portrait 2160×3840 (very slow)</option><option value="1080x1080">Instagram / Facebook square 1080×1080</option><option value="1080x1350">Instagram portrait 1080×1350</option><option value="1080x1920">TikTok / Reels / Stories 1080×1920</option><option value="1600x900">X (Twitter) post 1600×900</option><option value="1200x630">Facebook / link preview 1200×630</option></select>
+          </label>
+          <label class="field"><span>Steps</span><input type="number" id="image-test-steps" min="1" max="150" value="20" /></label>
+          <label class="field field-slider field-full">
+            <span class="slider-label"><span>CFG scale</span><output id="image-test-cfg-readout" for="image-test-cfg">7</output></span>
+            <input type="range" id="image-test-cfg" min="1" max="15" step="0.5" value="7" />
+          </label>
+          <label class="field"><span>Seed</span><input type="number" id="image-test-seed" min="-1" step="1" placeholder="Random" /></label>
+          <label class="field"><span>Sampler</span>
+            <select id="image-test-sampler" aria-label="Sampler">
+              <option value="">Server default</option>
+              <option value="euler">euler</option>
+              <option value="euler_a">euler_a</option>
+              <option value="heun">heun</option>
+              <option value="dpm2">dpm2</option>
+              <option value="dpm++2s_a">dpm++2s_a</option>
+              <option value="dpm++2m">dpm++2m</option>
+              <option value="dpm++2mv2">dpm++2mv2</option>
+              <option value="ipndm">ipndm</option>
+              <option value="ipndm_v">ipndm_v</option>
+              <option value="lcm">lcm</option>
+              <option value="ddim_trailing">ddim_trailing</option>
+              <option value="tcd">tcd</option>
+            </select>
+          </label>
+          <label class="field"><span>CLIP skip</span>
+            <select id="lora-clip-skip"><option value="">Server default</option><option value="1">1</option><option value="2">2 (Pony, most anime SDXL)</option><option value="3">3</option></select>
+          </label>
+          <label class="field field-full"><span>Negative prompt</span><textarea id="image-test-negative" rows="2" maxlength="2000" placeholder="Optional"></textarea></label>
+        </div>
+        <p class="hint" id="image-arch-defaults" hidden></p>
+        <fieldset class="prompt-mode-box" id="image-prompt-mode-box">
+          <legend>Prompt mode</legend>
+          <div class="segmented" role="radiogroup" aria-label="Prompt mode">
+            <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="original" checked /><span>Original</span></label>
+            <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="enhanced" /><span>Enhanced</span></label>
+            <label class="segmented-option"><input type="radio" name="image-prompt-mode" value="advanced" /><span>Advanced</span></label>
+          </div>
+          <label class="check-field"><input type="checkbox" id="image-pony-tags" checked /><span>Auto-add Pony quality tags</span></label>
+          <p class="hint" id="image-prompt-mode-hint">Original sends your prompt exactly as typed.</p>
+        </fieldset>
+        <div class="image-options-img2img" id="image-options-img2img" hidden>
+          <label class="field field-slider field-full">
+            <span class="slider-label"><span>Strength / denoise</span><output id="img2img-strength-readout" for="img2img-strength">0.45</output></span>
+            <input type="range" id="img2img-strength" min="0.05" max="1" step="0.05" value="0.45" />
+          </label>
+          <div class="btn-row image-strength-presets" role="group" aria-label="Strength presets">
+            <button type="button" class="btn btn-ghost btn-compact" data-strength-preset="0.30">Subtle 0.30</button>
+            <button type="button" class="btn btn-ghost btn-compact" data-strength-preset="0.45">Balanced 0.45</button>
+            <button type="button" class="btn btn-ghost btn-compact" data-strength-preset="0.65">Creative 0.65</button>
+          </div>
+          <label class="check-field"><input type="checkbox" id="img2img-match-aspect" checked /><span>Match source aspect ratio</span></label>
+          <p class="hint">Low strength stays close to your picture; high strength follows the prompt more. Edit models (Qwen-Image-Edit, Kontext) use the picture as a reference instead. img2img always uses your prompt as typed.</p>
+        </div>
+        <div class="modal-actions btn-row">
+          <button type="button" class="btn btn-accent-outline" data-close-image-options>Done</button>
+        </div>
+      </div>
+    </div>
 
     <div class="modal" id="browse-folder-modal" hidden>
       <div class="modal-backdrop" data-close-browse></div>
@@ -2457,6 +2505,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.8.1"></script>
+    <script type="module" src="/js/app.js?v=1.8.1a"></script>
   </body>
 </html>

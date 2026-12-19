@@ -14,7 +14,7 @@ MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 3840  # largest generated side (4K presets); init pictures are still fitted to INIT_MAX_SIDE
 INIT_MAX_SIDE = 2048
 SIZE_MULTIPLE = 64
-DEFAULT_STRENGTH = 0.75
+DEFAULT_STRENGTH = 0.45
 
 # One source of truth for Image Generation size presets (GET /v1/images/sizes
 # and the Settings test-box dropdown). Thursday's new sizes only need adding here.

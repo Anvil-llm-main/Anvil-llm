@@ -2,6 +2,11 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1a
+- **img2img:** prompt enhancement never rewrites an edit instruction. `/v1/images/edits`, `/v1/images/generations` with a source picture, and the dashboard img2img flow send the user's prompt unchanged. Default strength is `0.45`. With no `size`, the output keeps the source picture's aspect ratio. Edit responses include `revised_prompt` and `strength` when they apply.
+- **Image Generation:** the test box keeps the prompt, optional source picture, **Generate**, and a single **Options** button. Options opens a centered modal for size, steps, CFG, seed, sampler, negative prompt, CLIP skip, txt2img prompt mode, and img2img strength / match-aspect controls.
+- **Chat:** conversations use a compact dropdown with **New Chat**, **Rename**, and **Delete**. Rename saves on Enter or blur and cancels on Escape. Custom titles stay with the chat in this browser.
+
 ## v1.8.1
 - **Release:** clean `v1.8.1` roll-up of `v1.8.0a`–`v1.8.0n`. Highlights: built-in **Chat** tab, GGUF-Radar scans `.gguf` files only, cluster **Worker only**, per-server thinking budget, User Manual and Plugins Guide PDFs, plugin telemetry stats, and live Usage / Avg telemetry.
 - **Library / Settings:** the GGUF-Radar action is labelled **GGUF-Radar Scan**, with a tooltip that it security-scans `.gguf` files and does not refresh folders.

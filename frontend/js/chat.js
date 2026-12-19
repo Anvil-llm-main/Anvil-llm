@@ -24,7 +24,7 @@ function newId() {
 }
 
 function blankConversation() {
-  return { id: newId(), system: "", messages: [], updated: Date.now() };
+  return { id: newId(), title: "", system: "", messages: [], updated: Date.now() };
 }
 
 function normalizeMessage(raw) {
@@ -44,6 +44,7 @@ function normalizeConversation(raw) {
   const messages = Array.isArray(raw?.messages) ? raw.messages.map(normalizeMessage).filter(Boolean) : [];
   return {
     id: typeof raw?.id === "string" && raw.id ? raw.id : newId(),
+    title: typeof raw?.title === "string" ? raw.title.trim().slice(0, 80) : "",
     system: typeof raw?.system === "string" ? raw.system : "",
     messages,
     updated: Number(raw?.updated) || Date.now(),
@@ -83,6 +84,7 @@ function saveStore() {
     collapsed: Boolean(store.collapsed),
     conversations: store.conversations.slice(0, 40).map((item) => ({
       id: item.id,
+      title: item.title || "",
       system: item.system || "",
       updated: item.updated || Date.now(),
       messages: (item.messages || []).slice(-200).map((msg) => ({
@@ -193,9 +195,59 @@ function renderMarkdown(source) {
 }
 
 function titleOf(convo) {
+  const custom = String(convo?.title || "").replace(/\s+/g, " ").trim();
+  if (custom) return custom.length > 42 ? `${custom.slice(0, 41)}…` : custom;
   const first = (convo.messages || []).find((msg) => msg.role === "user" && String(msg.content || "").trim());
   const text = String(first?.content || "New chat").replace(/\s+/g, " ").trim();
   return text.length > 42 ? `${text.slice(0, 41)}…` : text;
+}
+
+let renaming = false;
+let renameSnapshot = "";
+
+function setRenameMode(on) {
+  renaming = Boolean(on);
+  const select = $("chat-convo-select");
+  const input = $("chat-title-input");
+  const renameBtn = $("chat-rename");
+  if (select) select.hidden = renaming;
+  if (input) input.hidden = !renaming;
+  if (renameBtn) renameBtn.textContent = renaming ? "Save" : "Rename";
+}
+
+function startRename() {
+  if (abort) {
+    toastFn?.("Stop the reply before renaming a chat.", "error");
+    return;
+  }
+  const convo = active();
+  const input = $("chat-title-input");
+  if (!convo || !input) return;
+  renameSnapshot = titleOf(convo);
+  input.value = String(convo.title || "").trim() || titleOf(convo);
+  setRenameMode(true);
+  input.focus();
+  input.select();
+}
+
+function finishRename({ save = true } = {}) {
+  if (!renaming) return;
+  const convo = active();
+  const input = $("chat-title-input");
+  if (save && convo && input) {
+    const next = String(input.value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    convo.title = next;
+    convo.updated = Date.now();
+    saveStore();
+  } else if (input) {
+    input.value = renameSnapshot;
+  }
+  setRenameMode(false);
+  renderConversations();
+}
+
+function cancelRename() {
+  finishRename({ save: false });
 }
 
 function formatStats(stats) {
@@ -284,41 +336,19 @@ function renderMessages({ stick = false } = {}) {
 }
 
 function renderConversations() {
-  const list = $("chat-convo-list");
-  if (!list) return;
+  const select = $("chat-convo-select");
+  if (!select) return;
   const current = active();
-  list.replaceChildren();
+  if (renaming) return;
+  const previous = select.value;
+  select.replaceChildren();
   for (const convo of store.conversations) {
-    const row = document.createElement("div");
-    row.className = `chat-convo${convo.id === current?.id ? " is-active" : ""}`;
-    row.setAttribute("role", "listitem");
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "chat-convo-open";
-    open.textContent = titleOf(convo);
-    open.addEventListener("click", () => selectConversation(convo.id));
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "chat-convo-delete";
-    del.textContent = "Delete";
-    del.setAttribute("aria-label", `Delete ${titleOf(convo)}`);
-    del.addEventListener("click", () => deleteConversation(convo.id));
-    row.append(open, del);
-    list.append(row);
+    const option = document.createElement("option");
+    option.value = convo.id;
+    option.textContent = titleOf(convo);
+    select.append(option);
   }
-}
-
-function applySidebar() {
-  const shell = $("chat-shell");
-  const toggle = $("chat-sidebar-toggle");
-  const list = $("chat-convo-list");
-  const collapsed = Boolean(store?.collapsed);
-  shell?.classList.toggle("is-sidebar-collapsed", collapsed);
-  if (toggle) {
-    toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    toggle.textContent = collapsed ? "Show" : "Hide";
-  }
-  if (list) list.hidden = collapsed;
+  select.value = current?.id || previous || select.options[0]?.value || "";
 }
 
 function syncSystemPrompt() {
@@ -348,6 +378,7 @@ function setStreaming(on) {
 
 function selectConversation(id) {
   if (abort) return;
+  if (renaming) finishRename({ save: true });
   store.activeId = id;
   saveStore();
   const toggle = $("chat-system-toggle");
@@ -364,6 +395,7 @@ function deleteConversation(id) {
     toastFn?.("Stop the reply before deleting a chat.", "error");
     return;
   }
+  if (renaming) cancelRename();
   const convo = store.conversations.find((item) => item.id === id);
   if (!convo) return;
   if (convo.messages.length && !window.confirm(`Delete “${titleOf(convo)}”?`)) return;
@@ -381,6 +413,7 @@ function newChat() {
     toastFn?.("Stop the reply before starting a new chat.", "error");
     return;
   }
+  if (renaming) finishRename({ save: true });
   const current = active();
   if (current && !current.messages.length && !(current.system || "").trim()) {
     $("chat-input")?.focus();
@@ -618,11 +651,29 @@ async function sendMessage() {
 function wire() {
   if (wired) return;
   wired = true;
-  $("chat-sidebar-toggle")?.addEventListener("click", () => {
-    ensureStore();
-    store.collapsed = !store.collapsed;
-    saveStore();
-    applySidebar();
+  $("chat-convo-select")?.addEventListener("change", (event) => {
+    const id = event.currentTarget.value;
+    if (id) selectConversation(id);
+  });
+  $("chat-rename")?.addEventListener("mousedown", (event) => {
+    if (renaming) event.preventDefault();
+  });
+  $("chat-rename")?.addEventListener("click", () => {
+    if (renaming) finishRename({ save: true });
+    else startRename();
+  });
+  $("chat-delete")?.addEventListener("click", () => deleteConversation(active()?.id));
+  $("chat-title-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finishRename({ save: true });
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancelRename();
+    }
+  });
+  $("chat-title-input")?.addEventListener("blur", () => {
+    if (renaming) finishRename({ save: true });
   });
   $("chat-system-toggle")?.addEventListener("click", () => {
     const wrap = $("chat-system-wrap");
@@ -707,7 +758,6 @@ export function initChat({ api, showToast } = {}) {
   toastFn = showToast || toastFn;
   ensureStore();
   wire();
-  applySidebar();
   syncSystemPrompt();
   renderConversations();
   renderMessages();
