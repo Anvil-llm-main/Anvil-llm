@@ -250,6 +250,9 @@ def system_status() -> dict:
             "vram_total": gmem.get("total_mb"),
             "temp": gpu.get("temperature_c"),
             "util": gpu.get("util_percent"),
+            "index": gpu.get("index"),
+            "power_w": gpu.get("power_w"),
+            "power_limit_w": gpu.get("power_limit_w"),
         })
     used, total = _num(mem.get("used_gb")), _num(mem.get("total_gb"))
     return {
@@ -371,10 +374,20 @@ def servers_status() -> list[dict]:
     out = []
     for item in list_runtimes():
         sid = str(item.get("id"))
+        live = stats.get(sid) or {}
+        active = live.get("active_requests")
+        if active is None:
+            active = live.get("busy_slots")
+        try:
+            active_requests = 0 if active is None else int(active)
+        except (TypeError, ValueError):
+            active_requests = 0
         out.append({
             "id": sid, "name": item.get("name"), "model": item.get("model_name") or item.get("model"),
             "state": item.get("status"), "port": item.get("port"), "kind": item.get("kind") or "llama",
-            "tok_s": (stats.get(sid) or {}).get("tokens_per_sec"),
+            "tok_s": live.get("tokens_per_sec"),
+            "pp_tps": live.get("prompt_tokens_per_sec"),
+            "active_requests": active_requests,
         })
     return out
 

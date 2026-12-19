@@ -664,6 +664,7 @@ def _live_view(item: _Instance | None, runtime: Any, now: float) -> dict[str, An
         "idle_slots": 0,
         "slot_count": 0,
         "busy": False,
+        "active_requests": 0,
     }
     if item is None:
         return hidden
@@ -746,5 +747,6 @@ def _live_view(item: _Instance | None, runtime: Any, now: float) -> dict[str, An
         "idle_slots": int(idle_slots),
         "slot_count": int(slot_count),
         "busy": bool(busy),
+        "active_requests": int(max(busy_slots, processing, 1 if busy else 0)),
     }
 
