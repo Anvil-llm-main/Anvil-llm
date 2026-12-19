@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0l
+- **Chat:** a built-in Chat tab sits between Plugins and Settings. It uses the dashboard session (`/api/chat/models` and `/api/chat/completions`) and the same chat pipeline as `/v1/chat/completions`, so Prompt Profiles, plugin tools, Active Requests, and token usage apply without an API key.
+
 ## v1.8.0k
 - **Telemetry:** Network, Prompt Processing, and Token Throughput show an Avg beside Peak and Last. Network averages every recorded sample. Prompt and token averages skip idle zeros so gaps do not drag the tok/s figure down.
 

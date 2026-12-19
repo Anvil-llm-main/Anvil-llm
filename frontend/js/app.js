@@ -14,6 +14,7 @@ import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnec
 import { initPlugins, openPlugin } from "./plugins.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, SERVER_STATS_POLL_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
+import { initChat, refreshChatModels } from "./chat.js";
 
 const VIEWS = {
   dashboard: {
@@ -39,6 +40,10 @@ const VIEWS = {
   plugins: {
     title: "Plugins",
     subtitle: "Installed plugins, the catalogue, and plugin tools.",
+  },
+  chat: {
+    title: "Chat",
+    subtitle: "Talk to a loaded model. Prompt Profiles, plugin tools, and usage tracking all apply.",
   },
   settings: {
     title: "Settings",
@@ -781,7 +786,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0k";
+    const label = data?.version ? `v${data.version}` : "v1.8.0l";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3200,6 +3205,8 @@ function switchTab(name, { updateHash = true } = {}) {
     view.hidden = view.dataset.view !== name;
   });
 
+  document.body.classList.toggle("is-chat-view", name === "chat");
+
   const meta = VIEWS[name];
   const title = document.getElementById("page-title");
   const subtitle = document.getElementById("page-subtitle");
@@ -3225,6 +3232,9 @@ function switchTab(name, { updateHash = true } = {}) {
     refreshMarketplace().catch((error) => {
       showToast(error.message || "Could not load the marketplace.", "error");
     });
+  }
+  if (name === "chat") {
+    refreshChatModels().catch(() => {});
   }
 }
 
@@ -8820,6 +8830,7 @@ function init() {
   selectedServerId = localStorage.getItem(SELECTED_KEY) || servers[0]?.id;
   persistServers();
 
+  initChat({ api, showToast });
   const initialHash = window.location.hash.replace("#", "").split("/");
   const initial = initialHash[0] || "dashboard";
   switchTab(initial, { updateHash: false });

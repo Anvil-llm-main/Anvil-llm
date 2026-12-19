@@ -298,7 +298,7 @@ from backend.auth import (
     user_from_token,
 )
 from backend.updater import router as updates_router
-from backend.runner.router import router as unified_router
+from backend.runner.router import dashboard_chat_router, router as unified_router
 from backend.radar.router import router as radar_router
 
 from backend.plugins.manager import PluginDispatchMiddleware
@@ -344,6 +344,7 @@ async def _invalid_inference_key(request, exc):
 
 
 app.include_router(unified_router, prefix="/v1")
+app.include_router(dashboard_chat_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router
