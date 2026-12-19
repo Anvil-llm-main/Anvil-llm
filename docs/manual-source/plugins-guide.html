@@ -1663,7 +1663,7 @@
     </div>
     <div class="plugin-badges">
       <span class="badge badge-free">Free</span>
-      <span class="badge badge-ver">v1.2.1</span>
+      <span class="badge badge-ver">v1.3.0</span>
       <span class="badge badge-min">Anvil 1.6.0+</span>
     </div>
   </div>
@@ -1755,6 +1755,69 @@
     </div>
   </div>
 </div>
+
+<!-- ==================== PAGE 11: HOME ASSISTANT COMPANION INTEGRATION ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 5 &middot; Home Assistant</span>
+    <div>
+      <div class="section-kicker">Companion Integration for Home Assistant</div>
+      <h1 class="section-title">Installing Anvil-LLM for Home Assistant</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Home Assistant companion integration: ha-anvil-llm -->
+<div class="callout callout-info" style="margin-top:8pt;">
+  <div class="callout-title">&#127968; Companion App: Anvil-LLM for Home Assistant (<code>ha-anvil-llm</code>)</div>
+  <p style="margin-bottom:4pt;">The <strong>Home Assistant MQTT</strong> plugin on the previous page runs inside Anvil and publishes Anvil's status to your MQTT broker (<code>anvil_llm/state</code>, per-GPU <code>anvil_llm/gpu/{index}/state</code>, per-server <code>anvil_llm/server/&lt;id&gt;/...</code> topics, plus the start/stop/model commands). <strong>Anvil-LLM for Home Assistant</strong> is a free, optional custom integration installed <em>on the Home Assistant side</em>. It reads those same topics and groups everything under one <strong>Anvil-LLM</strong> device, with UI setup, connectivity and running sensors, services for automations, and automatic discovery of servers and GPUs as they appear.</p>
+  <p style="margin-bottom:0;"><strong>Where to get it:</strong> <a style="white-space:nowrap;" href="https://github.com/Benny254565/ha-anvil-llm">https://github.com/Benny254565/ha-anvil-llm</a> &mdash; release zips are on the <a style="white-space:nowrap;" href="https://github.com/Benny254565/ha-anvil-llm/releases">Releases page</a> (latest release: <code>v1.1.0</code>).</p>
+</div>
+
+<div class="grid-2">
+  <div class="info-card">
+    <div class="info-card-title">Install with HACS (Recommended)</div>
+    <ol style="margin-bottom:0;">
+      <li>In <strong>HACS</strong>, open the three-dot menu and choose <strong>Custom repositories</strong>.</li>
+      <li>Add <code style="white-space:nowrap;">https://github.com/Benny254565/ha-anvil-llm</code> with category <strong>Integration</strong>.</li>
+      <li>Install <strong>Anvil-LLM</strong> and restart Home Assistant.</li>
+    </ol>
+  </div>
+  <div class="info-card">
+    <div class="info-card-title">Manual Install</div>
+    <ol style="margin-bottom:0;">
+      <li>Download the latest release zip from the <a style="white-space:nowrap;" href="https://github.com/Benny254565/ha-anvil-llm/releases">GitHub Releases page</a>.</li>
+      <li>Copy the <code>custom_components/anvil_llm</code> folder into your Home Assistant <code>config/custom_components/</code> directory (create <code>custom_components</code> if it doesn't exist).</li>
+      <li>Restart Home Assistant.</li>
+    </ol>
+  </div>
+</div>
+
+<h3>Add and configure the integration</h3>
+<p style="margin-bottom:3pt;"><strong>Before you start:</strong> Home Assistant 2024.6 or newer, the <strong>MQTT</strong> integration set up in Home Assistant, and Anvil's <strong>Home Assistant MQTT</strong> plugin enabled and pointing at the same broker. Then go to <strong>Settings &rarr; Devices &amp; services &rarr; Add integration &rarr; Anvil-LLM</strong> and fill in:</p>
+<table class="settings-mini compact">
+  <thead><tr><th>Field</th><th>Default</th><th>Must match in Anvil</th></tr></thead>
+  <tbody>
+    <tr><td>Name</td><td><code>Anvil-LLM</code></td><td>&ndash; (device name in Home Assistant)</td></tr>
+    <tr><td>Base topic</td><td><code>anvil_llm</code></td><td>plugin <code>base_topic</code></td></tr>
+    <tr><td>Node ID</td><td><code>anvil_llm</code></td><td>plugin <code>node_id</code></td></tr>
+    <tr><td>Discovery prefix</td><td><code>homeassistant</code></td><td>plugin <code>discovery_prefix</code></td></tr>
+  </tbody>
+</table>
+<p style="font-size:8pt;"><strong>Options</strong> (Configure on the integration) let you change the discovery prefix and add a fallback model list for the Model selector. For several Anvil hosts, add one integration entry per host, each with a distinct <code>base_topic</code> and <code>node_id</code> in Anvil.</p>
+
+<div class="grid-2">
+  <div class="info-card">
+    <div class="info-card-title">Ready-Made Dashboard</div>
+    <p><code>dashboards/anvil-llm-dashboard.yaml</code> in the repository is a ready-made view using only standard cards. Open a dashboard, choose <strong>Edit dashboard &rarr; &#8942; &rarr; Raw configuration editor</strong>, and add it under <code>views:</code>. Entity IDs assume the default name and a server called "Primary"; adjust them if yours differ.</p>
+  </div>
+  <div class="info-card">
+    <div class="info-card-title">Avoiding Duplicate Entities</div>
+    <p>Anvil's plugin also publishes MQTT discovery messages, so HA's built-in MQTT integration may create its own Anvil-LLM entities. To avoid duplicates, remove the auto-discovered Anvil-LLM device under <strong>Settings &rarr; Devices &amp; services &rarr; MQTT</strong>, or disable the duplicates you don't want in the entity registry.</p>
+  </div>
+</div>
+<p class="note-muted" style="font-size:7.6pt;">Note: plugin v1.2.1 reports only the first GPU and no per-GPU topics, so per-GPU sensors and the new host sensors (prompt speed, active requests, rolling averages, GPU count) need Home Assistant MQTT plugin <strong>v1.3.0 or newer</strong>. Don't run Anvil's Home Assistant plugin alongside Anvil's built-in MQTT bridge; they publish the same topics.</p>
 
 <!-- ==================== PAGE 11: IPMI FAN CONTROL & CRON HELPER ==================== -->
 <div class="page-break"></div>
