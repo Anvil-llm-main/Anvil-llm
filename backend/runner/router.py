@@ -644,6 +644,8 @@ async def unified_images(request: Request):
 
     body = await _json_body(request)
     mode = _api_prompt_mode(body)
+    if service.has_source_image(body):
+        mode = "original"  # img2img: never rewrite the edit instruction
     body.pop("prompt_mode", None)
     data = await service.generate(body, prompt_mode=mode, source="api")
     append_log("INFO", "v1-router", "image", f"Generated {len(data.get('data') or [])} image(s) at {data.get('size')} ({data.get('mode')}, prompt {mode})")
@@ -655,7 +657,9 @@ async def unified_image_edits(request: Request):
     """v1.5.7: img2img. OpenAI-style multipart (``image`` file + ``prompt`` [+ ``strength``,
     ``size``, ``n``, ``steps``, ``seed``, ``negative_prompt``, ``image_mode``]) or JSON with
     ``image`` as a data URL / base64. Uses stable-diffusion.cpp ``--init-img`` + ``--strength``
-    (``--ref-image`` for edit models such as Qwen-Image-Edit / Kontext)."""
+    (``--ref-image`` for edit models such as Qwen-Image-Edit / Kontext). Optional ``cfg_scale``,
+    ``sampler``, ``clip_skip`` and ``negative_prompt`` are passed through. The edit prompt is
+    never rewritten. With no ``size``, the output keeps the source picture's aspect ratio."""
     _require_enabled()
     from backend.engines.runners import parse_multipart
     from backend.media import images as media_images
@@ -672,12 +676,18 @@ async def unified_image_edits(request: Request):
             raise HTTPException(status_code=400, detail="Send the source picture as an 'image' file.")
         body: dict[str, Any] = {key: value for key, value in fields.items()}
         body["_init_image_bytes"] = image[1]
-        for key in ("n", "steps", "seed"):
+        for key in ("n", "steps", "seed", "clip_skip"):
             if body.get(key) not in (None, ""):
                 try:
                     body[key] = int(body[key])
                 except ValueError:
                     raise HTTPException(status_code=400, detail=f"{key} must be a whole number.") from None
+        for key in ("strength", "cfg_scale"):
+            if body.get(key) not in (None, ""):
+                try:
+                    body[key] = float(body[key])
+                except ValueError:
+                    raise HTTPException(status_code=400, detail=f"{key} must be a number.") from None
     else:
         try:
             import json as _json
@@ -689,12 +699,18 @@ async def unified_image_edits(request: Request):
             raise HTTPException(status_code=400, detail="Send multipart/form-data or JSON.")
         if not (body.get("image") or body.get("init_image")):
             raise HTTPException(status_code=400, detail="image is required (data URL or base64).")
-    mode = _api_prompt_mode(body)
+    # v1.8.1a: img2img never runs prompt enhancement, even when API prompt mode is Enhanced.
     body.pop("prompt_mode", None)
     body.pop("mask", None)
-    data = await service.generate(body, prompt_mode=mode, source="api")
+    data = await service.generate(body, prompt_mode="original", source="api")
     append_log("INFO", "v1-router", "image", f"Edited {len(data.get('data') or [])} image(s) at {data.get('size')} ({data.get('mode')})")
-    return JSONResponse({k: v for k, v in data.items() if k in {"created", "data", "notice"}})  # v1.5.9: notice = video-model fallback
+    payload = {k: v for k, v in data.items() if k in {"created", "data", "notice"}}  # v1.5.9: notice = video-model fallback
+    revised = data.get("prompt") or ((data.get("data") or [{}])[0] or {}).get("revised_prompt")
+    if revised:
+        payload["revised_prompt"] = revised
+    if data.get("strength") is not None:
+        payload["strength"] = data["strength"]
+    return JSONResponse(payload)
 
 
 @router.post("/audio/transcriptions")
