@@ -8420,6 +8420,7 @@ a.btn[hidden] {
 #engines-card .engine-panel[data-engine-panel="image"] .prompt-mode-box { margin: 0; padding: 8px 10px; }
 .image-params-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
 .image-timeout-field small { font-size: 0.78rem; line-height: 1.35; }
+.image-gpu-field small { font-size: 0.78rem; line-height: 1.35; }
 @media (max-width: 720px) { .image-params-grid { grid-template-columns: 1fr; } }
 
 /* LDP-107: LoRA picker. */

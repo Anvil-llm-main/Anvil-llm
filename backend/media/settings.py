@@ -34,6 +34,8 @@ DEFAULTS: dict[str, Any] = {
     # v1.8.1b: separate built-in models. Empty img2img_model means "same as txt2img".
     "txt2img_model": "",
     "img2img_model": "",
+    # v1.8.1c: sd-cli GPU. "auto" = most free VRAM; else a GPU index such as "0" or "1".
+    "image_gpu": "auto",
 }
 
 
@@ -74,7 +76,17 @@ def get_settings() -> dict[str, Any]:
         "pony_quality_tags": _as_bool(raw["pony_quality_tags"], DEFAULTS["pony_quality_tags"]),
         "txt2img_model": str(raw["txt2img_model"] or "")[:4096],
         "img2img_model": str(raw["img2img_model"] or "")[:4096],
+        "image_gpu": _as_image_gpu(raw["image_gpu"], DEFAULTS["image_gpu"]),
     }
+
+
+def _as_image_gpu(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    if text in {"", "auto"}:
+        return "auto"
+    if text.isdigit():
+        return str(int(text))
+    return default
 
 
 def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
@@ -117,4 +129,27 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         if not 0 <= seconds <= 7200:
             raise ValueError("image_timeout_seconds must be 0 (no limit) or up to 7200 (2 hours).")
         config.set_setting(_key("image_timeout_seconds"), str(seconds))
+    if patch.get("image_gpu") is not None:
+        value = str(patch["image_gpu"]).strip().lower()
+        if value in {"", "auto"}:
+            config.set_setting(_key("image_gpu"), "auto")
+        elif value.isdigit() and 0 <= int(value) <= 15:
+            index = int(value)
+            try:
+                from backend.media.images import list_image_gpus
+
+                known = [int(item["index"]) for item in list_image_gpus()]
+            except Exception:  # noqa: BLE001
+                known = []
+            if known and index not in known:
+                raise ValueError(f"GPU {index} was not found.")
+            config.set_setting(_key("image_gpu"), str(index))
+            try:
+                from backend.engines.image_device import KEY_GPU
+
+                config.set_setting(KEY_GPU, str(index))
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            raise ValueError('image_gpu must be "auto" or a GPU index.')
     return get_settings()

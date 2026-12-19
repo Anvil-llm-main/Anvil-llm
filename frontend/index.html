@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.8.1b" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.8.1c" />
   </head>
   <body>
     <div class="app">
@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.8.1b</span>
+          <span class="pill version-pill" id="version-pill">v1.8.1c</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
           <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
             <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
@@ -1187,7 +1187,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.8.1b</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.8.1c</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1689,6 +1689,12 @@
                       </details>
                       <label class="field image-timeout-field"><span>Timeout (seconds)</span><input type="number" id="image-timeout" min="0" max="7200" step="60" value="5400" />
                         <small class="hint">How long the tab waits for a picture. Default 5400 (90 min), 0 = no limit, max 7200. If it runs out, the picture still appears here when it finishes.</small></label>
+                      <label class="field field-full image-gpu-field"><span>GPU</span>
+                        <select id="image-gpu" aria-label="Image Engine GPU">
+                          <option value="auto">Auto (most free VRAM)</option>
+                        </select>
+                        <small class="hint">sd-cli uses this GPU. Auto picks the card with the most free VRAM, so a loaded LLM on GPU 0 does not starve image generation.</small>
+                      </label>
                       <label class="check-field"><input type="checkbox" id="image-enhance-enabled" checked /><span>Prompt enhancement on (off = always send my prompt unchanged)</span></label>
                       <label class="field field-full"><span>API prompt mode (<code>/v1/images/generations</code> txt2img only)</span>
                         <select id="image-api-prompt-mode" aria-label="API prompt mode">
@@ -1980,7 +1986,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.8.1b</span>
+            <span id="footer-version">Anvil-LLM v1.8.1c</span>
             <nav class="app-footer-links" aria-label="Footer">
               <a href="/manual.pdf" target="_blank" rel="noopener">User Manual (PDF)</a>
               <a href="/plugins-guide.pdf" target="_blank" rel="noopener">Plugins Guide (PDF)</a>
@@ -2560,6 +2566,6 @@
       </div>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.8.1b"></script>
+    <script type="module" src="/js/app.js?v=1.8.1c"></script>
   </body>
 </html>

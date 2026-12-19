@@ -230,6 +230,7 @@ function applyMediaSettings(data) {
   if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
   const timeout = $("image-timeout");
   if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 5400);
+  fillImageGpuSelect(mediaSettings);
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
   applySizePresets(mediaSettings.image_sizes);
@@ -259,6 +260,27 @@ function fillSizeSelect(select, sizes, { keepBlank = false } = {}) {
   const preferred = current === "" && keepBlank ? "" : (current || "512x512");
   if ([...select.options].some((opt) => opt.value === preferred)) select.value = preferred;
   else if ([...select.options].some((opt) => opt.value === "512x512")) select.value = "512x512";
+}
+
+function fillImageGpuSelect(settings) {
+  const select = $("image-gpu");
+  if (!select) return;
+  const gpus = Array.isArray(settings?.image_gpus) ? settings.image_gpus : [];
+  const wanted = String(settings?.image_gpu || "auto");
+  if (document.activeElement === select) return;
+  select.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = "Auto (most free VRAM)";
+  select.append(auto);
+  for (const gpu of gpus) {
+    const opt = document.createElement("option");
+    opt.value = String(gpu.index);
+    opt.textContent = gpu.label || `GPU ${gpu.index}`;
+    select.append(opt);
+  }
+  if ([...select.options].some((opt) => opt.value === wanted)) select.value = wanted;
+  else select.value = "auto";
 }
 
 function applySizePresets(payload) {
@@ -1207,6 +1229,10 @@ function bind() {
     const seconds = Number.isFinite(value) ? Math.max(0, Math.min(7200, Math.round(value))) : 5400;
     event.target.value = String(seconds);
     saveMediaSettings({ image_timeout_seconds: seconds }, seconds ? `Image timeout set to ${seconds}s.` : "Image timeout: wait as long as it takes.");
+  });
+  $("image-gpu")?.addEventListener("change", (event) => {
+    const value = String(event.target.value || "auto");
+    saveMediaSettings({ image_gpu: value }, value === "auto" ? "Image GPU: Auto (most free VRAM)." : `Image GPU: GPU ${value}.`);
   });
   $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
   $("image-test-btn")?.addEventListener("click", () => generateImage());
