@@ -50,6 +50,14 @@ function setText(id, text, kind = "") {
   node.dataset.kind = kind;
 }
 
+function cleanImageError(message) {
+  const text = String(message || "");
+  if (/<!DOCTYPE html>|<html[\s>]/i.test(text)) {
+    return "Image generation failed. The server returned an error page instead of the image engine message.";
+  }
+  return text || "Image generation failed.";
+}
+
 export function formatBytes(bytes) {
   const value = Number(bytes) || 0;
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -372,7 +380,7 @@ async function pollImageJob(jobId, prompt) {
         return true;
       }
       if (job.status === "error") {
-        setText("image-test-result", job.error || "Image generation failed.", "error");
+        setText("image-test-result", cleanImageError(job.error || "Image generation failed."), "error");
         return false;
       }
       setText("image-test-result", `Still generating… ${elapsed}s (the tab will show the picture when it's ready)`);
@@ -440,7 +448,7 @@ async function generateImage() {
     if (jobId || /timed out/i.test(error.message || "")) {
       if (jobId) await pollImageJob(jobId, prompt);
       else {
-        setText("image-test-result", `${error.message || "Timed out."} Watching Generated content in case the picture still finishes…`, "error");
+        setText("image-test-result", `${cleanImageError(error.message || "Timed out.")} Watching Generated content in case the picture still finishes…`, "error");
         const cap = Date.now() + 3 * 60 * 60 * 1000;
         let found = false;
         while (Date.now() < cap) {
@@ -453,10 +461,10 @@ async function generateImage() {
             break;
           }
         }
-        if (!found) setText("image-test-result", error.message || "Image generation failed.", "error");
+        if (!found) setText("image-test-result", cleanImageError(error.message || "Image generation failed."), "error");
       }
     } else {
-      setText("image-test-result", error.message || "Image generation failed.", "error");
+      setText("image-test-result", cleanImageError(error.message || "Image generation failed."), "error");
     }
   } finally {
     if (btn) btn.disabled = false;

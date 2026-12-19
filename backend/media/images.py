@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 MAX_INIT_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_SIDE = 3840  # largest generated side (4K presets); init pictures are still fitted to INIT_MAX_SIDE
-INIT_MAX_SIDE = 2048
+INIT_MAX_SIDE = 1024
 SIZE_MULTIPLE = 64
 DEFAULT_STRENGTH = 0.45
 

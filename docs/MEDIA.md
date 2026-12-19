@@ -43,7 +43,7 @@ In the test box, choose a source picture (PNG/JPEG/WebP/BMP, 20 MB max). Open **
 - **Balanced 0.45** is the default
 - **Creative 0.65** follows the prompt more
 
-**Match source aspect ratio** is on by default, so the output keeps the picture's shape unless you pick a size. img2img always uses your prompt as typed.
+**Match source aspect ratio** is on by default, so the output keeps the picture's shape unless you pick a size. The long side is fitted to at most 1024 px. img2img always uses your prompt as typed.
 
 API (OpenAI-style):
 

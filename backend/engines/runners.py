@@ -474,9 +474,9 @@ async def generate_images(
     if job.get("status") == "error":
         if job.get("_exc") is not None:
             raise job["_exc"]
-        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+        raise HTTPException(status_code=500, detail=job.get("error") or "Image generation failed.")
     if "_result" not in job:
-        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+        raise HTTPException(status_code=500, detail=job.get("error") or "Image generation failed.")
     return job["_result"]
 
 
@@ -705,7 +705,7 @@ async def _generate_images_impl(
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
                 if code != 0 or not out.is_file():
                     detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
-                    raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {detail}")
+                    raise HTTPException(status_code=500, detail=f"stable-diffusion.cpp failed: {detail}")
                 images.append(base64.b64encode(out.read_bytes()).decode("ascii"))
     fmt = str(body.get("response_format") or "b64_json")
     data = [{"b64_json": item, "revised_prompt": prompt} for item in images]

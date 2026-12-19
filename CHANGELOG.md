@@ -4,6 +4,8 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v1.8.1b
 - **Image Generation:** **txt2img Options** and **img2img Options** are separate popups with independently saved settings. Generate uses the txt2img set when no source picture is attached, and the img2img set when one is attached.
+- **img2img:** Match source aspect ratio fits the long side to at most 1024 px, so a full-resolution phone photo does not launch SDXL at 1536×2048.
+- **Image errors:** a failed `sd-cli` run returns HTTP 500 with the real error detail. If a proxy still replaces that with an HTML page, the Image Generation box shows a short message instead of the raw HTML.
 
 ## v1.8.1a
 - **img2img:** prompt enhancement never rewrites an edit instruction. `/v1/images/edits`, `/v1/images/generations` with a source picture, and the dashboard img2img flow send the user's prompt unchanged. Default strength is `0.45`. With no `size`, the output keeps the source picture's aspect ratio. Edit responses include `revised_prompt` and `strength` when they apply.
