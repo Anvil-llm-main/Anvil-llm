@@ -188,6 +188,34 @@ def thinking_disabled(runtime: ServerRuntime) -> bool:
     return (not runtime.thinking) or flags.get("Thinking") is False
 
 
+def resolved_thinking_budget(runtime: ServerRuntime) -> int:
+    """Token budget for ``--reasoning-budget``. ``-1`` means unlimited (omit the flag)."""
+    raw = getattr(runtime, "thinking_budget", None)
+    if raw is None:
+        raw = (runtime.config or {}).get("thinking_budget", -1)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return -1
+
+
+def reasoning_budget_args(runtime: ServerRuntime) -> list[str]:
+    """``--reasoning-budget`` arguments for this server.
+
+    Thinking off passes ``0`` unless extra flags already set the flag.
+    Thinking on passes a budget of ``0`` or more, and omits the flag when the
+    budget is ``-1`` so older llama.cpp builds keep their unrestricted default.
+    """
+    if _user_flags(runtime.extra_flags) & {"--reasoning-budget"}:
+        return []
+    if thinking_disabled(runtime):
+        return ["--reasoning-budget", "0"]
+    budget = resolved_thinking_budget(runtime)
+    if budget >= 0:
+        return ["--reasoning-budget", str(budget)]
+    return []
+
+
 _EMBEDDING_FLAGS = {"--embedding", "--embeddings"}
 
 
@@ -236,8 +264,7 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     runtime.mmproj_path = str(projector) if projector else ""
     if projector:
         command.extend(["--mmproj", str(projector)])
-    if thinking_disabled(runtime) and not (_user_flags(runtime.extra_flags) & {"--reasoning-budget"}):
-        command.extend(["--reasoning-budget", "0"])
+    command.extend(reasoning_budget_args(runtime))
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
     command.extend(gpu_args(runtime))
@@ -436,6 +463,15 @@ _MAIN_GPU_FLAGS = {"--main-gpu", "-mg"}
 _SPLIT_FLAGS = {"--split-mode", "-sm"}
 
 
+def _rpc_worker_only(runtime: ServerRuntime) -> bool:
+    """Worker-only mode with at least one live RPC endpoint (host GPUs stay unused)."""
+    if not list(runtime.rpc_endpoints or []):
+        return False
+    from backend.cluster.master import rpc_worker_only_enabled
+
+    return rpc_worker_only_enabled(runtime)
+
+
 def gpu_args(runtime: ServerRuntime) -> list[str]:
     """v1.5.3a: --main-gpu / --tensor-split / --split-mode from the instance's GPU settings."""
     cfg = runtime.config or {}
@@ -455,7 +491,9 @@ def gpu_args(runtime: ServerRuntime) -> list[str]:
         main_gpu = int(cfg.get("main_gpu", -1))
     except (TypeError, ValueError):
         main_gpu = -1
-    if main_gpu >= 0 and not (user & _MAIN_GPU_FLAGS):
+    # --main-gpu indexes a host GPU. Worker-only runs have none in the device list;
+    # an explicit --main-gpu / -mg in Extra flags is still appended later.
+    if main_gpu >= 0 and not (user & _MAIN_GPU_FLAGS) and not _rpc_worker_only(runtime):
         args += ["--main-gpu", str(main_gpu)]
     return args
 
@@ -465,8 +503,12 @@ def gpu_env(runtime: ServerRuntime) -> dict[str, str]:
 
     CPU-only hosts always get an empty env: setting ``CUDA_VISIBLE_DEVICES=0``
     when ``host_has_gpu()`` is false is misleading and can confuse backends.
+
+    Worker-only RPC also leaves visibility unset. Restricting
+    ``CUDA_VISIBLE_DEVICES`` (or hiding every local GPU) stops llama.cpp from
+    registering the RPC devices.
     """
-    if not host_has_gpu():
+    if not host_has_gpu() or _rpc_worker_only(runtime):
         return {}
     assignment = str(runtime.gpu_assignment or (runtime.config or {}).get("gpu_assignment") or "auto").strip().lower().replace(" ", "")
     if assignment in {"", "auto", "split", "all"}:
@@ -478,6 +520,9 @@ def gpu_env(runtime: ServerRuntime) -> dict[str, str]:
     return {"CUDA_VISIBLE_DEVICES": assignment, "HIP_VISIBLE_DEVICES": assignment, "GGML_VK_VISIBLE_DEVICES": assignment}
 
 
+_GPU_VISIBILITY = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES")
+
+
 def _env_for(binary: Path, api_key: str | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
     env.update(extra or {})
@@ -487,6 +532,19 @@ def _env_for(binary: Path, api_key: str | None = None, extra: dict[str, str] | N
         env["LLAMA_API_KEY"] = api_key
     lib_dir = str(binary.parent)
     env["LD_LIBRARY_PATH"] = lib_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    return env
+
+
+def launch_env(runtime: ServerRuntime, binary: Path, api_key: str | None = None) -> dict[str, str]:
+    """Process environment for a llama-server (or Basalt) start.
+
+    Worker-only RPC sets local GPU visibility variables to empty strings so
+    llama-server hides host GPUs and sees only the RPC worker devices (RPC0, ...).
+    """
+    env = _env_for(binary, api_key, gpu_env(runtime))
+    if _rpc_worker_only(runtime) and not (_user_flags(runtime.extra_flags) & {"--device", "-dev"}):
+        for key in _GPU_VISIBILITY:
+            env[key] = ""
     return env
 
 
@@ -620,14 +678,18 @@ def _running_text(runtime: ServerRuntime) -> str:
         return "degraded: running without " + ", ".join(skipped)
     waiting = list(getattr(runtime, "rpc_rejoin_available", None) or [])
     count = len(runtime.rpc_endpoints or [])
+    if _rpc_worker_only(runtime):
+        noun = "worker" if count == 1 else "workers"
+        base = f"Running · worker only ({count} {noun})"
+    elif count:
+        base = f"Running · split over {count} worker{'s' if count != 1 else ''}"
+    else:
+        base = "Running"
     if waiting:
         names = ", ".join(item.get("name") or item.get("id") or "worker" for item in waiting if isinstance(item, dict))
         suffix = f" · Worker back: restart to use {names}" if names else " · Worker back: restart to use it"
-        base = f"Running · split over {count} worker{'s' if count != 1 else ''}" if count else "Running"
         return base + suffix
-    if not count:
-        return "Running"
-    return f"Running · split over {count} worker{'s' if count != 1 else ''}"
+    return base
 
 
 def _make_tracker(runtime: ServerRuntime, log_file: Path, pid: int | None, log_start: int) -> Any:
@@ -756,7 +818,7 @@ class LlamaServerRunner(Runner):
                 *command,
                 stdout=out if out is not None else asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.STDOUT,
-                env=_env_for(binary, api_key, gpu_env(runtime)),
+                env=launch_env(runtime, binary, api_key),
                 start_new_session=True,
             )
         except OSError as exc:
@@ -833,7 +895,7 @@ class LlamaServerRunner(Runner):
                 *command,
                 stdout=out if out is not None else asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.STDOUT,
-                env=basalt.env_for(binary, _env_for(binary, None, gpu_env(runtime))),
+                env=basalt.env_for(binary, launch_env(runtime, binary, None)),
                 start_new_session=True,
             )
         except OSError as exc:

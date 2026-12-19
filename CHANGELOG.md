@@ -2,6 +2,53 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1
+- **Release:** clean `v1.8.1` roll-up of `v1.8.0a`–`v1.8.0n`. Highlights: built-in **Chat** tab, GGUF-Radar scans `.gguf` files only, cluster **Worker only**, per-server thinking budget, User Manual and Plugins Guide PDFs, plugin telemetry stats, and live Usage / Avg telemetry.
+- **Library / Settings:** the GGUF-Radar action is labelled **GGUF-Radar Scan**, with a tooltip that it security-scans `.gguf` files and does not refresh folders.
+- **User Guide:** the bundled manual is updated to `v1.8.1` (`docs/Anvil-LLM-User-Manual-v1.8.1.pdf`, served at `/manual.pdf`).
+
+## v1.8.0n
+- **GGUF-Radar:** library scans skip non-`.gguf` files (`.safetensors`, `.ckpt`, `.sft`, `.basalt`, and other image/diffusion weights) instead of flagging them as WARNING. Corrupt `.gguf` files are still scanned and flagged. The Library hides the Radar badge and Scan button on those rows.
+
+## v1.8.0m
+- **Plugins:** `ctx.status.system()` now includes each GPU's `index`, `power_w`, and `power_limit_w`. `ctx.status.servers()` now includes `pp_tps` and `active_requests` beside `tok_s`.
+
+## v1.8.0l
+- **Chat:** a built-in Chat tab sits between Plugins and Settings. It uses the dashboard session (`/api/chat/models` and `/api/chat/completions`) and the same chat pipeline as `/v1/chat/completions`, so Prompt Profiles, plugin tools, Active Requests, and token usage apply without an API key.
+
+## v1.8.0k
+- **Telemetry:** Network, Prompt Processing, and Token Throughput show an Avg beside Peak and Last. Network averages every recorded sample. Prompt and token averages skip idle zeros so gaps do not drag the tok/s figure down.
+
+## v1.8.0j
+- **Telemetry:** the Usage strip is a full card matching Active Requests — boxed border, muted background, and a subtle accent hover and focus state.
+
+## v1.8.0i
+- **Usage:** the Active Requests count pill uses the Anvil accent while any request is in flight. USAGE · live and the savings counter follow in-flight requests, including tokens not yet written to the database.
+
+## v1.8.0h
+- **Plugins:** `before_chat` hooks now have 45 seconds to finish (was 8), so plugins such as Context Compactor can complete LLM summaries on larger or thinking local models without being skipped.
+
+## v1.8.0g
+- **Telemetry:** plugins can publish a subtle, centered stats strip under Usage with `ctx.status.publish_stats(label, items, state=...)`. No extra permission. The pills stay while the plugin runs and disappear when it stops, is disabled, or unloads.
+
+## v1.8.0f
+- **In-app updater:** archive and non-git updates now copy `docs/` and `CHANGELOG.md`, so `/manual.pdf` and `/plugins-guide.pdf` stay available after an in-app update.
+
+## v1.8.0e
+- **Plugins Guide:** the PDF is bundled at `docs/Anvil-LLM-Plugins-Guide.pdf` and served at `/plugins-guide.pdf` (no sign-in required, including during first-run). `?download=1` saves it as `Anvil-LLM-Plugins-Guide.pdf`. The First-Run Setup Wizard and dashboard footer link it beside the User Manual. Editable HTML and the rebuild script live in `docs/manual-source/`.
+
+## v1.8.0d
+- **User Manual:** the v1.8 PDF is bundled at `docs/Anvil-LLM-User-Manual-v1.8.pdf` and served at `/manual.pdf` (no sign-in required, including during first-run). `?download=1` saves it. The First-Run Setup Wizard offers that download, and the dashboard footer links the manual for later. Editable HTML and the rebuild script live in `docs/manual-source/`.
+
+## v1.8.0c
+- **Thinking budget:** When Thinking is on, each server can stay unlimited or set a token budget (slider from 256 to 16,384, or any exact value from 1 to 131,072). A budget is passed as `--reasoning-budget N`. Unlimited (`-1`) omits the flag. Thinking off still passes `--reasoning-budget 0`.
+
+## v1.8.0b
+- **Cluster worker-only fix:** Hide host GPUs via empty `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES` / `GGML_VK_VISIBLE_DEVICES` instead of `--device RPC[host:port]`, fixing startup on newer `llama.cpp` builds where RPC devices are named `RPC0`, `RPC1`, etc.
+
+## v1.8.0a
+- Cluster: a per-server **Worker only** option places the model on the ticked workers (`--device RPC[...]`) and does not pin this machine's GPUs. If no selected worker is available, `--device` is left off and the existing unreachable policy (skip or fail) applies.
+
 ## v1.8.0
 - Auto-tune launches a short llama-server test for each candidate and keeps the best tok/s that did not run out of memory.
 - Kokoro voice browser lists the official v1 voices, with search and a language filter.

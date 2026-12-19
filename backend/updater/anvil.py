@@ -33,7 +33,7 @@ DEFAULT_BRANCH = "main"
 CACHE_NAME = "anvil-update.json"
 DAYS = ("daily", "sun", "mon", "tue", "wed", "thu", "fri", "sat")
 _WEEKDAY_TO_KEY = {0: "mon", 1: "tue", 2: "wed", 3: "thu", 4: "fri", 5: "sat", 6: "sun"}
-CODE_ENTRIES = ("backend", "frontend", "deploy", "tests", "README.md", "pyproject.toml", "requirements.txt", ".gitignore")
+CODE_ENTRIES = ("backend", "frontend", "deploy", "tests", "docs", "README.md", "CHANGELOG.md", "pyproject.toml", "requirements.txt", ".gitignore")
 PRESERVED = {"data", "models", ".venv", "venv", ".git"}
 SCHEDULE_DEFAULTS = {
     "auto_update_enabled": "false",

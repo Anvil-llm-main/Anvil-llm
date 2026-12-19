@@ -13,6 +13,7 @@ import asyncio
 import ipaddress
 import os
 import re
+import shlex
 import time
 from collections import deque
 from pathlib import Path
@@ -642,10 +643,34 @@ async def resolve_rpc_endpoints(runtime: Any) -> list[str]:
         skipped_names.append(_worker_label(skipped_item, wid))
     runtime.rpc_skipped_names = skipped_names
     if usable:
-        _log("INFO", label, "Distributed inference over RPC: " + ", ".join(runtime.rpc_endpoints))
+        where = ", ".join(runtime.rpc_endpoints)
+        if rpc_worker_only_enabled(runtime):
+            _log("INFO", label, f"Distributed inference over RPC (worker only, host GPUs unused): {where}")
+        else:
+            _log("INFO", label, "Distributed inference over RPC: " + where)
     elif skipped_names:
         _log("WARN", label, "Starting without cluster workers: " + ", ".join(skipped_names))
     return list(runtime.rpc_endpoints)
+
+
+def rpc_worker_only_enabled(runtime: Any) -> bool:
+    """True when this server should not place layers on the host GPUs."""
+    if bool(getattr(runtime, "rpc_worker_only", False)):
+        return True
+    cfg = getattr(runtime, "config", None) or {}
+    return bool(isinstance(cfg, dict) and cfg.get("rpc_worker_only"))
+
+
+def _extra_flag_names(runtime: Any) -> set[str]:
+    extra = str(getattr(runtime, "extra_flags", "") or "")
+    if not extra:
+        cfg = getattr(runtime, "config", None) or {}
+        if isinstance(cfg, dict):
+            extra = str(cfg.get("extra_flags") or "")
+    try:
+        return {part.split("=", 1)[0] for part in shlex.split(extra or "")}
+    except ValueError:
+        return set()
 
 
 def rpc_command_args(runtime: Any, binary: Path | None = None) -> list[str]:
@@ -661,6 +686,9 @@ def rpc_command_args(runtime: Any, binary: Path | None = None) -> list[str]:
             flags = None
         if flags is not None and "--rpc" not in flags:
             raise HTTPException(status_code=400, detail="This llama.cpp core was built without RPC support (--rpc). Update the core from Settings → Updates.")
+    # Worker-only mode hides host GPUs via CUDA/HIP/GGML_VK_VISIBLE_DEVICES="" in
+    # launch_env(), so llama-server sees only the worker's RPC devices (RPC0, RPC1, ...)
+    # across all llama.cpp versions without relying on --device RPC[...] naming.
     return ["--rpc", ",".join(endpoints)]
 
 

@@ -221,6 +221,17 @@ class _Status:
 
         return collector.publish_plugin_temps(self._ctx._record.id, list(entries or []))
 
+    def publish_stats(self, label: str, items: list[dict], *, state: str = "active") -> int:
+        """v1.8.0g: show a subtle stats pill under Usage on the Telemetry card.
+
+        ``items``: ``[{"value": "12", "label": "saved", "accent": True}, ...]`` (up to 6).
+        No permission check — this is display-only, so existing plugins can publish without a
+        manifest change. Stats stay until the plugin stops, is disabled, or unloads.
+        """
+        from backend.telemetry import collector
+
+        return collector.publish_plugin_stats(self._ctx._record.id, label, list(items or []), state=state)
+
 
 class _Servers:
     def __init__(self, ctx: "PluginContext") -> None:

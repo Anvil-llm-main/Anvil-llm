@@ -255,7 +255,6 @@ def live() -> dict[str, Any]:
         snap = throughput.snapshot()
         out["read_tps"] = float(snap.get("prompt_tokens_per_sec") or 0)
         out["write_tps"] = float(snap.get("tokens_per_sec") or 0)
-        out["active"] = int(snap.get("active_requests") or 0)
         for sid, st in throughput.live_stats().items():
             out["servers"][sid] = {
                 "read_tps": float(st.get("prompt_tokens_per_sec") or 0),
@@ -263,6 +262,7 @@ def live() -> dict[str, Any]:
                 "busy": bool(st.get("busy")),
             }
         rows = inflight.active()
+        out["active"] = max(int(snap.get("active_requests") or 0), len(rows))
         out["requests"] = [
             {"id": r.get("id"), "client": r.get("client"), "model": r.get("model"), "instance": r.get("instance"),
              "state": r.get("state"), "tokens": r.get("tokens"), "write_tps": r.get("tps")}
@@ -279,12 +279,17 @@ def live() -> dict[str, Any]:
 def stats() -> dict[str, Any]:
     totals = lifetime()
     prices = get_prices()
+    live_data = live()
     return {
         "totals": totals,
-        "saved": savings(totals["prompt_tokens"], totals["completion_tokens"], prices),
+        "saved": savings(
+            totals["prompt_tokens"] + int(live_data.get("inflight_read") or 0),
+            totals["completion_tokens"] + int(live_data.get("inflight_written") or 0),
+            prices,
+        ),
         "prices": prices,
         "clients": clients(),
-        "live": live(),
+        "live": live_data,
         "client_note": "Per-client counts start from v1.6.2h; lifetime totals include earlier usage.",
     }
 

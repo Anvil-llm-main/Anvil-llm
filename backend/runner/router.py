@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import time
 from pathlib import Path
@@ -29,7 +30,13 @@ def _disabled() -> HTTPException:
     return HTTPException(status_code=503, detail="Unified /v1 router is disabled in Settings")
 
 
+# Set while a dashboard Chat request uses the same handlers as /v1.
+_dashboard_chat: contextvars.ContextVar[bool] = contextvars.ContextVar("anvil_dashboard_chat", default=False)
+
+
 def _require_enabled() -> None:
+    if _dashboard_chat.get():
+        return
     if not unified_router_enabled():
         raise _disabled()
 
@@ -730,3 +737,26 @@ async def unified_fallback(full_path: str):
     if not unified_router_enabled():
         raise _disabled()
     raise HTTPException(status_code=404, detail="That /v1 route is not supported.")
+
+
+# v1.8.0l: dashboard Chat tab. Same handlers as /v1, without an inference API key.
+# Session auth is the AuthGuardMiddleware gate used by every other /api/* route.
+dashboard_chat_router = APIRouter(tags=["dashboard-chat"])
+
+
+@dashboard_chat_router.get("/api/chat/models")
+def dashboard_chat_models() -> dict:
+    token = _dashboard_chat.set(True)
+    try:
+        return list_unified_models()
+    finally:
+        _dashboard_chat.reset(token)
+
+
+@dashboard_chat_router.post("/api/chat/completions")
+async def dashboard_chat_completions(request: Request):
+    token = _dashboard_chat.set(True)
+    try:
+        return await unified_chat(request)
+    finally:
+        _dashboard_chat.reset(token)

@@ -11,9 +11,10 @@ import { initTokenUsage } from "./token_usage.js";
 import { initUsageCard } from "./usage_card.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
 import { noteConnectionLost, noteRestarting, setLoadedVersion } from "./reconnect.js";
-import { initPlugins } from "./plugins.js";
+import { initPlugins, openPlugin } from "./plugins.js";
 import { applyServerLeds, bindCollapsible, collapseAllSettingsCards, initSettingsTabs, openSettingsCard, setCardOpen } from "./settings_tabs.js";
 import { RUNTIME_SYNC_ACTIVE_MS, RUNTIME_SYNC_IDLE_MS, SERVER_STATS_POLL_MS, TELEMETRY_POLL_MS } from "./telemetry_config.js";
+import { initChat, refreshChatModels } from "./chat.js";
 
 const VIEWS = {
   dashboard: {
@@ -39,6 +40,10 @@ const VIEWS = {
   plugins: {
     title: "Plugins",
     subtitle: "Installed plugins, the catalogue, and plugin tools.",
+  },
+  chat: {
+    title: "Chat",
+    subtitle: "Talk to a loaded model. Prompt Profiles, plugin tools, and usage tracking all apply.",
   },
   settings: {
     title: "Settings",
@@ -781,7 +786,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.0";
+    const label = data?.version ? `v${data.version}` : "v1.8.1";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1291,7 +1296,10 @@ async function toggleServerCapability(server, name) {
   if (name === "Thinking") {
     server.thinking = next;
     const box = settingsOpenServerId === server.id ? document.querySelector("#instance-thinking") : null;
-    if (box) box.checked = next;
+    if (box) {
+      box.checked = next;
+      box.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
+    }
     document.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
   }
   persistServers();
@@ -1336,6 +1344,13 @@ function fallbackInfoUrl(model) {
 
 /* === v1.5.0: GGUF-RADAR (MIT-credited to Root0ne/gguf-radar) === */
 const RADAR_LABELS = { CLEAN: "CLEAN", WARNING: "WARNING", MALICIOUS: "MALICIOUS", ERROR: "ERROR" };
+
+function radarApplies(model) {
+  const format = String(model?.format || "").toLowerCase();
+  if (format) return format === "gguf";
+  const name = String(model?.filename || model?.path || model?.name || "").toLowerCase();
+  return name.endsWith(".gguf");
+}
 
 function radarBadge(radar, { compact = false } = {}) {
   const badge = document.createElement("span");
@@ -1422,9 +1437,10 @@ function applyRadarResults(results) {
   });
 }
 
-function radarTotalsText(totals, count) {
+function radarTotalsText(totals, count, skipped = 0) {
   const t = totals || {};
-  return `${count} model${count === 1 ? "" : "s"} scanned · ${t.CLEAN || 0} clean · ${t.WARNING || 0} warning · ${t.MALICIOUS || 0} malicious${t.ERROR ? ` · ${t.ERROR} error` : ""}`;
+  const skippedNote = skipped ? ` · ${skipped} skipped (not GGUF)` : "";
+  return `${count} model${count === 1 ? "" : "s"} scanned · ${t.CLEAN || 0} clean · ${t.WARNING || 0} warning · ${t.MALICIOUS || 0} malicious${t.ERROR ? ` · ${t.ERROR} error` : ""}${skippedNote}`;
 }
 
 async function radarScanLibrary({ force = false } = {}) {
@@ -1436,7 +1452,7 @@ async function radarScanLibrary({ force = false } = {}) {
     applyRadarResults(data?.results);
     renderLibraryTable();
     renderInstances();
-    const text = radarTotalsText(data?.totals, data?.count || 0);
+    const text = radarTotalsText(data?.totals, data?.count || 0, data?.skipped_not_gguf || 0);
     const summary = document.getElementById("radar-settings-summary");
     if (summary) summary.textContent = `Last scan: ${text}.`;
     const kind = data?.totals?.MALICIOUS ? "error" : data?.totals?.WARNING ? "warning" : "success";
@@ -1661,7 +1677,8 @@ function renderLibraryTable() {
     // v1.5.2: one pill row — capabilities, then the GGUF-Radar verdict, then LOCAL / NAS.
     const pills = makeCapabilityPills(caps);
     pills.classList.add("library-pills");
-    pills.append(radarBadge(model.radar, { compact: true }), makeLocationPill(model));
+    if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
+    pills.append(makeLocationPill(model));
     if (isDiffusionModel(model)) {
       const diffusionPill = document.createElement("span");
       diffusionPill.className = "pill diffusion-pill";
@@ -1684,8 +1701,10 @@ function renderLibraryTable() {
       paired.title = model.mmproj;
       name.append(paired);
     }
-    const radarExtra = radarDetails(model.radar, { badge: false });
-    if (radarExtra.childElementCount) name.append(radarExtra);
+    if (radarApplies(model)) {
+      const radarExtra = radarDetails(model.radar, { badge: false });
+      if (radarExtra.childElementCount) name.append(radarExtra);
+    }
     const quant = document.createElement("td");
     const pillEl = document.createElement("span");
     pillEl.className = "quant-pill";
@@ -1740,16 +1759,19 @@ function renderLibraryTable() {
     info.rel = "noopener noreferrer";
     info.textContent = "Info ↗";
     info.setAttribute("aria-label", `Model info for ${model.name}`);
-    const scan = document.createElement("button");
-    scan.type = "button";
-    scan.className = "btn btn-ghost btn-compact radar-scan-btn";
-    scan.textContent = "Scan";
-    scan.title = "Scan this file with GGUF-Radar";
-    scan.addEventListener("click", (event) => {
-      event.preventDefault();
-      radarScanModel(model);
-    });
-    actions.append(load, info, scan);
+    actions.append(load, info);
+    if (radarApplies(model)) {
+      const scan = document.createElement("button");
+      scan.type = "button";
+      scan.className = "btn btn-ghost btn-compact radar-scan-btn";
+      scan.textContent = "Scan";
+      scan.title = "Scan this file with GGUF-Radar";
+      scan.addEventListener("click", (event) => {
+        event.preventDefault();
+        radarScanModel(model);
+      });
+      actions.append(scan);
+    }
     if (canCopyToLocal(model)) {
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
@@ -1763,7 +1785,7 @@ function renderLibraryTable() {
       });
       actions.append(copyBtn);
     }
-    const verdict = model.radar?.verdict;
+    const verdict = radarApplies(model) ? model.radar?.verdict : "";
     if (verdict === "WARNING" || verdict === "MALICIOUS") {
       const sanitize = document.createElement("button");
       sanitize.type = "button";
@@ -2228,6 +2250,7 @@ function defaultServer() {
     lanBind: false,
     mmproj: "auto",
     thinking: true,
+    thinkingBudget: -1,
     preset: "",
     mainGpu: -1,
     tensorSplit: "",
@@ -2263,6 +2286,7 @@ function defaultServer() {
     rpcWorkers: [],
     rpcPolicy: "skip",
     rpcAutoRejoin: false,
+    rpcWorkerOnly: false,
     ...DIFFUSION_DEFAULTS,
     kind: "llama",
   };
@@ -2385,6 +2409,7 @@ function normalizeServer(raw, index = 0) {
     lanBind: Boolean(raw?.lanBind ?? raw?.lan_bind),
     mmproj: normalizeMmprojChoice(raw?.mmproj),
     thinking: (raw?.thinking ?? raw?.thinking_enabled) !== false,
+    thinkingBudget: normalizeThinkingBudget(raw?.thinkingBudget ?? raw?.thinking_budget),
     preset: MODEL_PRESETS[raw?.preset] || /^custom:\d+$/.test(String(raw?.preset || "")) ? String(raw.preset) : "",
     mainGpu: Number.isInteger(Number(raw?.mainGpu ?? raw?.main_gpu)) ? Math.max(-1, Math.min(63, Number(raw?.mainGpu ?? raw?.main_gpu))) : -1,
     tensorSplit: normalizeTensorSplit(raw?.tensorSplit ?? raw?.tensor_split),
@@ -2420,9 +2445,32 @@ function normalizeServer(raw, index = 0) {
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
     rpcAutoRejoin: Boolean(raw?.rpcAutoRejoin ?? raw?.rpc_auto_rejoin),
+    rpcWorkerOnly: Boolean(raw?.rpcWorkerOnly ?? raw?.rpc_worker_only),
     kind: serverKind(raw),
     ...normalizeDiffusionFields(raw),
   };
+}
+
+const THINKING_BUDGET_MAX = 131072;
+const THINKING_BUDGET_SLIDER_MIN = 256;
+const THINKING_BUDGET_SLIDER_MAX = 16384;
+const THINKING_BUDGET_SLIDER_STEP = 256;
+const THINKING_BUDGET_SLIDER_DEFAULT = 4096;
+
+function normalizeThinkingBudget(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < 1) return -1;
+  return Math.min(THINKING_BUDGET_MAX, n);
+}
+
+function snapThinkingBudgetSlider(value) {
+  const n = Math.round(Number(value));
+  const clamped = Math.max(
+    THINKING_BUDGET_SLIDER_MIN,
+    Math.min(THINKING_BUDGET_SLIDER_MAX, Number.isFinite(n) ? n : THINKING_BUDGET_SLIDER_DEFAULT),
+  );
+  const snapped = Math.round(clamped / THINKING_BUDGET_SLIDER_STEP) * THINKING_BUDGET_SLIDER_STEP;
+  return Math.max(THINKING_BUDGET_SLIDER_MIN, Math.min(THINKING_BUDGET_SLIDER_MAX, snapped));
 }
 
 function clampNumber(value, min, max, fallback, integer = false) {
@@ -2759,7 +2807,7 @@ async function loadCustomPresets() {
 const PRESET_FIELD_MAP = {
   context: "context", layers: "layers", threads: "threads", temperature: "temperature",
   main_gpu: "mainGpu", gpu_assignment: "gpuAssignment", tensor_split: "tensorSplit",
-  extra_flags: "extraFlags", thinking: "thinking", lan_bind: "lanBind", mmproj: "mmproj",
+  extra_flags: "extraFlags", thinking: "thinking", thinking_budget: "thinkingBudget", lan_bind: "lanBind", mmproj: "mmproj",
   model: "model", model_name: "modelName", ubatch_size: "ubatchSize", parallel: "parallelSlots",
   rope_scaling: "ropeScaling", rope_scale: "ropeScale", yarn_orig_ctx: "yarnOrigCtx",
   rope_freq_base: "ropeFreqBase", cpu_moe: "moeCpu", n_cpu_moe: "moeNCpu",
@@ -2783,6 +2831,7 @@ function presetFromServer(server) {
     gpu_assignment: server.gpuAssignment || "auto",
     extra_flags: server.extraFlags || "",
     thinking: server.thinking !== false,
+    thinking_budget: normalizeThinkingBudget(server.thinkingBudget),
     lan_bind: Boolean(server.lanBind),
     mmproj: server.mmproj || "auto",
     model: model?.path || server.model || "",
@@ -2848,6 +2897,7 @@ function applyCustomPreset(server, preset, panel) {
   });
   const thinkingBox = root.querySelector("#instance-thinking");
   if (thinkingBox && !thinkingBox.disabled) thinkingBox.checked = server.thinking !== false;
+  thinkingBox?.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
   root.querySelectorAll("[data-preset], [data-custom-preset]").forEach((chip) => {
     const active = chip.dataset.customPreset ? server.preset === `custom:${chip.dataset.customPreset}` : false;
     chip.classList.toggle("is-active", active);
@@ -3169,6 +3219,8 @@ function switchTab(name, { updateHash = true } = {}) {
     view.hidden = view.dataset.view !== name;
   });
 
+  document.body.classList.toggle("is-chat-view", name === "chat");
+
   const meta = VIEWS[name];
   const title = document.getElementById("page-title");
   const subtitle = document.getElementById("page-subtitle");
@@ -3194,6 +3246,9 @@ function switchTab(name, { updateHash = true } = {}) {
     refreshMarketplace().catch((error) => {
       showToast(error.message || "Could not load the marketplace.", "error");
     });
+  }
+  if (name === "chat") {
+    refreshChatModels().catch(() => {});
   }
 }
 
@@ -3264,6 +3319,55 @@ function renderTelemetryTemps(snapshot) {
     span.textContent = `${t.label} ${Math.round(value)}°C`;
     line.append(span);
   });
+}
+
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function pluginStatItem(item) {
+  if (!item || typeof item !== "object") return "";
+  const value = String(item.value ?? "").trim();
+  const label = String(item.label ?? "").trim();
+  if (!value && !label) return "";
+  const valueHtml = value
+    ? (item.accent === false ? esc(value) : `<span class="telemetry-plugin-val">${esc(value)}</span>`)
+    : "";
+  return [valueHtml, label ? esc(label) : ""].filter(Boolean).join(" ");
+}
+
+let pluginStatsMarkup = "";
+
+function renderPluginStats(snapshot) {
+  const el = document.getElementById("telemetry-plugin-stats");
+  if (!el) return;
+  const rows = Array.isArray(snapshot?.plugin_stats) ? snapshot.plugin_stats : [];
+  if (!rows.length) {
+    pluginStatsMarkup = "";
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const html = rows.map((row) => {
+    const state = row?.state === "idle" || row?.state === "warn" ? row.state : "active";
+    const items = (Array.isArray(row?.items) ? row.items : []).map(pluginStatItem).filter(Boolean).join(" · ");
+    const name = esc(row?.label || row?.plugin_id || "Plugin");
+    return `<button type="button" class="telemetry-plugin-pill" data-plugin-id="${esc(row?.plugin_id || "")}">`
+      + `<span class="telemetry-plugin-dot is-${state}" aria-hidden="true"></span>`
+      + `<strong>${name}</strong>`
+      + (items ? `<span class="telemetry-plugin-items">${items}</span>` : "")
+      + `</button>`;
+  }).join("");
+  el.hidden = false;
+  if (html !== pluginStatsMarkup) {
+    pluginStatsMarkup = html;
+    el.innerHTML = html;
+  }
 }
 
 const WORKER_RINGS_KEY = "anvil-worker-gpu-rings";
@@ -3579,6 +3683,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     kicker.textContent = bits.join(" · ");
   }
   renderTelemetryTemps(snapshot);
+  renderPluginStats(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
     setGaugeRings("gpu", null);
@@ -3714,6 +3819,20 @@ function formatRateLabel(value) {
   return { value: valueText, unit: "KB/s", text: `${valueText} KB/s` };
 }
 
+function historyAverage(series) {
+  if (!series.length) return 0;
+  const total = series.reduce((sum, value) => sum + (Number(value) || 0), 0);
+  return total / series.length;
+}
+
+/* tok/s charts sit at 0 between requests; skip those so idle gaps do not drag the average down. */
+function activeHistoryAverage(series, fallback) {
+  const active = series.filter((value) => (Number(value) || 0) > 0);
+  if (active.length) return historyAverage(active);
+  const last = Number(fallback) || 0;
+  return last > 0 ? last : 0;
+}
+
 function networkScaleMax(peak) {
   const grown = Math.max(0, Number(peak) || 0) * 1.15;
   if (grown <= 1) return 1;
@@ -3749,6 +3868,8 @@ function applyNetworkThroughput(snapshot) {
   if (sub) sub.textContent = `↓ rx ${formatRateLabel(rx).text} · ↑ tx ${formatRateLabel(tx).text}`;
   const peakEl = document.getElementById("net-peak");
   if (peakEl) peakEl.textContent = formatRateLabel(historyPeak).text;
+  const avgEl = document.getElementById("net-avg");
+  if (avgEl) avgEl.textContent = formatRateLabel(historyAverage(series)).text;
   const lastEl = document.getElementById("net-last");
   if (lastEl) lastEl.textContent = formatRateLabel(prev).text;
 }
@@ -3787,10 +3908,16 @@ function applyThroughput(snapshot) {
   }
   const peakEl = document.getElementById("throughput-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
+  const avgEl = document.getElementById("throughput-avg");
+  if (avgEl) avgEl.textContent = formatTps(activeHistoryAverage(series, last));
   const lastGen = document.getElementById("throughput-last");
   if (lastGen) lastGen.textContent = formatTps(last);
   const activeEl = document.getElementById("throughput-active");
-  if (activeEl) activeEl.textContent = String(Math.max(active, Number(tp.inflight_count) || 0));
+  if (activeEl) {
+    const activeCount = Math.max(active, Number(tp.inflight_count) || 0);
+    activeEl.textContent = String(activeCount);
+    activeEl.classList.toggle("is-live", activeCount > 0);
+  }
   window.dispatchEvent(new CustomEvent("anvil:throughput", { detail: tp }));
   applyPromptThroughput(tp, generating);
 }
@@ -3820,6 +3947,8 @@ function applyPromptThroughput(tp, generating) {
   }
   const peakEl = document.getElementById("pp-peak");
   if (peakEl) peakEl.textContent = formatTps(peak);
+  const avgEl = document.getElementById("pp-avg");
+  if (avgEl) avgEl.textContent = formatTps(activeHistoryAverage(series, last));
   const lastEl = document.getElementById("pp-last");
   if (lastEl) lastEl.textContent = formatTps(last);
 }
@@ -4777,6 +4906,13 @@ function renderInstances() {
       kindPill.textContent = "DIFFUSION";
       title.append(" ", kindPill);
     }
+    if (serverKind(server) !== "diffusion" && server.rpcWorkerOnly) {
+      const workerPill = document.createElement("span");
+      workerPill.className = "pill worker-only-pill";
+      workerPill.textContent = "Worker only";
+      workerPill.title = "Host GPUs are not used. The model is placed on the ticked cluster workers.";
+      title.append(" ", workerPill);
+    }
     const templateChoice = normalizeChatTemplate(server.chatTemplate);
     if (serverKind(server) !== "diffusion" && templateChoice !== "builtin") {
       const templatePill = document.createElement("span");
@@ -5170,7 +5306,28 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <input type="checkbox" id="instance-thinking" />
           <span>Thinking / Reasoning</span>
         </label>
-        <p class="hint thinking-hint">On = model default. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <p class="hint thinking-hint">On allows thinking. Set a token budget below, or leave it unlimited. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0. On with a budget passes --reasoning-budget N. Unlimited omits the flag." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <div class="thinking-budget field-full" id="thinking-budget" hidden>
+          <div class="thinking-budget-head">
+            <span class="thinking-budget-title">Thinking budget</span>
+            <label class="check-field thinking-budget-unlimited">
+              <input type="checkbox" id="instance-thinking-unlimited" />
+              <span>Unlimited</span>
+            </label>
+          </div>
+          <div class="field field-slider">
+            <span class="slider-label">
+              <span>Tokens</span>
+              <output id="thinking-budget-readout" for="thinking-budget-range">Unlimited</output>
+            </span>
+            <input type="range" id="thinking-budget-range" min="256" max="16384" step="256" value="4096" aria-label="Thinking budget slider" />
+          </div>
+          <label class="field thinking-budget-exact">
+            <span>Custom tokens</span>
+            <input type="number" id="thinking-budget-exact" min="1" max="131072" step="1" inputmode="numeric" placeholder="Unlimited" aria-label="Custom thinking budget in tokens" />
+          </label>
+          <p class="hint">Unlimited omits <code>--reasoning-budget</code>. A number passes <code>--reasoning-budget N</code>. The slider steps by 256 tokens from 256 to 16,384; the box accepts 1 to 131,072. Applies on next start.</p>
+        </div>
       </fieldset>
       <fieldset class="field-full ss-section ss-network llama-only">
         <legend>Network</legend>
@@ -5508,18 +5665,21 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   // checkbox is disabled with a hint (the Thinking icon stays hidden for those models).
   const thinkingHint = panel.querySelector(".thinking-hint");
   const thinkingDefaultHint = thinkingHint ? thinkingHint.innerHTML : "";
+  const syncThinkingBudget = bindThinkingBudget(panel, server, { creating });
   const syncThinkingLocal = () => {
-    if (!thinking) return;
-    const supported = !server.model || modelSupportsThinking(server);
-    thinking.disabled = !supported;
-    thinking.checked = supported ? server.thinking !== false : false;
-    thinking.closest(".thinking-toggle")?.classList.toggle("is-unsupported", !supported);
-    thinking.closest(".thinking-toggle")?.setAttribute("title", supported ? "" : "Not supported by this model");
-    if (thinkingHint) {
-      thinkingHint.classList.toggle("is-unsupported", !supported);
-      if (supported) thinkingHint.innerHTML = thinkingDefaultHint;
-      else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
+    if (thinking) {
+      const supported = !server.model || modelSupportsThinking(server);
+      thinking.disabled = !supported;
+      thinking.checked = supported ? server.thinking !== false : false;
+      thinking.closest(".thinking-toggle")?.classList.toggle("is-unsupported", !supported);
+      thinking.closest(".thinking-toggle")?.setAttribute("title", supported ? "" : "Not supported by this model");
+      if (thinkingHint) {
+        thinkingHint.classList.toggle("is-unsupported", !supported);
+        if (supported) thinkingHint.innerHTML = thinkingDefaultHint;
+        else thinkingHint.textContent = "Not supported by this model: it doesn't advertise thinking/reasoning tags, so the Thinking icon stays hidden.";
+      }
     }
+    syncThinkingBudget();
   };
   if (!creating) syncThinkingSupport = syncThinkingLocal;
   if (thinking) {
@@ -5529,12 +5689,15 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
       server.enabledCapabilities = { ...enabledCapabilitiesFor(server), Thinking: server.thinking };
       persistServers();
       refreshServerRowCapabilities(server.id);
+      syncThinkingBudget();
       panel.querySelector("#instance-chat-template-thinking")?.dispatchEvent(new Event("refresh-note"));
       const status = runtimeFor(server.id).status;
       if (status === "running" || status === "loading") {
         showToast(`Restart ${server.name} to apply Thinking ${server.thinking ? "on" : "off"}.`, "info", "", { notify: false });
       }
     });
+  } else {
+    syncThinkingBudget();
   }
   renderCustomPresetChips(panel, server);
   if (!customPresets.length) loadCustomPresets().then(() => renderCustomPresetChips(panel, server)).catch(() => {});
@@ -5793,7 +5956,7 @@ function contextMemoryWarning(model, server) {
 const LLAMA_ONLY_SELECTORS = [
   ".preset-field", "#instance-port", "#instance-gpu-field", "#instance-main-gpu-field", "#instance-tensor-split-field",
   ".multi-gpu-hint", ".failover-toggle", "#instance-fallback-field", ".context-field", "#gpu-layers", "#temperature",
-  "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", ".ctx-rope-fieldset", "#instance-power-enabled",
+  "#instance-mmproj-field", ".thinking-toggle", ".thinking-hint", "#thinking-budget", ".ctx-rope-fieldset", "#instance-power-enabled",
   "#instance-power-hint", "#instance-power-wrap", "#instance-lan-bind", ".lan-bind-hint", "#instance-standby",
   "#instance-standby-wrap", ".moe-fieldset", "#instance-flash-attn-field", "#instance-chat-template-fieldset",
 ];
@@ -6229,6 +6392,95 @@ function bindDiffusionControls(panel, server) {
     });
   });
   sync();
+  return sync;
+}
+
+function bindThinkingBudget(panel, server, { creating = false } = {}) {
+  const wrap = panel.querySelector("#thinking-budget");
+  const unlimited = panel.querySelector("#instance-thinking-unlimited");
+  const slider = panel.querySelector("#thinking-budget-range");
+  const exact = panel.querySelector("#thinking-budget-exact");
+  const readout = panel.querySelector("#thinking-budget-readout");
+  if (!wrap) return () => {};
+
+  const noteRestart = () => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status !== "running" && status !== "loading") return;
+    const label = server.thinkingBudget < 0 ? "unlimited" : `${formatTokens(server.thinkingBudget)} tokens`;
+    showToast(`Restart ${server.name} to apply thinking budget (${label}).`, "info", "", { notify: false });
+  };
+
+  const sync = () => {
+    const box = panel.querySelector("#instance-thinking");
+    const on = Boolean(box) && !box.disabled && server.thinking !== false;
+    wrap.hidden = !on;
+    const budget = normalizeThinkingBudget(server.thinkingBudget);
+    server.thinkingBudget = budget;
+    const isUnlimited = budget < 0;
+    if (!isUnlimited) wrap.dataset.lastBudget = String(budget);
+    wrap.classList.toggle("is-unlimited", isUnlimited);
+    if (unlimited) unlimited.checked = isUnlimited;
+    const sliderValue = snapThinkingBudgetSlider(isUnlimited ? (wrap.dataset.lastBudget || THINKING_BUDGET_SLIDER_DEFAULT) : budget);
+    if (slider) {
+      slider.disabled = isUnlimited;
+      slider.value = String(sliderValue);
+      updateSlider(slider);
+    }
+    if (exact) {
+      exact.disabled = isUnlimited;
+      exact.value = isUnlimited ? "" : String(budget);
+      exact.placeholder = isUnlimited ? "Unlimited" : "";
+    }
+    if (readout) readout.textContent = isUnlimited ? "Unlimited" : formatTokens(budget);
+  };
+
+  unlimited?.addEventListener("change", () => {
+    if (unlimited.checked) {
+      server.thinkingBudget = -1;
+    } else {
+      const typed = Math.round(Number(exact?.value));
+      const remembered = Math.round(Number(wrap.dataset.lastBudget));
+      if (String(exact?.value || "").trim() !== "" && Number.isFinite(typed) && typed >= 1) {
+        server.thinkingBudget = Math.min(THINKING_BUDGET_MAX, typed);
+      } else if (Number.isFinite(remembered) && remembered >= 1) {
+        server.thinkingBudget = Math.min(THINKING_BUDGET_MAX, remembered);
+      } else {
+        server.thinkingBudget = snapThinkingBudgetSlider(slider?.value || THINKING_BUDGET_SLIDER_DEFAULT);
+      }
+    }
+    persistServers();
+    sync();
+    noteRestart();
+  });
+  slider?.addEventListener("input", () => {
+    const n = snapThinkingBudgetSlider(slider.value);
+    server.thinkingBudget = n;
+    if (unlimited) unlimited.checked = false;
+    wrap.classList.remove("is-unlimited");
+    if (exact) {
+      exact.disabled = false;
+      exact.value = String(n);
+      exact.placeholder = "";
+    }
+    if (readout) readout.textContent = formatTokens(n);
+    updateSlider(slider);
+    persistServers();
+  });
+  slider?.addEventListener("change", noteRestart);
+  exact?.addEventListener("change", () => {
+    let n = Math.round(Number(exact.value));
+    if (String(exact.value).trim() === "" || !Number.isFinite(n)) {
+      exact.value = server.thinkingBudget > 0 ? String(server.thinkingBudget) : "";
+      return;
+    }
+    n = Math.max(1, Math.min(THINKING_BUDGET_MAX, n));
+    server.thinkingBudget = n;
+    persistServers();
+    sync();
+    noteRestart();
+  });
+  panel.addEventListener("anvil:thinking-sync", sync);
   return sync;
 }
 
@@ -7182,6 +7434,7 @@ function serverStartPayload(server) {
     lan_bind: Boolean(server.lanBind),
     mmproj: normalizeMmprojChoice(server.mmproj),
     thinking: server.thinking !== false,
+    thinking_budget: normalizeThinkingBudget(server.thinkingBudget),
     main_gpu: featureAllowed("multi_gpu") && Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
     tensor_split: featureAllowed("multi_gpu") ? normalizeTensorSplit(server.tensorSplit) : "",
     failover: featureAllowed("failover") && Boolean(server.failover),
@@ -8591,6 +8844,7 @@ function init() {
   selectedServerId = localStorage.getItem(SELECTED_KEY) || servers[0]?.id;
   persistServers();
 
+  initChat({ api, showToast });
   const initialHash = window.location.hash.replace("#", "").split("/");
   const initial = initialHash[0] || "dashboard";
   switchTab(initial, { updateHash: false });
@@ -8877,6 +9131,13 @@ function init() {
   bindLicencePanel();
   bindLicenceBanner();
   initPlugins({ showToast });
+  document.getElementById("telemetry-plugin-stats")?.addEventListener("click", (event) => {
+    const pill = event.target.closest("[data-plugin-id]");
+    if (!pill) return;
+    event.preventDefault();
+    switchTab("plugins");
+    openPlugin(pill.dataset.pluginId);
+  });
   bindUserKeys();
   document.getElementById("add-server-submit")?.addEventListener("click", addServer);
   document.getElementById("new-server-name")?.addEventListener("keydown", (event) => {

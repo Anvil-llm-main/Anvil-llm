@@ -1,6 +1,7 @@
 """Anvil-LLM FastAPI entrypoint."""
 
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -297,7 +298,7 @@ from backend.auth import (
     user_from_token,
 )
 from backend.updater import router as updates_router
-from backend.runner.router import router as unified_router
+from backend.runner.router import dashboard_chat_router, router as unified_router
 from backend.radar.router import router as radar_router
 
 from backend.plugins.manager import PluginDispatchMiddleware
@@ -343,6 +344,7 @@ async def _invalid_inference_key(request, exc):
 
 
 app.include_router(unified_router, prefix="/v1")
+app.include_router(dashboard_chat_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router
@@ -574,6 +576,72 @@ def _html_page(name: str, request: Request) -> Response:
     return _versioned_response(request, body, etag, "text/html")
 
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
+
+
+_MANUAL_NAME = re.compile(r"^Anvil-LLM-User-Manual-v(\d+(?:\.\d+)*)([a-z]*)\.pdf$")
+
+
+def _latest_user_manual() -> Path | None:
+    """Newest docs/Anvil-LLM-User-Manual-v*.pdf, compared by version then letter suffix."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    if not docs.is_dir():
+        return None
+    best: tuple[tuple[int, ...], str, str, Path] | None = None
+    for path in docs.glob("Anvil-LLM-User-Manual-*.pdf"):
+        resolved = path.resolve()
+        if resolved.parent != docs or not resolved.is_file():
+            continue
+        match = _MANUAL_NAME.match(resolved.name)
+        if match is None:
+            continue
+        key = (tuple(int(part) for part in match.group(1).split(".")), match.group(2), resolved.name, resolved)
+        if best is None or key > best:
+            best = key
+    return None if best is None else best[3]
+
+
+@app.get("/manual.pdf", include_in_schema=False)
+def user_manual(download: str = "") -> FileResponse:
+    """Bundled user manual. Public so first-run can fetch it. ?download=1 saves the file."""
+    path = _latest_user_manual()
+    if path is None:
+        raise HTTPException(status_code=404, detail="User manual not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    # Filename is restricted by _MANUAL_NAME, so it is safe inside the quoted disposition.
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{path.name}"'},
+    )
+
+
+_PLUGINS_GUIDE_NAME = "Anvil-LLM-Plugins-Guide.pdf"
+
+
+def _plugins_guide() -> Path | None:
+    """docs/Anvil-LLM-Plugins-Guide.pdf, only when it sits directly in docs/."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    path = (docs / _PLUGINS_GUIDE_NAME).resolve()
+    if path.parent != docs or not path.is_file():
+        return None
+    return path
+
+
+@app.get("/plugins-guide.pdf", include_in_schema=False)
+def plugins_guide(download: str = "") -> FileResponse:
+    """Bundled plugins guide. Public so first-run can fetch it. ?download=1 saves the file."""
+    path = _plugins_guide()
+    if path is None:
+        raise HTTPException(status_code=404, detail="Plugins guide not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    # Filename is a fixed constant, so it is safe inside the quoted disposition.
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{_PLUGINS_GUIDE_NAME}"'},
+    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)

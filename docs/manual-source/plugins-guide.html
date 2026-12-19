@@ -1,0 +1,1977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Anvil-LLM Plugins Guide — Edition 1.8</title>
+<!--
+  ============================================================================
+  ANVIL-LLM PLUGINS GUIDE — EDITABLE HTML/CSS SOURCE
+  ============================================================================
+  How to update for future plugin releases:
+    1. Update the version/date strings in @top-right, the Cover Page, and <title>.
+    2. Add or edit plugin rows in the At-a-Glance Table and plugin profile cards.
+    3. Run:  /workspace/anvil-manual/build_plugins_pdf.sh
+    4. Visually inspect pages with: pdftoppm -png -r 120 /workspace/Anvil-LLM-Plugins-Guide.pdf /tmp/pg
+  ============================================================================
+-->
+<style>
+  @page {
+    size: A4;
+    margin: 16.5mm 14.5mm 15.5mm 14.5mm;
+    @top-left {
+      content: "ANVIL-LLM PLUGINS GUIDE";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #64748b;
+      border-bottom: 0.5pt solid #e2e8f0;
+      padding-bottom: 4pt;
+      margin-bottom: 5pt;
+    }
+    @top-right {
+      content: "ANVIL v1.8 · DEC 2026";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #d97706;
+      border-bottom: 0.5pt solid #e2e8f0;
+      padding-bottom: 4pt;
+      margin-bottom: 5pt;
+    }
+    @bottom-left {
+      content: "github.com/Anvil-llm-main/Anvil-llm";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      color: #94a3b8;
+      border-top: 0.5pt solid #e2e8f0;
+      padding-top: 4pt;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #475569;
+      border-top: 0.5pt solid #e2e8f0;
+      padding-top: 4pt;
+    }
+  }
+
+  @page :first {
+    margin: 0;
+    @top-left { content: none; border: none; }
+    @top-right { content: none; border: none; }
+    @bottom-left { content: none; border: none; }
+    @bottom-right { content: none; border: none; }
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 8.8pt;
+    line-height: 1.44;
+    color: #1e293b;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ==================== COVER PAGE ==================== */
+  .cover {
+    width: 210mm;
+    height: 297mm;
+    padding: 23mm 21mm 20mm 21mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: #ffffff;
+    position: relative;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .cover-accent-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 7mm;
+    background: linear-gradient(90deg, #0f172a 0%, #0f172a 62%, #d97706 62%, #e86c1f 100%);
+  }
+
+  .cover-top { margin-top: 6mm; }
+
+  .cover-brand {
+    display: flex;
+    align-items: center;
+    gap: 14pt;
+    margin-bottom: 16mm;
+  }
+
+  .cover-logo {
+    width: 54pt; height: 54pt;
+    border-radius: 11pt;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 4pt 14pt rgba(15, 23, 42, 0.14);
+  }
+
+  .cover-brand-name {
+    font-size: 21pt;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #0f172a;
+    line-height: 1.1;
+  }
+
+  .cover-brand-tag {
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #d97706;
+    margin-top: 3pt;
+  }
+
+  .cover-pill {
+    display: inline-block;
+    background: #fff7ed;
+    color: #c2410c;
+    border: 1pt solid #fed7aa;
+    font-size: 8.4pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 4pt 11pt;
+    border-radius: 999pt;
+    margin-bottom: 13pt;
+  }
+
+  .cover-title {
+    font-size: 35pt;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    margin: 0 0 11pt 0;
+  }
+
+  .cover-title span { color: #d97706; }
+
+  .cover-subtitle {
+    font-size: 11.8pt;
+    font-weight: 400;
+    color: #475569;
+    line-height: 1.5;
+    max-width: 158mm;
+    margin: 0 0 16pt 0;
+  }
+
+  .cover-rule {
+    width: 52mm;
+    height: 3pt;
+    background: linear-gradient(90deg, #d97706, #e86c1f);
+    border-radius: 2pt;
+    margin-bottom: 16pt;
+  }
+
+  .cover-flagship-banner {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #f8fafc;
+    border-radius: 8pt;
+    padding: 11pt 14pt;
+    border-left: 4pt solid #d97706;
+    margin-bottom: 14pt;
+  }
+
+  .cover-flagship-kicker {
+    font-size: 7.4pt;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #fbbf24;
+    margin-bottom: 3pt;
+  }
+
+  .cover-flagship-text {
+    font-size: 8.8pt;
+    line-height: 1.45;
+    color: #e2e8f0;
+    margin: 0;
+  }
+
+  .cover-flagship-text strong { color: #ffffff; }
+  .cover-flagship-banner code { background: #334155; color: #fde68a; border-color: #475569; }
+
+  .cover-highlights {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9pt;
+  }
+
+  .cover-card {
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-left: 3pt solid #d97706;
+    border-radius: 6pt;
+    padding: 9pt 11pt;
+  }
+
+  .cover-card-title {
+    font-size: 9pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 2.5pt 0;
+  }
+
+  .cover-card-desc {
+    font-size: 8.1pt;
+    color: #475569;
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .cover-footer {
+    border-top: 1pt solid #e2e8f0;
+    padding-top: 11pt;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    font-size: 8.3pt;
+    color: #64748b;
+  }
+
+  .cover-meta-grid { display: flex; gap: 20pt; }
+
+  .cover-meta-label {
+    font-size: 6.8pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #94a3b8;
+    margin-bottom: 2pt;
+  }
+
+  .cover-meta-value { font-size: 8.8pt; font-weight: 700; color: #0f172a; }
+
+  .cover-repo {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 8pt;
+    color: #c2410c;
+  }
+
+  /* ==================== SECTION HEADERS ==================== */
+  .page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10pt;
+    margin: 0 0 7pt 0;
+    padding-bottom: 5pt;
+    border-bottom: 2pt solid #0f172a;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .section-header-left {
+    display: flex;
+    align-items: center;
+    gap: 9pt;
+  }
+
+  .section-badge {
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 8.5pt;
+    font-weight: 800;
+    padding: 3.5pt 8pt;
+    border-radius: 4.5pt;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+
+  .section-badge.amber { background: #d97706; }
+
+  .section-title {
+    font-size: 14.8pt;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 0;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+
+  .section-kicker {
+    font-size: 7.4pt;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #d97706;
+    margin-bottom: 1.5pt;
+  }
+
+  h2 {
+    font-size: 10.6pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 10pt 0 4pt 0;
+    padding-left: 6.5pt;
+    border-left: 3pt solid #d97706;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  h3 {
+    font-size: 9.2pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 7pt 0 3pt 0;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  p { margin: 0 0 5pt 0; }
+  ul, ol { margin: 0 0 5.5pt 0; padding-left: 14pt; }
+  li { margin-bottom: 2.2pt; }
+  li strong { color: #0f172a; }
+
+  /* ==================== BADGES & PILLS ==================== */
+  .badge {
+    display: inline-block;
+    font-size: 6.7pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 1.5pt 5.5pt;
+    border-radius: 3.5pt;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  .badge-free { background: #ecfdf5; color: #047857; border: 0.6pt solid #a7f3d0; }
+  .badge-pro { background: #fff7ed; color: #c2410c; border: 0.6pt solid #fdba74; }
+  .badge-flagship { background: #d97706; color: #ffffff; border: 0.6pt solid #b45309; }
+  .badge-ver { background: #f1f5f9; color: #334155; border: 0.6pt solid #cbd5e1; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; }
+  .badge-min { background: #f8fafc; color: #64748b; border: 0.6pt solid #e2e8f0; }
+
+  .perm-pill {
+    display: inline-block;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 6.9pt;
+    background: #f1f5f9;
+    color: #334155;
+    border: 0.5pt solid #cbd5e1;
+    border-radius: 3pt;
+    padding: 0.7pt 4pt;
+    margin: 0 2pt 2pt 0;
+  }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 7.7pt;
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 0.6pt 3pt;
+    border-radius: 2.5pt;
+    border: 0.4pt solid #e2e8f0;
+  }
+
+  /* ==================== TABLES ==================== */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 4pt 0 7pt 0;
+    font-size: 7.9pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  th {
+    background: #0f172a;
+    color: #ffffff;
+    font-weight: 700;
+    text-align: left;
+    padding: 4.5pt 6pt;
+    font-size: 7.4pt;
+    letter-spacing: 0.02em;
+  }
+
+  th:first-child { border-top-left-radius: 4pt; }
+  th:last-child { border-top-right-radius: 4pt; }
+
+  td {
+    padding: 4pt 6pt;
+    border-bottom: 0.5pt solid #e2e8f0;
+    vertical-align: top;
+    color: #334155;
+  }
+
+  tbody tr:nth-child(even) td { background: #f8fafc; }
+  tbody tr.flagship-row td { background: #fffbeb; }
+  td strong { color: #0f172a; }
+
+  table.compact td { padding: 3.1pt 5.5pt; font-size: 7.6pt; }
+  table.compact th { padding: 3.8pt 5.5pt; font-size: 7.2pt; }
+
+  /* ==================== CALLOUTS & GRIDS ==================== */
+  .callout {
+    border-radius: 6pt;
+    padding: 6.5pt 9.5pt;
+    margin: 5pt 0 7pt 0;
+    font-size: 8.2pt;
+    line-height: 1.42;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .callout-title {
+    font-weight: 800;
+    font-size: 7.8pt;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 2pt;
+  }
+
+  .callout-tip { background: #fff7ed; border: 0.75pt solid #fed7aa; border-left: 3.5pt solid #d97706; color: #7c2d12; }
+  .callout-tip .callout-title { color: #c2410c; }
+
+  .callout-info { background: #f8fafc; border: 0.75pt solid #cbd5e1; border-left: 3.5pt solid #334155; color: #334155; }
+  .callout-info .callout-title { color: #0f172a; }
+
+  .callout-dark { background: #0f172a; border: 0.75pt solid #1e293b; border-left: 4pt solid #d97706; color: #e2e8f0; }
+  .callout-dark .callout-title { color: #fbbf24; }
+  .callout-dark strong { color: #ffffff; }
+  .callout-dark code { background: #1e293b; color: #fde68a; border-color: #334155; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8pt;
+    margin: 5pt 0 7pt 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .info-card {
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-radius: 6pt;
+    padding: 7.5pt 9pt;
+  }
+
+  .info-card-title {
+    font-size: 8.8pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 3pt 0;
+  }
+
+  .info-card p, .info-card ul { font-size: 8pt; margin-bottom: 0; }
+
+  /* ==================== PLUGIN PROFILE CARDS ==================== */
+  .plugin-card {
+    border: 0.85pt solid #cbd5e1;
+    border-radius: 7pt;
+    overflow: hidden;
+    margin-bottom: 7pt;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .plugin-card.flagship {
+    border: 1.2pt solid #d97706;
+    box-shadow: 0 2pt 8pt rgba(217, 119, 6, 0.08);
+  }
+
+  .plugin-head {
+    background: #f8fafc;
+    border-bottom: 0.8pt solid #e2e8f0;
+    padding: 5.5pt 9.5pt;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8pt;
+  }
+
+  .plugin-card.flagship .plugin-head {
+    background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%);
+    border-bottom: 2pt solid #d97706;
+    padding: 7.5pt 10.5pt;
+  }
+
+  .plugin-name {
+    font-size: 11.4pt;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: -0.015em;
+    margin: 0;
+  }
+
+  .plugin-card.flagship .plugin-name {
+    font-size: 13pt;
+    color: #ffffff;
+  }
+
+  .plugin-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 7.5pt;
+    color: #64748b;
+    margin-top: 1pt;
+  }
+
+  .plugin-card.flagship .plugin-id { color: #cbd5e1; }
+
+  .plugin-badges {
+    display: flex;
+    align-items: center;
+    gap: 4pt;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .plugin-body {
+    padding: 6pt 9.5pt 6.5pt 9.5pt;
+  }
+
+  .plugin-card.flagship .plugin-body {
+    padding: 7.5pt 10.5pt 8pt 10.5pt;
+  }
+
+  .plugin-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4pt;
+    margin-bottom: 4.5pt;
+    padding-bottom: 3.5pt;
+    border-bottom: 0.5pt dashed #e2e8f0;
+    font-size: 7.5pt;
+    color: #475569;
+  }
+
+  .meta-label {
+    font-weight: 700;
+    color: #0f172a;
+    text-transform: uppercase;
+    font-size: 6.8pt;
+    letter-spacing: 0.05em;
+    margin-right: 2pt;
+  }
+
+  .plugin-summary {
+    font-size: 8.2pt;
+    color: #1e293b;
+    margin: 0 0 5pt 0;
+    line-height: 1.38;
+  }
+
+  .plugin-cols {
+    display: grid;
+    grid-template-columns: 1.02fr 0.98fr;
+    gap: 8pt;
+    align-items: start;
+  }
+
+  .sub-label {
+    font-size: 7.5pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #c2410c;
+    margin: 0 0 3pt 0;
+  }
+
+  .plugin-list {
+    margin: 0;
+    padding-left: 13pt;
+    font-size: 7.75pt;
+    line-height: 1.34;
+  }
+
+  .plugin-list li { margin-bottom: 1.8pt; }
+
+  .settings-mini {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+    font-size: 7.4pt;
+  }
+
+  .settings-mini th {
+    background: #f1f5f9;
+    color: #0f172a;
+    font-size: 7pt;
+    padding: 3pt 4.5pt;
+    border-bottom: 0.7pt solid #cbd5e1;
+    border-radius: 0;
+  }
+
+  .settings-mini td {
+    padding: 2.1pt 4pt;
+    border-bottom: 0.4pt solid #e2e8f0;
+    font-size: 7.1pt;
+    line-height: 1.26;
+  }
+
+  .settings-mini tbody tr:nth-child(even) td { background: #f8fafc; }
+
+  /* ==================== FLOW DIAGRAM ==================== */
+  .flow-strip {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto 1fr;
+    align-items: center;
+    gap: 5pt;
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-radius: 6pt;
+    padding: 5.5pt 8pt;
+    margin: 4.5pt 0 6pt 0;
+  }
+
+  .flow-box {
+    background: #ffffff;
+    border: 0.75pt solid #cbd5e1;
+    border-top: 2.5pt solid #d97706;
+    border-radius: 5pt;
+    padding: 5.5pt 7pt;
+    text-align: center;
+  }
+
+  .flow-box-title { font-size: 7.8pt; font-weight: 800; color: #0f172a; margin-bottom: 1.5pt; }
+  .flow-box-desc { font-size: 7.2pt; color: #475569; line-height: 1.3; }
+  .flow-arrow { font-size: 13pt; font-weight: 800; color: #d97706; text-align: center; }
+
+  .win-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7pt;
+    margin: 4pt 0 6pt 0;
+  }
+
+  .win-box {
+    border-radius: 6pt;
+    padding: 7pt 9pt;
+    font-size: 7.75pt;
+    line-height: 1.34;
+  }
+
+  .win-before { background: #fef2f2; border: 0.7pt solid #fecaca; border-left: 3pt solid #dc2626; color: #7f1d1d; }
+  .win-after { background: #ecfdf5; border: 0.7pt solid #a7f3d0; border-left: 3pt solid #059669; color: #064e3b; }
+  .win-label { font-size: 7.2pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 2.5pt; }
+
+  .note-muted {
+    font-size: 7.6pt;
+    color: #64748b;
+    margin-top: 3pt;
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== PAGE 1: COVER PAGE ==================== -->
+<div class="cover">
+  <div class="cover-accent-bar"></div>
+  <div class="cover-top">
+    <div class="cover-brand">
+      <div class="cover-logo">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="100%" height="100%">
+          <rect width="1024" height="1024" fill="#0f172a"/>
+          <g transform="translate(0, 12)">
+            <polygon points="210,330 814,330 814,394 252,394" fill="#f8fafc"/>
+            <path d="M 272,418 L 780,418 L 728,486 L 642,486 C 618,486 606,506 606,536 L 606,576 C 606,606 624,626 656,634 L 716,650 L 716,710 L 308,710 L 308,650 L 368,634 C 400,626 418,606 418,576 L 418,536 C 418,506 404,486 380,486 L 316,486 Z" fill="#d97706"/>
+            <polygon points="444,710 470,664 554,664 580,710" fill="#0f172a"/>
+          </g>
+        </svg>
+      </div>
+      <div>
+        <div class="cover-brand-name">Anvil-LLM</div>
+        <div class="cover-brand-tag">Self-Hosted Local AI Control Panel</div>
+      </div>
+    </div>
+
+    <div class="cover-pill">Official Ecosystem Reference &middot; Version 1.8 &middot; December 2026</div>
+    <h1 class="cover-title">Anvil-LLM<br><span>Plugins Guide</span></h1>
+    <p class="cover-subtitle">
+      Every official Anvil-LLM plugin explained in plain English — what it is, the problem it solves, how it integrates with your local models, and the key settings you need to get running fast.
+    </p>
+    <div class="cover-rule"></div>
+
+    <div class="cover-flagship-banner">
+      <div class="cover-flagship-kicker">&#9733; Flagship Highlights in This Edition</div>
+      <p class="cover-flagship-text">
+        <strong>Context Compactor</strong> (automatic in-line <code>before_chat</code> compaction for marathon coding &amp; agent sessions) and <strong>Programmatic Tool Calling</strong> (sandboxed Python execution that collapses dozens of slow tool turns into one fast run). Both are engineered specifically to unlock big-model productivity on local hardware.
+      </p>
+    </div>
+
+    <div class="cover-highlights">
+      <div class="cover-card">
+        <div class="cover-card-title">Flagship Agent Superpowers</div>
+        <p class="cover-card-desc">Prevent VRAM/context overflows automatically with <strong>Context Compactor</strong> and chain multi-step tool calls inside <code>bubblewrap</code> with <strong>Programmatic Tool Calling</strong>.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">API Bridges &amp; Local RAG</div>
+        <p class="cover-card-desc">Connect Claude Code, Ollama apps, local document folders, and live DuckDuckGo or SearXNG web search straight into Anvil-LLM.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">Voice, Video &amp; Chat Bots</div>
+        <p class="cover-card-desc">Clone voices with <strong>Chatterbox TTS</strong>, render Wan 2.2 videos on a LAN ComfyUI rig, and chat with your models from <strong>Telegram</strong> or <strong>Discord</strong>.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">Homelab &amp; Server Hardware</div>
+        <p class="cover-card-desc">Auto-discover Anvil in <strong>Home Assistant</strong> via MQTT and keep passively cooled Tesla/rack GPUs safe with GPU-aware <strong>IPMI Fan Control</strong>.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="cover-footer">
+    <div class="cover-meta-grid">
+      <div>
+        <div class="cover-meta-label">Anvil Target</div>
+        <div class="cover-meta-value">Version 1.8</div>
+      </div>
+      <div>
+        <div class="cover-meta-label">Total Plugins</div>
+        <div class="cover-meta-value">15 (9 Free &middot; 6 Pro)</div>
+      </div>
+      <div>
+        <div class="cover-meta-label">Updated</div>
+        <div class="cover-meta-value">December 2026</div>
+      </div>
+      <div>
+        <div class="cover-meta-label">Repository</div>
+        <div class="cover-repo">github.com/Anvil-llm-main/Anvil-llm</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 2: AT-A-GLANCE TABLE ==================== -->
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge amber">Overview</span>
+    <div>
+      <div class="section-kicker">15 Plugins Documented</div>
+      <h1 class="section-title">Plugins At-a-Glance Comparison</h1>
+    </div>
+  </div>
+</div>
+
+<p>
+  Every plugin below runs inside Anvil-LLM's managed plugin runtime. The two <strong>Flagship</strong> plugins sit at the top because they deliver the largest day-to-day improvement for local coding and agent workflows; the remaining 13 plugins are grouped by category.
+</p>
+
+<table class="compact">
+  <thead>
+    <tr>
+      <th style="width: 22%;">Plugin Name</th>
+      <th style="width: 8%;">Ver.</th>
+      <th style="width: 9%;">Tier</th>
+      <th style="width: 39%;">Category &amp; Purpose</th>
+      <th style="width: 22%;">Key Hook / Tool / Port</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr class="flagship-row">
+      <td><strong>Context Compactor</strong> <span class="badge badge-flagship">Flagship</span></td>
+      <td><code>1.1.1</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Context Management:</strong> Automatically summarises the middle of long chats before context overflows.</td>
+      <td><code>before_chat</code> hook (v1.8)<br>Optional proxy <code>:8088</code></td>
+    </tr>
+    <tr class="flagship-row">
+      <td><strong>Programmatic Tool Calling</strong> <span class="badge badge-flagship">Flagship</span></td>
+      <td><code>1.1.3</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Agent Acceleration:</strong> Runs one sandboxed Python script that chains multiple Anvil tools in one turn.</td>
+      <td><code>run_code</code> tool<br><code>bubblewrap</code> sandbox</td>
+    </tr>
+    <tr>
+      <td><strong>Anthropic API</strong></td>
+      <td><code>1.1.0</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>API Bridge:</strong> Anthropic Messages API so Claude Code &amp; Anthropic SDK work with Anvil models.</td>
+      <td>HTTP listener <code>:8086</code><br><code>/v1/messages</code></td>
+    </tr>
+    <tr>
+      <td><strong>Ollama-compatible API</strong></td>
+      <td><code>1.5.2</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>API Bridge:</strong> Ollama REST API with model aliases so Ollama clients talk to Anvil transparently.</td>
+      <td>HTTP listener <code>:11434</code><br><code>/api/chat</code>, <code>/api/tags</code></td>
+    </tr>
+    <tr>
+      <td><strong>Document Chat</strong></td>
+      <td><code>1.1.1</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Local RAG:</strong> Indexes PDF, DOCX, TXT, MD &amp; HTML folders into SQLite embeddings for chat search.</td>
+      <td><code>doc_chat.search</code>,<br><code>summarise_file</code> + Page</td>
+    </tr>
+    <tr>
+      <td><strong>Web Search</strong></td>
+      <td><code>1.0.1</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Live Knowledge:</strong> Gives models web search and readable page fetching with SSRF protection.</td>
+      <td><code>search_web</code>, <code>fetch_url</code><br>DuckDuckGo / SearXNG</td>
+    </tr>
+    <tr>
+      <td><strong>Chatterbox Voice</strong></td>
+      <td><code>1.0.1</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Voice Cloning TTS:</strong> Zero-shot voice cloning from 5–25 s clips with isolated GPU venv &amp; voice library.</td>
+      <td><code>:8085</code> <code>/v1/audio/speech</code><br>Anvil TTS picker</td>
+    </tr>
+    <tr>
+      <td><strong>ComfyUI Video (Wan 2.2)</strong></td>
+      <td><code>1.3.0</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Video Generation:</strong> Drives a LAN ComfyUI server for Wan 2.2 T2V/I2V, TikTok presets &amp; 32 fps RIFE.</td>
+      <td>Video chat tools +<br>ComfyUI Video panel</td>
+    </tr>
+    <tr>
+      <td><strong>Telegram Bot</strong></td>
+      <td><code>1.1.0</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Remote Chat Bot:</strong> Long-polling Telegram bot for chat, photos, PDFs, voice notes, images &amp; routines.</td>
+      <td>Telegram Bot API<br>Custom <code>/commands</code></td>
+    </tr>
+    <tr>
+      <td><strong>Discord Bot</strong></td>
+      <td><code>1.1.10</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Remote Chat Bot:</strong> Discord slash commands, @mentions, status checks &amp; image generation.</td>
+      <td><code>/ask</code>, <code>/status</code>,<br><code>/imagine</code>, <code>/model</code></td>
+    </tr>
+    <tr>
+      <td><strong>Home Assistant MQTT</strong></td>
+      <td><code>1.2.1</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Smart Home:</strong> Publishes GPU/server telemetry via MQTT auto-discovery and enables remote server control.</td>
+      <td>MQTT broker (<code>:1883</code>/<br><code>:8883</code> TLS)</td>
+    </tr>
+    <tr>
+      <td><strong>Server Fan Control</strong></td>
+      <td><code>1.1.0</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Hardware Cooling:</strong> Multi-vendor GPU-aware IPMI fan curves (Supermicro, Dell 7/8, custom) + monitoring.</td>
+      <td><code>ipmitool</code> LAN +<br>Telemetry header</td>
+    </tr>
+    <tr>
+      <td><strong>IPMI Fan Control</strong></td>
+      <td><code>1.1.0</code></td>
+      <td><span class="badge badge-pro">Pro</span></td>
+      <td><strong>Hardware Cooling:</strong> Dedicated Dell PowerEdge (iDRAC 7/8) GPU &amp; inlet fan curve controller.</td>
+      <td><code>ipmitool</code> iDRAC +<br>Telemetry header</td>
+    </tr>
+    <tr>
+      <td><strong>Cron Helper</strong></td>
+      <td><code>0.1.0</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Utility Tool:</strong> Explains cron schedules in plain English and calculates upcoming runs in any timezone.</td>
+      <td><code>explain_cron</code>,<br><code>next_runs</code> (zero perms)</td>
+    </tr>
+    <tr>
+      <td><strong>Unit Convert</strong></td>
+      <td><code>0.1.0</code></td>
+      <td><span class="badge badge-free">Free</span></td>
+      <td><strong>Utility / Reference:</strong> Converts lengths, weights &amp; temperatures; minimal zero-permission test plugin.</td>
+      <td><code>unit_convert.</code><br><code>convert_units</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-info">
+  <div class="callout-title">Catalogue &amp; Repository Note</div>
+  Eleven plugins are published in the signed online catalogue (<code>index.json</code>) for one-click install inside Anvil. Four additional repository plugins — <strong>Server Fan Control (multi-vendor)</strong>, <strong>Telegram Bot</strong>, <strong>Cron Helper</strong>, and <strong>Unit Convert</strong> — are packaged in the Plugins repository and installable via manual <code>.zip</code> upload. Version numbers reflect the latest repository builds as of December 2026.
+</div>
+
+<!-- ==================== PAGE 3: HOW ANVIL PLUGINS WORK ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Primer</span>
+    <div>
+      <div class="section-kicker">Getting Started</div>
+      <h1 class="section-title">How Anvil-LLM Plugins Work</h1>
+    </div>
+  </div>
+</div>
+
+<p>
+  Anvil-LLM plugins are self-contained Python packages (<code>.zip</code> archives containing a <code>plugin.json</code> manifest, backend code, and optional UI panel) that extend Anvil without modifying core files. Everything is managed from the <strong>Plugins</strong> page in the Anvil dashboard.
+</p>
+
+<div class="grid-2">
+  <div class="info-card">
+    <div class="info-card-title">1. Installing Plugins (Catalogue vs. Manual Zip)</div>
+    <ul>
+      <li><strong>Signed Catalogue (Recommended):</strong> Open <strong>Plugins &rarr; Catalogue</strong> to browse official plugins, see tier &amp; version badges, and click <strong>Install</strong>. Anvil verifies the SHA-256 hash and cryptographic signature automatically.</li>
+      <li><strong>Manual <code>.zip</code> Upload:</strong> Click <strong>Upload Plugin</strong> to install a signed <code>.zip</code> directly (useful for air-gapped servers or newer repository builds).</li>
+      <li><strong>Hot Configuration:</strong> Saving settings reloads the plugin cleanly — you rarely need to restart Anvil itself.</li>
+    </ul>
+  </div>
+  <div class="info-card">
+    <div class="info-card-title">2. Free vs. Pro Plugins &amp; Signing</div>
+    <ul>
+      <li><strong>Free Plugins (9):</strong> Load on every Anvil-LLM installation (Free or Pro). Official catalogue builds are reviewed and cryptographically signed.</li>
+      <li><strong>Pro Plugins (6):</strong> Require an active Anvil Pro licence and a valid signature. If loaded without Pro, Anvil displays a clear licence notice rather than crashing.</li>
+      <li><strong>Minimum Core Version:</strong> Each manifest declares <code>anvil_min</code> (e.g. <code>1.6.0</code>, <code>1.6.2</code>, or <code>1.8.0</code>) so older cores never load incompatible hooks.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>3. Permissions Model</h2>
+<p>
+  Every plugin must declare what parts of Anvil it wants to touch inside <code>plugin.json</code>. Anvil enforces these boundaries at runtime and shows them on the plugin card before you enable it:
+</p>
+<table class="compact">
+  <thead>
+    <tr>
+      <th style="width: 22%;">Permission</th>
+      <th style="width: 78%;">What It Allows</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>chat</code> / <code>models</code> / <code>embeddings</code></td><td>Run completions, list loaded models, or generate vector embeddings through Anvil's internal API.</td></tr>
+    <tr><td><code>tools</code></td><td>Register model-callable tools (namespaced as <code>plugin_id.tool_name</code>) or inspect/dispatch registered tools.</td></tr>
+    <tr><td><code>listen</code> / <code>network</code></td><td>Open a dedicated local HTTP port (e.g. Ollama/Anthropic bridges) or make outbound HTTP calls via <code>ctx.http</code>.</td></tr>
+    <tr><td><code>subprocess</code></td><td>Launch controlled helper binaries or isolated workers (<code>bubblewrap</code>, <code>ipmitool</code>, isolated TTS venv).</td></tr>
+    <tr><td><code>status</code> / <code>servers.read</code> / <code>servers.control</code></td><td>Read GPU/CPU telemetry, inspect running <code>llama-server</code> instances, or start/stop servers remotely.</td></tr>
+    <tr><td><code>images</code> / <code>speech</code> / <code>storage.read</code> / <code>notify</code></td><td>Trigger Anvil image/TTS/STT engines, browse mounted shares via Anvil's storage API, or post UI notifications.</td></tr>
+  </tbody>
+</table>
+
+<h2>4. Settings vs. Panel vs. Logs on Every Plugin Card</h2>
+<div class="grid-2">
+  <div class="info-card">
+    <div class="info-card-title">Settings Tab (Auto-Generated Form)</div>
+    <p>Built automatically from <code>plugin.json</code>. Secret fields (API keys, bot tokens, IPMI passwords) are masked, stored securely, and never written to logs. Many plugins include built-in <strong>Generate / Copy / Clear</strong> buttons for keys.</p>
+  </div>
+  <div class="info-card">
+    <div class="info-card-title">Custom Panel / Page &amp; Live Logs</div>
+    <p>Interactive plugins add a dedicated tab (e.g. <strong>Voices</strong>, <strong>Fans</strong>, <strong>Commands</strong>, <strong>Test Search</strong>) or full sidebar page (<strong>Document Chat</strong>). Every plugin card also exposes a live <strong>Logs</strong> drawer for instant troubleshooting.</p>
+  </div>
+</div>
+
+<div class="callout callout-dark">
+  <div class="callout-title">&#9889; New in Anvil v1.8: Automatic In-Line <code>before_chat</code> Hooks</div>
+  Prior to v1.8, transforming a chat request before it reached <code>llama-server</code> required running a separate proxy port and reconfiguring every client. Anvil v1.8 introduces the <strong><code>before_chat</code> hook</strong>: enabled plugins can inspect and rewrite the message array <em>in-line</em> on both the <strong>Anvil Dashboard Chat</strong> and the unified <strong><code>/v1/chat/completions</code></strong> endpoint (including multi-turn agent tool rounds). Hooks run under a strict 8-second safety budget so a slow hook can never stall inference. This is what powers <strong>Context Compactor</strong> with zero proxy setup.
+</div>
+
+<!-- ==================== PAGE 4: FLAGSHIP 1 — CONTEXT COMPACTOR ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge amber">&#9733; Flagship Spotlight 1 of 2</span>
+    <div>
+      <div class="section-kicker">Why It's a Big Win for Local LLM Users</div>
+      <h1 class="section-title">Context Compactor</h1>
+    </div>
+  </div>
+</div>
+
+<div class="win-grid">
+  <div class="win-box win-before">
+    <div class="win-label">Without Context Compactor</div>
+    Long coding sessions in Cline, OpenHands, or Dashboard Chat hit the KV cache ceiling, crash with a context-overflow error, or crawl to a halt as prompt-processing time balloons across tens of thousands of stale tokens.
+  </div>
+  <div class="win-box win-after">
+    <div class="win-label">With Context Compactor (Anvil v1.8)</div>
+    Every chat stays fast and within VRAM budget automatically. Once context hits your trigger (default <strong>60%</strong>), the middle turns are summarised by your local model while your system prompt, original task, and recent turns stay 100% verbatim.
+  </div>
+</div>
+
+<div class="plugin-card flagship">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Context Compactor</div>
+      <div class="plugin-id">id: context_compactor</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-flagship">&#9733; Flagship</span>
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.1.1</span>
+      <span class="badge badge-min">Anvil 1.8.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">listen</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">models</span>
+      <span class="perm-pill">tools</span>
+      <span class="perm-pill">notify</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Tab Panel</span>
+    </div>
+
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Context Compactor keeps long conversations and autonomous coding sessions running indefinitely on local hardware. Using Anvil v1.8's <code>before_chat</code> hook, it monitors every incoming request on the Dashboard and on <code>/v1/chat/completions</code>. Below your threshold, messages pass untouched. Once the conversation crosses the threshold (default 60% of usable context), the plugin asks your local model to summarise the older middle turns into a concise digest while preserving the <strong>head</strong> (system prompt + first user task) and <strong>tail</strong> (most recent messages, never splitting tool-call/result pairs). Nothing ever leaves your server.
+    </p>
+
+    <div class="flow-strip">
+      <div class="flow-box">
+        <div class="flow-box-title">1. Head (Kept Verbatim)</div>
+        <div class="flow-box-desc">System prompt + original user goal stay intact so the model never forgets instructions.</div>
+      </div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">
+        <div class="flow-box-title">2. Middle (Compacted)</div>
+        <div class="flow-box-desc">Older turns summarised in &le;6 s (or pruned deterministically if timeout hits).</div>
+      </div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">
+        <div class="flow-box-title">3. Tail (Kept Verbatim)</div>
+        <div class="flow-box-desc">Latest 8 messages preserved whole; tool-call &amp; tool-result pairs are never split.</div>
+      </div>
+    </div>
+
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Zero-Setup Quick Start:</strong> Enable the plugin on Anvil v1.8+ — that's it. The panel confirms <em>"Automatic in-line compaction (before_chat): Active"</em>. No separate port, no proxy, and no client reconfiguration required.</li>
+          <li><strong>Works Everywhere Automatically:</strong> Protects Anvil Dashboard Chat and every external client hitting <code>/v1/chat/completions</code> (Cline, OpenHands, Open WebUI, Aider, OpenCode), including multi-turn tool rounds.</li>
+          <li><strong>Tool-Safe &amp; Timeout-Safe:</strong> Never splits an assistant tool call from its tool result. Summary calls are capped at 6 seconds (inside Anvil's 8-second hook limit) and fall back to deterministic pruning so requests never stall.</li>
+          <li><strong>Optional Standalone Proxy (Advanced):</strong> Off by default since v1.1.0, but still available on port <code>8088</code> (requires an API key) if you want a dedicated endpoint with CIDR allowlisting.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>What It Controls</th></tr></thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td><code>true</code></td><td>Master switch for all compaction.</td></tr>
+            <tr><td><code>auto_compact</code></td><td><code>true</code></td><td>Automatic v1.8 <code>before_chat</code> in-line mode.</td></tr>
+            <tr><td><code>trigger_percent</code></td><td><code>60</code></td><td>Compact when request hits % of usable context.</td></tr>
+            <tr><td><code>reply_reserve_tokens</code></td><td><code>4096</code></td><td>Tokens always kept free for model output.</td></tr>
+            <tr><td><code>keep_recent_messages</code></td><td><code>8</code></td><td>Tail messages kept verbatim (tool-pair safe).</td></tr>
+            <tr><td><code>keep_first_user_message</code></td><td><code>true</code></td><td>Preserves the original user task in head.</td></tr>
+            <tr><td><code>summary_max_tokens</code></td><td><code>900</code></td><td>Max token budget for the middle summary.</td></tr>
+            <tr><td><code>chars_per_token</code></td><td><code>3</code></td><td>Pre-calibration estimate (lower for heavy code).</td></tr>
+            <tr><td><code>proxy</code> / <code>port</code></td><td><code>false</code> / <code>8088</code></td><td>Optional standalone OpenAI proxy listener.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 5: FLAGSHIP 2 — PROGRAMMATIC TOOL CALLING ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge amber">&#9733; Flagship Spotlight 2 of 2</span>
+    <div>
+      <div class="section-kicker">Why It's a Big Win for Local LLM Users</div>
+      <h1 class="section-title">Programmatic Tool Calling</h1>
+    </div>
+  </div>
+</div>
+
+<div class="win-grid">
+  <div class="win-box win-before">
+    <div class="win-label">Traditional One-at-a-Time Tool Calling</div>
+    To research 5 URLs or cross-check 10 files, a local model burns 10–20 slow LLM round trips, dumping huge raw JSON/HTML blobs into context on every turn — wasting VRAM, time, and attention.
+  </div>
+  <div class="win-box win-after">
+    <div class="win-label">With Programmatic Tool Calling</div>
+    The model writes <strong>one short Python script</strong> that loops, calls Anvil tools as normal functions, filters/aggregates the raw data inside a <code>bubblewrap</code> sandbox, and returns <em>only the clean final result</em> in a single turn.
+  </div>
+</div>
+
+<div class="plugin-card flagship">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Programmatic Tool Calling</div>
+      <div class="plugin-id">id: programmatic_tools</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-flagship">&#9733; Flagship</span>
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.1.3</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">tools</span>
+      <span class="perm-pill">subprocess</span>
+      <span class="perm-pill">notify</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Tab Panel (Tool Ticklist)</span>
+    </div>
+
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Programmatic Tool Calling exposes a single model tool — <code>run_code(code: str)</code> — that lets your local LLM orchestrate any other Anvil plugin tools (such as <code>search_web</code>, <code>fetch_url</code>, or <code>doc_chat.search</code>) in Python. On each run, Anvil generates a typed stub module with keyword-only functions for every tool you have ticked as callable, executes the model's script inside a hardened subprocess (<code>bubblewrap</code> on Linux + CPU/RAM limits), relays tool calls back through Anvil's dispatcher over a token-guarded JSON channel, and returns only the compact stdout/result to the model.
+    </p>
+
+    <div class="flow-strip">
+      <div class="flow-box">
+        <div class="flow-box-title">1. Model Writes 1 Script</div>
+        <div class="flow-box-desc">Calls <code>run_code</code> using generated Python stubs for your ticked Anvil tools.</div>
+      </div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">
+        <div class="flow-box-title">2. Bubblewrap Sandbox</div>
+        <div class="flow-box-desc">Loops, parses &amp; filters raw tool data with strict RAM, CPU, &amp; call-count caps.</div>
+      </div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">
+        <div class="flow-box-title">3. Compact Output Only</div>
+        <div class="flow-box-desc">Only the final summary (&le;8,000 chars) enters model context — huge token savings.</div>
+      </div>
+    </div>
+
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Massive Local Speedup:</strong> Cuts multi-step agent tasks from dozens of slow inference passes down to 1–2 turns — ideal for mid-size local models like Qwen 35B-A3B.</li>
+          <li><strong>Fine-Grained Tool Control:</strong> Open the plugin's Settings panel to tick exactly which registered tools scripts may call. Side-effect tools (writing files, sending messages) stay blocked unless you flip <code>allow_side_effects</code>.</li>
+          <li><strong>Defense-in-Depth Sandboxing:</strong> Uses Linux <code>bubblewrap</code> (<code>sudo apt install bubblewrap</code>) automatically when installed, plus <code>resource.setrlimit</code> RAM/CPU caps, wall-clock timeout, import allowlist, and pre-run <code>compile()</code> checks.</li>
+          <li><strong>Live Tool Sync:</strong> Automatically updates stubs whenever you install, enable, or disable other plugins via Anvil's <code>tools_changed</code> event.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>What It Controls</th></tr></thead>
+          <tbody>
+            <tr><td><code>sandbox_mode</code></td><td><code>auto</code></td><td>Uses <code>bubblewrap</code> on Linux when installed.</td></tr>
+            <tr><td><code>timeout_seconds</code></td><td><code>60</code></td><td>Wall-clock limit per script run.</td></tr>
+            <tr><td><code>max_tool_calls</code></td><td><code>50</code></td><td>Maximum tool invocations per script run.</td></tr>
+            <tr><td><code>output_cap_chars</code></td><td><code>8000</code></td><td>Truncates stdout returned to context.</td></tr>
+            <tr><td><code>memory_limit_mb</code></td><td><code>512</code></td><td>Address-space RAM limit for sandbox.</td></tr>
+            <tr><td><code>cpu_seconds</code></td><td><code>30</code></td><td>CPU time limit for sandbox process.</td></tr>
+            <tr><td><code>max_retries</code></td><td><code>2</code></td><td>Script self-correction attempts per turn.</td></tr>
+            <tr><td><code>allowed_packages</code></td><td><code>json, re, math...</code></td><td>Stdlib modules scripts may import.</td></tr>
+            <tr><td><code>allow_side_effects</code></td><td><code>false</code></td><td>Master lock blocking mutating tools.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">&#128161; Better Together: Context Compactor + Programmatic Tool Calling</div>
+  Running both Flagship plugins together transforms a local 24 GB–48 GB GPU rig: <strong>Programmatic Tool Calling</strong> keeps raw search/document data out of the context window in the first place, while <strong>Context Compactor</strong> gracefully compresses older turns as your session stretches into hours — giving you cloud-class agent endurance on local hardware.
+</div>
+
+<!-- ==================== PAGE 6: API COMPATIBILITY BRIDGES ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 1</span>
+    <div>
+      <div class="section-kicker">External Client Compatibility</div>
+      <h1 class="section-title">API Compatibility Bridges</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 3: Anthropic API -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Anthropic API</div>
+      <div class="plugin-id">id: anthropic_api</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">listen</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">models</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Tab Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Exposes an Anthropic Messages-compatible HTTP endpoint on its own port (default <code>8086</code>) so tools built exclusively for Anthropic's API — most notably <strong>Claude Code</strong> and the official Anthropic Python/TypeScript SDKs — can run directly against your local Anvil-LLM models with zero proxy glue.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Drop-In Claude Code Support:</strong> Set <code>ANTHROPIC_BASE_URL=http://192.168.1.50:8086</code> and <code>ANTHROPIC_API_KEY</code> to your plugin key to drive local models from Claude Code.</li>
+          <li><strong>Automatic Model Name Mapping:</strong> Enable <code>map_unknown_models_to_default</code> so client requests for <code>claude-sonnet-*</code> automatically route to your chosen Anvil model.</li>
+          <li><strong>Network Access Controls:</strong> Protect the listener with a secret API key and optional IPv4/IPv6 CIDR allowlists (e.g. <code>192.168.1.0/24</code>).</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>bind_host</code> / <code>port</code></td><td><code>0.0.0.0</code> / <code>8086</code></td><td>Listening address and port.</td></tr>
+            <tr><td><code>api_key</code></td><td><em>(secret)</em></td><td>Key clients send to authenticate.</td></tr>
+            <tr><td><code>allowed_cidrs</code></td><td><em>(blank = all)</em></td><td>IPv4/IPv6 CIDR allowlist (one per line).</td></tr>
+            <tr><td><code>default_model</code></td><td><code>default</code></td><td>Target Anvil model ID.</td></tr>
+            <tr><td><code>map_unknown_models...</code></td><td><code>true</code></td><td>Maps <code>claude-*</code> names to default model.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 4: Ollama-compatible API -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Ollama-compatible API</div>
+      <div class="plugin-id">id: ollama_api</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.5.2</span>
+      <span class="badge badge-min">Anvil 1.6.1+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">embeddings</span>
+      <span class="perm-pill">models</span>
+      <span class="perm-pill">listen</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Tab Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Serves an Ollama-compatible REST API on port <code>11434</code> (configurable), allowing any app, IDE extension, or smart-home integration that expects an Ollama server to talk directly to Anvil-LLM for chat, embeddings, and model listing.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Zero-Friction Migration:</strong> Point existing Ollama clients at <code>http://192.168.1.50:11434</code>; chat and embedding requests translate straight into Anvil.</li>
+          <li><strong>Model Aliases:</strong> Map familiar Ollama names (e.g. <code>llama3:latest|my-anvil-model</code>) to Anvil model IDs, with a configurable fallback <code>default_model</code>.</li>
+          <li><strong>Safe by Default:</strong> Binds to <code>127.0.0.1</code> and restricts to localhost unless you explicitly add LAN IPs/CIDRs and an optional Bearer API key.</li>
+          <li><strong>Clear Model Management:</strong> Ollama pull/delete calls return a friendly message reminding users to manage models inside Anvil.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>bind_host</code> / <code>port</code></td><td><code>127.0.0.1</code> / <code>11434</code></td><td>Bind interface and Ollama port.</td></tr>
+            <tr><td><code>allowed_ips</code></td><td><code>[]</code> (localhost)</td><td>Allowed client IPs or CIDRs.</td></tr>
+            <tr><td><code>api_key</code></td><td><em>(optional)</em></td><td>Bearer token (masked with Generate/Copy).</td></tr>
+            <tr><td><code>model_aliases</code></td><td><code>[]</code></td><td><code>ollama-name|anvil-model-id</code> mappings.</td></tr>
+            <tr><td><code>default_model</code></td><td><em>(auto)</em></td><td>Fallback when requested name isn't matched.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 7: KNOWLEDGE, SEARCH & CHAT TOOLS ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 2</span>
+    <div>
+      <div class="section-kicker">Retrieval &amp; Live Information</div>
+      <h1 class="section-title">Knowledge, Search &amp; Chat Tools</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 5: Document Chat -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Document Chat</div>
+      <div class="plugin-id">id: doc_chat</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.1.1</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">embeddings</span>
+      <span class="perm-pill">tools</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">notify</span>
+      <span class="perm-pill">storage.read</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Dedicated Sidebar Page</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Local Retrieval-Augmented Generation (RAG) for your personal or team document folders. Document Chat scans mounted folders on a schedule, chunks supported files (<code>pdf</code>, <code>docx</code>, <code>txt</code>, <code>md</code>, <code>html</code>) into a local SQLite embedding index, and lets your chat models search and cite exact source paths and page numbers.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Folder Picker Collections:</strong> Add collections as <code>Name|/path/to/folder</code> using Anvil's mounted-share folder picker. Never reads outside configured folders or escaping symlinks.</li>
+          <li><strong>Three Model Tools:</strong> Registers <code>doc_chat.search</code> (returns chunk, source, page, score), <code>doc_chat.list_collections</code>, and <code>doc_chat.summarise_file</code>.</li>
+          <li><strong>Dedicated UI Page:</strong> Inspect collection counts, trigger manual re-indexes, test semantic queries, and view problem files (e.g. image-only PDFs flagged as <code>needs_ocr</code>).</li>
+          <li><strong>REST Routes:</strong> Exposes <code>/api/plugins/doc_chat/</code> (<code>collections</code>, <code>reindex</code>, <code>search</code>, <code>problems</code>).</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>collections</code></td><td><em>(empty)</em></td><td>List of <code>Name|/path/to/folder</code> entries.</td></tr>
+            <tr><td><code>file_types</code></td><td><code>pdf, docx, txt, md, html</code></td><td>Extensions to index.</td></tr>
+            <tr><td><code>chunk_tokens</code> / <code>overlap</code></td><td><code>600</code> / <code>80</code></td><td>Chunk size (200–2000) &amp; overlap tokens.</td></tr>
+            <tr><td><code>scan_minutes</code></td><td><code>10</code></td><td>Background re-scan interval (1–1440 min).</td></tr>
+            <tr><td><code>max_results</code></td><td><code>6</code></td><td>Top chunks returned per search (1–20).</td></tr>
+            <tr><td><code>embed_model</code></td><td><code>default</code></td><td>Anvil embedding model used for indexing.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 6: Web Search -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Web Search</div>
+      <div class="plugin-id">id: web_search</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.0.1</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">tools</span>
+      <span class="perm-pill">network</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Test Search Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Gives local models live internet lookup and clean webpage reading via two read-only tools. Works out of the box with DuckDuckGo (no API key needed) or points to your own self-hosted SearXNG instance, with built-in SSRF protection to keep your local network safe.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Two Read-Only Tools:</strong> <code>search_web</code> returns structured titles, URLs, and snippets; <code>fetch_url</code> downloads a page and strips scripts/styles into clean readable text.</li>
+          <li><strong>Dual Backends:</strong> Choose <strong>DuckDuckGo</strong> (zero setup) or <strong>SearXNG</strong> (e.g. <code>http://192.168.1.50:8080</code>) for private metasearch.</li>
+          <li><strong>Built-In SSRF Guard:</strong> Resolves hostnames and blocks loopback, private LAN, and link-local addresses (even after HTTP redirects) unless <code>allow_private_ips</code> is explicitly turned on.</li>
+          <li><strong>Admin Test Panel:</strong> Test live queries right from the Plugins page via the <strong>Test Search</strong> tab.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>provider</code></td><td><code>duckduckgo</code></td><td><code>duckduckgo</code> or <code>searxng</code>.</td></tr>
+            <tr><td><code>searxng_url</code></td><td><em>(blank)</em></td><td>Base URL of your SearXNG server.</td></tr>
+            <tr><td><code>max_results</code></td><td><code>5</code></td><td>Search results per query (1–15).</td></tr>
+            <tr><td><code>max_page_chars</code></td><td><code>8000</code></td><td>Max text returned by <code>fetch_url</code>.</td></tr>
+            <tr><td><code>allowed</code> / <code>blocked_domains</code></td><td><em>(blank)</em></td><td>Comma-separated domain filters.</td></tr>
+            <tr><td><code>allow_private_ips</code></td><td><code>false</code></td><td>Leave off to enforce SSRF protection.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 8: VOICE & VIDEO GENERATION ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 3</span>
+    <div>
+      <div class="section-kicker">Multi-Modal Extensions</div>
+      <h1 class="section-title">Voice &amp; Video Generation</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 7: Chatterbox Voice -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Chatterbox Voice</div>
+      <div class="plugin-id">id: chatterbox_tts</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.0.1</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">listen</span>
+      <span class="perm-pill">subprocess</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">notify</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Voices Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Zero-shot voice cloning text-to-speech powered by Chatterbox. Upload any 5–25 second audio clip to build a custom voice library, speak directly from the panel, integrate natively into Anvil's TTS backend picker (alongside Piper and Kokoro), or serve an OpenAI-compatible <code>/v1/audio/speech</code> endpoint for Home Assistant and other apps.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Isolated Engine Venv:</strong> Installs <code>chatterbox-tts</code>, CUDA PyTorch, and bundled <code>ffmpeg</code> into its own private venv — never touches Anvil's main Python/CUDA environment.</li>
+          <li><strong>Simple Voice Library:</strong> Open the <strong>Voices</strong> tab, upload <code>.wav</code>/<code>.mp3</code>/<code>.m4a</code>/<code>.ogg</code>/<code>.flac</code> (up to 25 MB), trim to 5–25 s, and click <strong>Test voice</strong>.</li>
+          <li><strong>Automatic VRAM Unload:</strong> Loads on demand and frees GPU memory after <code>idle_unload_minutes</code> (default 10 min) so your LLM keeps full VRAM.</li>
+          <li><strong>Native + OpenAI API:</strong> Appears automatically in Anvil's <em>Multi-Modal Engines &rarr; Text-to-Speech</em> picker and listens on port <code>8085</code>.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>bind_host</code> / <code>port</code></td><td><code>0.0.0.0</code> / <code>8085</code></td><td>OpenAI <code>/v1/audio/speech</code> listener.</td></tr>
+            <tr><td><code>api_key</code> / <code>allowed_ips</code></td><td><em>(optional)</em></td><td>Bearer key &amp; IP/CIDR access control.</td></tr>
+            <tr><td><code>model_variant</code></td><td><code>turbo</code></td><td>Chatterbox model speed/quality variant.</td></tr>
+            <tr><td><code>device</code> / <code>cuda_device_index</code></td><td><code>auto</code> / <code>0</code></td><td>Target NVIDIA GPU index (or CPU).</td></tr>
+            <tr><td><code>default_voice</code></td><td><em>(blank)</em></td><td>Fallback voice for <code>default</code>/<code>alloy</code>.</td></tr>
+            <tr><td><code>idle_unload_minutes</code></td><td><code>10</code></td><td>Unload worker after idle (<code>0</code> = keep).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 8: ComfyUI Video (Wan 2.2) -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">ComfyUI Video (Wan 2.2)</div>
+      <div class="plugin-id">id: comfyui_video</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.3.0</span>
+      <span class="badge badge-min">Anvil 1.6.2+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">tools</span>
+      <span class="perm-pill">network</span>
+      <span class="perm-pill">notify</span>
+      <span class="perm-pill">routes.public</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> ComfyUI Video Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Drives a ComfyUI server on your LAN over HTTP to generate Wan 2.2 text-to-video and image-to-video clips directly from Anvil chat or the plugin panel. Ships built-in GGUF Q4_K_M + 4-step Lightning LoRA workflows tuned for 12 GB GPUs, complete with TikTok vertical presets, RIFE 32 fps smoothing, and multi-clip chaining up to 30 seconds.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Built-In Presets:</strong> <code>fast</code> (832&times;480, ~6 min), <code>tiktok_draft</code> (480&times;832), <code>tiktok</code> (720&times;1280, ~15 min), and <code>hq</code> (1280&times;720, 20 steps). Just set <strong>ComfyUI URL</strong> and leave custom workflow paths blank.</li>
+          <li><strong>Image-to-Video &amp; 32 fps Smoothing:</strong> Supply a starting image to animate it, and toggle <code>smooth=true</code> for RIFE 16&rarr;32 fps interpolation.</li>
+          <li><strong>Chained Long Videos:</strong> Generate up to 30 s (or 60 s max) by chaining 5 s clips from each previous last frame, with optional per-segment prompts.</li>
+          <li><strong>Auto Storage Cleanup:</strong> Prunes oldest videos only when both count (<code>max_videos</code>) and size (<code>max_storage_gb</code>) limits are exceeded.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>comfyui_url</code></td><td><em>(required)</em></td><td>LAN ComfyUI URL (e.g. <code>http://192.168.1.50:8188</code>).</td></tr>
+            <tr><td><code>default_preset</code></td><td><code>fast</code></td><td><code>fast</code>, <code>tiktok_draft</code>, <code>tiktok</code>, or <code>hq</code>.</td></tr>
+            <tr><td><code>smooth_default</code></td><td><code>false</code></td><td>Enable RIFE 32 fps interpolation by default.</td></tr>
+            <tr><td><code>max_total_seconds</code></td><td><code>30</code></td><td>Longest chained video allowed (5–60 s).</td></tr>
+            <tr><td><code>max_videos</code> / <code>max_storage_gb</code></td><td><code>15</code> / <code>5 GB</code></td><td>Automatic storage retention limits.</td></tr>
+            <tr><td><code>link_base_url</code></td><td><em>(blank)</em></td><td>Anvil base URL for shareable video links.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 9: CHAT BOTS & REMOTE ACCESS ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 4</span>
+    <div>
+      <div class="section-kicker">Chat From Anywhere</div>
+      <h1 class="section-title">Chat Bots &amp; Remote Access</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 9: Telegram Bot -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Telegram Bot</div>
+      <div class="plugin-id">id: telegram</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">models</span>
+      <span class="perm-pill">embeddings</span>
+      <span class="perm-pill">images</span>
+      <span class="perm-pill">speech</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">servers.read</span>
+      <span class="perm-pill">servers.control</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Commands Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Full-featured personal AI assistant in Telegram powered by your local Anvil models. Uses outbound long polling so you never need a public domain, reverse proxy, or open firewall port. Send text, photos, PDFs, or voice notes and receive answers as text, spoken voice replies, generated images, or PDFs.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Zero Port-Forwarding Setup:</strong> Create a bot via <code>@BotFather</code>, paste the token, add your numeric Telegram user ID, and send <code>/help</code>.</li>
+          <li><strong>Multi-Modal &amp; Voice:</strong> Transcribes incoming voice notes (via Anvil STT), replies with spoken audio (<code>/voice</code>, <code>/say</code>), generates images (<code>/imagine</code>), and handles photos/PDFs.</li>
+          <li><strong>Server Control &amp; Routines:</strong> Check Anvil status, switch models, run reminders/routines, and compute embeddings (<code>/embed</code>, <code>/similar</code>).</li>
+          <li><strong>Custom Slash Commands:</strong> Build your own reusable <code>/commands</code> directly in the plugin's <strong>Commands</strong> tab or from chat.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>bot_token</code></td><td><em>(secret)</em></td><td>Token from <code>@BotFather</code>.</td></tr>
+            <tr><td><code>allowed_users</code></td><td><em>(empty = deny)</em></td><td>Comma-separated numeric Telegram IDs.</td></tr>
+            <tr><td><code>private_only</code></td><td><code>true</code></td><td>Ignore group chats; DMs only.</td></tr>
+            <tr><td><code>max_history</code></td><td><code>20</code></td><td>Messages kept per chat (0–100).</td></tr>
+            <tr><td><code>image_size</code></td><td><code>512x512</code></td><td>Default size for <code>/imagine</code>.</td></tr>
+            <tr><td><code>enable_voice_in</code> / <code>out</code></td><td><code>true</code> / <code>false</code></td><td>Voice transcription &amp; spoken replies.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 10: Discord Bot -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Discord Bot</div>
+      <div class="plugin-id">id: discord_bot</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.1.10</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">chat</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">servers.read</span>
+      <span class="perm-pill">models</span>
+      <span class="perm-pill">images</span>
+      <span class="perm-pill">network</span>
+      <span class="perm-pill">notify</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Status Panel</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Connects Anvil-LLM to your Discord server or DMs with streaming replies, slash commands, per-channel conversation memory, hardware status checks, and on-demand image generation. Strict user and channel allowlists keep your GPU locked to people you trust.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Built-In Slash Commands:</strong> <code>/ask</code> (chat), <code>/status</code> (CPU/RAM/GPU &amp; servers), <code>/models</code>, <code>/model &lt;name&gt;</code> (admin-only channel switch), <code>/imagine</code> (with size picker), and <code>/reset</code>.</li>
+          <li><strong>Natural Channel &amp; DM Chat:</strong> Replies to plain messages in allowed channels or DMs, plus optional <code>@mention</code> replies.</li>
+          <li><strong>Smart Streaming &amp; Splitting:</strong> Refreshes replies live as tokens generate, splits messages over Discord's 2,000-char limit cleanly, and injects current local date/time into the system prompt.</li>
+          <li><strong>Deny-by-Default Access:</strong> Empty <code>allowed_users</code> permits nobody; empty <code>allowed_channels</code> restricts plain chat to DMs.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>bot_token</code></td><td><em>(secret)</em></td><td>Discord bot token (enable Message Content).</td></tr>
+            <tr><td><code>allowed_users</code> / <code>admin_users</code></td><td><em>(empty)</em></td><td>Discord user IDs allowed to chat / switch models.</td></tr>
+            <tr><td><code>allowed_channels</code></td><td><em>(empty = DMs)</em></td><td>Channel IDs where plain messages work.</td></tr>
+            <tr><td><code>history_turns</code></td><td><code>10</code></td><td>Stored turns per channel/DM (0–50).</td></tr>
+            <tr><td><code>max_tokens</code></td><td><code>1024</code></td><td>Max reply length slider (128–8192).</td></tr>
+            <tr><td><code>request</code> / <code>image_timeout</code></td><td><code>60 s</code> / <code>900 s</code></td><td>Timeouts for chat vs. image generation.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 10: HOMELAB & MULTI-VENDOR FAN CONTROL ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 5</span>
+    <div>
+      <div class="section-kicker">Smart Home &amp; Rack Infrastructure</div>
+      <h1 class="section-title">Homelab, Automation &amp; Hardware Control</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 11: Home Assistant MQTT -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Home Assistant MQTT</div>
+      <div class="plugin-id">id: home_assistant</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.2.1</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">servers.read</span>
+      <span class="perm-pill">servers.control</span>
+      <span class="perm-pill">models</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Only</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Bridges Anvil-LLM into Home Assistant over MQTT using Home Assistant's native auto-discovery protocol. Monitor server state, active models, and GPU metrics on your HA dashboards, and automate starting or stopping <code>llama-server</code> instances based on schedules, power tariffs, or room presence.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Zero-YAML Auto-Discovery:</strong> Publishes discovery payloads under <code>homeassistant</code> (configurable) so Anvil entities appear automatically in Home Assistant's MQTT integration.</li>
+          <li><strong>Remote Server Control:</strong> Start and stop Anvil servers from HA automations (e.g. shut down heavy GPU models overnight to save power).</li>
+          <li><strong>Flexible &amp; Secure Transport:</strong> Customise <code>base_topic</code> and <code>node_id</code> for multiple Anvil hosts, with optional username/password auth and TLS on port <code>8883</code>.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>host</code> / <code>port</code></td><td><em>(req.)</em> / <code>1883</code></td><td>MQTT broker address (<code>8883</code> for TLS).</td></tr>
+            <tr><td><code>username</code> / <code>password</code></td><td><em>(optional)</em></td><td>Broker credentials (password masked).</td></tr>
+            <tr><td><code>base_topic</code> / <code>node_id</code></td><td><code>anvil_llm</code></td><td>Topic prefix &amp; unique Anvil host ID.</td></tr>
+            <tr><td><code>discovery_prefix</code></td><td><code>homeassistant</code></td><td>HA MQTT discovery prefix.</td></tr>
+            <tr><td><code>interval</code> / <code>tls</code></td><td><code>15 s</code> / <code>false</code></td><td>Status poll interval &amp; TLS toggle.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 12: Server Fan Control (multi-vendor) -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Server Fan Control (multi-vendor)</div>
+      <div class="plugin-id">id: server_fan_control</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v1.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">subprocess</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Server Fans Panel + Telemetry Header</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> GPU-aware rack-server fan controller over IPMI for passively cooled datacenter GPUs (such as NVIDIA Tesla T4/P40) whose temperatures the server BMC cannot see. Auto-detects your BMC vendor via <code>ipmitool mc info</code>, drives fan curves on <strong>Supermicro X9–X12</strong>, <strong>Dell iDRAC 7/8</strong>, or <strong>Custom raw IPMI</strong> boards, and monitors <strong>Lenovo</strong>, <strong>HP iLO 4/5</strong>, and generic BMCs.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Smart Takeover &amp; Hysteresis:</strong> Leaves fans on quiet vendor auto below <code>take_over_c</code> (60 &deg;C), applies your custom <code>&deg;C:fan%</code> curve above it, and uses 3 &deg;C hysteresis to stop fan hunting.</li>
+          <li><strong>Inlet Compensation:</strong> Automatically boosts fan speed when ambient intake air warms up (+3% per &deg;C above 22 &deg;C, full speed at 32 &deg;C).</li>
+          <li><strong>Hardware Safety Failsafes:</strong> Hands fans back to vendor auto if CPU (&ge;75 &deg;C) or exhaust (&ge;60 &deg;C) hits its limit, after 3 consecutive IPMI errors, or on plugin stop/shutdown.</li>
+          <li><strong>Live Telemetry Header:</strong> Publishes CPU, Inlet, and Exhaust temperatures straight into Anvil's top Telemetry bar (Anvil 1.6.2j+).</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>vendor</code></td><td><code>auto</code></td><td>Auto-detects Dell, Supermicro, HP, Lenovo, Custom.</td></tr>
+            <tr><td><code>host</code> / <code>username</code> / <code>password</code></td><td><em>(req.)</em></td><td>BMC IP (e.g. <code>192.168.1.20</code>) &amp; admin creds.</td></tr>
+            <tr><td><code>take_over_c</code> / <code>hysteresis</code></td><td><code>60 &deg;C</code> / <code>3 &deg;C</code></td><td>GPU manual takeover threshold &amp; step-down buffer.</td></tr>
+            <tr><td><code>curve</code></td><td><code>60:30, 70:50...</code></td><td><code>&deg;C:fan%</code> steps up to <code>85:100</code>.</td></tr>
+            <tr><td><code>cpu_limit_c</code> / <code>exhaust_limit_c</code></td><td><code>75 &deg;C</code> / <code>60 &deg;C</code></td><td>Safety limits triggering vendor auto return.</td></tr>
+            <tr><td><code>supermicro_zones</code> / <code>custom_*</code></td><td><code>0, 1</code> / <em>(opt.)</em></td><td>Zone/duty scale or validated hex raw commands.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 11: IPMI FAN CONTROL & CRON HELPER ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 5 &amp; 6</span>
+    <div>
+      <div class="section-kicker">Dedicated Dell Cooling &amp; Lightweight Tools</div>
+      <h1 class="section-title">Dell IPMI Cooling &amp; Utility Tools</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 13: IPMI Fan Control -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">IPMI Fan Control</div>
+      <div class="plugin-id">id: ipmi_fan_control</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-pro">Pro</span>
+      <span class="badge badge-ver">v1.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">status</span>
+      <span class="perm-pill">subprocess</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Fans Panel + Telemetry Header</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> Dedicated Dell PowerEdge fan controller over iDRAC IPMI-over-LAN (tested on 12th-gen iDRAC7/8 servers such as R620/R720). Built specifically for passively cooled GPUs passed through to an Anvil VM so your GPUs stay cool under heavy LLM loads without running rack fans at jet-engine noise 24/7.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Quick Setup:</strong> Enable <em>IPMI Over LAN</em> in iDRAC Network settings, enter your iDRAC IP (e.g. <code>192.168.1.25</code>) and Administrator credentials; on Linux the plugin auto-installs <code>ipmitool</code> if missing.</li>
+          <li><strong>GPU Curve + Inlet Compensation:</strong> Stays on Dell Auto below 60 &deg;C, ramps smoothly along your curve above 60 &deg;C, and adds warm-inlet boost automatically.</li>
+          <li><strong>Failsafe Protection:</strong> Returns control to Dell Auto if CPU or exhaust limits trip, on repeated IPMI errors, or whenever the plugin stops.</li>
+          <li><strong>Secure Credentials:</strong> Passes iDRAC password via <code>IPMI_PASSWORD</code> environment variable — never exposed on the command line or in logs.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>host</code> / <code>username</code> / <code>password</code></td><td><em>(req.)</em></td><td>iDRAC IP &amp; IPMI LAN Admin credentials.</td></tr>
+            <tr><td><code>poll_seconds</code></td><td><code>10</code></td><td>Temperature poll &amp; fan refresh interval.</td></tr>
+            <tr><td><code>take_over_c</code> / <code>min_fan_percent</code></td><td><code>60 &deg;C</code> / <code>20%</code></td><td>Manual takeover temp &amp; floor speed.</td></tr>
+            <tr><td><code>curve</code> / <code>hysteresis</code></td><td><code>60:30...</code> / <code>3 &deg;C</code></td><td>Fan curve steps &amp; anti-flap hysteresis.</td></tr>
+            <tr><td><code>cpu_limit_c</code> / <code>exhaust_limit_c</code></td><td><code>75 &deg;C</code> / <code>60 &deg;C</code></td><td>Thermal safety handback to Dell Auto.</td></tr>
+            <tr><td><code>inlet_enabled</code> / <code>inlet_*</code></td><td><code>true</code> / <code>22&ndash;32 &deg;C</code></td><td>Ambient intake boost &amp; telemetry warnings.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 14: Cron Helper -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Cron Helper</div>
+      <div class="plugin-id">id: cron_helper</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v0.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">none (zero permissions)</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Only</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> A lightweight, zero-permission utility plugin written purely in standard-library Python (no network calls, no pip installs). Eliminates LLM hallucinations on cron syntax by giving models deterministic tools to explain cron expressions in plain English and calculate exact upcoming run timestamps in your chosen timezone.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong><code>explain_cron</code> Tool:</strong> Translates 5-field cron strings (e.g. <code>*/15 9-17 * * 1-5</code>) into clear, human-readable English schedules.</li>
+          <li><strong><code>next_runs</code> Tool:</strong> Computes the exact upcoming execution times in your configured IANA timezone (DST-aware).</li>
+          <li><strong>Zero Footprint:</strong> Read-only, requires no permissions or user approval prompts, and can be called directly by Programmatic Tool Calling scripts.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>timezone</code></td><td><code>Europe/London</code></td><td>IANA timezone for computing upcoming run times.</td></tr>
+            <tr><td><code>max_runs</code></td><td><code>10</code></td><td>Maximum upcoming run timestamps returned per call (1–50).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== PAGE 12: UNIT CONVERT & QUICK-START CHECKLIST ==================== -->
+<div class="page-break"></div>
+<div class="section-header">
+  <div class="section-header-left">
+    <span class="section-badge">Category 6 &amp; Best Practices</span>
+    <div>
+      <div class="section-kicker">Reference Plugin &amp; Operational Checklist</div>
+      <h1 class="section-title">Unit Convert &amp; Plugin Best Practices</h1>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin 15: Unit Convert -->
+<div class="plugin-card">
+  <div class="plugin-head">
+    <div>
+      <div class="plugin-name">Unit Convert</div>
+      <div class="plugin-id">id: unit_convert</div>
+    </div>
+    <div class="plugin-badges">
+      <span class="badge badge-free">Free</span>
+      <span class="badge badge-ver">v0.1.0</span>
+      <span class="badge badge-min">Anvil 1.6.0+</span>
+    </div>
+  </div>
+  <div class="plugin-body">
+    <div class="plugin-meta-bar">
+      <span class="meta-label">Permissions:</span>
+      <span class="perm-pill">none (zero permissions)</span>
+      <span style="margin-left:auto;"><span class="meta-label">UI:</span> Settings Only</span>
+    </div>
+    <p class="plugin-summary">
+      <strong>What it is &amp; what it does:</strong> A minimal, zero-permission utility and reference plugin built on Python's standard library. It exposes one deterministic read-only tool, <code>unit_convert.convert_units</code>, that accurately converts lengths, weights, and temperatures between common metric and imperial units — also serving as a clean smoke-test plugin to verify tool calling on a newly loaded model.
+    </p>
+    <div class="plugin-cols">
+      <div>
+        <div class="sub-label">Key Features &amp; How to Use It</div>
+        <ul class="plugin-list">
+          <li><strong>Deterministic Conversions:</strong> Prevents model arithmetic slips on lengths (mm/cm/m/km/in/ft/yd/mi), weights (g/kg/oz/lb), and temperatures (&deg;C/&deg;F/K).</li>
+          <li><strong>Ideal Smoke Test:</strong> Enable it to verify that a new GGUF model's chat template supports tool calling cleanly without needing network access or API keys.</li>
+          <li><strong>Zero Risk:</strong> No disk writes, no network access, no external packages, and no approval prompt required.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="sub-label">Important Settings</div>
+        <table class="settings-mini">
+          <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>decimals</code></td><td><code>2</code></td><td>Number of decimal places for rounded output (0–6).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>Recommended Starter Stack by Use Case</h2>
+<table class="compact">
+  <thead>
+    <tr>
+      <th style="width: 24%;">Use Case</th>
+      <th style="width: 44%;">Recommended Plugins</th>
+      <th style="width: 32%;">Why This Stack Works</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Local AI Coding</strong><br>(Cline / Claude Code / OpenHands)</td>
+      <td><strong>Context Compactor</strong> + <strong>Programmatic Tool Calling</strong> + <strong>Anthropic API</strong> + <strong>Web Search</strong></td>
+      <td>Never overflows context, slashes multi-step tool latency, and plugs straight into Claude Code or OpenAI clients.</td>
+    </tr>
+    <tr>
+      <td><strong>Private Knowledge &amp; Research</strong></td>
+      <td><strong>Document Chat</strong> + <strong>Web Search</strong> + <strong>Programmatic Tool Calling</strong> + <strong>Context Compactor</strong></td>
+      <td>Search local PDFs and live web pages in one sandboxed script while keeping long research threads compact.</td>
+    </tr>
+    <tr>
+      <td><strong>Mobile &amp; Smart Home Assistant</strong></td>
+      <td><strong>Telegram Bot</strong> (or <strong>Discord Bot</strong>) + <strong>Chatterbox Voice</strong> + <strong>Home Assistant MQTT</strong></td>
+      <td>Voice-enabled mobile chat with custom cloned voices plus automated GPU power/server control in Home Assistant.</td>
+    </tr>
+    <tr>
+      <td><strong>Rack Server / Tesla GPU Rig</strong></td>
+      <td><strong>Server Fan Control</strong> (or <strong>IPMI Fan Control</strong>) + <strong>Home Assistant MQTT</strong></td>
+      <td>Keeps passively cooled GPUs safe under sustained load while exposing live inlet/exhaust temps in Anvil Telemetry.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Security &amp; Operations Quick Checklist</h2>
+<div class="grid-2">
+  <div class="info-card">
+    <div class="info-card-title">Network &amp; Access Hygiene</div>
+    <ul>
+      <li>Always set an <strong>API key</strong> and <strong>CIDR allowlist</strong> (e.g. <code>192.168.1.0/24</code>) when binding API bridges (<code>anthropic_api</code>, <code>ollama_api</code>, <code>chatterbox_tts</code>) to <code>0.0.0.0</code>.</li>
+      <li>Keep <code>allow_private_ips</code> set to <strong>false</strong> in <strong>Web Search</strong> to maintain SSRF protection.</li>
+      <li>Populate <code>allowed_users</code> explicitly in <strong>Telegram Bot</strong> and <strong>Discord Bot</strong> — both deny everyone by default until configured.</li>
+    </ul>
+  </div>
+  <div class="info-card">
+    <div class="info-card-title">Sandboxing &amp; Troubleshooting</div>
+    <ul>
+      <li>Install <code>bubblewrap</code> on Linux (<code>sudo apt install bubblewrap</code>) so <strong>Programmatic Tool Calling</strong> runs in full namespace isolation.</li>
+      <li>Check each plugin's <strong>Logs</strong> drawer on the Plugins page first — connection errors, ignored bot user IDs, and hook timings are logged there cleanly.</li>
+      <li>Never share or screenshot secret fields; Anvil masks all secrets automatically in the UI and log stream.</li>
+    </ul>
+  </div>
+</div>
+
+</body>
+</html>

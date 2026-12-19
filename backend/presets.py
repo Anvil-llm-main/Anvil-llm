@@ -35,6 +35,8 @@ ALLOWED_KEYS = {
     "spec_draft_gpu_layers": (int, 0, 999),
     "idle_minutes": (int, 0, 10080),
     "moe_cache_cpu_share": (float, -1.0, 1.0),
+    # v1.8.0c: -1 unlimited, or a positive token budget. 0 is rejected below.
+    "thinking_budget": (int, -1, 131072),
 }
 STR_KEYS = {
     "gpu_assignment": re.compile(r"^(auto|split|all|\d{1,2}(,\d{1,2}){0,15})$"),
@@ -91,7 +93,9 @@ def clean_values(values: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"{key} must be a number.") from None
             if not low <= number <= high:
                 raise ValueError(f"{key} must be between {low} and {high}.")
-            out[key] = number
+            if key == "thinking_budget" and int(number) == 0:
+                raise ValueError("thinking_budget must be -1 (unlimited) or between 1 and 131072.")
+            out[key] = int(number) if key == "thinking_budget" else number
         elif key in STR_KEYS:
             text = str(value).strip()
             if not STR_KEYS[key].match(text):

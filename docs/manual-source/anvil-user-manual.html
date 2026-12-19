@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Anvil-LLM User Manual — v1.8.1 (Comprehensive Edition)</title>
+<!--
+  ============================================================================
+  ANVIL-LLM USER MANUAL — EDITABLE HTML/CSS SOURCE (v1.8.1)
+  ============================================================================
+  How to update for future releases (e.g. v1.9, v2.0):
+    1. Update the version strings in @top-right, the Cover Page, and <title>.
+    2. Edit or append chapters between the marked chapter comments below.
+    3. Run:  docs/manual-source/build_pdf.sh
+    4. Check the rendered page numbers and update the .toc-pg values on Page 2.
+  ============================================================================
+-->
+<style>
+  @page {
+    size: A4;
+    margin: 20mm 16mm 18mm 16mm;
+    @top-left {
+      content: "ANVIL-LLM USER MANUAL";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #64748b;
+      border-bottom: 0.5pt solid #e2e8f0;
+      padding-bottom: 4pt;
+      margin-bottom: 6pt;
+    }
+    @top-right {
+      content: "VERSION 1.8.1";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #d97706;
+      border-bottom: 0.5pt solid #e2e8f0;
+      padding-bottom: 4pt;
+      margin-bottom: 6pt;
+    }
+    @bottom-left {
+      content: "github.com/Anvil-llm-main/Anvil-llm";
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      color: #94a3b8;
+      border-top: 0.5pt solid #e2e8f0;
+      padding-top: 5pt;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #475569;
+      border-top: 0.5pt solid #e2e8f0;
+      padding-top: 5pt;
+    }
+  }
+
+  @page :first {
+    margin: 0;
+    @top-left { content: none; border: none; }
+    @top-right { content: none; border: none; }
+    @bottom-left { content: none; border: none; }
+    @bottom-right { content: none; border: none; }
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 9.2pt;
+    line-height: 1.48;
+    color: #1e293b;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ==================== COVER PAGE ==================== */
+  .cover {
+    width: 210mm;
+    height: 297mm;
+    padding: 24mm 22mm 22mm 22mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: #ffffff;
+    position: relative;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .cover-accent-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 7mm;
+    background: linear-gradient(90deg, #0f172a 0%, #0f172a 62%, #d97706 62%, #e86c1f 100%);
+  }
+
+  .cover-top { margin-top: 8mm; }
+
+  .cover-brand {
+    display: flex;
+    align-items: center;
+    gap: 14pt;
+    margin-bottom: 20mm;
+  }
+
+  .cover-logo {
+    width: 54pt; height: 54pt;
+    border-radius: 11pt;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 4pt 14pt rgba(15, 23, 42, 0.14);
+  }
+
+  .cover-brand-name {
+    font-size: 21pt;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #0f172a;
+    line-height: 1.1;
+  }
+
+  .cover-brand-tag {
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #d97706;
+    margin-top: 3pt;
+  }
+
+  .cover-pill {
+    display: inline-block;
+    background: #fff7ed;
+    color: #c2410c;
+    border: 1pt solid #fed7aa;
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 4pt 11pt;
+    border-radius: 999pt;
+    margin-bottom: 14pt;
+  }
+
+  .cover-title {
+    font-size: 36pt;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    margin: 0 0 12pt 0;
+  }
+
+  .cover-title span { color: #d97706; }
+
+  .cover-subtitle {
+    font-size: 12.5pt;
+    font-weight: 400;
+    color: #475569;
+    line-height: 1.5;
+    max-width: 155mm;
+    margin: 0 0 20pt 0;
+  }
+
+  .cover-rule {
+    width: 52mm;
+    height: 3pt;
+    background: linear-gradient(90deg, #d97706, #e86c1f);
+    border-radius: 2pt;
+    margin-bottom: 20pt;
+  }
+
+  .cover-highlights {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10pt;
+  }
+
+  .cover-card {
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-left: 3pt solid #d97706;
+    border-radius: 6pt;
+    padding: 10pt 12pt;
+  }
+
+  .cover-card-title {
+    font-size: 9.2pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 3pt 0;
+  }
+
+  .cover-card-desc {
+    font-size: 8.3pt;
+    color: #475569;
+    margin: 0;
+    line-height: 1.42;
+  }
+
+  .cover-footer {
+    border-top: 1pt solid #e2e8f0;
+    padding-top: 12pt;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    font-size: 8.5pt;
+    color: #64748b;
+  }
+
+  .cover-meta-grid { display: flex; gap: 22pt; }
+
+  .cover-meta-label {
+    font-size: 7pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #94a3b8;
+    margin-bottom: 2pt;
+  }
+
+  .cover-meta-value { font-size: 9pt; font-weight: 600; color: #0f172a; }
+
+  .cover-repo {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 8.3pt;
+    color: #c2410c;
+  }
+
+  /* ==================== TOC PAGE ==================== */
+  .toc-page {
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .toc-header {
+    margin-bottom: 14pt;
+    padding-bottom: 8pt;
+    border-bottom: 2pt solid #0f172a;
+  }
+
+  .toc-kicker {
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #d97706;
+    margin-bottom: 3pt;
+  }
+
+  .toc-title {
+    font-size: 20pt;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 0;
+    letter-spacing: -0.02em;
+  }
+
+  .toc-list { list-style: none; padding: 0; margin: 0; }
+
+  .toc-item {
+    display: flex;
+    align-items: baseline;
+    gap: 10pt;
+    padding: 5.5pt 4pt;
+    border-bottom: 0.5pt solid #e2e8f0;
+  }
+
+  .toc-num {
+    font-size: 9.8pt;
+    font-weight: 800;
+    color: #d97706;
+    width: 24pt;
+    flex-shrink: 0;
+  }
+
+  .toc-body { flex: 1; }
+
+  .toc-name { font-size: 10.2pt; font-weight: 700; color: #0f172a; }
+
+  .toc-summary { font-size: 8.1pt; color: #64748b; margin-top: 1.5pt; }
+
+  .toc-pg {
+    font-size: 9.5pt;
+    font-weight: 700;
+    color: #475569;
+    flex-shrink: 0;
+    padding-left: 8pt;
+  }
+
+  .toc-box {
+    margin-top: 14pt;
+    background: #fffbeb;
+    border: 0.75pt solid #fde68a;
+    border-radius: 6pt;
+    padding: 10pt 12pt;
+  }
+
+  .toc-box-title { font-size: 8.8pt; font-weight: 700; color: #92400e; margin: 0 0 3.5pt 0; }
+  .toc-box p { margin: 0; font-size: 8.3pt; color: #78350f; }
+
+  /* ==================== CHAPTERS & TYPOGRAPHY ==================== */
+  .chapter {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  .chapter-first {
+    page-break-before: auto;
+    break-before: auto;
+  }
+
+  .chapter-header {
+    display: flex;
+    align-items: center;
+    gap: 10pt;
+    margin: 0 0 11pt 0;
+    padding-bottom: 7pt;
+    border-bottom: 2pt solid #0f172a;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .chapter-badge {
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 9.5pt;
+    font-weight: 800;
+    padding: 4pt 9pt;
+    border-radius: 5pt;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+  }
+
+  .chapter-badge.pro { background: #d97706; }
+
+  h1 {
+    font-size: 16pt;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 0;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  h2 {
+    font-size: 11.4pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 13pt 0 5pt 0;
+    padding-left: 7pt;
+    border-left: 3pt solid #d97706;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  h3 {
+    font-size: 9.8pt;
+    font-weight: 700;
+    color: #334155;
+    margin: 9pt 0 3.5pt 0;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  p { margin: 0 0 6pt 0; }
+
+  ul, ol { margin: 0 0 7pt 0; padding-left: 16pt; }
+  li { margin-bottom: 3pt; }
+  li strong { color: #0f172a; }
+
+  .tag {
+    display: inline-block;
+    font-size: 7pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 1.5pt 5pt;
+    border-radius: 3.5pt;
+    vertical-align: middle;
+    margin-left: 4pt;
+  }
+
+  .tag-pro { background: #ffedd5; color: #c2410c; border: 0.5pt solid #fdba74; }
+  .tag-new { background: #ecfdf5; color: #047857; border: 0.5pt solid #a7f3d0; }
+
+  /* ==================== CODE & COMMANDS ==================== */
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 8.1pt;
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 0.8pt 3.2pt;
+    border-radius: 3pt;
+    border: 0.4pt solid #e2e8f0;
+  }
+
+  pre {
+    background: #0f172a;
+    color: #f8fafc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 7.8pt;
+    line-height: 1.44;
+    padding: 8pt 10pt;
+    border-radius: 6pt;
+    border-left: 3pt solid #d97706;
+    margin: 5pt 0 8pt 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  pre code { background: transparent; color: inherit; padding: 0; border: none; font-size: inherit; }
+  .cmd-comment { color: #94a3b8; }
+
+  /* ==================== TABLES ==================== */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6pt 0 9pt 0;
+    font-size: 8.3pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  table.allow-break { break-inside: auto; page-break-inside: auto; }
+  table.allow-break tr { break-inside: avoid; page-break-inside: avoid; }
+  thead { display: table-header-group; }
+
+  th {
+    background: #0f172a;
+    color: #ffffff;
+    font-weight: 700;
+    text-align: left;
+    padding: 5.5pt 7pt;
+    font-size: 7.9pt;
+    letter-spacing: 0.02em;
+  }
+
+  th:first-child { border-top-left-radius: 4pt; }
+  th:last-child { border-top-right-radius: 4pt; }
+
+  td {
+    padding: 4.8pt 7pt;
+    border-bottom: 0.5pt solid #e2e8f0;
+    vertical-align: top;
+    color: #334155;
+  }
+
+  tbody tr:nth-child(even) td { background: #f8fafc; }
+  td strong { color: #0f172a; }
+
+  /* ==================== CALLOUTS & CARDS ==================== */
+  .callout {
+    border-radius: 6pt;
+    padding: 7.5pt 10pt;
+    margin: 7pt 0 9pt 0;
+    font-size: 8.5pt;
+    line-height: 1.44;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .callout-title {
+    font-weight: 700;
+    font-size: 8.2pt;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 2.5pt;
+  }
+
+  .callout-tip { background: #fff7ed; border: 0.75pt solid #fed7aa; border-left: 3.5pt solid #d97706; color: #7c2d12; }
+  .callout-tip .callout-title { color: #c2410c; }
+
+  .callout-warn { background: #fef2f2; border: 0.75pt solid #fecaca; border-left: 3.5pt solid #dc2626; color: #7f1d1d; }
+  .callout-warn .callout-title { color: #b91c1c; }
+
+  .callout-info { background: #f8fafc; border: 0.75pt solid #cbd5e1; border-left: 3.5pt solid #334155; color: #334155; }
+  .callout-info .callout-title { color: #0f172a; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8pt;
+    margin: 6pt 0 8pt 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .card {
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-radius: 6pt;
+    padding: 8pt 9.5pt;
+  }
+
+  .card-title { font-size: 9pt; font-weight: 700; color: #0f172a; margin: 0 0 3.5pt 0; }
+  .card p, .card ul { font-size: 8.3pt; margin-bottom: 0; }
+
+  .diagram-box {
+    background: #f8fafc;
+    border: 0.75pt solid #e2e8f0;
+    border-radius: 6pt;
+    padding: 10pt;
+    margin: 7pt 0 9pt 0;
+    text-align: center;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .keep-together { break-inside: avoid; page-break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<!-- ==================== COVER PAGE ==================== -->
+<div class="cover">
+  <div class="cover-accent-bar"></div>
+  <div class="cover-top">
+    <div class="cover-brand">
+      <div class="cover-logo">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="100%" height="100%">
+          <rect width="1024" height="1024" fill="#0f172a"/>
+          <g transform="translate(0, 12)">
+            <polygon points="210,330 814,330 814,394 252,394" fill="#f8fafc"/>
+            <path d="M 272,418 L 780,418 L 728,486 L 642,486 C 618,486 606,506 606,536 L 606,576 C 606,606 624,626 656,634 L 716,650 L 716,710 L 308,710 L 308,650 L 368,634 C 400,626 418,606 418,576 L 418,536 C 418,506 404,486 380,486 L 316,486 Z" fill="#d97706"/>
+            <polygon points="444,710 470,664 554,664 580,710" fill="#0f172a"/>
+          </g>
+        </svg>
+      </div>
+      <div>
+        <div class="cover-brand-name">Anvil-LLM</div>
+        <div class="cover-brand-tag">Self-Hosted Local AI Control Panel</div>
+      </div>
+    </div>
+
+    <div class="cover-pill">Comprehensive User Manual &middot; Version 1.8.1</div>
+    <h1 class="cover-title">Anvil-LLM<br><span>Reference Manual</span></h1>
+    <p class="cover-subtitle">
+      The complete operational guide to installing, tuning, clustering, extending, and troubleshooting Anvil-LLM — your self-hosted <code>llama.cpp</code> inference server, unified OpenAI <code>/v1</code> router, media studio, and plugin platform.
+    </p>
+    <div class="cover-rule"></div>
+
+    <div class="cover-highlights">
+      <div class="cover-card">
+        <div class="cover-card-title">Complete Server &amp; Tuning Reference</div>
+        <p class="cover-card-desc">Every llama.cpp flag explained: KV cache quantisation, Flash Attention, MoE offload, Thinking templates, speculative decoding, and Auto-Tune.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">Cluster Control (Linux &amp; Windows)</div>
+        <p class="cover-card-desc">End-to-end RPC worker onboarding, firewall rules, Worker-Only mode, local llama-server mode, and clean process management.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">Unified /v1 API &amp; Client Recipes</div>
+        <p class="cover-card-desc">Copy-paste integrations for Open WebUI, Cline, OpenHands, Python SDK, and curl with Inference and read-only Status keys.</p>
+      </div>
+      <div class="cover-card">
+        <div class="cover-card-title">Media Studio, Plugins &amp; Recovery</div>
+        <p class="cover-card-desc">Built-in Chat tab, CUDA image generation, Kokoro v1 voices, Whisper STT, <code>before_chat</code> hooks, rollbacks, and CLI password reset.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="cover-footer">
+    <div class="cover-meta-grid">
+      <div>
+        <div class="cover-meta-label">Release</div>
+        <div class="cover-meta-value">Version 1.8.1</div>
+      </div>
+      <div>
+        <div class="cover-meta-label">Edition</div>
+        <div class="cover-meta-value">Comprehensive Reference</div>
+      </div>
+      <div>
+        <div class="cover-meta-label">Repository</div>
+        <div class="cover-repo">https://github.com/Anvil-llm-main/Anvil-llm</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== TABLE OF CONTENTS ==================== -->
+<div class="toc-page">
+  <div class="toc-header">
+    <div class="toc-kicker">Navigation</div>
+    <h1 class="toc-title">Table of Contents</h1>
+  </div>
+
+  <ul class="toc-list">
+    <li class="toc-item" data-ch="1">
+      <div class="toc-num">01</div>
+      <div class="toc-body">
+        <div class="toc-name">Architecture, Editions &amp; System Requirements</div>
+        <div class="toc-summary">System architecture diagram, <code>/opt/llm-dash</code> layout, Free vs. Pro feature matrix, GPU/VRAM sizing, CUDA (<code>nvcc</code>), and <code>bubblewrap</code>.</div>
+      </div>
+      <div class="toc-pg">03</div>
+    </li>
+    <li class="toc-item" data-ch="2">
+      <div class="toc-num">02</div>
+      <div class="toc-body">
+        <div class="toc-name">Installation, Service Management &amp; First-Run Setup</div>
+        <div class="toc-summary">All <code>install.sh</code> flags, Ubuntu 24.04 walkthrough, manual venv run, systemd drop-ins, Setup Wizard, starter model, and HTTPS / reverse proxy notes.</div>
+      </div>
+      <div class="toc-pg">05</div>
+    </li>
+    <li class="toc-item" data-ch="3">
+      <div class="toc-num">03</div>
+      <div class="toc-body">
+        <div class="toc-name">Dashboard, Telemetry &amp; Appearance</div>
+        <div class="toc-summary">Overview tour, built-in Chat tab, All GPUs rings, Avg / Peak / Last strips, Active Requests, Live Usage, and Appearance toggles.</div>
+      </div>
+      <div class="toc-pg">07</div>
+    </li>
+    <li class="toc-item" data-ch="4">
+      <div class="toc-num">04</div>
+      <div class="toc-body">
+        <div class="toc-name">Servers, Models &amp; Performance Tuning Reference</div>
+        <div class="toc-summary">Complete server settings reference table (layers, splits, context, batch/ubatch, Flash Attention, KV cache, MoE, speculative, thinking), Auto-Tune, Presets, GGUF-Radar Scan, and LoRAs.</div>
+      </div>
+      <div class="toc-pg">09</div>
+    </li>
+    <li class="toc-item" data-ch="5">
+      <div class="toc-num">05</div>
+      <div class="toc-body">
+        <div class="toc-name">Cluster Control &amp; Remote Workers (Pro)</div>
+        <div class="toc-summary">Linux &amp; Windows worker setup, firewall rules, autostart, cleanly stopping Windows background workers, Worker-Only mode, local llama-server, and RPC cache control.</div>
+      </div>
+      <div class="toc-pg">12</div>
+    </li>
+    <li class="toc-item" data-ch="6">
+      <div class="toc-num">06</div>
+      <div class="toc-body">
+        <div class="toc-name">Unified OpenAI API (/v1) &amp; Client Recipes</div>
+        <div class="toc-summary">Full <code>/v1</code> endpoint reference, Inference vs. Status keys, non-streamed timeouts, and setup recipes for Open WebUI, Cline, OpenHands, Python SDK, and curl.</div>
+      </div>
+      <div class="toc-pg">14</div>
+    </li>
+    <li class="toc-item" data-ch="7">
+      <div class="toc-num">07</div>
+      <div class="toc-body">
+        <div class="toc-name">Media Studio — Image Generation, Voice (TTS) &amp; Whisper (STT)</div>
+        <div class="toc-summary">CUDA vs. CPU <code>sd-cli</code>, Original/Enhanced/Advanced prompt modes, img2img, Kokoro v1 browser, custom Piper voices, Whisper GPU/CPU builds, and auto-purge.</div>
+      </div>
+      <div class="toc-pg">16</div>
+    </li>
+    <li class="toc-item" data-ch="8">
+      <div class="toc-num">08</div>
+      <div class="toc-body">
+        <div class="toc-name">Plugins &amp; MCP Tools</div>
+        <div class="toc-summary">Signed vs. unsigned installs, Settings/Panel/Logs, permissions table, v1.8 <code>before_chat</code> Context Compactor walkthrough, MCP tools, and <code>bubblewrap</code> sandboxing.</div>
+      </div>
+      <div class="toc-pg">18</div>
+    </li>
+    <li class="toc-item" data-ch="9">
+      <div class="toc-num">09</div>
+      <div class="toc-body">
+        <div class="toc-name">Updates, Rollbacks, Backups &amp; Security</div>
+        <div class="toc-summary">Stable vs. Beta channels, automatic &amp; manual rollbacks, Backup &amp; Restore, CLI password reset, and homelab API key hygiene checklist.</div>
+      </div>
+      <div class="toc-pg">20</div>
+    </li>
+    <li class="toc-item" data-ch="10">
+      <div class="toc-num">10</div>
+      <div class="toc-body">
+        <div class="toc-name">Troubleshooting &amp; Diagnostic Cheat Sheet</div>
+        <div class="toc-summary">Core diagnostic commands and comprehensive Symptom &rarr; Likely Cause &rarr; Exact Fix reference covering logs, OOM, CUDA, RPC, AppArmor, speed, thinking leakage, and timeouts.</div>
+      </div>
+      <div class="toc-pg">22</div>
+    </li>
+  </ul>
+
+  <div class="toc-box">
+    <div class="toc-box-title">Conventions &amp; Placeholders</div>
+    <p>
+      Addresses such as <code>https://&lt;server-ip&gt;</code>, <code>http://192.168.1.50:8080</code>, and keys such as <code>anvil-sk-...</code> or <code>anvil-st-...</code> are generic examples — replace them with your own LAN IP and generated keys. The product is always referred to as <strong>Anvil-LLM</strong>; references to <code>/opt/llm-dash</code> and <code>llm-dash.service</code> denote the standard Linux installation directory and systemd service name.
+    </p>
+  </div>
+</div>
+
+<!-- ==================== CHAPTER 1 ==================== -->
+<div class="chapter chapter-first" id="ch-1">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 01</div>
+    <h1>Architecture, Editions &amp; System Requirements</h1>
+  </div>
+
+  <h2>1.1 How Anvil-LLM Works Under the Hood</h2>
+  <p>
+    <strong>Anvil-LLM</strong> is a self-hosted control plane that wraps <code>llama.cpp</code> (<code>llama-server</code>) and local multi-modal engines behind a unified web interface and OpenAI-compatible <code>/v1</code> API. Instead of juggling raw terminal flags, separate reverse proxies, and scattered scripts, you manage your entire local AI stack from one lightweight service.
+  </p>
+
+  <div class="diagram-box">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 168" width="100%" style="max-width: 170mm; height: auto;">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+        </marker>
+      </defs>
+      <!-- Clients -->
+      <rect x="6" y="20" width="132" height="128" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+      <text x="72" y="40" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">Clients &amp; Browser</text>
+      <text x="72" y="60" text-anchor="middle" font-size="8" fill="#475569">Web Dashboard</text>
+      <text x="72" y="76" text-anchor="middle" font-size="8" fill="#475569">Open WebUI</text>
+      <text x="72" y="92" text-anchor="middle" font-size="8" fill="#475569">Cline / OpenHands</text>
+      <text x="72" y="108" text-anchor="middle" font-size="8" fill="#475569">Python SDK / curl</text>
+      <text x="72" y="132" text-anchor="middle" font-size="7.5" fill="#d97706" font-weight="700">HTTPS :443 / HTTP :8080</text>
+
+      <!-- Arrow 1 -->
+      <line x1="138" y1="84" x2="174" y2="84" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+
+      <!-- Nginx -->
+      <rect x="178" y="46" width="90" height="76" rx="7" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+      <text x="223" y="72" text-anchor="middle" font-size="9.5" font-weight="700" fill="#c2410c">Nginx Proxy</text>
+      <text x="223" y="88" text-anchor="middle" font-size="7.8" fill="#7c2d12">Self-Signed TLS</text>
+      <text x="223" y="102" text-anchor="middle" font-size="7.5" fill="#9a3412">(optional: --http)</text>
+
+      <!-- Arrow 2 -->
+      <line x1="268" y1="84" x2="304" y2="84" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+
+      <!-- FastAPI Core -->
+      <rect x="308" y="14" width="186" height="140" rx="7" fill="#0f172a"/>
+      <text x="401" y="36" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">Anvil-LLM Backend</text>
+      <text x="401" y="50" text-anchor="middle" font-size="7.8" fill="#94a3b8">FastAPI + Uvicorn (127.0.0.1:8080)</text>
+      <rect x="320" y="60" width="162" height="22" rx="4" fill="#1e293b" stroke="#d97706" stroke-width="0.9"/>
+      <text x="401" y="74" text-anchor="middle" font-size="8" fill="#fde68a" font-weight="600">Unified /v1 Router &amp; Auth Keys</text>
+      <rect x="320" y="88" width="162" height="22" rx="4" fill="#1e293b"/>
+      <text x="401" y="102" text-anchor="middle" font-size="8" fill="#e2e8f0">Server Manager, Telemetry &amp; Radar</text>
+      <rect x="320" y="116" width="162" height="22" rx="4" fill="#1e293b"/>
+      <text x="401" y="130" text-anchor="middle" font-size="8" fill="#e2e8f0">Plugin Host (before_chat / MCP)</text>
+
+      <!-- Arrows 3 -->
+      <line x1="494" y1="42" x2="532" y2="34" stroke="#64748b" stroke-width="1.3" marker-end="url(#arr)"/>
+      <line x1="494" y1="84" x2="532" y2="84" stroke="#64748b" stroke-width="1.3" marker-end="url(#arr)"/>
+      <line x1="494" y1="126" x2="532" y2="134" stroke="#64748b" stroke-width="1.3" marker-end="url(#arr)"/>
+
+      <!-- Engines -->
+      <rect x="536" y="12" width="196" height="44" rx="6" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+      <text x="634" y="30" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0f172a">llama-server Instances</text>
+      <text x="634" y="44" text-anchor="middle" font-size="7.6" fill="#475569">Local GPUs &middot; Survive dashboard restarts</text>
+
+      <rect x="536" y="62" width="196" height="44" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+      <text x="634" y="80" text-anchor="middle" font-size="8.8" font-weight="700" fill="#c2410c">RPC Cluster Workers (Pro)</text>
+      <text x="634" y="94" text-anchor="middle" font-size="7.6" fill="#475569">Linux &amp; Windows :50052 / :50070</text>
+
+      <rect x="536" y="112" width="196" height="44" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+      <text x="634" y="130" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0f172a">Media &amp; Tool Engines</text>
+      <text x="634" y="144" text-anchor="middle" font-size="7.6" fill="#475569">sd-cli &middot; Kokoro / Piper &middot; whisper.cpp</text>
+    </svg>
+  </div>
+
+  <ul>
+    <li><strong>Backend (FastAPI + Uvicorn):</strong> Manages process lifecycles, SQLite state (settings, accounts, API keys, token usage), model downloads, telemetry polling, plugins, and the unified <code>/v1</code> OpenAI-compatible router.</li>
+    <li><strong>Frontend (Zero-Build ES Modules):</strong> Pure HTML, CSS, and vanilla JavaScript served directly by FastAPI — no Node.js toolchain or webpack build step required.</li>
+    <li><strong>Decoupled Inference Processes:</strong> Running <code>llama-server</code> processes are launched independently and protected by a systemd drop-in (<code>keep-llama.conf</code>), so restarting or updating Anvil-LLM never interrupts active model inference.</li>
+  </ul>
+
+  <h2>1.2 Standard Installation Directory Layout (<code>/opt/llm-dash</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 30%;">Path</th>
+        <th>Contents &amp; Purpose</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>/opt/llm-dash/.venv/</code></td><td>Isolated Python 3.11+ virtual environment with FastAPI, Uvicorn, and dependencies.</td></tr>
+      <tr><td><code>/opt/llm-dash/backend/</code></td><td>Core Python application (<code>main.py</code>, <code>runner/</code>, <code>cluster/</code>, <code>engines/</code>, <code>plugins/</code>, <code>updater/</code>, <code>reset_password.py</code>).</td></tr>
+      <tr><td><code>/opt/llm-dash/frontend/</code></td><td>Zero-build browser dashboard assets, styles, and ES modules.</td></tr>
+      <tr><td><code>/opt/llm-dash/data/</code></td><td>Persistent runtime data: SQLite database, installed binaries (<code>data/engines/</code>), generated media (<code>data/generated/</code>), uploaded chat templates (<code>chat-templates/</code>), plugins, and backups.</td></tr>
+      <tr><td><code>/opt/llm-dash/models/</code></td><td>Default local storage folder for downloaded or uploaded GGUF / safetensors models and <code>mmproj</code> files.</td></tr>
+      <tr><td><code>/opt/llm-dash/deploy/</code></td><td>Helper scripts such as <code>install-systemd-dropins.sh</code> for configuring systemd units.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1.3 Free vs. Pro Feature Matrix</h2>
+  <p>
+    Anvil-LLM Free is fully functional for single-GPU homelabs with no telemetry call-home or expiry. A <strong>Pro</strong> licence key is verified completely offline and unlocks multi-server orchestration, multi-GPU placement, and clustering.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 28%;">Feature Area</th>
+        <th style="width: 34%;">Free Edition</th>
+        <th style="width: 38%;">Pro Edition (Offline Licence Key)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Concurrent LLM Servers</strong></td><td>1 active <code>llama-server</code> on 1 GPU</td><td>Multiple concurrent servers across any GPUs</td></tr>
+      <tr><td><strong>Multi-GPU Placement</strong></td><td>Single primary GPU only</td><td>Per-server GPU Assignment, Main GPU, Tensor Split, Split Mode</td></tr>
+      <tr><td><strong>High Availability &amp; Switching</strong></td><td>Manual start/stop &amp; presets</td><td>Standby models, automatic failover, dynamic on-demand switching</td></tr>
+      <tr><td><strong>Cluster Control (RPC)</strong></td><td>Locked (Pro notice shown)</td><td>1 Pro master + <strong>unlimited free Linux &amp; Windows workers</strong></td></tr>
+      <tr><td><strong>Token Usage &amp; Savings</strong></td><td>Overall totals &amp; savings card</td><td>Per-day &amp; per-model breakdowns, full <code>/api/usage/tokens</code> history</td></tr>
+      <tr><td><strong>Plugins &amp; Media Engines</strong></td><td>All Free plugins, Image, TTS, STT, MCP</td><td>Adds signed Pro plugins &amp; Pro plugin <code>ctx.tts()</code>/<code>speech</code> APIs</td></tr>
+      <tr><td><strong>Core Platform</strong></td><td colspan="2">Unified <code>/v1</code> API, per-user &amp; status keys, GGUF-Radar, Auto-Tune, Self-Update &amp; Rollback, Backup &amp; Restore</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1.4 System, Hardware &amp; Software Requirements</h2>
+  <ul>
+    <li><strong>Operating System:</strong> Linux host (bare metal or Proxmox VM with GPU passthrough). The one-line installer officially supports <strong>Ubuntu 22.04 LTS</strong>, <strong>Ubuntu 24.04 LTS</strong>, and <strong>Debian 12</strong> with <code>sudo</code>.</li>
+    <li><strong>Python &amp; Build Toolchain:</strong> Python <strong>3.11+</strong>, plus <code>git</code>, <code>cmake</code>, <code>build-essential</code>, <code>ffmpeg</code>, <code>espeak-ng</code>, <code>cifs-utils</code>, and <code>nfs-common</code> (all installed automatically by <code>install.sh</code>).</li>
+    <li><strong>GPU Drivers:</strong>
+      <ul>
+        <li><strong>NVIDIA (recommended):</strong> Install the proprietary NVIDIA driver before installing Anvil-LLM and confirm <code>nvidia-smi</code> reports your GPU(s). Unified-memory ARM64 hosts (e.g. NVIDIA DGX Spark / GB10) are also supported.</li>
+        <li><strong>AMD:</strong> Supported via ROCm or Vulkan builds (auto-detected).</li>
+        <li><strong>CPU-Only:</strong> Fully supported for smaller models, embeddings, or testing.</li>
+      </ul>
+    </li>
+    <li><strong>CUDA Toolkit (<code>nvcc</code>):</strong> Not required for standard <code>llama.cpp</code> inference (prebuilt CUDA binaries include runtime libraries), but <strong>required</strong> if you want Anvil-LLM to automatically compile CUDA-accelerated <code>sd-cli</code> (Image Generation) or GPU-accelerated <code>whisper.cpp</code> (STT). Install with <code>sudo apt install nvidia-cuda-toolkit</code>.</li>
+    <li><strong>Optional Sandbox (<code>bubblewrap</code>):</strong> Isolates subprocess execution for plugins such as Programmatic Tool Calling. Installed automatically on a best-effort basis along with an Ubuntu 24.04 AppArmor profile (<code>/etc/apparmor.d/bwrap</code>).</li>
+  </ul>
+
+  <div class="callout callout-tip">
+    <div class="callout-title">VRAM Sizing Quick Guide</div>
+    <strong>8–12 GB VRAM:</strong> 7B–12B Q4_K_M models with 8k–16k context. &nbsp;&bull;&nbsp;
+    <strong>16 GB VRAM:</strong> 14B–24B Q4_K_M models with 16k–32k context (use <code>q8_0</code> KV cache). &nbsp;&bull;&nbsp;
+    <strong>24 GB VRAM (e.g. RTX 3090/4090):</strong> 32B–35B MoE Q4_K_M models (such as starter model <code>Qwen4-35B-A3B-Q4_K_M</code>) with 32k–64k context. &nbsp;&bull;&nbsp;
+    <strong>48 GB+ / Multi-GPU / Cluster:</strong> 70B+ dense or 120B+ MoE models with generous context windows.
+  </div>
+</div>
+
+<!-- ==================== CHAPTER 2 ==================== -->
+<div class="chapter" id="ch-2">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 02</div>
+    <h1>Installation, Service Management &amp; First-Run Setup</h1>
+  </div>
+
+  <h2>2.1 Official One-Line Installer &amp; Flags</h2>
+  <p>
+    On a fresh Ubuntu 22.04/24.04 or Debian 12 machine with <code>sudo</code>, run:
+  </p>
+
+<pre><code><span class="cmd-comment"># Standard install (Stable main branch + nginx HTTPS on port 443)</span>
+curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash
+
+<span class="cmd-comment"># Install the Beta branch</span>
+curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --beta
+
+<span class="cmd-comment"># HTTP-only install (skip nginx/HTTPS; bind Uvicorn directly on 0.0.0.0:8080)</span>
+curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --http</code></pre>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Installer Flag</th>
+        <th style="width: 20%;">Default</th>
+        <th>Effect</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>--beta</code></td><td>Off (<code>main</code>)</td><td>Clones and tracks the <code>beta</code> branch instead of Stable <code>main</code>.</td></tr>
+      <tr><td><code>--http</code> / <code>--https</code></td><td><code>--https</code></td><td><code>--http</code> skips nginx &amp; TLS and binds directly to <code>0.0.0.0:8080</code>. <code>--https</code> sets up nginx on 443 with a self-signed certificate and redirects 80 &rarr; 443.</td></tr>
+      <tr><td><code>--skip-llama</code></td><td>Off</td><td>Skips downloading the latest matching <code>llama.cpp</code> build during install (you can install later in Settings).</td></tr>
+      <tr><td><code>--skip-radar</code></td><td>Off</td><td>Skips fetching the latest upstream GGUF-Radar rules (built-in rules remain active).</td></tr>
+      <tr><td><code>--dir &lt;path&gt;</code></td><td><code>/opt/llm-dash</code></td><td>Overrides the installation directory.</td></tr>
+      <tr><td><code>--user &lt;name&gt;</code></td><td><code>$SUDO_USER</code></td><td>Sets the Linux user that owns files and runs <code>llm-dash.service</code> (falls back to <code>ubuntu</code> if run as bare root).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>2.2 Fresh Ubuntu 24.04 LTS Walkthrough</h2>
+  <ol>
+    <li><strong>Verify your GPU driver (NVIDIA hosts):</strong> Run <code>nvidia-smi</code>. If it is not installed yet, install the recommended NVIDIA driver (<code>sudo ubuntu-drivers autoinstall &amp;&amp; sudo reboot</code>). Optionally install the CUDA toolkit for CUDA image/Whisper builds: <code>sudo apt update &amp;&amp; sudo apt install -y nvidia-cuda-toolkit</code>.</li>
+    <li><strong>Run the installer:</strong> Execute the one-line command above. The script installs OS packages, sets up <code>bubblewrap</code> + <code>/etc/apparmor.d/bwrap</code> for Ubuntu 24.04 user namespaces, creates <code>/opt/llm-dash/.venv</code>, downloads the auto-detected <code>llama.cpp</code> build and GGUF-Radar, writes <code>llm-dash.service</code> + drop-ins, configures nginx (unless <code>--http</code>), and waits for <code>/api/health</code> to respond.</li>
+    <li><strong>Open firewall ports (if UFW is active):</strong>
+<pre><code>sudo ufw allow 443/tcp    <span class="cmd-comment"># Standard HTTPS install (plus 80/tcp for redirect)</span>
+sudo ufw allow 8080/tcp   <span class="cmd-comment"># Only needed if you passed --http</span></code></pre>
+    </li>
+    <li><strong>Open the dashboard:</strong> Navigate to <code>https://&lt;server-ip&gt;</code> (or <code>http://&lt;server-ip&gt;:8080</code> with <code>--http</code>) and accept the local self-signed certificate warning.</li>
+  </ol>
+
+  <h2>2.3 Manual Virtual Environment Run</h2>
+  <p>For development, testing, or non-Debian Linux distributions, run Anvil-LLM directly from a checkout:</p>
+<pre><code>git clone https://github.com/Anvil-llm-main/Anvil-llm.git /opt/llm-dash
+cd /opt/llm-dash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080</code></pre>
+  <p>Confirm the backend is healthy with <code>curl -s http://127.0.0.1:8080/api/health</code> &rarr; <code>{"status": "ok", "version": "1.8..."}</code>.</p>
+
+  <h2>2.4 Systemd Service Management &amp; Drop-Ins</h2>
+  <p>
+    The installer registers <code>llm-dash.service</code> and installs three systemd drop-ins under <code>/etc/systemd/system/llm-dash.service.d/</code>:
+  </p>
+  <ul>
+    <li><code>keep-llama.conf</code> — Sets <code>KillMode=process</code> so child <code>llama-server</code> processes <strong>stay alive</strong> across dashboard restarts and updates.</li>
+    <li><code>graceful-shutdown.conf</code> — Caps stop wait time at 15 seconds so restarts never hang.</li>
+    <li><code>anvil-name.conf</code> — Sets the systemd unit description to <em>Anvil-LLM</em> while keeping the unit file name <code>llm-dash.service</code> for backwards compatibility.</li>
+  </ul>
+  <p>If you migrated an older install and need to apply these drop-ins manually, run <code>sudo bash /opt/llm-dash/deploy/install-systemd-dropins.sh</code>.</p>
+
+<pre><code>sudo systemctl status llm-dash      <span class="cmd-comment"># Check service state and uptime</span>
+sudo systemctl restart llm-dash     <span class="cmd-comment"># Restart dashboard without stopping llama-server</span>
+sudo systemctl stop llm-dash        <span class="cmd-comment"># Stop dashboard</span>
+sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs</span></code></pre>
+
+  <h2>2.5 First-Run Setup Wizard &amp; Starter Model</h2>
+  <ol>
+    <li><strong>Create Admin Account:</strong> Pick your username and strong password. Immediately save the <strong>one-time recovery key</strong> shown on screen in your password manager.</li>
+    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.8.1 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in.</li>
+    <li><strong>Download a Starter Model:</strong> On machines with ~24 GB of VRAM, the wizard can suggest <code>Qwen4-35B-A3B-Q4_K_M</code> (<code>bartowski/Qwen4-35B-A3B-GGUF</code>) — a fast, capable Mixture-of-Experts model. Multi-part split GGUF models automatically download all shards.</li>
+    <li><strong>Install Multi-Modal Engines (Optional):</strong> Open <strong>Settings &rarr; Engines</strong> and click <strong>Install &amp; Configure</strong> on Image Generation, Text-to-Speech, or Speech-to-Text if you plan to use them.</li>
+  </ol>
+
+  <h2>2.6 Reverse Proxy &amp; HTTPS Notes</h2>
+  <p>
+    The default nginx config generates a 10-year self-signed certificate in <code>/etc/ssl/anvil-llm/</code>. If you place Anvil-LLM behind an external reverse proxy (Caddy, Traefik, Nginx Proxy Manager, or Cloudflare Tunnel) using an <code>--http</code> install, make sure your proxy sets:
+  </p>
+  <ul>
+    <li><strong>No response buffering</strong> (<code>proxy_buffering off;</code>) so Server-Sent Events (SSE) token streaming renders token-by-token instead of stalling.</li>
+    <li><strong>WebSocket upgrade headers</strong> (<code>Upgrade</code> and <code>Connection "upgrade"</code>) for live telemetry streams.</li>
+    <li><strong>Unlimited upload size</strong> (<code>client_max_body_size 0;</code>) for uploading GGUF models and large Piper voices.</li>
+    <li><strong>Long read/send timeouts</strong> (e.g. <code>3600s</code>) so large model loads and long non-streamed prompts never hit a proxy 504 timeout.</li>
+  </ul>
+</div>
+
+<!-- ==================== CHAPTER 3 ==================== -->
+<div class="chapter" id="ch-3">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 03</div>
+    <h1>Dashboard, Telemetry &amp; Appearance</h1>
+  </div>
+
+  <h2>3.1 Dashboard Navigation Overview</h2>
+  <p>
+    Anvil-LLM uses a matte-graphite industrial interface organised into clear top-level sections:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Navigation Item</th>
+        <th>What You Manage Here</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Dashboard</strong></td><td>Live CPU/GPU/VRAM/RAM telemetry, Active Requests, Live Usage &amp; Savings, Quick-Switch Presets, and per-server start/stop/settings bars.</td></tr>
+      <tr><td><strong>Models / Marketplace</strong></td><td>Local GGUF/safetensors inventory, Hugging Face downloads, GGUF-Radar scan results, SMB/NFS shares, and Copy to Local jobs.</td></tr>
+      <tr><td><strong>Cluster</strong> <span class="tag tag-pro">Pro</span></td><td>Remote Linux &amp; Windows RPC workers, join commands, live per-worker telemetry, Used-By server stats, and RPC cache clearing.</td></tr>
+      <tr><td><strong>Logs</strong></td><td>Live and historical Anvil-LLM, llama-server, download, and GGUF-Radar log lines.</td></tr>
+      <tr><td><strong>Plugins</strong></td><td>Installed plugins, Browse plugins catalogue, zip upload, per-plugin Settings, custom UI panels, logs, and MCP server connections.</td></tr>
+      <tr><td><strong>Chat</strong> <span class="tag tag-new">v1.8.1</span></td><td>Built-in Chat tab between Plugins and Settings. Uses the dashboard session (no API key) and the same pipeline as <code>/v1/chat/completions</code>.</td></tr>
+      <tr><td><strong>Settings</strong></td><td>Tabbed administration: <strong>General</strong>, <strong>Security</strong>, <strong>Updates</strong>, <strong>Servers &amp; API</strong>, <strong>Engines</strong>, <strong>Plugins</strong>, and <strong>Advanced</strong> (Danger Zone).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3.2 Concentric All GPUs Rings &amp; Per-GPU Sparklines <span class="tag tag-new">v1.8</span></h2>
+  <p>
+    On systems with two or more GPUs (or when online worker GPUs are enabled), choosing <strong>All GPUs</strong> in the Telemetry card transforms both the <strong>GPU Utilisation</strong> and <strong>VRAM Usage</strong> gauges:
+  </p>
+  <ul>
+    <li><strong>Nested Concentric Rings:</strong> Each GPU gets its own concentric arc inside the gauge — GPU0 forms the outer ring (following your active theme accent), while GPU1 through GPU5 render as distinct inner rings in customisable colours.</li>
+    <li><strong>Per-GPU Sparklines:</strong> Directly below the gauges, each GPU plots its own colour-matched rolling history sparkline. In v1.8, <strong>sparkline scale labels sit cleanly above the plot</strong> so they never collide with peaks or baselines.</li>
+    <li><strong>Single-GPU Focus:</strong> Selecting a specific GPU from the dropdown reverts the gauge to a clean single arc and single sparkline for that card.</li>
+  </ul>
+
+  <h2>3.3 Power Readout, Temperatures &amp; Active Requests</h2>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">0.5 W Power Readout <span class="tag tag-new">v1.8</span></div>
+      <p>Live GPU board power draw — rounded to the nearest <strong>0.5 W</strong> — sits cleanly under GPU Utilisation on both the host telemetry card and each remote worker card, making it easy to verify idle power states and load spikes at a glance.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">Compact Temperature Strip</div>
+      <p>Shown beneath the Telemetry subtitle (e.g. <code>GPU0 35&deg;C &middot; GPU1 39&deg;C &middot; CPU1 48&deg;C</code>). Colour-coded automatically: <strong>green</strong> when cool, <strong>amber</strong> when warm (GPU &ge; 70&deg;C, CPU &ge; 70&deg;C), and <strong>red</strong> near thermal limits (GPU &ge; 80&deg;C, CPU &ge; 85&deg;C). Plugins can also publish custom sensors (e.g. chassis inlet temp).</p>
+    </div>
+  </div>
+
+  <ul>
+    <li><strong>Active Requests &amp; Server Bars:</strong> Each running server bar displays its loaded model as a muted pill plus live prompt-processing and token-generation rates while a request is in flight (e.g. <code>&darr; 420 &middot; &uarr; 38 tok/s</code>). The Active Requests count pill uses the Anvil accent while any request is in flight.</li>
+    <li><strong>Network, Prompt Processing &amp; Token Throughput:</strong> Each strip shows <strong>Peak</strong>, <strong>Avg</strong>, and <strong>Last</strong>. Network averages every recorded sample. Prompt and token averages skip idle zeros so gaps do not drag the <code>tok/s</code> figure down.</li>
+    <li><strong>Plugin stats strip <span class="tag tag-new">v1.8.1</span>:</strong> Plugins can publish a subtle, centred stats row under Usage. The pills stay while the plugin runs and disappear when it stops, is disabled, or unloads.</li>
+  </ul>
+
+  <h2>3.4 Built-in Chat Tab <span class="tag tag-new">v1.8.1</span></h2>
+  <p>
+    Open <strong>Chat</strong> in the top navigation (between Plugins and Settings) to talk to a loaded model without an Inference API key. The tab uses your dashboard session and the same chat pipeline as <code>/v1/chat/completions</code>, so Prompt Profiles, plugin tools, Active Requests, and token usage all apply.
+  </p>
+  <ul>
+    <li><strong>Model picker:</strong> Choose any currently loaded chat model. If none is running, the picker shows <em>No model loaded</em>.</li>
+    <li><strong>Conversations:</strong> The sidebar keeps recent chats on this browser. <strong>New Chat</strong> starts a fresh thread; <strong>Clear</strong> empties the current one.</li>
+    <li><strong>System prompt:</strong> Optional. Leave it blank to use Prompt Profiles and the model defaults.</li>
+    <li><strong>Thinking &amp; tools:</strong> Reasoning appears in a collapsible <strong>Thinking</strong> block. A Tools badge appears when plugin or MCP tools are available. <strong>Stop</strong> cancels a reply in flight.</li>
+  </ul>
+
+  <h2>3.5 Live Usage &amp; API Cost-Savings Card</h2>
+  <p>
+    Located first under <strong>Settings &rarr; Servers &amp; API</strong> (and surfaced on the dashboard), the <strong>Token Usage</strong> card tracks every chat completion and image request flowing through Anvil-LLM in a persistent local database:
+  </p>
+  <ul>
+    <li><strong>Live In-Flight Ticking:</strong> The Usage strip is a full card matching Active Requests. It updates roughly once per second while requests are streaming, including in-flight tokens before a reply finishes.</li>
+    <li><strong>Per-Client Attribution:</strong> Automatically tracks usage per client using the <code>X-Anvil-Client</code> header (falling back to <code>User-Agent</code>), separating Open WebUI, Cline, OpenHands, and custom scripts.</li>
+    <li><strong>Savings Estimator:</strong> Estimates what the same local token volume would have cost on a paid cloud API using configurable input/output prices per 1M tokens and currency symbol (defaults to a Sonnet-class reference rate; editable via UI or <code>PUT /api/usage/prices</code>).</li>
+    <li><strong>Pro Breakdowns:</strong> On Pro, the card adds per-day and per-model breakdown tables and exposes them via <code>GET /api/usage/tokens?days=N</code>. Click <strong>Reset counts</strong> (or <code>DELETE /api/usage/tokens</code>) to clear counters.</li>
+  </ul>
+
+  <h2>3.6 Appearance Settings</h2>
+  <p>Customise the browser UI per device under <strong>Settings &rarr; General &rarr; Appearance</strong>:</p>
+  <ul>
+    <li><strong>Theme Accent:</strong> Switch between industrial <strong>Copper</strong> and <strong>Steel</strong> accents.</li>
+    <li><strong>Extra GPU Ring Colours:</strong> Pick custom colours for rings 2 through 6 (GPU1–GPU5) across GPU Utilisation, VRAM, labels, sparklines, and the Cluster view. Click <strong>Default</strong> to restore standard colours.</li>
+    <li><strong>Show Online Worker GPUs on Main Telemetry <span class="tag tag-new">v1.8</span>:</strong> Off by default. Enable this toggle to project online Pro cluster worker GPUs as additional concentric rings right on your main dashboard <em>All GPUs</em> gauge.</li>
+  </ul>
+</div>
+
+<!-- ==================== CHAPTER 4 ==================== -->
+<div class="chapter" id="ch-4">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 04</div>
+    <h1>Servers, Models &amp; Performance Tuning Reference</h1>
+  </div>
+
+  <p>
+    Every <code>llama-server</code> instance in Anvil-LLM has its own saved configuration. Open a server's settings drawer to adjust hardware placement, memory trade-offs, chat templates, and advanced flags. Changes apply on the next server start or restart.
+  </p>
+
+  <h2>4.1 Complete Server Settings Reference Table</h2>
+  <table class="allow-break">
+    <thead>
+      <tr>
+        <th style="width: 21%;">Setting &amp; Flag</th>
+        <th style="width: 39%;">What It Controls</th>
+        <th style="width: 17%;">Recommended Default</th>
+        <th style="width: 23%;">Trade-offs &amp; Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>GPU Layers</strong><br><code>--n-gpu-layers</code> / <code>-ngl</code></td>
+        <td>Number of transformer layers offloaded from CPU RAM to GPU VRAM. <code>999</code> offloads all layers.</td>
+        <td><code>999</code> (or Auto-Tune)</td>
+        <td>Full GPU offload is fastest; partial offload drops speed sharply as layers spill to system RAM.</td>
+      </tr>
+      <tr>
+        <td><strong>GPU Assignment &amp; Main GPU</strong> <span class="tag tag-pro">Pro</span><br><code>--main-gpu</code></td>
+        <td>Selects which local GPU(s) run the server and which GPU holds the main scratch/output buffers.</td>
+        <td>Primary GPU (<code>0</code>)</td>
+        <td>Use on multi-GPU rigs to pin a fast model on GPU0 and an embedding or secondary model on GPU1.</td>
+      </tr>
+      <tr>
+        <td><strong>Tensor Split</strong> <span class="tag tag-pro">Pro</span><br><code>--tensor-split</code></td>
+        <td>Proportional VRAM split across multiple GPUs/workers (e.g. <code>24,16</code> or <code>1,1</code>).</td>
+        <td>Auto (proportional to VRAM)</td>
+        <td>Adjust manually when pairing mismatched cards (e.g. 24 GB + 12 GB) to leave room for KV cache.</td>
+      </tr>
+      <tr>
+        <td><strong>Split Mode</strong> <span class="tag tag-pro">Pro</span><br><code>--split-mode</code></td>
+        <td>How multi-GPU weights are divided: <code>layer</code> (default), <code>row</code> (tensor-parallel), or <code>none</code> (single GPU).</td>
+        <td><code>layer</code></td>
+        <td><code>layer</code> is most reliable across PCIe/RPC; <code>row</code> can speed up dense models on fast NVLink/PCIe but uses more sync overhead.</td>
+      </tr>
+      <tr>
+        <td><strong>Context Size</strong><br><code>--ctx-size</code> / <code>-c</code></td>
+        <td>Total token window shared across all parallel slots (prompt + history + output).</td>
+        <td><code>16384</code> – <code>65536</code></td>
+        <td>Larger contexts consume significant VRAM for KV cache. Combine with Flash Attention + <code>q8_0</code> KV cache.</td>
+      </tr>
+      <tr>
+        <td><strong>Batch / Ubatch Size</strong><br><code>-b</code> / <code>-ub</code></td>
+        <td>Logical batch (<code>-b</code>) and physical micro-batch (<code>-ub</code>) processed per forward pass during prompt prefill.</td>
+        <td><code>-b 2048</code>, <code>-ub 512</code> (blank = default)</td>
+        <td>Higher <code>-ub</code> (e.g. 1024) speeds up long prompt prefill on fast GPUs but uses extra compute buffer VRAM.</td>
+      </tr>
+      <tr>
+        <td><strong>Flash Attention</strong><br><code>--flash-attn</code> / <code>-fa</code></td>
+        <td>Uses fused Flash Attention kernels instead of standard attention matrices.</td>
+        <td><strong>On</strong></td>
+        <td>Required for KV cache quantisation; cuts attention VRAM and accelerates long-context prefill.</td>
+      </tr>
+      <tr>
+        <td><strong>KV Cache Quantisation</strong><br><code>-ctk</code> / <code>-ctv</code></td>
+        <td>Quantises K and V context cache tensors (<code>f16</code>, <code>q8_0</code>, <code>q4_0</code>).</td>
+        <td><code>q8_0</code> (K &amp; V)</td>
+        <td><code>q8_0</code> cuts KV VRAM ~45% with virtually zero quality loss. <code>q4_0</code> saves ~70% VRAM but can slightly degrade needle-in-haystack precision.</td>
+      </tr>
+      <tr>
+        <td><strong>Cache Reuse</strong><br><code>--cache-reuse</code></td>
+        <td>Minimum matching prefix chunk size (in tokens) required to reuse KV cache across turns.</td>
+        <td><code>256</code> (or <code>0</code> off)</td>
+        <td>Greatly speeds up multi-turn coding agents (Cline/OpenHands) where system prompts and file context repeat.</td>
+      </tr>
+      <tr>
+        <td><strong>MoE CPU Offload</strong><br><code>--cpu-moe</code> / <code>--n-cpu-moe</code></td>
+        <td>Keeps Mixture-of-Experts routed expert weights in system RAM while keeping attention/shared layers on GPU.</td>
+        <td>Off (unless model &gt; VRAM)</td>
+        <td>Lets huge MoE models (e.g. 80B–235B) run smoothly on 24 GB VRAM + fast DDR5 RAM. Turn off if all experts fit in VRAM.</td>
+      </tr>
+      <tr>
+        <td><strong>Speculative Decoding</strong><br><code>--draft-max</code> / <code>-ngld</code> / <code>draft-mtp</code></td>
+        <td>Uses a small compatible draft model (or built-in Multi-Token Prediction / <code>draft-mtp</code> where supported by the model &amp; llama.cpp) to propose tokens verified in parallel.</td>
+        <td>Off (enable for dense models)</td>
+        <td>Can boost decode <code>tok/s</code> by 1.3&times;–2&times; on code and structured output when draft &amp; target share the exact same tokenizer.</td>
+      </tr>
+      <tr>
+        <td><strong>Thinking / Reasoning</strong> <span class="tag tag-new">v1.8.1</span><br><code>--reasoning-budget</code></td>
+        <td>Master toggle for reasoning models (Qwen3/4, DeepSeek-R1, Gemma 4). <strong>Off</strong> passes <code>--reasoning-budget 0</code>. <strong>On</strong> can stay unlimited or set a token budget (slider 256–16,384, or any exact value from 1 to 131,072). A budget is passed as <code>--reasoning-budget N</code>; unlimited (<code>-1</code>) omits the flag.</td>
+        <td>Per workload</td>
+        <td>Keep aligned with <em>Template thinking</em> below — Anvil-LLM displays a warning if the two settings disagree.</td>
+      </tr>
+      <tr>
+        <td><strong>Chat Template &amp; Template Thinking</strong><br><code>--chat-template*</code></td>
+        <td>Choose Built-in (from GGUF), named template (<code>chatml</code>, <code>llama3</code>), or custom uploaded <code>.jinja</code>/<code>.jinja2</code>. <strong>Template thinking</strong> (Auto/On/Off) passes <code>--chat-template-kwargs '{"enable_thinking":true|false}'</code>.</td>
+        <td>Built-in + <code>Auto</code></td>
+        <td>Essential for Qwen3/Qwen4 models when you want clean non-thinking answers without raw <code>&lt;think&gt;</code> blocks leaking into output.</td>
+      </tr>
+      <tr>
+        <td><strong>Parallel Slots</strong><br><code>--parallel</code> / <code>-np</code></td>
+        <td>Number of concurrent request slots served simultaneously. Total context is divided across slots.</td>
+        <td><code>1</code> (personal) or <code>2–4</code> (shared)</td>
+        <td>Setting <code>-np 4</code> with <code>-c 32768</code> gives 8,192 tokens per slot. Keep at <code>1</code> for single-user max context.</td>
+      </tr>
+      <tr>
+        <td><strong>Extra Flags</strong></td>
+        <td>Raw CLI arguments appended directly to <code>llama-server</code>.</td>
+        <td>Blank</td>
+        <td><strong>Extra flags always win:</strong> if you supply e.g. <code>--flash-attn</code> or <code>--chat-template-kwargs</code> here, Anvil-LLM omits its own UI-generated copy.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>4.2 Live Auto-Tune <span class="tag tag-new">v1.8</span>, Presets &amp; Idle Unload</h2>
+  <ul>
+    <li><strong>Live Auto-Tune (v1.8):</strong> Instead of guessing layer counts or memory splits, click <strong>Auto-Tune</strong> in server settings. Anvil-LLM launches a short, controlled <code>llama-server</code> test for each candidate configuration, measures real generation speed, discards any candidate that runs out of VRAM, and saves the <strong>fastest <code>tok/s</code> configuration</strong> that fits safely.</li>
+    <li><strong>Quick-Switch Presets:</strong> Located above Live Instances on the Servers tab. Save any server's complete launch settings (model, context, KV cache, thinking flags, cluster workers, extra flags) as a named preset and switch between e.g. <em>Coding 64k</em> and <em>Fast Chat 16k</em> in one click.</li>
+    <li><strong>Idle Unload:</strong> Optional per-server setting (off by default) that stops <code>llama-server</code> after <em>N</em> quiet minutes to reclaim VRAM and idle power, then transparently reloads it when the next <code>/v1</code> request arrives.</li>
+    <li><strong>Standby &amp; Auto-Failover <span class="tag tag-pro">Pro</span>:</strong> Configure standby models that load on demand when requested by model ID, and enable automatic failover to a backup server if the primary server crashes or becomes unreachable.</li>
+  </ul>
+
+  <h2>4.3 Model Library, GGUF-Radar, Network Shares &amp; LoRAs</h2>
+  <ul>
+    <li><strong>Resumable Downloads &amp; Split GGUFs:</strong> Paste any Hugging Face repo or browse the Marketplace. Downloads use resumable parallel connections and automatically fetch every shard of multi-part GGUF files (<code>-00001-of-00003.gguf</code>, etc.).</li>
+    <li><strong>GGUF-Radar Security Scanning:</strong> GGUF-Radar statically inspects <code>.gguf</code> files before download and in the Library. Click <strong>GGUF-Radar Scan</strong> on the Models library card or under <strong>Settings &rarr; Servers &amp; API &rarr; GGUF-Radar</strong> to scan every local <code>.gguf</code> — this is a security scan, not a folder refresh. Non-<code>.gguf</code> library files (<code>.safetensors</code>, <code>.ckpt</code>, <code>.sft</code>, and other image/diffusion weights) are skipped rather than flagged. Corrupt <code>.gguf</code> files are still scanned. Files flagged as malicious are blocked automatically unless you explicitly override them. Image diffusion GGUFs (SD, Flux, Qwen-Image) skip false-positive LLM warnings.</li>
+    <li><strong>Vision Models (<code>mmproj</code>):</strong> When you download or place a vision projector alongside a multimodal GGUF, Anvil-LLM pairs them automatically and tags the model with the <em>Vision</em> capability badge.</li>
+    <li><strong>SMB/CIFS &amp; NFS Shares + Copy to Local:</strong> Mount NAS model libraries under <strong>Settings &rarr; Servers &amp; API &rarr; Storage</strong>. Use <strong>Copy to Local</strong> to stage frequently used models onto local NVMe storage (skips files already present at the same size and tracks paired <code>mmproj</code> files).</li>
+    <li><strong>LoRA Downloads &amp; Adapters:</strong> Download or store LoRA adapter files in your library. LLM LoRAs can be attached via <code>--lora</code> in Extra Flags; Image Generation LoRAs are automatically discovered and invoked via <code>&lt;lora:name:weight&gt;</code> prompt tags or the <code>"loras"</code> JSON array on <code>/v1/images/generations</code>.</li>
+  </ul>
+</div>
+
+<!-- ==================== CHAPTER 5 ==================== -->
+<div class="chapter" id="ch-5">
+  <div class="chapter-header">
+    <div class="chapter-badge pro">CH 05</div>
+    <h1>Cluster Control &amp; Remote Workers <span class="tag tag-pro">Pro</span></h1>
+  </div>
+
+  <p>
+    <strong>Cluster Control</strong> lets one Pro Anvil-LLM <strong>master</strong> pool GPU and CPU memory from any number of remote Linux or Windows machines over <code>llama.cpp</code> RPC. One Pro licence covers one master and <strong>unlimited workers</strong> — workers are completely free and need no licence key.
+  </p>
+
+  <h2>5.1 Joining a Linux Worker (Ubuntu / Debian)</h2>
+  <ol>
+    <li>On the master, open the <strong>Cluster</strong> tab and click <strong>Copy command</strong> under <strong>Linux command</strong>.</li>
+    <li>Paste it into a terminal on the worker host with <code>sudo</code>:
+<pre><code>curl -fsSL -k https://&lt;master-ip&gt;/cluster/anvil-worker.sh | sudo bash -s -- \
+  --master https://&lt;master-ip&gt; --token anvj_... --insecure</code></pre>
+    </li>
+    <li>The script installs Python if needed, registers with the master, downloads the exact matching <code>llama.cpp</code> build, starts <code>rpc-server</code> on <strong>TCP 50052</strong>, starts the worker agent/status page on <strong>TCP 50070</strong>, and installs the <code>anvil-worker</code> systemd service.</li>
+    <li>If the worker runs UFW, allow ports from the master IP:
+<pre><code>sudo ufw allow from &lt;master-ip&gt; to any port 50052 proto tcp   <span class="cmd-comment"># llama.cpp RPC</span>
+sudo ufw allow from &lt;master-ip&gt; to any port 50070 proto tcp   <span class="cmd-comment"># Worker status &amp; heartbeat</span></code></pre>
+    </li>
+    <li>The worker appears in the master's <strong>Cluster</strong> tab within ~10 seconds with live CPU, RAM, GPU, power, and <strong>Used by</strong> telemetry.</li>
+  </ol>
+
+  <h2>5.2 Joining a Windows 11 Worker &amp; Firewall Setup</h2>
+  <ol>
+    <li>On the master's <strong>Cluster</strong> tab, copy the <strong>Windows PowerShell</strong> command (or download <code>anvil-worker.bat</code> and double-click it).</li>
+    <li>The installer places files in <code>%USERPROFILE%\Anvil-Worker</code> (older installs used <code>%LOCALAPPDATA%\Anvil-Worker</code>), installs portable Python if needed, and downloads the official llama.cpp Windows <strong>CUDA 12</strong> <code>rpc-server.exe</code> plus its <code>cudart</code> runtime DLLs.</li>
+    <li>Accept the prompt to add Windows Firewall inbound rules for <strong>TCP 50052</strong> and <strong>TCP 50070</strong> (or run PowerShell as Administrator):
+<pre><code>New-NetFirewallRule -DisplayName "Anvil Worker RPC"    -Direction Inbound -Protocol TCP -LocalPort 50052 -Action Allow
+New-NetFirewallRule -DisplayName "Anvil Worker Status" -Direction Inbound -Protocol TCP -LocalPort 50070 -Action Allow</code></pre>
+    </li>
+    <li><strong>Autostart at Logon:</strong> The installer asks whether to register the <code>Anvil-Worker</code> scheduled task (default: No). Toggle it anytime via menu option <strong>6</strong> or:
+<pre><code>anvil-worker autostart on     <span class="cmd-comment"># Enable logon autostart</span>
+anvil-worker autostart off    <span class="cmd-comment"># Disable logon autostart</span>
+anvil-worker autostart status <span class="cmd-comment"># Check current state</span></code></pre>
+    </li>
+  </ol>
+
+  <h2>5.3 Cleanly Stopping or Killing the Windows Background Worker</h2>
+  <p>
+    Because the Windows worker runs a supervisor script (<code>anvil_worker.py</code>) that keeps <code>rpc-server.exe</code> alive, killing only <code>rpc-server.exe</code> causes the supervisor to respawn it. To stop it cleanly:
+  </p>
+  <ol>
+    <li><strong>Preferred (Clean Menu Stop):</strong> Double-click <code>anvil-worker.bat</code> and choose option <strong>2</strong> (remove from master) or stop the background agent, and turn off autostart (option <strong>6</strong>) if you don't want it returning at next logon.</li>
+    <li><strong>Force-Stop from PowerShell (Stops Supervisor First, Then RPC):</strong>
+<pre><code><span class="cmd-comment"># 1. Stop the Python worker supervisor (anvil_worker.py) so it will not respawn rpc-server</span>
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*anvil_worker.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+<span class="cmd-comment"># 2. Stop rpc-server.exe (and local llama-server.exe if enabled)</span>
+Stop-Process -Name "rpc-server" -Force -ErrorAction SilentlyContinue</code></pre>
+    </li>
+  </ol>
+
+  <h2>5.4 Splitting Models vs. Worker-Only Mode <span class="tag tag-new">v1.8</span></h2>
+  <ul>
+    <li><strong>Split Across Host + Workers:</strong> Open a server's settings &rarr; <strong>Cluster</strong>, tick one or more workers, and start/restart the server. Layers are split across local GPUs and ticked RPC endpoints.</li>
+    <li><strong>Worker Only (Don't Use Host GPUs):</strong> Tick <strong>Worker only</strong> to run the model exclusively on the selected remote worker(s) while leaving your master's GPUs completely free for other models or media engines. Anvil-LLM hides host GPUs via empty <code>CUDA_VISIBLE_DEVICES</code> / <code>HIP_VISIBLE_DEVICES</code> / <code>GGML_VK_VISIBLE_DEVICES</code> so newer <code>llama.cpp</code> builds cleanly target <code>RPC0</code>, <code>RPC1</code>, etc. If no selected worker is available, <code>--device</code> is left off and the existing unreachable policy (skip or fail) applies.</li>
+    <li><strong>Unreachable Worker Policy:</strong> If a ticked worker is offline at launch, Anvil-LLM follows your server's unreachable policy (either skip the offline worker or fail the start cleanly).</li>
+  </ul>
+
+  <h2>5.5 Local Worker <code>llama-server</code> vs. RPC Mode</h2>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">RPC Mode (Default)</div>
+      <p>The master streams model tensors to the worker's <code>rpc-server</code> (port 50052). Best for pooling VRAM across multiple machines or zero-config model management from the master, though sensitive to 1 Gbit LAN bottlenecks during tensor splits.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">Local Worker <code>llama-server</code> (Menu Option 5)</div>
+      <p>Runs a full native <code>llama-server</code> directly on the worker using models stored locally on that worker, and advertises it to the master only while healthy. Eliminates LAN tensor transfer overhead on 1 Gbit networks.</p>
+    </div>
+  </div>
+
+  <h2>5.6 Worker Menu, Port Diagnostics &amp; RPC Cache Management</h2>
+  <p>
+    Run <code>sudo anvil-worker</code> (Linux) or double-click <code>anvil-worker.bat</code> (Windows) for the interactive menu: <strong>1</strong> add to master, <strong>2</strong> remove from master, <strong>3</strong> uninstall, <strong>4</strong> status, <strong>5</strong> local llama-server, <strong>6</strong> autostart, <strong>8</strong> clear RPC cache. Every worker also serves a local status page at <code>http://&lt;worker-ip&gt;:50070/</code>.
+  </p>
+  <ul>
+    <li><strong>Clearing the RPC Cache:</strong> Click <strong>Clear cache</strong> on the master's Cluster tab (or run <code>anvil-worker cache-clear --yes</code> on the worker). The worker safely stops <code>rpc-server</code>, empties only its RPC cache folder, restarts <code>rpc-server</code>, and reports the freed disk space. Note that any model currently using that worker will stop and re-upload on next load.</li>
+    <li><strong>Port-in-Use Reporting (v1.8):</strong> If another process is already listening on ports 50052 or 50070, the worker reports the conflict clearly rather than failing silently. Removing a worker from the master automatically stops its <code>rpc-server</code>.</li>
+  </ul>
+
+  <div class="callout callout-warn">
+    <div class="callout-title">Network Security Note</div>
+    <code>rpc-server</code> has no built-in password or TLS. Always restrict TCP 50052 and 50070 to your private LAN or Tailscale tailnet, never the public internet.
+  </div>
+</div>
+
+<!-- ==================== CHAPTER 6 ==================== -->
+<div class="chapter" id="ch-6">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 06</div>
+    <h1>Unified OpenAI API (<code>/v1</code>) &amp; Client Recipes</h1>
+  </div>
+
+  <p>
+    Anvil-LLM provides a single OpenAI-compatible <code>/v1</code> API router on your dashboard's URL (<code>https://&lt;server-ip&gt;/v1</code> or <code>http://192.168.1.50:8080/v1</code> with <code>--http</code>). Point every client at this one endpoint — Anvil-LLM handles routing, model switching, authentication, CORS, plugin hooks, and token accounting automatically.
+  </p>
+
+  <h2>6.1 Complete <code>/v1</code> Endpoint Reference</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 34%;">Endpoint</th>
+        <th>Capabilities &amp; Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>GET /v1/models</code></td><td>Returns active and standby models so OpenAI clients can populate their model dropdowns automatically.</td></tr>
+      <tr><td><code>POST /v1/chat/completions</code></td><td>Full chat completions with SSE streaming (<code>stream: true</code>), vision image inputs, reasoning/thinking, tool calling (including MCP &amp; plugin tools), and v1.8 <code>before_chat</code> hooks.</td></tr>
+      <tr><td><code>POST /v1/embeddings</code></td><td>Generates vector embeddings using your configured embedding server for RAG and semantic search.</td></tr>
+      <tr><td><code>POST /v1/images/generations</code></td><td>Text-to-image (and JSON <code>init_image</code> + <code>strength</code> img2img) via <code>sd-cli</code>. Supports <code>prompt_mode</code> (<code>original</code>/<code>enhanced</code>) and <code>loras</code>.</td></tr>
+      <tr><td><code>POST /v1/images/edits</code></td><td>OpenAI multipart or JSON img2img / edit endpoint (<code>image</code>, <code>prompt</code>, <code>strength</code>, <code>steps</code>). Returns <code>data[].revised_prompt</code>.</td></tr>
+      <tr><td><code>GET /v1/images/sizes</code></td><td>Lists supported image size presets, server default size, and max dimension (2048 px, multiples of 64).</td></tr>
+      <tr><td><code>POST /v1/audio/speech</code></td><td>Text-to-Speech via Kokoro, Piper, or plugin TTS backends. Outputs WAV, MP3, Opus, AAC, or FLAC (via <code>ffmpeg</code>).</td></tr>
+      <tr><td><code>POST /v1/audio/transcriptions</code></td><td>Speech-to-Text audio transcription via <code>whisper.cpp</code> (CPU or CUDA GPU).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6.2 Inference Keys (<code>anvil-sk-...</code>) vs. Status Keys (<code>anvil-st-...</code>)</h2>
+  <p>Configure both key types under <strong>Settings &rarr; Servers &amp; API</strong>:</p>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">Inference API Keys (<code>anvil-sk-...</code>)</div>
+      <p>Pass via <code>Authorization: Bearer anvil-sk-...</code> on all <code>/v1/*</code> calls. Also grants read-only access to generated media previews (<code>/api/media/generated/recent</code> and category files) without a dashboard session. Create <strong>per-user keys</strong> (hashed at rest, shown once, with optional limits and instant revocation) for separate apps or family members.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">Read-Only Status Key (<code>anvil-st-...</code>)</div>
+      <p>Strictly read-only key for dashboards (Homarr, Grafana, uptime scripts). Permitted <strong>only</strong> on <code>GET</code> for <code>/api/servers</code>, <code>/api/cluster</code>, <code>/api/updates/status</code>, <code>/api/updates/anvil/status</code>, <code>/api/updates/overview</code>, and <code>/api/usage/stats</code>. Cannot run inference, change settings, or read join tokens.</p>
+    </div>
+  </div>
+
+  <h3>Non-Streamed Request Timeout</h3>
+  <p>
+    Under <strong>Settings &rarr; Servers &amp; API &rarr; Unified /v1 API Router</strong>, set <strong>Non-streamed request timeout (seconds)</strong> (default <code>600</code>, range <code>30</code>–<code>86400</code>). This controls how long Anvil-LLM waits for a non-streamed <code>/v1</code> reply (including multi-round plugin tool loops). Streamed requests (<code>"stream": true</code>) have no overall timeout. Changes take effect immediately with no restart.
+  </p>
+
+  <h2>6.3 Client Connection Recipes</h2>
+
+  <h3>1. Open WebUI</h3>
+  <ol>
+    <li>Open Open WebUI &rarr; <strong>Admin Panel &rarr; Settings &rarr; Connections &rarr; OpenAI API</strong>.</li>
+    <li>Click <strong>+</strong> to add a connection: set URL to <code>http://192.168.1.50:8080/v1</code> (or <code>https://&lt;server-ip&gt;/v1</code>) and API Key to <code>anvil-sk-...</code>.</li>
+    <li>Click the Verify (refresh) button — your running Anvil-LLM models appear in the model selector automatically. For images/voice, point Open WebUI's OpenAI Image and Audio URLs to the same <code>/v1</code> base URL.</li>
+  </ol>
+
+  <h3>2. Cline (VS Code)</h3>
+  <ol>
+    <li>Open Cline Settings (gear icon) &rarr; set <strong>API Provider</strong> to <code>OpenAI Compatible</code>.</li>
+    <li>Set <strong>Base URL</strong> to <code>http://192.168.1.50:8080/v1</code>, paste your <code>anvil-sk-...</code> key, and enter the exact model ID shown on your Anvil-LLM server bar.</li>
+    <li>Recommended server tuning for Cline: Context &ge; <code>32768</code>, Flash Attention <strong>On</strong>, KV Cache <code>q8_0</code>, Cache Reuse <code>256</code>.</li>
+  </ol>
+
+  <h3>3. OpenHands</h3>
+  <ol>
+    <li>Open OpenHands Settings &rarr; LLM Configuration &rarr; choose <strong>Custom / OpenAI Compatible</strong>.</li>
+    <li>Set <strong>Base URL</strong> to <code>http://192.168.1.50:8080/v1</code>, <strong>Model</strong> to <code>openai/&lt;model-id&gt;</code>, and <strong>API Key</strong> to <code>anvil-sk-...</code>.</li>
+  </ol>
+
+  <div class="keep-together">
+    <h3>4. Python <code>openai</code> SDK</h3>
+<pre><code>from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://192.168.1.50:8080/v1",
+    api_key="anvil-sk-your-key-here",
+    default_headers={"X-Anvil-Client": "my-python-app"},  # optional: labels client in Usage card
+)
+
+resp = client.chat.completions.create(
+    model="default",
+    messages=[{"role": "user", "content": "Summarise Flash Attention in 2 sentences."}],
+    stream=False,
+)
+print(resp.choices[0].message.content)</code></pre>
+  </div>
+
+  <div class="keep-together">
+    <h3>5. <code>curl</code> Verification Examples</h3>
+<pre><code><span class="cmd-comment"># Chat completion</span>
+curl -s http://192.168.1.50:8080/v1/chat/completions \
+  -H "Authorization: Bearer anvil-sk-your-key-here" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "default", "messages": [{"role": "user", "content": "Hello Anvil-LLM!"}]}'
+
+<span class="cmd-comment"># Read-only usage stats using the Status key</span>
+curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil-st-your-status-key"</code></pre>
+  </div>
+</div>
+
+<!-- ==================== CHAPTER 7 ==================== -->
+<div class="chapter" id="ch-7">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 07</div>
+    <h1>Media Studio — Image Generation, Voice (TTS) &amp; Whisper (STT)</h1>
+  </div>
+
+  <p>
+    Anvil-LLM includes built-in local engines for image generation, speech synthesis, and transcription under <strong>Settings &rarr; Engines</strong> (Multi-Modal Engines). Every engine runs locally with zero cloud dependencies and serves both the dashboard test boxes and the unified <code>/v1</code> API.
+  </p>
+
+  <h2>7.1 Image Generation (<code>sd-cli</code> / stable-diffusion.cpp)</h2>
+  <ul>
+    <li><strong>CPU / Prebuilt Binary vs. Automatic CUDA Build <span class="tag tag-new">v1.8</span>:</strong> When you install or update the Image engine, Anvil-LLM checks whether the CUDA compiler (<code>nvcc</code>) is installed. If <code>nvcc</code> is found, Anvil-LLM automatically compiles <code>stable-diffusion.cpp</code> with CUDA acceleration for dramatically faster image renders; if <code>nvcc</code> is absent, it stays on the prebuilt release binary.</li>
+    <li><strong>Image Model Picker &amp; Companion Wiring:</strong> Lists every diffusion model in your library (SDXL, Flux, Qwen-Image, Pony, etc.) with status checkmarks for required companions (VAE, T5/CLIP/Qwen-VL text encoders). Click <strong>Download</strong> or <strong>Download all missing</strong> — Anvil-LLM automatically re-selects and wires companions into <code>sd-cli</code> (<code>--vae</code>, <code>--llm</code>) as soon as downloads complete.</li>
+    <li><strong>Dedicated Image Servers:</strong> You can also run a persistent image server from the Servers tab; when running, it serves <code>/v1/images/*</code> requests and the Engine picker acts as the automatic fallback.</li>
+  </ul>
+
+  <h3>Prompt Modes, img2img &amp; LoRAs</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Prompt Mode</th>
+        <th>How It Works</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Original</strong> (default)</td><td>Sends your prompt verbatim to <code>sd-cli</code>.</td></tr>
+      <tr><td><strong>Enhanced</strong></td><td>Your first running non-embedding local chat LLM rewrites your brief idea into a rich Stable Diffusion prompt before rendering — nothing leaves your LAN. Override per API call with <code>{"prompt_mode": "enhanced"}</code>; the final prompt is returned in <code>data[].revised_prompt</code>.</td></tr>
+      <tr><td><strong>Advanced</strong></td><td>Click <strong>Rewrite prompt</strong> in the test box to inspect and edit the LLM-enhanced prompt before clicking <strong>Generate</strong>.</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>Inline Negative Prompts &amp; Pony Auto-Tags:</strong> Inline negative prompts work across both the test box and <code>/v1/images/*</code>. Models with <code>pony</code> in the name automatically prepend/append standard Pony quality tags (toggleable in Settings).</li>
+    <li><strong>img2img &amp; Edit Models:</strong> Open <strong>Start from a picture</strong> (PNG/JPEG/WebP/BMP up to 20 MB) and adjust <strong>Strength</strong> (<code>0.3</code> stays close to the source; <code>0.8</code> follows the prompt). Edit/Kontext models automatically use <code>--ref-image</code> instead of <code>--init-img</code> (overridable via <code>"image_mode": "reference" | "init"</code>).</li>
+    <li><strong>LoRAs:</strong> Include <code>&lt;lora:name:weight&gt;</code> in prompts or pass <code>"loras": [{"name": "style", "weight": 0.8}]</code> in API JSON payloads (up to 6 LoRAs per call).</li>
+  </ul>
+
+  <h2>7.2 Text-to-Speech (Kokoro v1 &amp; Piper)</h2>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">Kokoro v1 Voice Browser <span class="tag tag-new">v1.8</span></div>
+      <p>Select <strong>Kokoro</strong> as your TTS backend to open the built-in browser listing all official <strong>Kokoro v1</strong> voices with instant keyword search and a language filter. Preview voices from the card or call <code>POST /v1/audio/speech</code>.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">Piper &amp; Custom Voice Uploads</div>
+      <p>Choose <strong>Piper</strong> for ultra-fast CPU synthesis, or click <strong>Upload your own Piper voice</strong> to add a custom <code>.onnx</code> + <code>.onnx.json</code> pair (validated for ONNX header, config schema, and 256 KB–400 MB size; chunked upload bypasses proxy limits). Plugins can also register custom TTS backends.</p>
+    </div>
+  </div>
+
+  <h2>7.3 Speech-to-Text (Whisper STT)</h2>
+  <p>
+    Under <strong>Settings &rarr; Engines &rarr; Speech-to-Text</strong>, click <strong>Install &amp; Configure</strong> to compile <code>whisper.cpp</code>. Anvil-LLM maintains CPU and CUDA binaries side by side in <code>data/engines/stt/current/bin/</code> (<code>whisper-cli.cpu</code> and <code>whisper-cli.cuda</code>):
+  </p>
+  <ul>
+    <li><strong>Device Switch (CPU / GPU):</strong> Enabled when an NVIDIA GPU is detected, with a GPU index selector (GPU 0, GPU 1, &hellip;). GPU mode compiles with <code>-DGGML_CUDA=ON</code> using <code>nvcc</code> (if <code>nvcc</code> is missing, install <code>nvidia-cuda-toolkit</code> and click <strong>Rebuild</strong>).</li>
+    <li><strong>Automatic Fallback:</strong> If a CUDA transcription fails for any reason, Anvil-LLM automatically retries that request once on CPU and logs a warning so clients never fail silently.</li>
+  </ul>
+
+  <h2>7.4 Generated Media Storage Limits &amp; Auto-Purge</h2>
+  <p>
+    Manage disk space under <strong>Settings &rarr; Engines &rarr; Generated Content</strong> (covers images, audio, scripts, files, and ComfyUI plugin videos under <code>data/generated/</code>):
+  </p>
+  <ul>
+    <li><strong>Size Limit:</strong> Defaults to <strong>15 GB</strong> (<code>0</code> = unlimited). Oldest files are pruned first when the cap is reached.</li>
+    <li><strong>Age Limit:</strong> Defaults to <strong>30 days</strong> (<code>0</code> = never delete by age). Auto-purge runs after every save and hourly.</li>
+    <li><strong>Keep <code>/v1</code> Output:</strong> Toggle <em>Also keep images and speech made through /v1</em> off if you only want to archive dashboard test-box outputs. Use per-category <strong>Clear</strong> buttons or <strong>Clear all</strong> to reclaim space immediately.</li>
+  </ul>
+</div>
+
+<!-- ==================== CHAPTER 8 ==================== -->
+<div class="chapter" id="ch-8">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 08</div>
+    <h1>Plugins &amp; MCP Tools</h1>
+  </div>
+
+  <p>
+    Plugins extend Anvil-LLM with custom tools, chat hooks, dashboards, notifications, and TTS providers without touching core code. Open the top-level <strong>Plugins</strong> page in the main navigation bar to manage everything in one place.
+  </p>
+
+  <h2>8.1 Installing, Signing &amp; Managing Plugins</h2>
+  <ul>
+    <li><strong>Catalogue Installs (Signed):</strong> Click <strong>Browse plugins</strong> to install official plugins. Catalogue packages are cryptographically signed by Anvil and verified against their SHA-256 hash and file size before extraction.</li>
+    <li><strong>Manual <code>.zip</code> Upload (Unsigned / Third-Party):</strong> Upload any plugin archive directly. Unsigned or invalidly signed zips display an explicit security warning that you must confirm before installation, and always run capped at the <strong>Free</strong> tier (only signed Pro plugins on a Pro host unlock Pro plugin APIs).</li>
+    <li><strong>Card Controls — Settings vs. Panel vs. Logs:</strong> Each installed plugin card provides an <strong>Enable/Disable</strong> toggle, a <strong>Settings</strong> tab for manifest-defined fields (text, numbers, sliders, secrets, model/server pickers), an optional custom <strong>Panel</strong> button (interactive plugin UI), and a live <strong>Logs</strong> view for troubleshooting.</li>
+  </ul>
+
+  <h2>8.2 Plugin Permissions Model</h2>
+  <p>Every plugin declares its required capabilities in its manifest; Anvil-LLM enforces them in core and shows them clearly before you enable a plugin:</p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 22%;">Permission</th>
+        <th style="width: 28%;">Access Granted</th>
+        <th style="width: 22%;">Permission</th>
+        <th style="width: 28%;">Access Granted</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>status</code></td><td>Read CPU, RAM, GPU stats (including power and live server <code>tok/s</code>), publish custom temps, and show a dashboard stats strip</td><td><code>network</code></td><td>Make outbound internet / LAN requests</td></tr>
+      <tr><td><code>servers.read</code></td><td>Inspect servers and cluster workers</td><td><code>routes.public</code></td><td>Expose web routes without Anvil login</td></tr>
+      <tr><td><code>servers.control</code></td><td>Start, stop, and switch models on servers</td><td><code>subprocess</code></td><td>Launch local OS processes via <code>ctx.run_process</code></td></tr>
+      <tr><td><code>chat</code></td><td>Send chat completions to local models</td><td><code>speech</code></td><td>Use Speech-to-Text and Text-to-Speech (Pro)</td></tr>
+      <tr><td><code>embeddings</code></td><td>Generate embeddings via local models</td><td><code>models</code></td><td>List models in the local library</td></tr>
+      <tr><td><code>images</code></td><td>Generate images through media engine</td><td><code>storage.read</code></td><td>List folders on mounted shares (read-only)</td></tr>
+      <tr><td><code>tools</code></td><td>Offer tools to models (chat &amp; <code>/v1</code>)</td><td><code>listen</code></td><td>Open its own network port on the host</td></tr>
+      <tr><td><code>notify</code></td><td>Display dashboard notifications</td><td>&mdash;</td><td><em>All permissions are deny-by-default</em></td></tr>
+    </tbody>
+  </table>
+
+  <h2>8.3 In-Line <code>before_chat</code> Hooks &amp; Context Compactor Walkthrough <span class="tag tag-new">v1.8</span></h2>
+  <p>
+    Anvil-LLM emits lifecycle events (<code>anvil_started</code>, <code>server_started</code>, <code>model_loaded</code>, <code>request_finished</code>, <code>tools_changed</code>, <code>worker_connected</code>, etc.) and — new in <strong>v1.8</strong> — supports the in-line <code>before_chat</code> hook registered via <code>ctx.on("before_chat", handler)</code>.
+  </p>
+  <p>
+    Right before any chat completion reaches <code>llama-server</code> — whether from the <strong>dashboard chat</strong> or an external client calling <strong><code>POST /v1/chat/completions</code></strong> — Anvil-LLM passes the <code>messages</code> array through enabled <code>before_chat</code> hooks in order.
+  </p>
+
+  <div class="callout callout-tip">
+    <div class="callout-title">Walkthrough: Automatic Context Compactor (No Separate Proxy Needed)</div>
+    <ol style="margin-bottom: 0;">
+      <li>Install and enable the <strong>Context Compactor</strong> plugin from the Plugins page.</li>
+      <li>Open its <strong>Settings</strong> and choose your target token threshold (e.g. 75% of server context) and how many recent turns to preserve verbatim.</li>
+      <li>Point Cline, OpenHands, or Open WebUI directly at Anvil-LLM's normal <code>/v1</code> URL — no sidecar proxy or port remapping required.</li>
+      <li>When a long conversation nears your context cap, the plugin's <code>before_chat</code> handler intercepts <code>messages</code>, summarises older turns into a compact system/context block, and returns the trimmed list to <code>llama-server</code>.</li>
+      <li><strong>Fail-safe guarantee:</strong> Each <code>before_chat</code> hook has 45 seconds to finish. If it throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
+    </ol>
+  </div>
+
+  <h2>8.4 MCP Tool Connections &amp; <code>bubblewrap</code> Sandboxing</h2>
+  <ul>
+    <li><strong>MCP Servers:</strong> Connect external Model Context Protocol (MCP) servers through the Plugins UI. Anvil-LLM discovers their schemas and automatically exposes those tools to models over both dashboard chat and <code>/v1/chat/completions</code>. Plugins can also inspect and call registered tools via <code>await ctx.tools()</code> and <code>await ctx.call_tool(name, args)</code>.</li>
+    <li><strong>Tool Loop Safeguard:</strong> When a model exhausts the maximum tool-calling rounds, Anvil-LLM runs one final tool-free pass instructing the model to answer in plain text from the tool results gathered, strips stray raw <code>&lt;tool_call&gt;</code> markup, and always fires <code>request_finished</code> in a <code>finally</code> block so per-turn counters reset cleanly.</li>
+    <li><strong>Process Sandboxing (v1.8):</strong> Plugins invoking subprocesses through <code>ctx.run_process</code> can enforce <code>clean_env</code>, <code>memory_mb</code>, <code>cpu_seconds</code>, and <code>timeout</code> resource limits. Plugins such as Programmatic Tool Calling pair this with Linux <code>bubblewrap</code> (<code>bwrap</code>) filesystem/namespace isolation when available.</li>
+  </ul>
+</div>
+
+<!-- ==================== CHAPTER 9 ==================== -->
+<div class="chapter" id="ch-9">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 09</div>
+    <h1>Updates, Rollbacks, Backups &amp; Security</h1>
+  </div>
+
+  <h2>9.1 In-App Updates &amp; Release Channels</h2>
+  <p>
+    Manage updates from <strong>Settings &rarr; Updates</strong>. Thanks to the <code>keep-llama.conf</code> systemd drop-in, <strong>running <code>llama-server</code> instances stay online and serving traffic</strong> while Anvil-LLM updates and restarts the web control panel.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 22%;">Component</th>
+        <th style="width: 24%;">Channel</th>
+        <th>Update Behaviour</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td rowspan="2"><strong>Anvil-LLM</strong></td>
+        <td><strong>Stable</strong> (<code>main</code>)</td>
+        <td>Default channel. Tested releases recommended for production homelabs.</td>
+      </tr>
+      <tr>
+        <td><strong>Beta</strong> (<code>beta</code>)</td>
+        <td>Preview upcoming features early (can be overridden via <code>anvil_beta_branch</code> or <code>ANVIL_UPDATE_BRANCH</code>). Switching Beta &rarr; Stable <strong>never downgrades</strong>; it simply stays put until Stable passes your version.</td>
+      </tr>
+      <tr>
+        <td rowspan="2"><strong>llama.cpp Core</strong></td>
+        <td><strong>Stable</strong></td>
+        <td>Follows the verified <code>latest</code> release matching your host's GPU/CPU backend.</td>
+      </tr>
+      <tr>
+        <td><strong>Nightly</strong></td>
+        <td>Fetches the newest upstream <code>bNNNN</code> prerelease that has a compatible asset for your machine.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing. Archive and non-git updates also copy <code>docs/</code> and <code>CHANGELOG.md</code>, so <code>/manual.pdf</code> and <code>/plugins-guide.pdf</code> stay available after an in-app update.</p>
+
+  <h2>9.2 Automatic &amp; Manual Rollback</h2>
+  <ul>
+    <li><strong>Automatic Rollback:</strong> Before applying an update, Anvil-LLM snapshots the current working commit/binary state. If the newly updated service fails its startup health check, Anvil-LLM automatically restores the prior working state.</li>
+    <li><strong>Manual Rollback:</strong> If a new release introduces an unexpected quirk with a particular model or client, open <strong>Settings &rarr; Updates</strong> and click <strong>Rollback</strong> for either Anvil-LLM or <code>llama.cpp</code> to return cleanly to the previous build.</li>
+  </ul>
+
+  <h2>9.3 Backup, Restore &amp; Factory Reset</h2>
+  <ul>
+    <li><strong>Backup &amp; Restore:</strong> Under <strong>Settings &rarr; General</strong> (or <strong>Advanced &rarr; Backup &amp; Restore</strong>), download a full configuration backup archive containing your server configs, presets, templates, and settings. Restore it onto a fresh install in one upload after an OS rebuild or hardware migration.</li>
+    <li><strong>Factory Reset:</strong> Located under <strong>Settings &rarr; Advanced (Danger Zone)</strong>. Wipes configuration back to First-Run Setup Wizard state when you want a clean slate.</li>
+  </ul>
+
+  <h2>9.4 CLI Password Recovery (<code>backend.reset_password</code>)</h2>
+  <p>
+    If you ever lose both your admin password and one-time recovery key, you can recover access locally over SSH on the host (no email server required):
+  </p>
+
+<pre><code><span class="cmd-comment"># 1. Enter the install directory and activate the virtual environment</span>
+cd /opt/llm-dash &amp;&amp; source .venv/bin/activate
+
+<span class="cmd-comment"># 2. Reset the admin password (revokes all active sessions &amp; prints a fresh recovery key)</span>
+python3 -m backend.reset_password --username admin --new-password 'YourNewStrongPassword'
+
+<span class="cmd-comment"># Optional: turn off Login Required on a trusted private LAN</span>
+python3 -m backend.reset_password --disable-login
+
+<span class="cmd-comment"># Optional: rotate the one-time recovery key without changing the password</span>
+python3 -m backend.reset_password --username admin --rotate-recovery-key</code></pre>
+
+  <h2>9.5 API Key Hygiene &amp; Homelab Security Checklist</h2>
+  <div class="callout callout-info">
+    <div class="callout-title">Security Best Practices</div>
+    <ul style="margin-bottom: 0;">
+      <li><strong>Keep keys out of Git &amp; screenshots:</strong> Store <code>anvil-sk-...</code> and <code>anvil-st-...</code> keys in environment variables or a password manager — never commit them to repositories.</li>
+      <li><strong>Separate keys per client:</strong> Issue individual <strong>per-user Inference keys</strong> with limits for Open WebUI, Cline, OpenHands, and scripts so a compromised or retired client can be revoked in one click.</li>
+      <li><strong>Least-privilege monitoring:</strong> Always give Homarr, Grafana, and uptime scripts the read-only <strong>Status key</strong> (<code>anvil-st-...</code>), never an Inference key or admin session cookie.</li>
+      <li><strong>Keep RPC private:</strong> Restrict cluster ports <strong>TCP 50052</strong> and <strong>50070</strong> strictly to your LAN or Tailscale tailnet — never port-forward them to the public internet.</li>
+      <li><strong>Verify untrusted models &amp; plugins:</strong> Leave <strong>GGUF-Radar</strong> enabled, run <strong>GGUF-Radar Scan</strong> on local <code>.gguf</code> files, and avoid overriding malicious warnings; prefer signed Catalogue plugins over unsigned zips.</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ==================== CHAPTER 10 ==================== -->
+<div class="chapter" id="ch-10">
+  <div class="chapter-header">
+    <div class="chapter-badge">CH 10</div>
+    <h1>Troubleshooting &amp; Diagnostic Cheat Sheet</h1>
+  </div>
+
+  <h2>10.1 First-60-Seconds Diagnostic Commands</h2>
+  <p>Run these commands on the Anvil-LLM host to pinpoint 90% of issues immediately:</p>
+
+<pre><code>sudo systemctl status llm-dash                 <span class="cmd-comment"># Service state, PID, and recent errors</span>
+sudo journalctl -u llm-dash -n 100 --no-pager  <span class="cmd-comment"># Last 100 log lines</span>
+sudo journalctl -u llm-dash -f                 <span class="cmd-comment"># Live log stream while reproducing an issue</span>
+sudo ss -tulpn | grep -E '443|8080|50052'      <span class="cmd-comment"># Verify listening ports</span>
+nvidia-smi                                     <span class="cmd-comment"># Confirm NVIDIA driver &amp; free VRAM</span>
+curl -sk https://127.0.0.1/api/health          <span class="cmd-comment"># Local health check (or http://127.0.0.1:8080/api/health)</span></code></pre>
+
+  <h2>10.2 Symptom &rarr; Likely Cause &rarr; Exact Fix Reference</h2>
+  <table class="allow-break">
+    <thead>
+      <tr>
+        <th style="width: 22%;">Symptom</th>
+        <th style="width: 28%;">Likely Cause</th>
+        <th>Exact Fix</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Dashboard unreachable in browser</strong></td>
+        <td>UFW blocking 443/8080, nginx stopped, or wrong HTTP/HTTPS scheme.</td>
+        <td>Run <code>sudo ufw status</code> and <code>sudo systemctl status nginx llm-dash</code>. Use <code>https://&lt;server-ip&gt;</code> for standard installs or <code>http://&lt;server-ip&gt;:8080</code> for <code>--http</code> installs.</td>
+      </tr>
+      <tr>
+        <td><strong>Out of Memory (OOM) on model load or long chat</strong></td>
+        <td>Model weights + KV cache for selected context size exceed free VRAM.</td>
+        <td>Enable <strong>Flash Attention</strong>, set <strong>KV Cache</strong> to <code>q8_0</code> (or <code>q4_0</code>), lower Context size, reduce Parallel slots to <code>1</code>, enable <code>--cpu-moe</code> for large MoE models, or run <strong>Auto-Tune</strong>.</td>
+      </tr>
+      <tr>
+        <td><strong>Model runs on CPU instead of NVIDIA GPU</strong></td>
+        <td>Driver missing, CUDA runtime DLL/so missing, or CPU build installed.</td>
+        <td>Confirm <code>nvidia-smi</code> works and run <code>llama-server --list-devices</code>. If Updates shows <em>"CUDA runtime missing"</em>, click <strong>Update llama.cpp</strong> to repair it in place.</td>
+      </tr>
+      <tr>
+        <td><strong>Image (<code>sd-cli</code>) or Whisper CUDA build skipped</strong></td>
+        <td>CUDA compiler <code>nvcc</code> is not installed on PATH / <code>/usr/local/cuda/bin</code>.</td>
+        <td>Install the toolkit: <code>sudo apt update &amp;&amp; sudo apt install -y nvidia-cuda-toolkit</code>, verify <code>nvcc --version</code>, then click <strong>Rebuild</strong> in Settings &rarr; Engines.</td>
+      </tr>
+      <tr>
+        <td><strong>RPC worker offline or fails to bind port</strong></td>
+        <td>Firewall blocking TCP 50052/50070, or a stale process already bound to those ports.</td>
+        <td>Allow TCP 50052 &amp; 50070 from the master IP. Check <code>http://&lt;worker-ip&gt;:50070/</code> and run <code>sudo anvil-worker</code> (option 4 Status) on Linux.</td>
+      </tr>
+      <tr>
+        <td><strong>Windows <code>rpc-server.exe</code> keeps respawning after killing it</strong></td>
+        <td>The background supervisor (<code>anvil_worker.py</code>) automatically restarts <code>rpc-server.exe</code>.</td>
+        <td>Stop the Python supervisor first in PowerShell: <code>Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*anvil_worker.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }</code>, then <code>Stop-Process -Name rpc-server -Force</code>, and disable autostart with <code>anvil-worker autostart off</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Programmatic Tool Calling sandbox fails (Ubuntu 24.04)</strong></td>
+        <td>Ubuntu 24.04 AppArmor blocks unprivileged user namespaces for <code>bwrap</code>.</td>
+        <td>Verify <code>/etc/apparmor.d/bwrap</code> exists (installed by <code>install.sh</code>) and reload it: <code>sudo apparmor_parser -r /etc/apparmor.d/bwrap</code>. Confirm <code>bubblewrap</code> is installed (<code>which bwrap</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Slow prompt prefill or slow token decode</strong></td>
+        <td>Partial CPU offload, 1 Gbit LAN RPC split bottleneck, or small ubatch/no cache reuse.</td>
+        <td>Check <code>-ngl 999</code> (full VRAM fit), raise <code>-ub</code> to <code>512</code>–<code>1024</code>, enable <strong>Cache Reuse</strong> (<code>256</code>) for coding agents, and avoid splitting one model over 1 Gbit Ethernet (use <strong>Worker only</strong> or local worker <code>llama-server</code> instead).</td>
+      </tr>
+      <tr>
+        <td><strong>Thinking leakage (<code>&lt;think&gt;</code> tags) on Qwen3 / Qwen4</strong></td>
+        <td>Server's Thinking checkbox and Template thinking (<code>enable_thinking</code>) are out of sync.</td>
+        <td>In Server Settings &rarr; Advanced &amp; GPU Settings &rarr; Chat template, set <strong>Template thinking</strong> to <code>Off</code> (passes <code>--chat-template-kwargs '{"enable_thinking":false}'</code>) AND uncheck <strong>Thinking / Reasoning</strong> (passes <code>--reasoning-budget 0</code>), then restart the server.</td>
+      </tr>
+      <tr>
+        <td><strong>502 Timeout on long non-streamed <code>/v1</code> calls</strong></td>
+        <td>Long prompt prefill or multi-round plugin tool loop exceeded the 600 s timeout.</td>
+        <td>Switch your client to <code>"stream": true</code>, or increase <strong>Non-streamed request timeout</strong> under <strong>Settings &rarr; Servers &amp; API &rarr; Unified /v1 API Router</strong> (applies immediately without restart).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-tip">
+    <div class="callout-title">Reporting an Issue</div>
+    Before opening an issue at <strong><code>https://github.com/Anvil-llm-main/Anvil-llm</code></strong>, include your Anvil-LLM version (from <code>/api/health</code>), OS/GPU model, and the relevant output from <code>sudo journalctl -u llm-dash -n 100 --no-pager</code> (with any API keys or private IPs redacted).
+  </div>
+</div>
+
+</body>
+</html>

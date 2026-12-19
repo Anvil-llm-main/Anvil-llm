@@ -37,6 +37,11 @@ class RemoteBody(BaseModel):
     source: str = "huggingface"
 
 
+def radar_applies(path: str | Path) -> bool:
+    """GGUF-Radar only inspects .gguf files. Extension (not magic) so a corrupt .gguf still flags."""
+    return str(path or "").lower().endswith(".gguf")
+
+
 def summarize(report: dict[str, Any] | None, *, path: str = "", writable: bool | None = None) -> dict[str, Any] | None:
     if not report:
         return None
@@ -83,9 +88,15 @@ def annotate_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     try:
         cache = store.all_cached()
     except Exception:  # noqa: BLE001
-        return models
+        cache = None
     for model in models:
-        entry = cache.get(model.get("path") or "")
+        path = model.get("path") or ""
+        if not radar_applies(path):
+            model["radar"] = None
+            continue
+        if cache is None:
+            continue
+        entry = cache.get(path)
         if not entry:
             model["radar"] = None
             continue
@@ -93,7 +104,7 @@ def annotate_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if abs(mtime - float(model.get("mtime") or 0)) > 1e-6 or size != int(model.get("size_bytes") or -1):
             model["radar"] = None
             continue
-        model["radar"] = summarize(report, path=model.get("path") or "", writable=model.get("writable"))
+        model["radar"] = summarize(report, path=path, writable=model.get("writable"))
     return models
 
 
@@ -143,7 +154,13 @@ async def radar_scan_library(body: LibraryScanBody | None = None) -> dict[str, A
         models = scan_all_models()
         results: dict[str, Any] = {}
         totals = {"CLEAN": 0, "WARNING": 0, "MALICIOUS": 0, "ERROR": 0}
+        skipped = 0
+        scanned = 0
         for model in models:
+            if not radar_applies(model["path"]):
+                results[model["id"]] = None
+                skipped += 1
+                continue
             try:
                 report = scan_path_cached(model["path"], force=force)
             except OSError as exc:
@@ -151,19 +168,21 @@ async def radar_scan_library(body: LibraryScanBody | None = None) -> dict[str, A
             summary = summarize(report, path=model["path"], writable=model.get("writable"))
             results[model["id"]] = summary
             totals[summary["verdict"]] = totals.get(summary["verdict"], 0) + 1
-        return {"results": results, "totals": totals, "count": len(models)}
+            scanned += 1
+        return {"results": results, "totals": totals, "count": scanned, "skipped_not_gguf": skipped}
 
     data = await asyncio.to_thread(_work)
-    _log_totals(data["totals"], data["count"])
+    _log_totals(data["totals"], data["count"], data.get("skipped_not_gguf") or 0)
     return data
 
 
-def _log_totals(totals: dict[str, int], count: int) -> None:
+def _log_totals(totals: dict[str, int], count: int, skipped: int = 0) -> None:
     try:
         from backend.runner.manager import append_log
 
         level = "ERROR" if totals.get("MALICIOUS") else ("WARN" if totals.get("WARNING") else "INFO")
-        append_log(level, "gguf-radar", "all", f"library scan: {count} model(s) — {totals.get('CLEAN', 0)} clean, {totals.get('WARNING', 0)} warning, {totals.get('MALICIOUS', 0)} malicious, {totals.get('ERROR', 0)} error")
+        skipped_note = f", {skipped} skipped (not GGUF)" if skipped else ""
+        append_log(level, "gguf-radar", "all", f"library scan: {count} model(s) — {totals.get('CLEAN', 0)} clean, {totals.get('WARNING', 0)} warning, {totals.get('MALICIOUS', 0)} malicious, {totals.get('ERROR', 0)} error{skipped_note}")
     except Exception:  # noqa: BLE001
         pass
 
@@ -181,6 +200,15 @@ async def radar_scan_one(body: ScanBody) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Only models in the configured folders can be scanned.")
     else:
         raise HTTPException(status_code=400, detail="Provide model_id or path.")
+    if not radar_applies(model["path"]):
+        return {
+            "id": model["id"],
+            "path": model["path"],
+            "radar": None,
+            "report": None,
+            "skipped": True,
+            "reason": "GGUF-Radar only checks .gguf files.",
+        }
     try:
         report = await asyncio.to_thread(scan_path_cached, model["path"], force=body.force)
     except OSError as exc:
