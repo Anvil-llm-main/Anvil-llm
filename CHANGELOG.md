@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.0m
+- **Plugins:** `ctx.status.system()` now includes each GPU's `index`, `power_w`, and `power_limit_w`. `ctx.status.servers()` now includes `pp_tps` and `active_requests` beside `tok_s`.
+
 ## v1.8.0l
 - **Chat:** a built-in Chat tab sits between Plugins and Settings. It uses the dashboard session (`/api/chat/models` and `/api/chat/completions`) and the same chat pipeline as `/v1/chat/completions`, so Prompt Profiles, plugin tools, Active Requests, and token usage apply without an API key.
 
