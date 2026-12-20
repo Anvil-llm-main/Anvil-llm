@@ -440,7 +440,7 @@ async function runAnvilSelfUpdate({ url, body, title, confirmMessage, successVer
       return;
     }
     const toVersion = data?.to_version ? `v${data.to_version}` : "the new version";
-    failUpdateOverlay(`Anvil-LLM ${successVerb} ${toVersion}, but the service did not restart automatically. Restart llm-dash.service, then reload this page.`, { showReload: true });
+    failUpdateOverlay(`Anvil-LLM ${successVerb} ${toVersion}, but the service did not restart automatically. Restart the Anvil-LLM service (llm-dash.service), then reload this page.`, { showReload: true });
   } catch (error) {
     failUpdateOverlay(error.message || "Could not update Anvil-LLM.");
   }
@@ -845,9 +845,21 @@ function bindMounts() {
 /* ------------------------------------------------------------------------------------------ */
 /* Backup & restore                                                                           */
 /* ------------------------------------------------------------------------------------------ */
+const BACKUP_CATEGORIES = ["backend", "media", "servers", "presets", "storage", "marketplace", "switching"];
+
+function selectedBackupCategories() {
+  return [...document.querySelectorAll("#backup-categories [data-backup-cat]:checked")].map((el) => el.dataset.backupCat);
+}
+
 async function exportBackup() {
+  const categories = selectedBackupCategories();
+  if (!categories.length) {
+    toast("Select at least one backup category.", "error");
+    return;
+  }
   try {
-    const res = await fetch("/api/backup/export", { cache: "no-store" });
+    const query = categories.length === BACKUP_CATEGORIES.length ? "" : `?categories=${encodeURIComponent(categories.join(","))}`;
+    const res = await fetch(`/api/backup/export${query}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     const blob = await res.blob();
     const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "anvil-llm-backup.json";
@@ -868,18 +880,26 @@ async function exportBackup() {
 
 async function restoreBackup(file) {
   if (!file) return;
+  const categories = selectedBackupCategories();
+  if (!categories.length) {
+    toast("Select at least one category to restore.", "error");
+    return;
+  }
   let text = "";
+  let parsed = null;
   try {
     text = await file.text();
-    const parsed = JSON.parse(text);
+    parsed = JSON.parse(text);
     if (parsed?.format !== "anvil-llm-backup") throw new Error("This file is not an Anvil-LLM backup.");
   } catch (error) {
     toast(error.message || "That file is not valid JSON.", "error");
     return;
   }
-  if (!window.confirm(`Restore ${file.name}? Current settings and saved servers are replaced (a pre-restore snapshot is saved first).`)) return;
+  if (!window.confirm(`Restore ${file.name}? Selected categories replace the matching current data (a pre-restore snapshot is saved first).`)) return;
   try {
-    const data = await ctx.api("/api/backup/restore", { method: "POST", body: text });
+    const allSelected = categories.length === BACKUP_CATEGORIES.length;
+    const body = allSelected ? text : JSON.stringify({ ...parsed, restore_categories: categories });
+    const data = await ctx.api("/api/backup/restore", { method: "POST", body });
     const r = data.restored || {};
     const status = $("backup-status");
     if (status) status.textContent = `Restored ${r.servers || 0} server(s), ${r.settings || 0} setting(s), ${r.folders || 0} folder(s). Snapshot: ${data.pre_restore_snapshot || "n/a"}`;

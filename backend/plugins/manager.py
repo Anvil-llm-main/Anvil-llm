@@ -40,8 +40,9 @@ EVENTS = {
     "anvil_started", "anvil_stopping", "server_started", "server_stopped", "server_failed", "model_loaded",
     "model_switched", "download_finished", "download_failed", "request_finished", "worker_connected",
     "tools_changed",
-    "worker_disconnected", "licence_changed", "settings_changed", "before_chat",
+    "worker_disconnected", "licence_changed", "settings_changed", "before_chat", "release_vram",
 }
+RELEASE_VRAM_TIMEOUT = 8.0
 
 
 def plugins_dir() -> Path:
@@ -355,6 +356,35 @@ class PluginManager:
         for rec in list(self.records.values()):
             if rec.state == "running" and rec.ctx is not None and rec.ctx._handlers.get(event):
                 self._spawn(rec.ctx._dispatch(event, data))
+
+    async def release_vram(self, gpu_index: int | None = None, reason: str = "") -> None:
+        """v1.8.1h: ask every running plugin to drop GPU memory. Best-effort and never raises."""
+        payload = {"gpu_index": gpu_index, "reason": str(reason or "")}
+        for rec in list(self.records.values()):
+            if rec.state != "running" or rec.ctx is None:
+                continue
+            await self._release_plugin_vram(rec, payload)
+
+    async def _release_plugin_vram(self, rec: PluginRecord, payload: dict) -> None:
+        ctx = rec.ctx
+        module = getattr(rec, "_module", None)
+        hook = getattr(module, "release_vram", None) if module is not None else None
+        if callable(hook):
+            try:
+                result = _call_release_vram(hook, ctx, payload)
+                if inspect.isawaitable(result):
+                    await asyncio.wait_for(result, timeout=RELEASE_VRAM_TIMEOUT)
+            except Exception as exc:  # noqa: BLE001
+                self.log_for(rec.id, "WARN", f"release_vram failed: {type(exc).__name__}: {exc}")
+        if ctx is None:
+            return
+        for handler in list(getattr(ctx, "_handlers", {}).get("release_vram") or []):
+            try:
+                result = handler(dict(payload))
+                if inspect.isawaitable(result):
+                    await asyncio.wait_for(result, timeout=RELEASE_VRAM_TIMEOUT)
+            except Exception as exc:  # noqa: BLE001
+                self.log_for(rec.id, "WARN", f"release_vram handler failed: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -753,6 +783,31 @@ def _coerce_setting(item: dict, value: Any) -> Any:
 
 
 _MANAGER: PluginManager | None = None
+
+
+def _call_release_vram(hook, ctx, payload: dict):
+    """Call a plugin's release_vram with whatever signature it declared."""
+    gpu_index = payload.get("gpu_index")
+    reason = payload.get("reason") or ""
+    try:
+        params = inspect.signature(hook).parameters
+    except (TypeError, ValueError):
+        params = {}
+    names = set(params)
+    accepts_var = any(p.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD} for p in params.values())
+    kwargs = {}
+    if accepts_var or "gpu_index" in names:
+        kwargs["gpu_index"] = gpu_index
+    if accepts_var or "reason" in names:
+        kwargs["reason"] = reason
+    if "ctx" in names:
+        return hook(ctx, **kwargs)
+    positional = [p for p in params.values() if p.kind in {inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD}]
+    if positional and positional[0].name not in {"gpu_index", "reason"}:
+        return hook(ctx, **kwargs)
+    if kwargs or not positional:
+        return hook(**kwargs)
+    return hook(payload)
 
 
 def get_manager() -> PluginManager:

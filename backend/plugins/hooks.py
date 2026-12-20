@@ -74,3 +74,13 @@ async def apply_before_chat(messages: list | None) -> list:
     finally:
         _depth.reset(token)
     return current
+
+
+async def request_release_vram(gpu_index: int | None = None, reason: str = "") -> None:
+    """v1.8.1h: best-effort GPU plugin unload before Anvil needs the card. Never raises."""
+    try:
+        from backend.plugins.manager import get_manager
+
+        await get_manager().release_vram(gpu_index=gpu_index, reason=reason)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("release_vram skipped: %s", exc)

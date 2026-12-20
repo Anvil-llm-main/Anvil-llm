@@ -260,7 +260,70 @@ def _clean_entry(item: Any) -> dict | None:
         "size_bytes": int(item.get("size_bytes") or 0), "signer": str(item.get("signer") or "")[:16],
         "download_url": download_url, "branch": branch, "beta": beta,
         "beta_only": bool(item.get("beta_only")), "main_version": item.get("main_version"),
+        "changelog": normalize_changelog(item.get("changelog") or item.get("changes"), version=str(item.get("version") or "")),
     }
+
+
+def normalize_changelog(raw: Any, *, version: str = "") -> dict[str, Any]:
+    """Turn index.json changelog / changes.json into {version, summary, changes}."""
+    empty = {"version": version, "summary": "", "changes": [], "available": False}
+    if raw in (None, "", [], {}):
+        return empty
+    if isinstance(raw, str):
+        text = raw.strip()
+        return {"version": version, "summary": text[:500], "changes": [], "available": bool(text)}
+    if isinstance(raw, list):
+        bullets = [str(item).strip()[:400] for item in raw if str(item).strip()]
+        return {"version": version, "summary": "", "changes": bullets[:40], "available": bool(bullets)}
+    if not isinstance(raw, dict):
+        return empty
+    if version and isinstance(raw.get(version), (dict, list, str)):
+        return normalize_changelog(raw.get(version), version=version)
+    latest = raw.get("latest") if isinstance(raw.get("latest"), (dict, list, str)) else None
+    if latest is not None and not any(k in raw for k in ("summary", "changes", "notes", "items")):
+        return normalize_changelog(latest, version=str(raw.get("version") or version))
+    summary = str(raw.get("summary") or raw.get("notes") or raw.get("title") or "").strip()[:500]
+    bullets_raw = raw.get("changes") or raw.get("items") or raw.get("bullets") or []
+    if isinstance(bullets_raw, str):
+        bullets = [line.strip(" -*\t") for line in bullets_raw.splitlines() if line.strip()]
+    elif isinstance(bullets_raw, list):
+        bullets = [str(item).strip()[:400] for item in bullets_raw if str(item).strip()]
+    else:
+        bullets = []
+    ver = str(raw.get("version") or version or "")
+    return {"version": ver, "summary": summary, "changes": bullets[:40], "available": bool(summary or bullets)}
+
+
+async def plugin_changes(plugin_id: str) -> dict[str, Any]:
+    """Latest release notes for a catalogue plugin. Missing notes are not an error."""
+    data = await fetch_index(force=False)
+    entry = _find_entry(data, plugin_id)
+    version = str((entry or {}).get("version") or "")
+    notes = normalize_changelog((entry or {}).get("changelog"), version=version)
+    if notes.get("available"):
+        return {"id": plugin_id, "name": (entry or {}).get("name") or plugin_id, **notes}
+    branch = _safe_branch((entry or {}).get("branch") or DEFAULT_BRANCH)
+    for path in (f"{plugin_id}/changes.json", f"plugins/{plugin_id}/changes.json", f"changes/{plugin_id}.json"):
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+                resp = await _fetch_file(client, path, branch)
+            if resp.status_code >= 400:
+                continue
+            notes = normalize_changelog(resp.json(), version=version)
+            if notes.get("available"):
+                return {"id": plugin_id, "name": (entry or {}).get("name") or plugin_id, **notes}
+        except (httpx.HTTPError, ValueError, RuntimeError):
+            continue
+    try:
+        from backend.plugins.manager import get_manager
+
+        rec = get_manager().records.get(plugin_id)
+        local = rec.folder / "changes.json" if rec is not None else None
+        if local is not None and local.is_file():
+            notes = normalize_changelog(json.loads(local.read_text(encoding="utf-8")), version=version)
+    except (OSError, ValueError):
+        pass
+    return {"id": plugin_id, "name": (entry or {}).get("name") or plugin_id, **notes}
 
 
 def _tag_raw(item: Any, branch: str, *, beta: bool) -> dict | None:
