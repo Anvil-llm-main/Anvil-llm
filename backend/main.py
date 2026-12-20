@@ -344,7 +344,11 @@ async def _invalid_inference_key(request, exc):
 
 
 app.include_router(unified_router, prefix="/v1")
-app.include_router(unified_router, prefix="/v1/raw")  # v1.8.1i: same OpenAI routes, skip before_chat plugins
+app.include_router(  # v1.8.1i: same OpenAI routes, skip before_chat plugins
+    unified_router,
+    prefix="/v1/raw",
+    generate_unique_id_function=lambda route: f"raw_{route.name}_{'_'.join(sorted(m.lower() for m in (route.methods or [])))}",
+)
 app.include_router(dashboard_chat_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
