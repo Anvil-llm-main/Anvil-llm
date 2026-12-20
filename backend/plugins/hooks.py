@@ -18,6 +18,47 @@ log = logging.getLogger("anvil.plugins")
 
 BEFORE_CHAT_TIMEOUT = 45.0
 _depth: contextvars.ContextVar[int] = contextvars.ContextVar("anvil_before_chat", default=0)
+# None = run every before_chat hook. frozenset({"*"}) = skip all. Otherwise skip those plugin ids.
+_skip_before_chat: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar(
+    "anvil_skip_before_chat", default=None
+)
+_SKIP_ALL = frozenset({"*"})
+
+
+def parse_skip_plugins(header: str | None) -> frozenset[str] | None:
+    """Parse ``X-Anvil-Skip-Plugins``. ``*`` / ``all`` skip every before_chat hook."""
+    text = str(header or "").strip()
+    if not text:
+        return None
+    ids: list[str] = []
+    for part in text.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if item.lower() in {"*", "all"}:
+            return _SKIP_ALL
+        ids.append(item.lower())
+    return frozenset(ids) if ids else None
+
+
+def bind_before_chat_skip(*, raw: bool = False, header: str | None = None):
+    """Set the per-request skip set. ``/v1/raw`` always skips every before_chat hook."""
+    if raw:
+        return _skip_before_chat.set(_SKIP_ALL)
+    return _skip_before_chat.set(parse_skip_plugins(header))
+
+
+def reset_before_chat_skip(token) -> None:
+    _skip_before_chat.reset(token)
+
+
+def _plugin_skipped(plugin_id: str) -> bool:
+    spec = _skip_before_chat.get()
+    if not spec:
+        return False
+    if "*" in spec:
+        return True
+    return (plugin_id or "").strip().lower() in spec
 
 
 def _messages_from(result: Any) -> list[dict] | None:
@@ -49,6 +90,9 @@ async def apply_before_chat(messages: list | None) -> list:
     for rec in list(getattr(manager, "records", {}).values()):
         ctx = getattr(rec, "ctx", None)
         if getattr(rec, "state", "") != "running" or ctx is None:
+            continue
+        plugin_id = str(getattr(rec, "id", "") or getattr(ctx, "id", "") or "")
+        if _plugin_skipped(plugin_id):
             continue
         for handler in list(getattr(ctx, "_handlers", {}).get("before_chat") or []):
             pairs.append((ctx, handler))

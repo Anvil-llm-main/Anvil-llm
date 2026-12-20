@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1i
+- **Raw OpenAI bypass:** `/v1/raw/...` mirrors the unified `/v1` routes (including `/v1/raw/chat/completions`, `/v1/raw/models`, `/v1/raw/completions`, and `/v1/raw/embeddings`) so clients such as OpenHands or Cline can set Base URL to `http://<anvil>:8080/v1/raw`. Auth, API keys, model routing, and telemetry stay the same; `before_chat` plugin hooks (for example Context Compactor) are skipped so the prompt reaches the model unchanged. Standard `/v1/...` is unchanged. Optional `X-Anvil-Skip-Plugins: *` (or `all`) skips every `before_chat` hook on `/v1/chat/completions`; a comma-separated list of plugin IDs skips only those plugins.
+
 ## v1.8.1h
 - **Selective Backup & Restore:** Backup & Restore checkboxes (all on by default) choose Backend/General settings, Image/Media settings, Server configs, Custom presets, Model folders & storage mounts, Marketplace sources, and Per-client switching defaults. Existing full backup files still restore every category they contain. Secrets stay excluded.
 - **GPU plugin unload:** plugins may implement `release_vram(gpu_index=None, reason=...)` (sync or async). Anvil calls it before image generation, during VRAM eviction, and when starting or switching an LLM server, so GPU-backed plugins can free the card immediately. Missing or failing hooks are ignored.
