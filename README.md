@@ -19,17 +19,17 @@ Anvil-LLM is a web dashboard for running and managing local `llama.cpp` / `llama
 On a fresh Ubuntu 22.04 / 24.04 or Debian 12 machine with `sudo`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash
+curl -fsSL https://get.anvil-llm.com/install.sh | sudo bash
 ```
 
 Optional flags:
 
 ```bash
 # Install the beta branch instead of main
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --beta
+curl -fsSL https://get.anvil-llm.com/beta/install.sh | sudo bash -s -- --beta
 
 # HTTP only: skip nginx/HTTPS and serve directly on port 8080
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --http
+curl -fsSL https://get.anvil-llm.com/install.sh | sudo bash -s -- --http
 ```
 
 The installer sets up Anvil-LLM in `/opt/llm-dash` as the `llm-dash` systemd service, with nginx and a local self-signed HTTPS certificate on port 443 (unless you pass `--http`). Then open `https://<your-ip>` (or `http://<your-ip>:8080` with `--http`) and follow the First-Run Setup Wizard.
