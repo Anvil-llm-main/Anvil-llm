@@ -1239,6 +1239,13 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         return {"ok": True, "server": runtime.public()}
 
     runner = runner_for(runtime) if runtime.kind == "diffusion" else active_runner()
+    try:
+        from backend.plugins.hooks import request_release_vram
+
+        gpu_index = body.main_gpu if isinstance(getattr(body, "main_gpu", None), int) and body.main_gpu >= 0 else None
+        await request_release_vram(gpu_index=gpu_index, reason="server_start")
+    except Exception:  # noqa: BLE001
+        pass
     runtime.status = "loading"
     runtime.progress = 0
     runtime.error = ""

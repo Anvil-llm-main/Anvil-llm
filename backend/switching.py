@@ -589,6 +589,12 @@ async def switch_model(
         fire_webhooks("swap_start", event_base)
         append_log("INFO", "switching", label, f"dynamic swap: {previous or 'idle'} → {model['name']} (ctx {ctx}, {reason}{', client ' + client if client else ''})")
         evicted: list[str] = []
+        try:
+            from backend.plugins.hooks import request_release_vram
+
+            await request_release_vram(gpu_index=None, reason="vram_eviction")
+        except Exception:  # noqa: BLE001
+            pass
         for victim in memory["evict"]:
             await stop_runtime(victim, user=False)
             evicted.append(victim)

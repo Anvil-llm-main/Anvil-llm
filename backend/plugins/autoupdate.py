@@ -78,6 +78,7 @@ async def updates(force: bool = False) -> dict:
             "id": entry["id"], "name": entry.get("name"), "installed_version": entry.get("installed_version"),
             "version": entry.get("version"), "compatible": entry.get("compatible", True),
             "needs_review": bool(reasons), "reasons": reasons, "beta": bool(entry.get("beta")),
+            "changelog": entry.get("changelog") or {},
         })
     return {"count": len(items), "items": items, "error": None, **status()}
 

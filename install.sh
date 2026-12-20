@@ -236,6 +236,6 @@ if [[ $USE_HTTPS -eq 1 ]]; then
 else
   echo " Open: http://$HOST_IP:8080"
 fi
-echo " Service: sudo systemctl status llm-dash"
-echo " Logs:    sudo journalctl -u llm-dash -f"
+echo " Anvil-LLM service: sudo systemctl status llm-dash"
+echo " Anvil-LLM logs:    sudo journalctl -u llm-dash -f"
 echo "============================================"

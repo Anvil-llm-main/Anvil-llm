@@ -499,6 +499,13 @@ async def _generate_images_impl(
 
     binary = select_binary()
     gpu_choice = resolve_image_gpu()
+    try:
+        from backend.plugins.hooks import request_release_vram
+
+        gpu_index = gpu_choice.get("index") if isinstance(gpu_choice, dict) else None
+        await request_release_vram(gpu_index=gpu_index if isinstance(gpu_index, int) else None, reason="image_generation")
+    except Exception:  # noqa: BLE001
+        pass
     image_env = run_env()
     from backend.models.diffusion import is_video_model, video_rejection
 

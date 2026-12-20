@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1h
+- **Selective Backup & Restore:** Backup & Restore checkboxes (all on by default) choose Backend/General settings, Image/Media settings, Server configs, Custom presets, Model folders & storage mounts, Marketplace sources, and Per-client switching defaults. Existing full backup files still restore every category they contain. Secrets stay excluded.
+- **GPU plugin unload:** plugins may implement `release_vram(gpu_index=None, reason=...)` (sync or async). Anvil calls it before image generation, during VRAM eviction, and when starting or switching an LLM server, so GPU-backed plugins can free the card immediately. Missing or failing hooks are ignored.
+- **Plugin What's new:** available plugin updates show a What's new link that opens the latest version's summary and change list from the catalogue `changelog` field or the plugin's `changes.json`. Plugins without notes still update as before.
+- **Branding:** remaining user-facing `llm-dash` labels now say Anvil-LLM. Install paths, `llm_dash.db`, `llm-dash.service`, package names, and environment variables are unchanged.
+
 ## v1.8.1g
 - **Auto-restore:** every server with `desired_running` is restored on boot/restart. Saved payloads are rebuilt from the card when needed, starts are retried, and skips are logged.
 - **Marketplace VRAM:** the fit badge sums VRAM across all detected GPUs, so multi-GPU hosts are not scored against a single card.
