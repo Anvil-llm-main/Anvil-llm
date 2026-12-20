@@ -39,12 +39,16 @@ DEFAULTS: dict[str, Any] = {
     # v1.8.1d: VAE placement. auto = CPU when free VRAM is below the cutoff; gpu / cpu force it.
     "image_vae_mode": "auto",
     "image_vae_cpu_threshold_gb": 3.0,
+    # v1.8.1g: per-mode size threshold that turns on CPU offload. "off" disables it.
+    "txt2img_cpu_offload_size": "off",
+    "img2img_cpu_offload_size": "off",
 }
 
 
 VAE_MODES = ("auto", "gpu", "cpu")
 VAE_THRESHOLD_GB_MIN = 0.0
 VAE_THRESHOLD_GB_MAX = 32.0
+CPU_OFFLOAD_SIZES = ("off", "768x768", "1024x1024", "1280x1280", "1536x1536", "2048x2048")
 
 
 def _key(name: str) -> str:
@@ -102,12 +106,23 @@ def get_settings() -> dict[str, Any]:
             VAE_THRESHOLD_GB_MIN,
             VAE_THRESHOLD_GB_MAX,
         ),
+        "txt2img_cpu_offload_size": _as_cpu_offload_size(
+            raw["txt2img_cpu_offload_size"], DEFAULTS["txt2img_cpu_offload_size"]
+        ),
+        "img2img_cpu_offload_size": _as_cpu_offload_size(
+            raw["img2img_cpu_offload_size"], DEFAULTS["img2img_cpu_offload_size"]
+        ),
     }
 
 
 def _as_vae_mode(value: Any, default: str) -> str:
     text = str(value if value is not None else default).strip().lower()
     return text if text in VAE_MODES else default
+
+
+def _as_cpu_offload_size(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    return text if text in CPU_OFFLOAD_SIZES else default
 
 
 def _as_image_gpu(value: Any, default: str) -> str:
@@ -197,4 +212,10 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
                 f"image_vae_cpu_threshold_gb must be between {VAE_THRESHOLD_GB_MIN:g} and {VAE_THRESHOLD_GB_MAX:g}."
             )
         config.set_setting(_key("image_vae_cpu_threshold_gb"), str(gb))
+    for name in ("txt2img_cpu_offload_size", "img2img_cpu_offload_size"):
+        if patch.get(name) is not None:
+            value = _as_cpu_offload_size(patch[name], "")
+            if value not in CPU_OFFLOAD_SIZES:
+                raise ValueError(f"{name} must be off or one of: {', '.join(CPU_OFFLOAD_SIZES[1:])}.")
+            config.set_setting(_key(name), value)
     return get_settings()

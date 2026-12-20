@@ -673,6 +673,33 @@ async def _generate_images_impl(
             dims = media_images.dimensions(init_bytes)
             if dims:
                 width, height = media_images.fit_size(*dims)
+    # v1.8.1g: optional per-mode size threshold turns on CPU offload for large images.
+    try:
+        from backend.media import settings as media_settings
+
+        kind = "img2img" if init_bytes else "txt2img"
+        threshold = body.get("cpu_offload_size")
+        if threshold in (None, ""):
+            threshold = media_settings.get_settings().get(f"{kind}_cpu_offload_size") or "off"
+        if media_images.size_meets_cpu_offload(width, height, threshold):
+            if "--offload-to-cpu" not in extra:
+                extra = [*extra, "--offload-to-cpu"]
+            vae_cpu = cpu_vae_flag_args(binary, extra, fallback_unknown=True)
+            if vae_cpu:
+                extra = [*extra, *vae_cpu]
+            offload_note = (
+                f"{kind} {width}x{height} meets CPU-offload threshold {threshold}: "
+                f"passing --offload-to-cpu{' ' + ' '.join(vae_cpu) if vae_cpu else ''}"
+            )
+            log.info("%s", offload_note)
+            try:
+                from backend.runner.manager import append_log
+
+                append_log("INFO", "image", "image", offload_note)
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        pass
     from backend.models.diffusion import STOCK_CFG, STOCK_STEPS, generation_defaults
 
     # v1.5.9h: architecture-aware cfg / sampler / steps when the caller did not set them

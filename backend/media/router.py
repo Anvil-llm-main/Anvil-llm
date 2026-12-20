@@ -31,6 +31,8 @@ class MediaSettingsBody(BaseModel):
     image_gpu: str | None = Field(default=None, max_length=8)
     image_vae_mode: str | None = Field(default=None, max_length=8)
     image_vae_cpu_threshold_gb: float | None = Field(default=None, ge=0, le=32)
+    txt2img_cpu_offload_size: str | None = Field(default=None, max_length=16)
+    img2img_cpu_offload_size: str | None = Field(default=None, max_length=16)
 
 
 @router.get("/settings")

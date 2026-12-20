@@ -235,7 +235,7 @@ def host_memory_budget() -> dict[str, Any]:
     for gpu in info.get("gpus") or []:
         mb = int(gpu.get("memory_mb") or 0)
         if mb > 0:
-            vram_bytes = max(vram_bytes, mb * 1024 * 1024)
+            vram_bytes += mb * 1024 * 1024
     if vram_bytes <= 0:
         try:
             from backend.telemetry.gpu import read_nvidia_gpus
@@ -243,7 +243,7 @@ def host_memory_budget() -> dict[str, Any]:
             for gpu in read_nvidia_gpus() or []:
                 mb = int((gpu.get("memory") or {}).get("total_mb") or gpu.get("memory_mb") or 0)
                 if mb > 0:
-                    vram_bytes = max(vram_bytes, mb * 1024 * 1024)
+                    vram_bytes += mb * 1024 * 1024
         except Exception:
             pass
     ram_bytes = int(psutil.virtual_memory().total)

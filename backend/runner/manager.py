@@ -837,10 +837,122 @@ def schedule_failover(runtime: ServerRuntime, reason: str) -> bool:
     return True
 
 
+_RESTORE_CAMEL = {
+    "modelName": "model_name",
+    "standbyModel": "standby_model",
+    "standbyModelName": "standby_model_name",
+    "gpuAssignment": "gpu_assignment",
+    "extraFlags": "extra_flags",
+    "powerLimitEnabled": "power_limit_enabled",
+    "powerLimit": "power_limit",
+    "detectedCapabilities": "detected_capabilities",
+    "enabledCapabilities": "enabled_capabilities",
+    "lanBind": "lan_bind",
+    "thinkingBudget": "thinking_budget",
+    "mainGpu": "main_gpu",
+    "tensorSplit": "tensor_split",
+    "fallbackServerId": "fallback_server_id",
+    "ubatchSize": "ubatch_size",
+    "parallelSlots": "parallel",
+    "ropeScaling": "rope_scaling",
+    "ropeScale": "rope_scale",
+    "yarnOrigCtx": "yarn_orig_ctx",
+    "ropeFreqBase": "rope_freq_base",
+    "cpuMoe": "cpu_moe",
+    "nCpuMoe": "n_cpu_moe",
+    "moeCacheMib": "moe_cache_mib",
+    "moeCacheCpuShare": "moe_cache_cpu_share",
+    "rpcWorkers": "rpc_workers",
+    "rpcPolicy": "rpc_policy",
+    "rpcAutoRejoin": "rpc_auto_rejoin",
+    "rpcWorkerOnly": "rpc_worker_only",
+    "flashAttn": "flash_attn",
+    "chatTemplate": "chat_template",
+    "chatTemplateThinking": "chat_template_thinking",
+    "opOffload": "op_offload",
+    "overrideTensor": "override_tensor",
+    "ngramLookup": "ngram_lookup",
+    "ngramCacheDir": "ngram_cache_dir",
+    "cacheTypeK": "cache_type_k_q8",
+    "cacheTypeV": "cache_type_v_q8",
+    "specType": "spec_type",
+    "specDraft": "spec_draft_model",
+    "specN": "spec_draft_n_max",
+    "specLayers": "spec_draft_gpu_layers",
+    "cacheReuse": "cache_reuse",
+    "llamaDevice": "llama_device",
+    "idleMinutes": "idle_minutes",
+    "followAutotune": "follow_autotune",
+}
+
+
+def _restore_payload(item: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild a start payload from the saved start settings, card, and columns."""
+    raw = dict(item.get("start_payload") or {})
+    card = item.get("card") if isinstance(item.get("card"), dict) else {}
+    payload: dict[str, Any] = {}
+    for source in (card, raw):
+        for key, value in source.items():
+            mapped = _RESTORE_CAMEL.get(str(key), str(key))
+            if mapped in ServerStartBody.model_fields and value is not None:
+                payload[mapped] = value
+    payload["id"] = item["id"]
+    if not str(payload.get("name") or "").strip():
+        payload["name"] = item.get("name") or item["id"]
+    if not payload.get("port"):
+        payload["port"] = item.get("port") or 1234
+    if not str(payload.get("model") or "").strip():
+        payload["model"] = item.get("model") or card.get("model") or ""
+    if not str(payload.get("model_name") or "").strip() and payload.get("model"):
+        payload["model_name"] = _model_label(str(payload["model"]))
+    if payload.get("thinking_budget") in (0, "0"):
+        payload["thinking_budget"] = -1
+    if "detected_capabilities" in payload and not isinstance(payload.get("detected_capabilities"), list):
+        payload.pop("detected_capabilities", None)
+    if "enabled_capabilities" in payload and not isinstance(payload.get("enabled_capabilities"), dict):
+        payload.pop("enabled_capabilities", None)
+    if "rpc_workers" in payload and not isinstance(payload.get("rpc_workers"), list):
+        payload.pop("rpc_workers", None)
+    return payload
+
+
+def _restore_body(item: dict[str, Any]) -> ServerStartBody:
+    payload = _restore_payload(item)
+    fields = {k: v for k, v in payload.items() if k in ServerStartBody.model_fields}
+    try:
+        return ServerStartBody(**fields)
+    except Exception:
+        core = {
+            key: fields[key]
+            for key in ("id", "name", "port", "model", "model_name", "kind", "extra_flags", "lan_bind")
+            if key in fields
+        }
+        return ServerStartBody(**core)
+
+
+async def _wait_restore_status(server_id: str, timeout: float = 180.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        runtime = get_runtime(server_id)
+        status = str(getattr(runtime, "status", "") or "")
+        if status in {"running", "error", "stopped"}:
+            return status
+        await asyncio.sleep(0.2)
+    runtime = get_runtime(server_id)
+    return str(getattr(runtime, "status", "") or "timeout")
+
+
 async def auto_restore_servers() -> list[str]:
     """Start every server whose desired_running flag survived a reboot/restart."""
     from backend import servers_store
     from backend.config import get_app_settings_light
+
+    try:
+        from backend.licensing.store import licence_status
+
+        licence_status()
+    except Exception:  # noqa: BLE001
+        pass
 
     handoff = take_restart_handoff()
     items = servers_store.desired_running()
@@ -854,30 +966,80 @@ async def auto_restore_servers() -> list[str]:
             return []
         append_log("INFO", "auto-restore", "all", f"restart hand-off: bringing back {len(items)} server(s) that were running before the restart")
     restored: list[str] = []
-    for item in items:
-        payload = dict(item["start_payload"])
-        payload["id"] = item["id"]
-        try:
-            body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
-        except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"saved settings are invalid: {exc}")
-            continue
-        try:
-            append_log("INFO", "auto-restore", item["name"] or item["id"], f"restoring {body.model_name or body.model} on port {body.port}")
-            await start_server(item["id"], body)
-            restored.append(item["id"])
-        except HTTPException as exc:
-            append_log("WARN", "auto-restore", item["name"] or item["id"], f"not restored: {exc.detail}")
-            if exc.status_code == 403:
-                # v1.6.0: refused by the Free tier -> bring it back automatically when Pro returns.
-                try:
-                    from backend.licensing.watch import note_suspended
+    skipped: list[str] = []
+    append_log("INFO", "auto-restore", "all", f"found {len(items)} server(s) with desired_running")
+    try:
+        return await _restore_desired_servers(items, restored, skipped)
+    except Exception as exc:  # noqa: BLE001
+        append_log("ERROR", "auto-restore", "all", f"auto-restore crashed: {exc}")
+        return restored
 
-                    note_suspended([item["id"]])
-                except Exception:  # noqa: BLE001
-                    pass
+
+async def _restore_desired_servers(items: list[dict[str, Any]], restored: list[str], skipped: list[str]) -> list[str]:
+    for item in items:
+        label = item.get("name") or item["id"]
+        try:
+            body = _restore_body(item)
         except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"not restored: {exc}")
+            append_log("ERROR", "auto-restore", label, f"saved settings are invalid: {exc}")
+            skipped.append(label)
+            continue
+        started = False
+        last_error = ""
+        for attempt in (1, 2):
+            try:
+                append_log(
+                    "INFO",
+                    "auto-restore",
+                    label,
+                    f"restoring {body.model_name or body.model} on port {body.port}"
+                    + ("" if attempt == 1 else " (retry)"),
+                )
+                await start_server(item["id"], body)
+                status = await _wait_restore_status(item["id"])
+                runtime = get_runtime(item["id"])
+                if status == "running" or (status not in {"error", "stopped"} and runtime is not None):
+                    restored.append(item["id"])
+                    started = True
+                    if status != "running":
+                        append_log("WARN", "auto-restore", label, f"start accepted; still {status} after wait")
+                    break
+                last_error = str(getattr(runtime, "error", "") or status or "did not reach running")
+                append_log("WARN", "auto-restore", label, f"not restored: {last_error}")
+            except HTTPException as exc:
+                last_error = str(exc.detail)
+                append_log("WARN", "auto-restore", label, f"not restored: {exc.detail}")
+                if exc.status_code == 403:
+                    # v1.6.0: refused by the Free tier -> bring it back automatically when Pro returns.
+                    try:
+                        from backend.licensing.watch import note_suspended
+
+                        note_suspended([item["id"]])
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if attempt == 1:
+                        await asyncio.sleep(1.0)
+                        try:
+                            from backend.licensing.store import licence_status
+
+                            licence_status()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        continue
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                append_log("ERROR", "auto-restore", label, f"not restored: {exc}")
+            if attempt == 1 and not started:
+                await asyncio.sleep(0.5)
+        if not started:
+            skipped.append(label)
+            if last_error:
+                append_log("ERROR", "auto-restore", label, f"giving up after retry: {last_error}")
+    if skipped:
+        append_log("WARN", "auto-restore", "all", f"restored {len(restored)}/{len(items)}; skipped: {', '.join(skipped)}")
+    else:
+        append_log("INFO", "auto-restore", "all", f"restored {len(restored)}/{len(items)} server(s)")
     return restored
 
 

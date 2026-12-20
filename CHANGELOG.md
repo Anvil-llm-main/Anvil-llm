@@ -2,6 +2,15 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1g
+- **Auto-restore:** every server with `desired_running` is restored on boot/restart. Saved payloads are rebuilt from the card when needed, starts are retried, and skips are logged.
+- **Marketplace VRAM:** the fit badge sums VRAM across all detected GPUs, so multi-GPU hosts are not scored against a single card.
+- **Custom presets:** applying a saved preset also selects its model in the Model dropdown when that model is installed.
+- **Image prompt rewrite:** the rewrite call turns thinking off (`enable_thinking: false`, `reasoning_budget: 0`) so the chat model writes the prompt directly.
+- **CPU offload size:** txt2img Options and img2img Options each have a CPU-offload size threshold (default Off). At or above that pixel area, generation passes `--offload-to-cpu` and the CPU VAE flags.
+- **Mobile UI:** the Marketplace Show NSFW switch stays a compact 40×22 control, and Generate / txt2img Options / img2img Options line up on narrow screens.
+- **Installer:** on NVIDIA hosts, `install.sh` best-effort installs `nvidia-cuda-toolkit` (`nvcc`) unless it is already present.
+
 ## v1.8.1f
 - **Beta plugin catalogue:** a beta Anvil (Beta update channel, a `beta` git checkout, or a letter-suffixed beta build) also reads `index.json` from the `beta` branch of `Benny254565/anvil_llm_plugins` and merges those plugins into Browse plugins. Beta entries show a **BETA** badge. A plugin that exists only on `beta` is listed as beta-only; if the same id is on both branches, the newer or different beta build is offered and labelled BETA, otherwise the stable build stays. Install and update download from the branch that supplied the entry, with the same sha256 / size / `plugin.sig` checks as main. If the beta index is missing or unreachable, main plugins still load. Stable Anvil never fetches or shows beta plugins.
 

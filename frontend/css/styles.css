@@ -3876,7 +3876,7 @@ button.cap-icon[aria-pressed="false"]:hover {
     margin-right: 0;
   }
 
-  .market-toolbar input,
+  .market-toolbar input:not(.switch-input):not([type="checkbox"]):not([type="radio"]),
   .market-toolbar select {
     width: 100%;
   }
@@ -7631,6 +7631,22 @@ a.btn[hidden] {
 .img2img-source { display: grid; gap: 8px; }
 .img2img-preview-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .image-generate-bar { align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .image-generate-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .image-generate-bar #image-test-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .image-generate-bar #txt2img-options-btn,
+  .image-generate-bar #img2img-options-btn {
+    width: 100%;
+  }
+}
 .image-options-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .image-options-grid .field-full { grid-column: 1 / -1; }
 .image-options-img2img { display: grid; gap: 8px; margin-top: 8px; }
@@ -8525,7 +8541,18 @@ a.btn[hidden] {
 #engines-card-body > .engine-panel[data-engine-panel="embeddings"] .inline-form { max-width: 640px; }
 
 /* v1.6.2: Marketplace LoRA search, NSFW switch, download proxy picker */
-.market-nsfw-row { display: inline-flex; align-items: center; gap: 8px; justify-self: start; font-size: .85rem; }
+.market-nsfw-row { display: inline-flex; align-items: center; gap: 8px; justify-self: start; font-size: .85rem; width: auto; max-width: 100%; flex: 0 0 auto; }
+.market-nsfw-row .switch-input,
+.market-toolbar .switch-input,
+.market-toolbar input.switch-input {
+  flex: 0 0 40px;
+  flex-shrink: 0;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 22px;
+  min-height: 22px;
+}
 .market-lora-panel { display: grid; gap: 8px; }
 .market-lora-panel[hidden] { display: none; }
 .market-lora-tools { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
