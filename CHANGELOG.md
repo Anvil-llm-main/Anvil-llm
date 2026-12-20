@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1f
+- **Beta plugin catalogue:** a beta Anvil (Beta update channel, a `beta` git checkout, or a letter-suffixed beta build) also reads `index.json` from the `beta` branch of `Benny254565/anvil_llm_plugins` and merges those plugins into Browse plugins. Beta entries show a **BETA** badge. A plugin that exists only on `beta` is listed as beta-only; if the same id is on both branches, the newer or different beta build is offered and labelled BETA, otherwise the stable build stays. Install and update download from the branch that supplied the entry, with the same sha256 / size / `plugin.sig` checks as main. If the beta index is missing or unreachable, main plugins still load. Stable Anvil never fetches or shows beta plugins.
+
 ## v1.8.1e
 - **Account menu:** tapping the top-bar user icon opens the account popover on phones as well as desktop. The menu is placed on `document.body` so the single-row mobile top bar (`overflow: hidden`) no longer clips it. It closes on outside click, Escape, or when Notifications opens.
 

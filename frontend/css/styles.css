@@ -8250,6 +8250,9 @@ a.btn[hidden] {
 .plugin-item .plugin-state-running, .plugin-item .plugin-sig-ok { color: var(--ok); border-color: var(--ok); }
 .plugin-item .plugin-state-failed, .plugin-item .plugin-sig-bad { color: var(--danger); border-color: var(--danger); }
 .plugin-item .plugin-state-blocked, .plugin-item .plugin-tier-pro { color: var(--accent); border-color: var(--accent); }
+.plugin-item .plugin-beta, .plugin-cat-card .plugin-beta, .plugin-update-row .plugin-beta, .plugin-update-hint .plugin-beta {
+  color: var(--warn, #d9a400); border-color: var(--warn, #d9a400); font-weight: 700; letter-spacing: 0.04em;
+}
 .plugin-error { color: var(--danger); margin: 0; white-space: pre-wrap; }
 .plugin-warnings { margin: 0; padding-left: 18px; }
 .plugin-warning-big {
@@ -8373,6 +8376,7 @@ a.btn[hidden] {
 .plugin-cat-card .badge { font-size: 0.72rem; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; }
 .plugin-cat-card .plugin-sig-ok { color: var(--ok); border-color: var(--ok); }
 .plugin-cat-card .plugin-tier-pro { color: var(--accent); border-color: var(--accent); }
+.plugin-cat-card .plugin-beta { color: var(--warn, #d9a400); border-color: var(--warn, #d9a400); }
 .plugin-desc-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
 @media (max-width: 720px) {
   .plugins-grid { grid-template-columns: 1fr; }
