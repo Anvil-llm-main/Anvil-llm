@@ -370,6 +370,26 @@ def saved_vae_threshold_mib() -> int:
     return int(round(gb * 1024))
 
 
+CPU_OFFLOAD_SIZES = ("off", "768x768", "1024x1024", "1280x1280", "1536x1536", "2048x2048")
+
+
+def parse_cpu_offload_size(value: Any) -> str:
+    text = str(value or "off").strip().lower()
+    return text if text in CPU_OFFLOAD_SIZES else "off"
+
+
+def size_meets_cpu_offload(width: int, height: int, threshold: Any) -> bool:
+    """True when pixel area is at least the selected square threshold."""
+    parsed = parse_cpu_offload_size(threshold)
+    if parsed == "off":
+        return False
+    try:
+        tw, th = (int(part) for part in parsed.split("x", 1))
+    except (TypeError, ValueError):
+        return False
+    return max(0, int(width or 0)) * max(0, int(height or 0)) >= tw * th
+
+
 def cpu_vae_already(args: list[str] | None) -> bool:
     """True when ``--vae-on-cpu`` or ``--backend vae=cpu`` is already on the command."""
     items = [str(item) for item in (args or [])]

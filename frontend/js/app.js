@@ -786,7 +786,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.1f";
+    const label = data?.version ? `v${data.version}` : "v1.8.1g";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2873,8 +2873,13 @@ function applyCustomPreset(server, preset, panel) {
     const field = PRESET_FIELD_MAP[key];
     if (!field) return;
     if (key === "model" && value) {
-      const match = libraryModels.find((model) => model.path === value || model.id === value);
-      server.model = match?.id || value;
+      const match = libraryModels.find((model) => model.path === value || model.id === value || model.name === value);
+      if (match) server.model = match.id;
+      return;
+    }
+    if (key === "model_name" && value && !preset.values?.model) {
+      const match = libraryModels.find((model) => model.name === value || model.id === value || model.path === value);
+      if (match) server.model = match.id;
       return;
     }
     server[field] = value;
@@ -2898,6 +2903,8 @@ function applyCustomPreset(server, preset, panel) {
   const thinkingBox = root.querySelector("#instance-thinking");
   if (thinkingBox && !thinkingBox.disabled) thinkingBox.checked = server.thinking !== false;
   thinkingBox?.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
+  const modelSelect = root.querySelector("#instance-model");
+  if (modelSelect) fillModelSelect(modelSelect, server.model, undefined, { kind: serverKind(server) });
   root.querySelectorAll("[data-preset], [data-custom-preset]").forEach((chip) => {
     const active = chip.dataset.customPreset ? server.preset === `custom:${chip.dataset.customPreset}` : false;
     chip.classList.toggle("is-active", active);

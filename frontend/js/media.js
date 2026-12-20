@@ -22,8 +22,8 @@ const $ = (id) => document.getElementById(id);
 const CHUNK = 8 * 1024 * 1024;
 const OPTIONS_STORE = "anvil-image-options";
 const OPTION_DEFAULTS = {
-  txt2img: { model: "", size: "512x512", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, promptMode: "original" },
-  img2img: { model: "", size: "", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, strength: "0.45", matchAspect: true },
+  txt2img: { model: "", size: "512x512", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, promptMode: "original", cpuOffloadSize: "off" },
+  img2img: { model: "", size: "", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, strength: "0.45", matchAspect: true, cpuOffloadSize: "off" },
 };
 let imageOptions = loadImageOptions();
 const MODE_HINTS = {
@@ -101,6 +101,7 @@ function optionIds(kind) {
     negative: `${kind}-negative`,
     pony: `${kind}-pony-tags`,
     arch: `${kind}-arch-defaults`,
+    cpuOffloadSize: `${kind}-cpu-offload-size`,
   };
 }
 
@@ -116,6 +117,7 @@ function readOptionsFromForm(kind) {
     clipSkip: $(ids.clipSkip)?.value || "",
     negative: $(ids.negative)?.value || "",
     pony: $(ids.pony)?.checked !== false,
+    cpuOffloadSize: $(ids.cpuOffloadSize)?.value || "off",
   };
   if (kind === "txt2img") {
     next.promptMode = document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
@@ -139,6 +141,9 @@ function writeOptionsToForm(kind) {
   if ($(ids.clipSkip)) $(ids.clipSkip).value = opts.clipSkip || "";
   if ($(ids.negative)) $(ids.negative).value = opts.negative || "";
   if ($(ids.pony)) $(ids.pony).checked = opts.pony !== false;
+  if ($(ids.cpuOffloadSize) && [...($(ids.cpuOffloadSize).options || [])].some((opt) => opt.value === String(opts.cpuOffloadSize || "off"))) {
+    $(ids.cpuOffloadSize).value = String(opts.cpuOffloadSize || "off");
+  }
   syncCfgReadout($(ids.cfg), ids.cfgReadout);
   if (kind === "txt2img") {
     const radio = document.querySelector(`input[name="image-prompt-mode"][value="${opts.promptMode || "original"}"]`);
@@ -224,6 +229,8 @@ function applyMediaSettings(data) {
   if (api) api.value = mediaSettings.api_prompt_mode || "original";
   if ("txt2img_model" in mediaSettings) imageOptions.txt2img.model = mediaSettings.txt2img_model || "";
   if ("img2img_model" in mediaSettings) imageOptions.img2img.model = mediaSettings.img2img_model || "";
+  if ("txt2img_cpu_offload_size" in mediaSettings) imageOptions.txt2img.cpuOffloadSize = mediaSettings.txt2img_cpu_offload_size || "off";
+  if ("img2img_cpu_offload_size" in mediaSettings) imageOptions.img2img.cpuOffloadSize = mediaSettings.img2img_cpu_offload_size || "off";
   const maxMb = $("generated-max-mb");
   if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 15360);
   const maxAge = $("generated-max-age");
@@ -483,6 +490,7 @@ async function generateImage() {
       ? (imageOptions.img2img.model || imageOptions.txt2img.model || "")
       : (imageOptions.txt2img.model || "");
     if (chosenModel) body.model = chosenModel;
+    body.cpu_offload_size = opts.cpuOffloadSize || "off";
     // v1.6.1 (LDP-107): active LoRAs (sent as a list; the server adds the <lora:…> tags) and CLIP skip.
     const loras = activeLoras();
     if (loras.length) body.loras = loras;
@@ -1228,6 +1236,10 @@ function bind() {
     });
     $(`${kind}-cfg`)?.addEventListener("input", (event) => syncCfgReadout(event.target, `${kind}-cfg-readout`));
     $(`${kind}-model`)?.addEventListener("change", () => saveOptionModel(kind));
+    $(`${kind}-cpu-offload-size`)?.addEventListener("change", () => {
+      persistOptions(kind);
+      saveMediaSettings({ [`${kind}_cpu_offload_size`]: imageOptions[kind].cpuOffloadSize || "off" });
+    });
   });
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
   $("image-timeout")?.addEventListener("change", (event) => {

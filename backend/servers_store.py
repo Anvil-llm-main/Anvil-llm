@@ -291,7 +291,9 @@ def set_desired_running(server_id: str, running: bool) -> None:
 
 
 def desired_running() -> list[dict[str, Any]]:
-    return [item for item in list_configs() if item["desired_running"] and item["start_payload"]]
+    # Keep servers whose start_payload is missing/empty so boot restore can rebuild
+    # settings from the saved card instead of silently skipping them.
+    return [item for item in list_configs() if item["desired_running"]]
 
 
 def migrated() -> bool:

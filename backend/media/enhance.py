@@ -87,11 +87,18 @@ async def _chat(runtime, messages: list[dict[str, str]]) -> str:
         "stream": False,
         # Qwen3-style templates: skip the thinking block, we only want the prompt.
         "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_budget": 0,
     }
     headers = {"Content-Type": "application/json", **_headers_for(runtime)}
     try:
         async with httpx.AsyncClient(timeout=ENHANCE_TIMEOUT) as client:
             response = await client.post(f"{_base_url(runtime)}/chat/completions", json=body, headers=headers)
+            if response.status_code >= 400 and "reasoning_budget" in body:
+                # Older llama-server builds ignore unknown fields; a hard 400 gets one retry
+                # with only the template kwarg so non-thinking models keep working.
+                retry = dict(body)
+                retry.pop("reasoning_budget", None)
+                response = await client.post(f"{_base_url(runtime)}/chat/completions", json=retry, headers=headers)
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="The chat model took too long to rewrite the prompt.") from None
     except httpx.HTTPError as exc:
