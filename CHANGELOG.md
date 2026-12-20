@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.8.1j
+- **`/v1/raw` routing:** mount `/v1/raw` before `/v1` so authenticated `/v1/raw/models` and `/v1/raw/chat/completions` reach the real handlers instead of the `/v1` catch-all 404.
+
 ## v1.8.1i
 - **Raw OpenAI bypass:** `/v1/raw/...` mirrors the unified `/v1` routes (including `/v1/raw/chat/completions`, `/v1/raw/models`, `/v1/raw/completions`, and `/v1/raw/embeddings`) so clients such as OpenHands or Cline can set Base URL to `http://<anvil>:8080/v1/raw`. Auth, API keys, model routing, and telemetry stay the same; `before_chat` plugin hooks (for example Context Compactor) are skipped so the prompt reaches the model unchanged. Standard `/v1/...` is unchanged. Optional `X-Anvil-Skip-Plugins: *` (or `all`) skips every `before_chat` hook on `/v1/chat/completions`; a comma-separated list of plugin IDs skips only those plugins.
 
