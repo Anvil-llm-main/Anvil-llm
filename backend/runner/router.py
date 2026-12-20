@@ -18,7 +18,20 @@ from backend import config, inflight, switching, throughput
 from backend.inference_key import require_inference_key
 from backend.runner.manager import active_runner, append_log, running_servers
 
-router = APIRouter(tags=["v1-router"], dependencies=[Depends(require_inference_key)])
+async def _bind_plugin_skip(request: Request):
+    """v1.8.1i: /v1/raw skips every before_chat hook; X-Anvil-Skip-Plugins skips named ones."""
+    from backend.plugins.hooks import bind_before_chat_skip, reset_before_chat_skip
+
+    path = str(getattr(request.url, "path", "") or "")
+    raw = path == "/v1/raw" or path.startswith("/v1/raw/")
+    token = bind_before_chat_skip(raw=raw, header=request.headers.get("x-anvil-skip-plugins"))
+    try:
+        yield
+    finally:
+        reset_before_chat_skip(token)
+
+
+router = APIRouter(tags=["v1-router"], dependencies=[Depends(require_inference_key), Depends(_bind_plugin_skip)])
 SETTING_KEY = "unified_router_enabled"
 
 
