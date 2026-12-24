@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Anvil-LLM User Manual — v1.8.1 (Comprehensive Edition)</title>
+<title>Anvil-LLM User Manual — v1.9 (Comprehensive Edition)</title>
 <!--
   ============================================================================
-  ANVIL-LLM USER MANUAL — EDITABLE HTML/CSS SOURCE (v1.8.1)
+  ANVIL-LLM USER MANUAL — EDITABLE HTML/CSS SOURCE (v1.9)
   ============================================================================
   How to update for future releases (e.g. v1.9, v2.0):
     1. Update the version strings in @top-right, the Cover Page, and <title>.
@@ -30,7 +30,7 @@
       margin-bottom: 6pt;
     }
     @top-right {
-      content: "VERSION 1.8.1";
+      content: "VERSION 1.9";
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       font-size: 7.5pt;
       font-weight: 700;
@@ -543,17 +543,17 @@
       </div>
     </div>
 
-    <div class="cover-pill">Comprehensive User Manual &middot; Version 1.8.1</div>
+    <div class="cover-pill">Comprehensive User Manual &middot; Version 1.9</div>
     <h1 class="cover-title">Anvil-LLM<br><span>Reference Manual</span></h1>
     <p class="cover-subtitle">
-      The complete operational guide to installing, tuning, clustering, extending, and troubleshooting Anvil-LLM — your self-hosted <code>llama.cpp</code> inference server, unified OpenAI <code>/v1</code> router, media studio, and plugin platform.
+      The complete operational guide to installing, tuning, clustering, extending, and troubleshooting Anvil-LLM — your self-hosted <code>llama.cpp</code> inference server (with optional Strata, QEngine and Basalt engines), unified OpenAI <code>/v1</code> router, media studio, and plugin platform.
     </p>
     <div class="cover-rule"></div>
 
     <div class="cover-highlights">
       <div class="cover-card">
-        <div class="cover-card-title">Complete Server &amp; Tuning Reference</div>
-        <p class="cover-card-desc">Every llama.cpp flag explained: KV cache quantisation, Flash Attention, MoE offload, Thinking templates, speculative decoding, and Auto-Tune.</p>
+        <div class="cover-card-title">Engines, Servers &amp; Tuning</div>
+        <p class="cover-card-desc">Choose llama.cpp, Strata, QEngine or Basalt for each server. Every llama.cpp flag explained: KV cache quantisation, Flash Attention, MoE offload, Thinking templates, speculative decoding, and Auto-Tune.</p>
       </div>
       <div class="cover-card">
         <div class="cover-card-title">Cluster Control (Linux &amp; Windows)</div>
@@ -564,8 +564,8 @@
         <p class="cover-card-desc">Copy-paste integrations for Open WebUI, Cline, OpenHands, Python SDK, and curl with Inference and read-only Status keys.</p>
       </div>
       <div class="cover-card">
-        <div class="cover-card-title">Media Studio, Plugins &amp; Recovery</div>
-        <p class="cover-card-desc">Built-in Chat tab, CUDA image generation, Kokoro v1 voices, Whisper STT, <code>before_chat</code> hooks, rollbacks, and CLI password reset.</p>
+        <div class="cover-card-title">Licence, Media Studio &amp; Recovery</div>
+        <p class="cover-card-desc">The 7 day free trial, licence transfers, built-in Chat tab, CUDA image generation, Kokoro v1 voices, Whisper STT, <code>before_chat</code> hooks, rollbacks, and CLI password reset.</p>
       </div>
     </div>
   </div>
@@ -574,7 +574,7 @@
     <div class="cover-meta-grid">
       <div>
         <div class="cover-meta-label">Release</div>
-        <div class="cover-meta-value">Version 1.8.1</div>
+        <div class="cover-meta-value">Version 1.9</div>
       </div>
       <div>
         <div class="cover-meta-label">Edition</div>
@@ -600,7 +600,7 @@
       <div class="toc-num">01</div>
       <div class="toc-body">
         <div class="toc-name">Architecture, Editions &amp; System Requirements</div>
-        <div class="toc-summary">System architecture diagram, <code>/opt/llm-dash</code> layout, Free vs. Pro feature matrix, GPU/VRAM sizing, CUDA (<code>nvcc</code>), and <code>bubblewrap</code>.</div>
+        <div class="toc-summary">System architecture diagram, <code>/opt/llm-dash</code> layout, Free vs. Pro feature matrix, the 7 day free trial, licence transfers, what happens when Pro ends, GPU/VRAM sizing, and <code>bubblewrap</code>.</div>
       </div>
       <div class="toc-pg">03</div>
     </li>
@@ -610,39 +610,39 @@
         <div class="toc-name">Installation, Service Management &amp; First-Run Setup</div>
         <div class="toc-summary">All <code>install.sh</code> flags, Ubuntu 24.04 walkthrough, manual venv run, systemd drop-ins, Setup Wizard, starter model, and HTTPS / reverse proxy notes.</div>
       </div>
-      <div class="toc-pg">05</div>
+      <div class="toc-pg">06</div>
     </li>
     <li class="toc-item" data-ch="3">
       <div class="toc-num">03</div>
       <div class="toc-body">
         <div class="toc-name">Dashboard, Telemetry &amp; Appearance</div>
-        <div class="toc-summary">Overview tour, built-in Chat tab, All GPUs rings, Avg / Peak / Last strips, Active Requests, Live Usage, and Appearance toggles.</div>
+        <div class="toc-summary">Overview tour, built-in Chat tab and saved chat history, context too long messages, temperature history graph, All GPUs rings, Avg / Peak / Last strips, Active Requests, Live Usage, and Appearance toggles.</div>
       </div>
-      <div class="toc-pg">07</div>
+      <div class="toc-pg">08</div>
     </li>
     <li class="toc-item" data-ch="4">
       <div class="toc-num">04</div>
       <div class="toc-body">
         <div class="toc-name">Servers, Models &amp; Performance Tuning Reference</div>
-        <div class="toc-summary">Complete server settings reference table (layers, splits, context, batch/ubatch, Flash Attention, KV cache, MoE, speculative, thinking), Auto-Tune, Presets, GGUF-Radar Scan, and LoRAs.</div>
+        <div class="toc-summary">Choosing an inference engine (llama.cpp, Strata, QEngine, Basalt) and building Strata for older CPUs, KV cache across restarts, complete server settings reference table (layers, splits, context, batch/ubatch, Flash Attention, KV cache, MoE, speculative, thinking), Auto-Tune, Presets, GGUF-Radar Scan, and LoRAs.</div>
       </div>
-      <div class="toc-pg">09</div>
+      <div class="toc-pg">11</div>
     </li>
     <li class="toc-item" data-ch="5">
       <div class="toc-num">05</div>
       <div class="toc-body">
         <div class="toc-name">Cluster Control &amp; Remote Workers (Pro)</div>
-        <div class="toc-summary">Linux &amp; Windows worker setup, firewall rules, autostart, cleanly stopping Windows background workers, Worker-Only mode, local llama-server, and RPC cache control.</div>
+        <div class="toc-summary">Linux &amp; Windows worker setup, join token lifetime, firewall rules, autostart, cleanly stopping Windows background workers, Worker-Only mode, local llama-server, and RPC cache control.</div>
       </div>
-      <div class="toc-pg">12</div>
+      <div class="toc-pg">16</div>
     </li>
     <li class="toc-item" data-ch="6">
       <div class="toc-num">06</div>
       <div class="toc-body">
         <div class="toc-name">Unified OpenAI API (/v1) &amp; Client Recipes</div>
-        <div class="toc-summary">Full <code>/v1</code> endpoint reference, Inference vs. Status keys, non-streamed timeouts, and setup recipes for Open WebUI, Cline, OpenHands, Python SDK, and curl.</div>
+        <div class="toc-summary">Full <code>/v1</code> endpoint reference, Inference vs. Status keys, naming apps in the usage tables, non-streamed timeouts, and setup recipes for Open WebUI, Cline, OpenHands, Python SDK, and curl.</div>
       </div>
-      <div class="toc-pg">14</div>
+      <div class="toc-pg">18</div>
     </li>
     <li class="toc-item" data-ch="7">
       <div class="toc-num">07</div>
@@ -650,7 +650,7 @@
         <div class="toc-name">Media Studio — Image Generation, Voice (TTS) &amp; Whisper (STT)</div>
         <div class="toc-summary">CUDA vs. CPU <code>sd-cli</code>, Original/Enhanced/Advanced prompt modes, img2img, Kokoro v1 browser, custom Piper voices, Whisper GPU/CPU builds, and auto-purge.</div>
       </div>
-      <div class="toc-pg">16</div>
+      <div class="toc-pg">20</div>
     </li>
     <li class="toc-item" data-ch="8">
       <div class="toc-num">08</div>
@@ -658,15 +658,15 @@
         <div class="toc-name">Plugins &amp; MCP Tools</div>
         <div class="toc-summary">Signed vs. unsigned installs, Settings/Panel/Logs, permissions table, v1.8 <code>before_chat</code> Context Compactor walkthrough, MCP tools, and <code>bubblewrap</code> sandboxing.</div>
       </div>
-      <div class="toc-pg">18</div>
+      <div class="toc-pg">22</div>
     </li>
     <li class="toc-item" data-ch="9">
       <div class="toc-num">09</div>
       <div class="toc-body">
         <div class="toc-name">Updates, Rollbacks, Backups &amp; Security</div>
-        <div class="toc-summary">Stable vs. Beta channels, automatic &amp; manual rollbacks, Backup &amp; Restore, CLI password reset, and homelab API key hygiene checklist.</div>
+        <div class="toc-summary">Stable vs. Beta channels, engine updates and rollback, automatic &amp; manual rollbacks, Backup &amp; Restore, CLI password reset, and homelab API key hygiene checklist.</div>
       </div>
-      <div class="toc-pg">20</div>
+      <div class="toc-pg">24</div>
     </li>
     <li class="toc-item" data-ch="10">
       <div class="toc-num">10</div>
@@ -674,7 +674,7 @@
         <div class="toc-name">Troubleshooting &amp; Diagnostic Cheat Sheet</div>
         <div class="toc-summary">Core diagnostic commands and comprehensive Symptom &rarr; Likely Cause &rarr; Exact Fix reference covering logs, OOM, CUDA, RPC, AppArmor, speed, thinking leakage, and timeouts.</div>
       </div>
-      <div class="toc-pg">22</div>
+      <div class="toc-pg">26</div>
     </li>
   </ul>
 
@@ -695,7 +695,7 @@
 
   <h2>1.1 How Anvil-LLM Works Under the Hood</h2>
   <p>
-    <strong>Anvil-LLM</strong> is a self-hosted control plane that wraps <code>llama.cpp</code> (<code>llama-server</code>) and local multi-modal engines behind a unified web interface and OpenAI-compatible <code>/v1</code> API. Instead of juggling raw terminal flags, separate reverse proxies, and scattered scripts, you manage your entire local AI stack from one lightweight service.
+    <strong>Anvil-LLM</strong> is a self-hosted control plane that wraps <code>llama.cpp</code> (<code>llama-server</code>), optional alternative inference engines (Strata, QEngine and Basalt), and local multi-modal engines behind a unified web interface and OpenAI-compatible <code>/v1</code> API. Instead of juggling raw terminal flags, separate reverse proxies, and scattered scripts, you manage your entire local AI stack from one lightweight service.
   </p>
 
   <div class="diagram-box">
@@ -801,6 +801,7 @@
       <tr><td><strong>Cluster Control (RPC)</strong></td><td>Locked (Pro notice shown)</td><td>1 Pro master + <strong>unlimited free Linux &amp; Windows workers</strong></td></tr>
       <tr><td><strong>Token Usage &amp; Savings</strong></td><td>Overall totals &amp; savings card</td><td>Per-day &amp; per-model breakdowns, full <code>/api/usage/tokens</code> history</td></tr>
       <tr><td><strong>Plugins &amp; Media Engines</strong></td><td>All Free plugins, Image, TTS, STT, MCP</td><td>Adds signed Pro plugins &amp; Pro plugin <code>ctx.tts()</code>/<code>speech</code> APIs</td></tr>
+      <tr><td><strong>Inference Engines</strong></td><td colspan="2">llama.cpp, Strata, QEngine and Basalt are available on Free and Pro (each engine has its own hardware needs)</td></tr>
       <tr><td><strong>Core Platform</strong></td><td colspan="2">Unified <code>/v1</code> API, per-user &amp; status keys, GGUF-Radar, Auto-Tune, Self-Update &amp; Rollback, Backup &amp; Restore</td></tr>
     </tbody>
   </table>
@@ -827,6 +828,47 @@
     <strong>24 GB VRAM (e.g. RTX 3090/4090):</strong> 32B–35B MoE Q4_K_M models (such as starter model <code>Qwen4-35B-A3B-Q4_K_M</code>) with 32k–64k context. &nbsp;&bull;&nbsp;
     <strong>48 GB+ / Multi-GPU / Cluster:</strong> 70B+ dense or 120B+ MoE models with generous context windows.
   </div>
+
+  <h2>1.5 Licence, 7 Day Free Trial &amp; Transfers <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    Your licence lives under <strong>Settings &rarr; General &rarr; Licence</strong>. The card shows whether you are on Free, a trial or Pro, and your <strong>Machine code</strong>. The machine code identifies this computer to the seller. It isn't secret, and you can copy it with <strong>Copy</strong>.
+  </p>
+  <div class="callout callout-info">
+    <div class="callout-title">Your Licence Stays Offline</div>
+    Licence keys are checked on your own machine. Anvil-LLM sends nothing home: it never contacts a licence server, and there is no telemetry.
+  </div>
+
+  <h3>Trying Pro free for 7 days</h3>
+  <ol>
+    <li>Open <strong>Settings &rarr; General &rarr; Licence</strong> and click <strong>7 day free trial</strong> next to your machine code. The website's trial form opens with your machine code already filled in. You only need to add your email address.</li>
+    <li>When your trial key arrives, paste it into <strong>Licence key</strong> and click <strong>Activate key</strong>. Trials always start from a key pasted here.</li>
+    <li>The Licence card then shows how many days are left, for example <em>Trial, 7 days left.</em></li>
+  </ol>
+  <p>
+    The <strong>7 day free trial</strong> button only appears on an install that has never had a licence key. On Free, Pro features also show a short note with <strong>Buy Pro</strong> and <strong>Try the Pro features now for 7 days.</strong> links. Pro costs &pound;50, and the <strong>Buy now</strong> link beside the machine code opens the purchase page with your machine code filled in. <strong>Buy now</strong> is hidden while a full Pro licence is active.
+  </p>
+
+  <h3>Moving a licence to another machine</h3>
+  <p>A Pro licence runs on one machine at a time, and you can move it up to <strong>15 times a year</strong>.</p>
+  <ol>
+    <li>On the old machine, open <strong>Settings &rarr; General &rarr; Licence</strong> and click <strong>Deregister this machine</strong>. This removes the licence from that machine and drops it to Free. Nothing is deleted, but that key can't be used on that machine again.</li>
+    <li>Anvil-LLM shows a <strong>Deregistration code</strong>. Click <strong>Copy code</strong>, then <strong>Open transfer page</strong> (<code>https://anvil-llm.com/transfer/</code>) and paste the code there.</li>
+    <li>Enter the machine code of the new machine on the transfer page to get a new key, then activate it on the new machine.</li>
+  </ol>
+  <p>The <strong>Transfer licence</strong> link on the Licence card opens the same transfer page. If an old machine can't produce a code, write to <a href="mailto:support@anvil-llm.com">support@anvil-llm.com</a>.</p>
+  <ul>
+    <li><strong>Transfers left:</strong> newer Pro keys carry a count, and the Licence card shows it, for example <em>14 transfers left</em>. Older Pro keys show <em>Up to 15 transfers a year</em> instead. Trial keys show nothing about transfers.</li>
+    <li><strong>Remove key</strong> only takes the key off this machine and puts you back on Free. Use <strong>Deregister this machine</strong> when you are moving the licence.</li>
+  </ul>
+
+  <h3>When a trial or Pro licence ends</h3>
+  <ul>
+    <li>Anvil-LLM warns you 14, 7, 3 and 1 days before, in a banner at the top of the dashboard with a <strong>Licence settings</strong> button.</li>
+    <li>When it ends, Anvil-LLM switches to Free, even if it is running at the time. <strong>Nothing is deleted.</strong></li>
+    <li><strong>Servers:</strong> your <strong>Primary server</strong> (chosen next to <strong>Quick switch</strong> on the Dashboard) keeps running. Every other running server stops, and its settings are kept. If no primary server is set or running, one running server is kept.</li>
+    <li><strong>Pro plugins:</strong> they stay installed and keep their settings, but they are paused. Their enable switch is greyed out with the note <em>Needs a Pro licence</em>.</li>
+    <li>Activate a valid key and the stopped servers and Pro plugins become available again.</li>
+  </ul>
 </div>
 
 <!-- ==================== CHAPTER 2 ==================== -->
@@ -842,13 +884,13 @@
   </p>
 
 <pre><code><span class="cmd-comment"># Standard install (Stable main branch + nginx HTTPS on port 443)</span>
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash
+curl -fsSL https://get.anvil-llm.com/install.sh | sudo bash
 
 <span class="cmd-comment"># Install the Beta branch</span>
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --beta
+curl -fsSL https://get.anvil-llm.com/beta/install.sh | sudo bash -s -- --beta
 
 <span class="cmd-comment"># HTTP-only install (skip nginx/HTTPS; bind Uvicorn directly on 0.0.0.0:8080)</span>
-curl -fsSL https://raw.githubusercontent.com/Anvil-llm-main/Anvil-llm/main/install.sh | sudo bash -s -- --http</code></pre>
+curl -fsSL https://get.anvil-llm.com/install.sh | sudo bash -s -- --http</code></pre>
 
   <table>
     <thead>
@@ -887,7 +929,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8080</code></pre>
-  <p>Confirm the backend is healthy with <code>curl -s http://127.0.0.1:8080/api/health</code> &rarr; <code>{"status": "ok", "version": "1.8..."}</code>.</p>
+  <p>Confirm the backend is healthy with <code>curl -s http://127.0.0.1:8080/api/health</code> &rarr; <code>{"status": "ok", "version": "1.9..."}</code>.</p>
 
   <h2>2.4 Systemd Service Management &amp; Drop-Ins</h2>
   <p>
@@ -908,7 +950,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <h2>2.5 First-Run Setup Wizard &amp; Starter Model</h2>
   <ol>
     <li><strong>Create Admin Account:</strong> Pick your username and strong password. Immediately save the <strong>one-time recovery key</strong> shown on screen in your password manager.</li>
-    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.8.1 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in.</li>
+    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.9 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in.</li>
     <li><strong>Download a Starter Model:</strong> On machines with ~24 GB of VRAM, the wizard can suggest <code>Qwen4-35B-A3B-Q4_K_M</code> (<code>bartowski/Qwen4-35B-A3B-GGUF</code>) — a fast, capable Mixture-of-Experts model. Multi-part split GGUF models automatically download all shards.</li>
     <li><strong>Install Multi-Modal Engines (Optional):</strong> Open <strong>Settings &rarr; Engines</strong> and click <strong>Install &amp; Configure</strong> on Image Generation, Text-to-Speech, or Speech-to-Text if you plan to use them.</li>
   </ol>
@@ -950,7 +992,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
       <tr><td><strong>Logs</strong></td><td>Live and historical Anvil-LLM, llama-server, download, and GGUF-Radar log lines.</td></tr>
       <tr><td><strong>Plugins</strong></td><td>Installed plugins, Browse plugins catalogue, zip upload, per-plugin Settings, custom UI panels, logs, and MCP server connections.</td></tr>
       <tr><td><strong>Chat</strong> <span class="tag tag-new">v1.8.1</span></td><td>Built-in Chat tab between Plugins and Settings. Uses the dashboard session (no API key) and the same pipeline as <code>/v1/chat/completions</code>.</td></tr>
-      <tr><td><strong>Settings</strong></td><td>Tabbed administration: <strong>General</strong>, <strong>Security</strong>, <strong>Updates</strong>, <strong>Servers &amp; API</strong>, <strong>Engines</strong>, <strong>Plugins</strong>, and <strong>Advanced</strong> (Danger Zone).</td></tr>
+      <tr><td><strong>Settings</strong></td><td>Tabbed administration: <strong>General</strong> (including <strong>Licence</strong>), <strong>Security</strong>, <strong>Updates</strong>, <strong>Servers &amp; API</strong>, <strong>Engines</strong>, and <strong>Advanced</strong> (Backup &amp; Restore and Danger Zone). Plugins are managed on the <strong>Plugins</strong> page.</td></tr>
     </tbody>
   </table>
 
@@ -972,7 +1014,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
     </div>
     <div class="card">
       <div class="card-title">Compact Temperature Strip</div>
-      <p>Shown beneath the Telemetry subtitle (e.g. <code>GPU0 35&deg;C &middot; GPU1 39&deg;C &middot; CPU1 48&deg;C</code>). Colour-coded automatically: <strong>green</strong> when cool, <strong>amber</strong> when warm (GPU &ge; 70&deg;C, CPU &ge; 70&deg;C), and <strong>red</strong> near thermal limits (GPU &ge; 80&deg;C, CPU &ge; 85&deg;C). Plugins can also publish custom sensors (e.g. chassis inlet temp).</p>
+      <p>Shown beneath the Telemetry subtitle (e.g. <code>GPU0 35&deg;C &middot; GPU1 39&deg;C &middot; CPU1 48&deg;C</code>). Colour-coded automatically: <strong>green</strong> when cool, <strong>amber</strong> when warm (GPU &ge; 70&deg;C, CPU &ge; 70&deg;C), and <strong>red</strong> near thermal limits (GPU &ge; 80&deg;C, CPU &ge; 85&deg;C). Plugins can also publish custom sensors (e.g. chassis inlet temp). <span class="tag tag-new">v1.9</span> Click the temperature line to open <strong>Temperatures, last 72 hours</strong>, a graph of each sensor over time. Use the buttons above the graph to show or hide a sensor. Times with no reading are left blank. You can change <strong>Sample every (seconds)</strong> (default 60) and <strong>Keep (hours)</strong> (default 72, up to 168), then click <strong>Save</strong>. The history is stored on this host.</p>
     </div>
   </div>
 
@@ -988,9 +1030,18 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   </p>
   <ul>
     <li><strong>Model picker:</strong> Choose any currently loaded chat model. If none is running, the picker shows <em>No model loaded</em>.</li>
-    <li><strong>Conversations:</strong> The sidebar keeps recent chats on this browser. <strong>New Chat</strong> starts a fresh thread; <strong>Clear</strong> empties the current one.</li>
+    <li><strong>Conversations:</strong> Pick an earlier chat from the <strong>Chat</strong> dropdown. <strong>New Chat</strong> starts a fresh thread, <strong>Rename</strong> gives it your own title (Enter saves, Escape cancels), <strong>Delete</strong> removes it, and <strong>Clear</strong> empties the current one.</li>
+    <li><strong>Chat history <span class="tag tag-new">v1.9</span>:</strong> Your chats are saved on the Anvil-LLM host for your signed-in user, so they come back after a reload, a restart, or when you sign in from another browser or device. If two tabs or devices save at the same time, Anvil-LLM merges the chats instead of letting one overwrite the other. To keep your chats in a backup, tick <strong>Built-in Chat history</strong> under <strong>Settings &rarr; Advanced &rarr; Backup &amp; Restore &rarr; Include in backup / restore</strong> (it is unticked by default, and only your own history is included).</li>
     <li><strong>System prompt:</strong> Optional. Leave it blank to use Prompt Profiles and the model defaults.</li>
     <li><strong>Thinking &amp; tools:</strong> Reasoning appears in a collapsible <strong>Thinking</strong> block. A Tools badge appears when plugin or MCP tools are available. <strong>Stop</strong> cancels a reply in flight.</li>
+  </ul>
+
+  <h3>When a chat is too long for the context <span class="tag tag-new">v1.9</span></h3>
+  <ul>
+    <li>If a message needs more tokens than the server allows for one chat, the Chat tab explains it in plain words, for example: <em>This chat needs 8,996 tokens, but this server allows 8,192 per chat. Raise the server's context size or send a shorter message.</em> On a server with more than one parallel slot it also suggests lowering the parallel slots.</li>
+    <li>The failed message stays visible in the chat, but it is left out of later turns, so your next message isn't blocked by it.</li>
+    <li>If older messages had to be shortened to fit (for example by the Context Compactor plugin), the reply shows the note <em>Older messages were shortened to fit.</em></li>
+    <li>Remember that <strong>Context Size</strong> is shared by all parallel slots: with 2 slots, each chat gets half.</li>
   </ul>
 
   <h2>3.5 Live Usage &amp; API Cost-Savings Card</h2>
@@ -999,7 +1050,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   </p>
   <ul>
     <li><strong>Live In-Flight Ticking:</strong> The Usage strip is a full card matching Active Requests. It updates roughly once per second while requests are streaming, including in-flight tokens before a reply finishes.</li>
-    <li><strong>Per-Client Attribution:</strong> Automatically tracks usage per client using the <code>X-Anvil-Client</code> header (falling back to <code>User-Agent</code>), separating Open WebUI, Cline, OpenHands, and custom scripts.</li>
+    <li><strong>Per-Client Attribution:</strong> Automatically tracks usage per client using the <code>X-Anvil-Client</code> header (falling back to <code>User-Agent</code>), separating Open WebUI, Cline, OpenHands, and custom scripts. <span class="tag tag-new">v1.9</span> An app can also name itself in the address: requests to <code>/v1/&lt;name&gt;/...</code> or <code>/v1/raw/&lt;name&gt;/...</code> are counted under that name. The name is only a label and does not change what the app is allowed to do. The usage details show a <strong>By client and model</strong> table, and on Pro the Token Usage breakdowns include a <strong>Per client</strong> table.</li>
     <li><strong>Savings Estimator:</strong> Estimates what the same local token volume would have cost on a paid cloud API using configurable input/output prices per 1M tokens and currency symbol (defaults to a Sonnet-class reference rate; editable via UI or <code>PUT /api/usage/prices</code>).</li>
     <li><strong>Pro Breakdowns:</strong> On Pro, the card adds per-day and per-model breakdown tables and exposes them via <code>GET /api/usage/tokens?days=N</code>. Click <strong>Reset counts</strong> (or <code>DELETE /api/usage/tokens</code>) to clear counters.</li>
   </ul>
@@ -1024,7 +1075,66 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
     Every <code>llama-server</code> instance in Anvil-LLM has its own saved configuration. Open a server's settings drawer to adjust hardware placement, memory trade-offs, chat templates, and advanced flags. Changes apply on the next server start or restart.
   </p>
 
-  <h2>4.1 Complete Server Settings Reference Table</h2>
+  <h2>4.1 Choosing an Inference Engine <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    Each server can run its model with one of four inference engines. Open the server's settings: the <strong>Inference engine</strong> list is at the top of the form, under <strong>Server type</strong> in the <strong>Model</strong> section. The section that used to hold engine options further down is now called <strong>Speed</strong>. Choosing an engine is free on both Free and Pro, and an engine is only downloaded when you ask for it.
+  </p>
+  <table class="allow-break">
+    <thead>
+      <tr><th style="width: 24%;">Engine (as listed)</th><th style="width: 38%;">What it runs</th><th>What it needs</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>llama.cpp (GGUF)</strong></td><td>The default. Runs GGUF models, and is the only engine that supports cluster (RPC) workers.</td><td>A CPU or GPU (NVIDIA, AMD or CPU only).</td></tr>
+      <tr><td><strong>Strata (MIT)</strong></td><td>Supported Mixture-of-Experts (MoE) model families. Click <strong>Prepare model</strong> before the first start; Strata prepares the model with its own launch plan and serves the config it writes.</td><td>Linux and an NVIDIA GPU (driver 525 or newer). On a CPU without AVX2, Anvil-LLM can build Strata for your machine (see below).</td></tr>
+      <tr><td><strong>QEngine (MIT, sm_86+)</strong></td><td>Its own checkpoint layout (<code>base.safetensors</code> with <code>layer-*.safetensors</code>), not ordinary GGUF files. Its settings are <strong>Max sequences</strong>, <strong>KV bits</strong> and <strong>Small-VRAM mode</strong>.</td><td>An NVIDIA GPU with compute capability 8.6 or newer (RTX 30 series and later). It is built from source when installed, which needs the CUDA toolkit (<code>nvcc</code>).</td></tr>
+      <tr><td><strong>Basalt (NVIDIA Blackwell, .basalt models)</strong></td><td><code>.basalt</code> model packs only.</td><td>An NVIDIA Blackwell GPU, driver R580 or newer, glibc 2.38 or newer (Ubuntu 24.04 or newer), and Python 3.12 or newer.</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>Installing:</strong> Pick the engine, then click <strong>Install Strata</strong>, <strong>Install QEngine</strong> or <strong>Install Basalt</strong>. The status line under the button shows progress, or why this machine can't run that engine. Once installed, the button reads <strong>Reinstall / update</strong>, and an <strong>Uninstall</strong> button appears.</li>
+    <li><strong>Which models fit:</strong> In the Models library, each model shows tags for the engines it can run, such as <code>strata</code>. A tag with a question mark, such as <code>qengine?</code>, means Anvil-LLM isn't sure; hover over it for the reason. Neither Strata nor QEngine is a general GGUF runner.</li>
+    <li><strong>Presets:</strong> A preset remembers its engine, and a server only offers the presets saved for the engine it is using.</li>
+    <li><strong>Strata settings:</strong> <strong>VRAM reserve first GPU (MiB)</strong> and <strong>VRAM reserve later GPUs (MiB)</strong> (700 each by default) set how much memory Strata leaves free on each card. <strong>Vision</strong> (Off, CPU or GPU), <strong>KV type</strong>, <strong>Layer split</strong> and <strong>Speculative decoding</strong> (Off, MTP or Drafting) are there too. Some Strata packs need speculative decoding on; if a start fails with "needs --spec", turn it back on.</li>
+    <li><strong>Start errors:</strong> If a model fails to start, the error names the engine (for example <em>Strata exited during startup</em>) and includes the last useful line from its log, so you can see the reason without opening the logs.</li>
+  </ul>
+
+  <h3>Build Strata for this machine (CPUs without AVX2)</h3>
+  <p>
+    The ready-made Strata engine needs a CPU with AVX2. If your CPU doesn't have AVX2, choosing Strata shows a note saying so, and the install button reads <strong>Build Strata for this machine</strong>. Anvil-LLM then builds a version of Strata that suits your CPU. This is only needed once, and it can take a while (often 10 to 30 minutes, sometimes longer on an older CPU), so it is fine to leave it running.
+  </p>
+  <ul>
+    <li>The build needs <code>cmake</code>, <code>g++</code> and <code>git</code>. If any are missing, the note lists them; install them and try again.</li>
+    <li>It also needs NVIDIA&rsquo;s CUDA compiler, version 12.1 or newer. If you don&rsquo;t have one, Anvil-LLM downloads NVIDIA&rsquo;s build tools into its own folder (about 0.9 GB) and keeps them for later updates. It doesn&rsquo;t change any CUDA toolkit you already have, and Ubuntu 24.04&rsquo;s <code>nvidia-cuda-toolkit</code> package (CUDA 12.0) is too old for this.</li>
+    <li>The status line shows which step the build is on and how far it has got, and the build log appears below it. <strong>Cancel</strong> stops a build that is running.</li>
+    <li>On a CPU with AVX2 you normally get the ready-made engine. <strong>Build Strata for this machine</strong> is still offered there as an extra option.</li>
+    <li>A CPU without SSE4.2 and POPCNT can't run Strata at all.</li>
+    <li>Later, when you update a Strata that was built for your machine from the Updates page, it is rebuilt, which takes about as long as the first build.</li>
+  </ul>
+
+  <h2>4.2 Keeping the KV Cache Across Restarts <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    When a model server restarts, it normally has to read a long chat again from the start, which can take a while for coding agents. <strong>Keep KV cache across restarts</strong> saves each chat's working memory (its KV cache) to disk, so a returning chat can carry on without reading everything again. It is <strong>off by default</strong> and works with <strong>llama.cpp servers only</strong>.
+  </p>
+  <p>Find it under <strong>Settings &rarr; General &rarr; Server Persistence &amp; Recovery</strong>:</p>
+  <table>
+    <thead><tr><th style="width: 30%;">Setting</th><th style="width: 16%;">Default</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Keep KV cache across restarts</strong></td><td>Off</td><td>Turns saving and restoring on or off. Changing it needs a server restart.</td></tr>
+      <tr><td><strong>KV cache folder</strong></td><td><code>data/kv-cache</code></td><td>Where the saved chats go. Anvil-LLM keeps its files in an <code>anvil-kv</code> folder inside it.</td></tr>
+      <tr><td><strong>KV cache file limit</strong></td><td>32</td><td>The most saved chats kept. The oldest are removed first.</td></tr>
+      <tr><td><strong>KV cache size limit (MiB)</strong></td><td>2048</td><td>The most disk space the saved chats may use. <strong>Long chats can take about 1 GB each</strong>, so raise this if you run long agent chats.</td></tr>
+      <tr><td><strong>Save after idle (seconds)</strong></td><td>8</td><td>How long a chat must be quiet before it is saved.</td></tr>
+      <tr><td><strong>Wait for a free slot (seconds)</strong></td><td>120</td><td>When every slot is busy, how long a new chat waits for one before it is sent anyway.</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Each chat is saved in its own file, and each returning chat gets its own saved state back.</li>
+    <li>Vision models (with an <code>mmproj</code> file) and sliding-window models are skipped.</li>
+    <li>If a saved chat can't be restored, the model simply reads the prompt normally.</li>
+    <li><strong>Clear KV cache</strong> deletes the saved chats and shows how much space they use.</li>
+  </ul>
+
+  <h2>4.3 Complete Server Settings Reference Table</h2>
   <table class="allow-break">
     <thead>
       <tr>
@@ -1123,23 +1233,24 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
         <td><strong>Extra Flags</strong></td>
         <td>Raw CLI arguments appended directly to <code>llama-server</code>.</td>
         <td>Blank</td>
-        <td><strong>Extra flags always win:</strong> if you supply e.g. <code>--flash-attn</code> or <code>--chat-template-kwargs</code> here, Anvil-LLM omits its own UI-generated copy.</td>
+        <td><strong>Extra flags always win:</strong> if you supply e.g. <code>--flash-attn</code> or <code>--chat-template-kwargs</code> here, Anvil-LLM omits its own UI-generated copy. On Free, multi-GPU flags (<code>--tensor-split</code>, <code>-ts</code>, <code>--split-mode</code>, <code>-sm</code>, <code>--main-gpu</code>, <code>-mg</code>) are ignored and noted in the log; your saved text is kept.</td>
       </tr>
     </tbody>
   </table>
 
-  <h2>4.2 Live Auto-Tune <span class="tag tag-new">v1.8</span>, Presets &amp; Idle Unload</h2>
+  <h2>4.4 Live Auto-Tune <span class="tag tag-new">v1.8</span>, Presets &amp; Idle Unload</h2>
   <ul>
     <li><strong>Live Auto-Tune (v1.8):</strong> Instead of guessing layer counts or memory splits, click <strong>Auto-Tune</strong> in server settings. Anvil-LLM launches a short, controlled <code>llama-server</code> test for each candidate configuration, measures real generation speed, discards any candidate that runs out of VRAM, and saves the <strong>fastest <code>tok/s</code> configuration</strong> that fits safely.</li>
-    <li><strong>Quick-Switch Presets:</strong> Located above Live Instances on the Servers tab. Save any server's complete launch settings (model, context, KV cache, thinking flags, cluster workers, extra flags) as a named preset and switch between e.g. <em>Coding 64k</em> and <em>Fast Chat 16k</em> in one click.</li>
+    <li><strong>Quick-Switch Presets:</strong> Shown as <strong>Quick switch</strong> on the Dashboard. Save any server's complete launch settings (model, context, KV cache, thinking flags, cluster workers, extra flags) as a named preset and switch between e.g. <em>Coding 64k</em> and <em>Fast Chat 16k</em> in one click. Applying a preset to a running server restarts it with the preset.</li>
+    <li><strong>Primary server:</strong> The <strong>Primary server</strong> list next to <strong>Quick switch</strong> picks the server that starts first when Anvil-LLM restores servers after a restart, and the one that keeps running when a trial or Pro licence ends.</li>
     <li><strong>Idle Unload:</strong> Optional per-server setting (off by default) that stops <code>llama-server</code> after <em>N</em> quiet minutes to reclaim VRAM and idle power, then transparently reloads it when the next <code>/v1</code> request arrives.</li>
     <li><strong>Standby &amp; Auto-Failover <span class="tag tag-pro">Pro</span>:</strong> Configure standby models that load on demand when requested by model ID, and enable automatic failover to a backup server if the primary server crashes or becomes unreachable.</li>
   </ul>
 
-  <h2>4.3 Model Library, GGUF-Radar, Network Shares &amp; LoRAs</h2>
+  <h2>4.5 Model Library, GGUF-Radar, Network Shares &amp; LoRAs</h2>
   <ul>
     <li><strong>Resumable Downloads &amp; Split GGUFs:</strong> Paste any Hugging Face repo or browse the Marketplace. Downloads use resumable parallel connections and automatically fetch every shard of multi-part GGUF files (<code>-00001-of-00003.gguf</code>, etc.).</li>
-    <li><strong>GGUF-Radar Security Scanning:</strong> GGUF-Radar statically inspects <code>.gguf</code> files before download and in the Library. Click <strong>GGUF-Radar Scan</strong> on the Models library card or under <strong>Settings &rarr; Servers &amp; API &rarr; GGUF-Radar</strong> to scan every local <code>.gguf</code> — this is a security scan, not a folder refresh. Non-<code>.gguf</code> library files (<code>.safetensors</code>, <code>.ckpt</code>, <code>.sft</code>, and other image/diffusion weights) are skipped rather than flagged. Corrupt <code>.gguf</code> files are still scanned. Files flagged as malicious are blocked automatically unless you explicitly override them. Image diffusion GGUFs (SD, Flux, Qwen-Image) skip false-positive LLM warnings.</li>
+    <li><strong>GGUF-Radar Security Scanning:</strong> GGUF-Radar statically inspects <code>.gguf</code> files before download and in the Library. Click <strong>GGUF-Radar Scan</strong> on the Models library card or under <strong>Settings &rarr; Servers &amp; API &rarr; GGUF-Radar</strong> to scan every local <code>.gguf</code> — this is a security scan, not a folder refresh. Non-<code>.gguf</code> library files (<code>.safetensors</code>, <code>.ckpt</code>, <code>.sft</code>, and other image/diffusion weights) are skipped rather than flagged. Corrupt <code>.gguf</code> files are still scanned. Files flagged as malicious are blocked automatically unless you explicitly override them. If the scan itself fails, the download is held back and you are asked <em>Download anyway?</em> Image diffusion GGUFs (SD, Flux, Qwen-Image) skip false-positive LLM warnings.</li>
     <li><strong>Vision Models (<code>mmproj</code>):</strong> When you download or place a vision projector alongside a multimodal GGUF, Anvil-LLM pairs them automatically and tags the model with the <em>Vision</em> capability badge.</li>
     <li><strong>SMB/CIFS &amp; NFS Shares + Copy to Local:</strong> Mount NAS model libraries under <strong>Settings &rarr; Servers &amp; API &rarr; Storage</strong>. Use <strong>Copy to Local</strong> to stage frequently used models onto local NVMe storage (skips files already present at the same size and tracks paired <code>mmproj</code> files).</li>
     <li><strong>LoRA Downloads &amp; Adapters:</strong> Download or store LoRA adapter files in your library. LLM LoRAs can be attached via <code>--lora</code> in Extra Flags; Image Generation LoRAs are automatically discovered and invoked via <code>&lt;lora:name:weight&gt;</code> prompt tags or the <code>"loras"</code> JSON array on <code>/v1/images/generations</code>.</li>
@@ -1169,6 +1280,7 @@ and the master certificate fingerprint before joining.</code></pre>
 <pre><code>sudo ufw allow from &lt;master-ip&gt; to any port 50052 proto tcp   <span class="cmd-comment"># llama.cpp RPC</span>
 sudo ufw allow from &lt;master-ip&gt; to any port 50070 proto tcp   <span class="cmd-comment"># Worker status &amp; heartbeat</span></code></pre>
     </li>
+    <li>The join token in the command expires after the <strong>Join token lifetime (hours)</strong> set on the Cluster tab (168 hours, one week, by default). The tab shows when it expires, and you can rotate it to make a new one.</li>
     <li>The worker appears in the master's <strong>Cluster</strong> tab within ~10 seconds with live CPU, RAM, GPU, power, and <strong>Used by</strong> telemetry.</li>
   </ol>
 
@@ -1187,6 +1299,7 @@ anvil-worker autostart status <span class="cmd-comment"># Check current state</s
     </li>
   </ol>
 
+  <div class="keep-together">
   <h2>5.3 Cleanly Stopping or Killing the Windows Background Worker</h2>
   <p>
     Because the Windows worker runs a supervisor script (<code>anvil_worker.py</code>) that keeps <code>rpc-server.exe</code> alive, killing only <code>rpc-server.exe</code> causes the supervisor to respawn it. To stop it cleanly:
@@ -1201,6 +1314,8 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*anvil_work
 Stop-Process -Name "rpc-server" -Force -ErrorAction SilentlyContinue</code></pre>
     </li>
   </ol>
+
+  </div>
 
   <h2>5.4 Splitting Models vs. Worker-Only Mode <span class="tag tag-new">v1.8</span></h2>
   <ul>
@@ -1284,6 +1399,8 @@ Stop-Process -Name "rpc-server" -Force -ErrorAction SilentlyContinue</code></pre
   <p>
     Under <strong>Settings &rarr; Servers &amp; API &rarr; Unified /v1 API Router</strong>, set <strong>Non-streamed request timeout (seconds)</strong> (default <code>600</code>, range <code>30</code>–<code>86400</code>). This controls how long Anvil-LLM waits for a non-streamed <code>/v1</code> reply (including multi-round plugin tool loops). Streamed requests (<code>"stream": true</code>) have no overall timeout. Changes take effect immediately with no restart.
   </p>
+
+  <p><span class="tag tag-new">v1.9</span> <strong>Preset start timeout (seconds)</strong> sits under the same router settings (default <code>600</code>, range <code>30</code>&ndash;<code>3600</code>). It is how long a plugin waits for a preset restart to finish loading.</p>
 
   <h2>6.3 Client Connection Recipes</h2>
 
@@ -1464,11 +1581,17 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       <li>Open its <strong>Settings</strong> and choose your target token threshold (e.g. 75% of server context) and how many recent turns to preserve verbatim.</li>
       <li>Point Cline, OpenHands, or Open WebUI directly at Anvil-LLM's normal <code>/v1</code> URL — no sidecar proxy or port remapping required.</li>
       <li>When a long conversation nears your context cap, the plugin's <code>before_chat</code> handler intercepts <code>messages</code>, summarises older turns into a compact system/context block, and returns the trimmed list to <code>llama-server</code>.</li>
+      <li><span class="tag tag-new">v1.9</span> From v1.9, <code>before_chat</code> is told which server is answering and how many tokens one chat can use on it (the context divided by the parallel slots), and the answering server is listed first when a plugin asks for the running models. A newer Context Compactor can use this to judge long chats more accurately.</li>
       <li><strong>Fail-safe guarantee:</strong> Each <code>before_chat</code> hook has 45 seconds to finish. If it throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
     </ol>
   </div>
 
-  <h2>8.4 MCP Tool Connections &amp; <code>bubblewrap</code> Sandboxing</h2>
+  <h2>8.4 Pro Plugins When a Trial or Pro Licence Ends <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    If your trial or Pro licence ends, Pro plugins stay installed and keep their settings, but they are paused. Their enable switch is greyed out with the note <em>Needs a Pro licence</em>. Activate a valid key and you can use them again. See section 1.5.
+  </p>
+
+  <h2>8.5 MCP Tool Connections &amp; <code>bubblewrap</code> Sandboxing</h2>
   <ul>
     <li><strong>MCP Servers:</strong> Connect external Model Context Protocol (MCP) servers through the Plugins UI. Anvil-LLM discovers their schemas and automatically exposes those tools to models over both dashboard chat and <code>/v1/chat/completions</code>. Plugins can also inspect and call registered tools via <code>await ctx.tools()</code> and <code>await ctx.call_tool(name, args)</code>.</li>
     <li><strong>Tool Loop Safeguard:</strong> When a model exhausts the maximum tool-calling rounds, Anvil-LLM runs one final tool-free pass instructing the model to answer in plain text from the tool results gathered, strips stray raw <code>&lt;tool_call&gt;</code> markup, and always fires <code>request_finished</code> in a <code>finally</code> block so per-turn counters reset cleanly.</li>
@@ -1504,7 +1627,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       </tr>
       <tr>
         <td><strong>Beta</strong> (<code>beta</code>)</td>
-        <td>Preview upcoming features early (can be overridden via <code>anvil_beta_branch</code> or <code>ANVIL_UPDATE_BRANCH</code>). Switching Beta &rarr; Stable <strong>never downgrades</strong>; it simply stays put until Stable passes your version.</td>
+        <td>Preview upcoming features early (can be overridden via <code>anvil_beta_branch</code> or <code>ANVIL_UPDATE_BRANCH</code>). Switching Beta &rarr; Stable <strong>never downgrades</strong>; it simply stays put until Stable passes your version. To try Beta, open <strong>Settings &rarr; Updates &rarr; Update Channels</strong>, switch <strong>Anvil-LLM</strong> to <strong>Beta</strong>, then click <strong>Check for Updates</strong>.</td>
       </tr>
       <tr>
         <td rowspan="2"><strong>llama.cpp Core</strong></td>
@@ -1519,19 +1642,33 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
   </table>
   <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing. Archive and non-git updates also copy <code>docs/</code> and <code>CHANGELOG.md</code>, so <code>/manual.pdf</code> and <code>/plugins-guide.pdf</code> stay available after an in-app update.</p>
 
-  <h2>9.2 Automatic &amp; Manual Rollback</h2>
+
+  <h2>9.2 Engine Updates &amp; Rollback (Strata, QEngine, Basalt) <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    The <strong>Updates &amp; Core Sync</strong> card also lists each Strata, QEngine or Basalt engine you have installed, below the GGUF-Radar section. Engines you haven't installed are not listed.
+  </p>
+  <ul>
+    <li>Each engine shows its <strong>Installed version</strong>, <strong>Latest available</strong> and <strong>Last checked</strong>. <strong>Check for Updates</strong> looks up new releases only for the engines that are installed. <strong>Info</strong> shows the release notes.</li>
+    <li><strong>Update Strata</strong> (or QEngine, or Basalt) installs the new version into its own folder and keeps the previous version. <strong>Rollback Strata</strong> switches back to that previous version, and appears once there is one to go back to.</li>
+    <li>If a server is using that engine, the update or rollback is refused with a message such as <em>&hellip; is using strata. Stop it first.</em> Stop that server and try again.</li>
+    <li>If Strata was built for your machine (a CPU without AVX2), an update rebuilds it, which takes about 10 to 30 minutes.</li>
+    <li>After a Strata update you may see <em>Prepare needs running again after this Strata update.</em> If so, open the server settings and click <strong>Prepare model</strong> again.</li>
+    <li>Under <strong>Auto-Updates</strong>, <strong>Strata</strong>, <strong>QEngine</strong> and <strong>Basalt</strong> can be ticked for scheduled updates. They are unticked by default.</li>
+  </ul>
+
+  <h2>9.3 Automatic &amp; Manual Rollback</h2>
   <ul>
     <li><strong>Automatic Rollback:</strong> Before applying an update, Anvil-LLM snapshots the current working commit/binary state. If the newly updated service fails its startup health check, Anvil-LLM automatically restores the prior working state.</li>
     <li><strong>Manual Rollback:</strong> If a new release introduces an unexpected quirk with a particular model or client, open <strong>Settings &rarr; Updates</strong> and click <strong>Rollback</strong> for either Anvil-LLM or <code>llama.cpp</code> to return cleanly to the previous build.</li>
   </ul>
 
-  <h2>9.3 Backup, Restore &amp; Factory Reset</h2>
+  <h2>9.4 Backup, Restore &amp; Factory Reset</h2>
   <ul>
-    <li><strong>Backup &amp; Restore:</strong> Under <strong>Settings &rarr; General</strong> (or <strong>Advanced &rarr; Backup &amp; Restore</strong>), download a full configuration backup archive containing your server configs, presets, templates, and settings. Restore it onto a fresh install in one upload after an OS rebuild or hardware migration.</li>
+    <li><strong>Backup &amp; Restore:</strong> Under <strong>Settings &rarr; General</strong> (or <strong>Advanced &rarr; Backup &amp; Restore</strong>), download a configuration backup containing the categories ticked under <strong>Include in backup / restore</strong>: settings, server configs, presets, storage, and optionally <strong>Built-in Chat history</strong>. Restore it onto a fresh install in one upload after an OS rebuild or hardware migration.</li>
     <li><strong>Factory Reset:</strong> Located under <strong>Settings &rarr; Advanced (Danger Zone)</strong>. Wipes configuration back to First-Run Setup Wizard state when you want a clean slate.</li>
   </ul>
 
-  <h2>9.4 CLI Password Recovery (<code>backend.reset_password</code>)</h2>
+  <h2>9.5 CLI Password Recovery (<code>backend.reset_password</code>)</h2>
   <p>
     If you ever lose both your admin password and one-time recovery key, you can recover access locally over SSH on the host (no email server required):
   </p>
@@ -1548,7 +1685,7 @@ python3 -m backend.reset_password --disable-login
 <span class="cmd-comment"># Optional: rotate the one-time recovery key without changing the password</span>
 python3 -m backend.reset_password --username admin --rotate-recovery-key</code></pre>
 
-  <h2>9.5 API Key Hygiene &amp; Homelab Security Checklist</h2>
+  <h2>9.6 API Key Hygiene &amp; Homelab Security Checklist</h2>
   <div class="callout callout-info">
     <div class="callout-title">Security Best Practices</div>
     <ul style="margin-bottom: 0;">
@@ -1559,6 +1696,11 @@ python3 -m backend.reset_password --username admin --rotate-recovery-key</code><
       <li><strong>Verify untrusted models &amp; plugins:</strong> Leave <strong>GGUF-Radar</strong> enabled, run <strong>GGUF-Radar Scan</strong> on local <code>.gguf</code> files, and avoid overriding malicious warnings; prefer signed Catalogue plugins over unsigned zips.</li>
     </ul>
   </div>
+
+  <h2>9.7 Anvil News by Email (Optional) <span class="tag tag-new">v1.9</span></h2>
+  <p>
+    After a fresh install or an update, a small <strong>Get Anvil news by email</strong> box may appear once. Enter your email and click <strong>Sign up</strong>, or click <strong>No thanks</strong>. Either way the box is hidden for good. Signing up is optional, and only your email address is sent, and only when you press <strong>Sign up</strong>. To open the box again later, use <strong>Get Anvil news by email</strong> on the <strong>Licence</strong> card.
+  </p>
 </div>
 
 <!-- ==================== CHAPTER 10 ==================== -->
@@ -1631,19 +1773,49 @@ curl -sk https://127.0.0.1/api/health          <span class="cmd-comment"># Local
       <tr>
         <td><strong>Thinking leakage (<code>&lt;think&gt;</code> tags) on Qwen3 / Qwen4</strong></td>
         <td>Server's Thinking checkbox and Template thinking (<code>enable_thinking</code>) are out of sync.</td>
-        <td>In Server Settings &rarr; Advanced &amp; GPU Settings &rarr; Chat template, set <strong>Template thinking</strong> to <code>Off</code> (passes <code>--chat-template-kwargs '{"enable_thinking":false}'</code>) AND uncheck <strong>Thinking / Reasoning</strong> (passes <code>--reasoning-budget 0</code>), then restart the server.</td>
+        <td>In the server settings, open <strong>Advanced</strong> &rarr; <strong>Chat template</strong>, set <strong>Template thinking</strong> to <code>Off</code> (passes <code>--chat-template-kwargs '{"enable_thinking":false}'</code>) AND uncheck <strong>Thinking / Reasoning</strong> (passes <code>--reasoning-budget 0</code>), then restart the server.</td>
       </tr>
       <tr>
         <td><strong>502 Timeout on long non-streamed <code>/v1</code> calls</strong></td>
         <td>Long prompt prefill or multi-round plugin tool loop exceeded the 600 s timeout.</td>
         <td>Switch your client to <code>"stream": true</code>, or increase <strong>Non-streamed request timeout</strong> under <strong>Settings &rarr; Servers &amp; API &rarr; Unified /v1 API Router</strong> (applies immediately without restart).</td>
       </tr>
+      <tr>
+        <td><strong>Strata fails to start on an older CPU</strong></td>
+        <td>The ready-made Strata engine needs AVX2, and this CPU doesn't have it.</td>
+        <td>In the server settings, choose <strong>Strata</strong> and click <strong>Build Strata for this machine</strong>. Install any missing build tools it lists first.</td>
+      </tr>
+      <tr>
+        <td><strong>Engine won't install or start</strong></td>
+        <td>The machine doesn't meet that engine's needs (for example QEngine on a GPU older than compute capability 8.6, or Basalt without a Blackwell GPU).</td>
+        <td>Read the status line under the engine button; it says what is missing. Use <strong>llama.cpp (GGUF)</strong> instead.</td>
+      </tr>
+      <tr>
+        <td><strong>Engine update refused</strong></td>
+        <td>A server is still using that engine.</td>
+        <td>Stop the server named in the message, then click <strong>Update</strong> or <strong>Rollback</strong> again.</td>
+      </tr>
+      <tr>
+        <td><strong>Chat says it needs more tokens than the server allows</strong></td>
+        <td>The chat is longer than the context for one slot.</td>
+        <td>Raise the server's <strong>Context Size</strong>, lower <strong>Parallel Slots</strong>, start a new chat, or use the Context Compactor plugin.</td>
+      </tr>
+      <tr>
+        <td><strong>Long chats are slow again after a restart</strong></td>
+        <td><strong>Keep KV cache across restarts</strong> is off, the server isn't llama.cpp, or the model is a vision or sliding-window model.</td>
+        <td>Turn it on under <strong>Settings &rarr; General &rarr; Server Persistence &amp; Recovery</strong> and restart the server. Raise <strong>KV cache size limit (MiB)</strong> if long chats (about 1 GB each) are being dropped.</td>
+      </tr>
+      <tr>
+        <td><strong>Extra servers stopped or Pro plugins greyed out</strong></td>
+        <td>A trial or Pro licence has ended.</td>
+        <td>Nothing was deleted. Activate a valid key in <strong>Settings &rarr; General &rarr; Licence</strong> to get everything back.</td>
+      </tr>
     </tbody>
   </table>
 
   <div class="callout callout-tip">
     <div class="callout-title">Reporting an Issue</div>
-    Before opening an issue at <strong><code>https://github.com/Anvil-llm-main/Anvil-llm</code></strong>, include your Anvil-LLM version (from <code>/api/health</code>), OS/GPU model, and the relevant output from <code>sudo journalctl -u llm-dash -n 100 --no-pager</code> (with any API keys or private IPs redacted).
+    Before opening an issue at <strong><code>https://github.com/Anvil-llm-main/Anvil-llm</code></strong> or writing to <a href="mailto:support@anvil-llm.com">support@anvil-llm.com</a>, include your Anvil-LLM version (from <code>/api/health</code>), OS/GPU model, and the relevant output from <code>sudo journalctl -u llm-dash -n 100 --no-pager</code> (with any API keys or private IPs redacted).
   </div>
 </div>
 
