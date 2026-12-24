@@ -7,6 +7,9 @@ import { handleUnauthorized } from "./auth.js";
 
 const STORE_KEY = "anvil-chat";
 let storeUser = "local";
+let historyReady = false;
+let historyRevision = 0;
+let deletedIds = [];
 
 function storeKey() {
   return `${STORE_KEY}:${storeUser}`;
@@ -58,7 +61,7 @@ function normalizeConversation(raw) {
 
 function loadStore() {
   try {
-    const raw = JSON.parse(localStorage.getItem(storeKey()) || localStorage.getItem(STORE_KEY) || "null");
+    const raw = JSON.parse(localStorage.getItem(storeKey()) || "null");
     const conversations = Array.isArray(raw?.conversations) ? raw.conversations.map(normalizeConversation) : [];
     return {
       activeId: typeof raw?.activeId === "string" ? raw.activeId : "",
@@ -87,6 +90,7 @@ function saveStore() {
   const payload = {
     activeId: store.activeId,
     collapsed: Boolean(store.collapsed),
+    deleted: deletedIds.slice(-200),
     conversations: store.conversations.slice(0, 40).map((item) => ({
       id: item.id,
       title: item.title || "",
@@ -105,7 +109,7 @@ function saveStore() {
   };
   try {
     localStorage.setItem(storeKey(), JSON.stringify(payload));
-    if (apiFn) apiFn("/api/chat/history", { method: "PUT", body: JSON.stringify(payload) }).catch(() => {});
+    if (apiFn && historyReady) putHistory(payload);
   } catch {
     payload.conversations = payload.conversations.slice(0, 8).map((item) => ({
       ...item,
@@ -113,7 +117,7 @@ function saveStore() {
     }));
     try {
       localStorage.setItem(storeKey(), JSON.stringify(payload));
-    if (apiFn) apiFn("/api/chat/history", { method: "PUT", body: JSON.stringify(payload) }).catch(() => {});
+    if (apiFn && historyReady) putHistory(payload);
     } catch {
       /* keep the in-memory chat if storage is full */
     }
@@ -407,6 +411,7 @@ function deleteConversation(id) {
   if (!convo) return;
   if (convo.messages.length && !window.confirm(`Delete “${titleOf(convo)}”?`)) return;
   store.conversations = store.conversations.filter((item) => item.id !== id);
+  if (id && !deletedIds.includes(id)) deletedIds.push(id);
   if (!store.conversations.length) store.conversations.push(blankConversation());
   if (!store.conversations.some((item) => item.id === store.activeId)) store.activeId = store.conversations[0].id;
   saveStore();
@@ -779,22 +784,59 @@ export function initChat({ api, showToast } = {}) {
   growInput();
 }
 
+function mergeConversations(localList, remoteList, deleted) {
+  const gone = new Set(deleted || []);
+  const byId = new Map();
+  for (const item of [...(remoteList || []), ...(localList || [])]) {
+    if (!item || gone.has(item.id)) continue;
+    const prev = byId.get(item.id);
+    if (!prev || Number(item.updated || 0) >= Number(prev.updated || 0)) byId.set(item.id, item);
+  }
+  return [...byId.values()];
+}
+
+async function putHistory(payload, retried = false) {
+  try {
+    const saved = await apiFn("/api/chat/history", { method: "PUT", body: JSON.stringify({ ...payload, revision: historyRevision }) });
+    historyRevision = Number(saved?.revision) || historyRevision + 1;
+  } catch (error) {
+    if (error?.status === 413) {
+      toastFn?.(error.message || "Chat history is full. Delete some chats or raise the history size limit.", "error");
+      return;
+    }
+    if (error?.status === 409 && !retried) {
+      const remote = await apiFn("/api/chat/history");
+      historyRevision = Number(remote?.revision) || 0;
+      deletedIds = [...new Set([...(deletedIds || []), ...((remote && remote.deleted) || [])])];
+      store.conversations = mergeConversations(store.conversations, (remote?.conversations || []).map(normalizeConversation), deletedIds);
+      const next = { ...payload, conversations: store.conversations, deleted: deletedIds };
+      await putHistory(next, true);
+      return;
+    }
+    toastFn?.(error?.message || "Could not save chat history.", "error");
+  }
+}
+
 async function syncServerHistory() {
   if (!apiFn) return;
+  historyReady = false;
   try {
     const me = await apiFn("/api/auth/status").catch(() => null);
     storeUser = String(me?.username || "local");
+    store = null;
     const remote = await apiFn("/api/chat/history");
-    if (remote && Array.isArray(remote.conversations) && remote.conversations.length) {
-      store = {
-        activeId: remote.activeId || "",
-        collapsed: Boolean(remote.collapsed),
-        conversations: remote.conversations.map(normalizeConversation),
-      };
-      ensureStore();
-    }
+    historyRevision = Number(remote?.revision) || 0;
+    deletedIds = Array.isArray(remote?.deleted) ? remote.deleted : [];
+    const local = loadStore();
+    store = {
+      activeId: remote?.activeId || local.activeId || "",
+      collapsed: Boolean(remote?.collapsed ?? local.collapsed),
+      conversations: mergeConversations(local.conversations, (remote?.conversations || []).map(normalizeConversation), deletedIds),
+    };
+    historyReady = true;
+    ensureStore();
   } catch {
-    /* local history stays available */
+    historyReady = false;
   }
 }
 

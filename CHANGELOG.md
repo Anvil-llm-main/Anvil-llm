@@ -3,6 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Review fixes:** chat history no longer truncates JSON and uses a revision so two tabs cannot silently overwrite each other. KV cache files stay in an `anvil-kv` subfolder, one slot per session, and save after idle. The primary server setting is saved. Strata skips `--vram-reserve-later-mib` on q4-lite and keys prepared configs by full model path. Applying a preset restarts a running server.
 - **Session key:** one helper builds a stable key from `X-Anvil-Session`, then body `user`, then a hash of the system prompt and first user message. Keys are hashed and separated by the signed-in user.
 - **KV cache across restarts:** off by default, llama.cpp only. Settings cover on/off, folder, file and size limits, and idle save. Chats are stored on disk. Vision and sliding-window models are skipped. A failed restore falls back to a normal prompt read. Changing the setting needs a server restart.
 - **route_model:** plugins can choose a model before routing. Timeouts and errors leave the request unchanged. `/v1/raw` and `X-Anvil-Skip-Plugins` skip it.

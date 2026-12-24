@@ -21,4 +21,5 @@ class KvCacheTests(unittest.TestCase):
         self.assertIn("mmproj", kv_cache.skip_reason(runtime))
         folder = kv_cache.cache_dir()
         self.assertTrue(folder.is_dir())
+        self.assertEqual(folder.name, "anvil-kv")
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)

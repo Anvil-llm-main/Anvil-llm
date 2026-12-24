@@ -2294,6 +2294,11 @@
           <h2 id="temp-history-title">Temperatures, last 72 hours</h2>
           <button type="button" class="btn btn-ghost btn-compact" id="temp-history-close" aria-label="Close">Close</button>
         </header>
+        <div class="btn-row">
+          <label class="field field-compact"><span>Sample every (seconds)</span><input type="number" id="temp-history-interval" min="15" max="3600" value="60" /></label>
+          <label class="field field-compact"><span>Keep (hours)</span><input type="number" id="temp-history-hours" min="1" max="168" value="72" /></label>
+          <button type="button" class="btn btn-ghost btn-compact" id="temp-history-save">Save</button>
+        </div>
         <div id="temp-history-toggles" class="btn-row"></div>
         <canvas id="temp-history-chart" width="640" height="240" aria-label="Temperature history"></canvas>
         <p class="hint" id="temp-history-note">Gaps are left blank. History is stored on this host.</p>

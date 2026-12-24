@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from backend.config import DATA_DIR, get_setting, set_setting
 
@@ -81,8 +81,13 @@ def history() -> dict[str, Any]:
         ).fetchall()
     series: dict[str, list] = {}
     fans = []
+    limit = max(24, min(2000, int((keep_hours() * 3600) / max(1, interval_seconds())) + 2))
     for at, label, temp, fan in rows:
         series.setdefault(label, []).append({"at": at, "temp_c": temp, "gap": False})
+    for label, points in list(series.items()):
+        if len(points) > limit:
+            step = max(1, len(points) // limit)
+            series[label] = points[::step][-limit:]
         if fan is not None:
             fans.append(float(fan))
     return {
@@ -102,7 +107,19 @@ def read_history() -> dict:
 @router.post("/settings")
 def write_settings(body: dict) -> dict:
     if "interval_s" in body:
-        set_setting("temp_history_interval_s", str(int(body.get("interval_s") or DEFAULT_INTERVAL)))
+        try:
+            interval = int(body.get("interval_s"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="interval_s must be a whole number of seconds.") from None
+        if not 15 <= interval <= 3600:
+            raise HTTPException(status_code=400, detail="interval_s must be between 15 and 3600.")
+        set_setting("temp_history_interval_s", str(interval))
     if "hours" in body:
-        set_setting("temp_history_hours", str(int(body.get("hours") or DEFAULT_KEEP_HOURS)))
+        try:
+            hours = int(body.get("hours"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="hours must be a whole number.") from None
+        if not 1 <= hours <= 168:
+            raise HTTPException(status_code=400, detail="hours must be between 1 and 168.")
+        set_setting("temp_history_hours", str(hours))
     return {"interval_s": interval_seconds(), "hours": keep_hours()}

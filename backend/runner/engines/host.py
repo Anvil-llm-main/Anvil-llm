@@ -43,7 +43,10 @@ def cpu_features() -> set[str]:
 
 def disk_free_bytes(path: Path) -> int:
     try:
-        usage = shutil.disk_usage(path if path.exists() else path.parent)
+        probe = path
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        usage = shutil.disk_usage(probe if probe.exists() else Path("/"))
         return int(usage.free)
     except OSError:
         return 0

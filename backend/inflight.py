@@ -87,7 +87,15 @@ def client_from_headers(headers: Any, remote: str = "", url_name: str = "") -> t
     try:
         from backend.inference_key import current_user_key
 
-        key_name = current_user_key() or ""
+        key_id = current_user_key() or ""
+        key_name = key_id
+        if key_id:
+            try:
+                from backend.user_keys import label_for
+
+                key_name = label_for(key_id) or key_id
+            except Exception:  # noqa: BLE001
+                key_name = key_id
     except Exception:  # noqa: BLE001
         key_name = ""
     label = (

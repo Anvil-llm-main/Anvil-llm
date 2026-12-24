@@ -457,10 +457,21 @@ async def server_apply_preset(server_id: str, preset: str) -> dict:
     for key, value in values.items():
         if key in ServerStartBody.model_fields:
             payload[key] = value
+    from backend.runner.manager import get_runtime, stop_server
+
+    runtime = get_runtime(server_id)
     try:
-        return await start_server(server_id, ServerStartBody(**payload))
+        if runtime is not None and runtime.status in {"running", "loading"}:
+            await stop_server(server_id)
+        result = await start_server(server_id, ServerStartBody(**payload))
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
+    if isinstance(result, dict) and result.get("already"):
+        raise PluginCallError("Preset was saved but the running server was not restarted.", 500)
+    started = get_runtime(server_id)
+    if started is None or started.status not in {"running", "loading"}:
+        raise PluginCallError("Preset start failed. The server is not running.", 500)
+    return result
 
 
 async def server_switch(server_id: str, model: str) -> dict:

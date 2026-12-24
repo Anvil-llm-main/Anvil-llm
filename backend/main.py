@@ -429,6 +429,7 @@ class SettingsUpdate(BaseModel):
     download_connections: int | None = None
     nonstream_timeout_seconds: int | None = None
     trusted_proxies: str | None = None
+    primary_server_id: str | None = None
 
 
 @app.get("/api/license")

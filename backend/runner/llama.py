@@ -715,6 +715,24 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def _settings_fp(runtime: Any) -> str:
+    import hashlib
+    import json
+
+    cfg = dict(getattr(runtime, "config", None) or {})
+    blob = json.dumps({
+        "model": str(getattr(runtime, "model", "") or ""),
+        "context": getattr(runtime, "context", 0),
+        "strata_vision": cfg.get("strata_vision"),
+        "strata_kv": cfg.get("strata_kv"),
+        "strata_spec": cfg.get("strata_spec"),
+        "strata_vram_reserve_mib": cfg.get("strata_vram_reserve_mib"),
+        "strata_layer_split": cfg.get("strata_layer_split"),
+        "gpu_assignment": cfg.get("gpu_assignment"),
+    }, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
 def pid_cmdline(pid: int) -> str:
     cmdline = Path(f"/proc/{pid}/cmdline")
     if not cmdline.parent.exists():
@@ -1074,6 +1092,7 @@ class LlamaServerRunner(Runner):
             "pid": proc.pid, "port": int(runtime.port), "host": "127.0.0.1", "model": str(runtime.model),
             "binary": str(binary), "command": command, "key_fp": _key_fingerprint(api_key),
             "log": str(log_file), "started_at": time.time(), "engine": engine,
+            "settings_fp": _settings_fp(runtime) if engine == "strata" else "",
         })
         if api_key:
             self._launch_keys[runtime.id] = api_key
@@ -1210,6 +1229,7 @@ class LlamaServerRunner(Runner):
             record.get("command") == command
             and int(record.get("port") or 0) == int(runtime.port)
             and record.get("key_fp") == _key_fingerprint(api_key)
+            and (engine != "strata" or record.get("settings_fp") == _settings_fp(runtime))
         )
         host = record.get("host") or "127.0.0.1"
         base = f"http://{host}:{int(runtime.port)}"

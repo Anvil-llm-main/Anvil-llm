@@ -344,7 +344,7 @@ def restore_backup(data: dict[str, Any], categories: Any = None) -> dict[str, An
 
         history = data["chat_history"].get("history") if isinstance(data["chat_history"].get("history"), dict) else data["chat_history"]
         # Restore writes only the signed-in user's row. The exported user name is a label.
-        save_for(str(data.get("_restore_user") or "local"), history if isinstance(history, dict) else {})
+        save_for(str(data.get("_restore_user") or "local"), history if isinstance(history, dict) else {}, force=True)
     return {
         "ok": True,
         "restored": counts,

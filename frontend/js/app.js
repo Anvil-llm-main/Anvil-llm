@@ -9867,6 +9867,17 @@ function loadDashboardData() {
     formatWatts,
   });
   initTokenUsage({ api, showToast });
+  document.getElementById("temp-history-save")?.addEventListener("click", async () => {
+    try {
+      await api("/api/temps/settings", { method: "POST", body: JSON.stringify({
+        interval_s: Number(document.getElementById("temp-history-interval")?.value),
+        hours: Number(document.getElementById("temp-history-hours")?.value),
+      }) });
+      showToast("Temperature history settings saved.");
+    } catch (error) {
+      showToast(error.message || "Could not save temperature history settings.", "error");
+    }
+  });
   document.getElementById("temp-history-close")?.addEventListener("click", () => {
     const modal = document.getElementById("temp-history-modal");
     if (modal) modal.hidden = true;

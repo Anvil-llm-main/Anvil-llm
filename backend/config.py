@@ -441,6 +441,11 @@ def update_app_settings(patch: dict) -> dict:
         text = str(patch["primary_server_id"] or "").strip()[:80]
         if text and any(ch.isspace() for ch in text):
             raise ValueError("primary_server_id is not a server id.")
+        if text:
+            from backend.servers_store import get_config
+
+            if get_config(text) is None:
+                raise ValueError("primary_server_id does not match a saved server.")
         set_setting("primary_server_id", text)
     if "trusted_proxies" in patch:
         text = str(patch["trusted_proxies"] or "").strip()[:500]

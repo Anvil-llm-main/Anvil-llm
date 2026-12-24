@@ -158,7 +158,14 @@ def _gpus_for(runtime: Any) -> list[int]:
 
 
 def _model_key(model: str) -> str:
-    return Path(model).name.replace("/", "_")
+    import hashlib
+
+    resolved = str(Path(model).expanduser())
+    try:
+        resolved = str(Path(model).expanduser().resolve())
+    except OSError:
+        pass
+    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:24]
 
 
 def prepared_dir(model: str) -> Path:
@@ -168,7 +175,13 @@ def prepared_dir(model: str) -> Path:
 def prepared_config(runtime: Any) -> Path | None:
     folder = prepared_dir(str(getattr(runtime, "model", "") or ""))
     marker = folder / "run.json"
-    if marker.is_file():
+    meta = folder / "model.txt"
+    model = str(getattr(runtime, "model", "") or "")
+    try:
+        wanted = str(Path(model).expanduser().resolve())
+    except OSError:
+        wanted = model
+    if marker.is_file() and meta.is_file() and meta.read_text(encoding="utf-8").strip() == wanted:
         return marker
     return None
 
@@ -198,7 +211,11 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
     reserve = _int_setting(user, "strata_vram_reserve_mib", DEFAULTS["strata_vram_reserve_mib"])
     later = _int_setting(user, "strata_vram_reserve_later_mib", DEFAULTS["strata_vram_reserve_later_mib"])
     _set_arg(args, "--vram-reserve-mib", str(reserve))
-    _set_arg(args, "--vram-reserve-later-mib", str(later))
+    exe = str(cfg.get("exe") or "").lower()
+    if "q4-lite" in exe or "q4_lite" in exe:
+        _set_arg(args, "--vram-reserve-later-mib", None)
+    else:
+        _set_arg(args, "--vram-reserve-later-mib", str(later))
     cfg["gpu"] = _gpus_for(runtime)
     cfg["parallel"] = int(user.get("parallel") or getattr(runtime, "parallel", 1) or 1)
     cfg["model_name"] = getattr(runtime, "model_name", "") or cfg.get("model_name") or Path(str(runtime.model)).stem
@@ -209,6 +226,11 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
     spec = str(user.get("strata_spec") or DEFAULTS["strata_spec"])
     if spec in {"none", "off"}:
         cfg["mtp"] = False
+        _set_arg(args, "--spec", None)
+    elif spec == "drafting":
+        cfg["mtp"] = True
+        if "--spec" not in args:
+            _set_arg(args, "--spec", "2")
     elif spec == "mtp":
         cfg["mtp"] = True
     vision = str(user.get("strata_vision") or DEFAULTS["strata_vision"])
@@ -361,12 +383,15 @@ def _disk_from_plan(text: str) -> int:
 
 
 def _find_written_config() -> Path | None:
-    roots = [data_dir(), root(), Path.home() / ".local" / "share" / "strata"]
+    roots = [data_dir(), root()]
     found: list[Path] = []
     for folder in roots:
         if not folder.is_dir():
             continue
-        found.extend(p for p in folder.rglob("strata-*.json") if p.is_file() and not p.name.endswith(".bak"))
+        found.extend(
+            p for p in folder.rglob("strata-*.json")
+            if p.is_file() and not p.name.endswith(".bak") and not p.name.endswith(".shared-settings.json")
+        )
     if not found:
         return None
     found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
@@ -395,6 +420,8 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         dest = prepared_dir(model)
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copy2(written, dest / "run.json")
+        resolved = str(Path(model).expanduser().resolve())
+        (dest / "model.txt").write_text(resolved, encoding="utf-8")
         cfg = json.loads((dest / "run.json").read_text(encoding="utf-8"))
         if not cfg.get("exe"):
             raise RuntimeError("Strata's run config has no exe path.")
@@ -554,10 +581,10 @@ def uninstall(delete_packs: bool = False) -> dict:
     if busy:
         raise HTTPException(status_code=409, detail=busy)
     packs = pack_usage()
-    if packs["bytes"] and not delete_packs:
+    if not delete_packs:
         # Engine files go; prepared packs stay unless the caller confirmed.
         for child in list(root().iterdir()) if root().is_dir() else []:
-            if child.name != "data":
+            if child.name not in {"data", "prepared", "profiles"}:
                 install.wipe(child)
         return {**requirements(), "packs_kept": packs}
     install.wipe(root())
@@ -567,6 +594,36 @@ def uninstall(delete_packs: bool = False) -> dict:
 @router.get("/packs")
 def packs() -> dict:
     return pack_usage()
+
+
+def shared_configs() -> list[dict[str, str]]:
+    folder = Path.home() / ".local" / "share" / "strata"
+    if not folder.is_dir():
+        return []
+    out = []
+    for path in folder.rglob("strata-*.json"):
+        if path.is_file() and not path.name.endswith(".bak") and not path.name.endswith(".shared-settings.json"):
+            out.append({"path": str(path), "name": path.name})
+    return out[:40]
+
+
+@router.get("/shared-configs")
+def list_shared() -> dict:
+    return {"configs": shared_configs()}
+
+
+@router.post("/import-shared")
+def import_shared(body: dict) -> dict:
+    src = Path(str(body.get("path") or ""))
+    model = str(body.get("model") or "")
+    allowed = {item["path"] for item in shared_configs()}
+    if str(src) not in allowed or not model:
+        raise HTTPException(status_code=400, detail="Choose a shared Strata config and the model it belongs to.")
+    dest = prepared_dir(model)
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest / "run.json")
+    (dest / "model.txt").write_text(str(Path(model).expanduser().resolve()), encoding="utf-8")
+    return {"ok": True, "prepared": str(dest / "run.json")}
 
 
 @router.post("/import-plan")

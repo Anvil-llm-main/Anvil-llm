@@ -187,9 +187,9 @@ async def _save_kv_later(runtime) -> None:
     if not session:
         return
     try:
-        from backend.kv_cache import save_runtime
+        from backend.kv_cache import schedule_save
 
-        await save_runtime(runtime, session)
+        schedule_save(runtime, session)
     except Exception:  # noqa: BLE001
         return
 
@@ -541,13 +541,19 @@ async def _route(request: Request, kind: str):
                 note_route_server(key, str(runtime.id))
             except Exception:  # noqa: BLE001
                 pass
-            body = await restore_for_request(runtime, body, key)
         except Exception:  # noqa: BLE001
             pass
     if getattr(runtime, "status", "") == "unloaded":
         from backend.runner.idle import ensure_loaded
 
         runtime = await ensure_loaded(runtime)
+    if kind == "chat":
+        try:
+            from backend.kv_cache import restore_for_request
+
+            body = await restore_for_request(runtime, body, _kv_session.get())
+        except Exception:  # noqa: BLE001
+            pass
     switching.touch(runtime.id)
     if kind == "chat" and use_plugin_tools:
         return await _chat_with_plugin_tools(runtime, body, stream, overrides, request)
