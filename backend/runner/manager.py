@@ -940,7 +940,11 @@ def _restore_body(item: dict[str, Any]) -> ServerStartBody:
         return ServerStartBody(**core)
 
 
-async def _wait_restore_status(server_id: str, timeout: float = 180.0) -> str:
+async def _wait_restore_status(server_id: str, timeout: float | None = None) -> str:
+    if timeout is None:
+        from backend.runner.llama import start_timeout
+
+        timeout = start_timeout()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         runtime = get_runtime(server_id)
@@ -977,6 +981,15 @@ async def auto_restore_servers() -> list[str]:
         append_log("INFO", "auto-restore", "all", f"restart hand-off: bringing back {len(items)} server(s) that were running before the restart")
     restored: list[str] = []
     skipped: list[str] = []
+    primary = ""
+    try:
+        from backend.config import get_setting
+
+        primary = (get_setting("primary_server_id", "") or "").strip()
+    except Exception:  # noqa: BLE001
+        primary = ""
+    if primary:
+        items = sorted(items, key=lambda item: 0 if item.get("id") == primary else 1)
     append_log("INFO", "auto-restore", "all", f"found {len(items)} server(s) with desired_running")
     try:
         return await _restore_desired_servers(items, restored, skipped)
