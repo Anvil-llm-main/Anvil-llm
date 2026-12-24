@@ -383,7 +383,7 @@
                 <div id="instance-list" class="instance-list"></div>
                 <div class="pro-nudge" id="pro-nudge" hidden>
                   <p>Multiple concurrent servers are a Pro feature. Extra servers already created stay in the list and stay locked in Free mode.</p>
-                  <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a href="https://anvil-llm.com/" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
+                  <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a class="pro-trial-link" href="https://anvil-llm.com/#trial" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p
                   <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
                 </div>
               </article>
@@ -751,7 +751,7 @@
               </header>
               <div class="pro-nudge">
                 <p>Cluster Control is a Pro feature. With a Pro licence on this dashboard (the master) you can add other machines as workers, see their health and split big models across them with llama.cpp RPC. Workers themselves are free and need no key.</p>
-                <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a href="https://anvil-llm.com/" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
+                <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a class="pro-trial-link" href="https://anvil-llm.com/#trial" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
                 <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
               </div>
             </article>
@@ -986,13 +986,14 @@
                 </header>
                 <p class="licence-status" id="licence-status" role="status">Checking licence…</p>
                 <p class="hint" id="licence-transfers" hidden></p>
-                <p class="hint"><a id="licence-transfer-link" href="https://anvil-llm.com/transfer/" target="_blank" rel="noopener noreferrer">Transfer licence</a></p>
+                <p class="hint"><a class="btn btn-ghost" id="licence-transfer-link" href="https://anvil-llm.com/transfer/" target="_blank" rel="noopener noreferrer">Transfer licence</a></p>
                 <label class="field field-full">
                   <span>Machine code</span>
                   <div class="licence-hwid-row">
                     <code class="licence-hwid" id="licence-hwid">…</code>
                     <button type="button" class="btn btn-ghost btn-compact" id="licence-copy-hwid">Copy</button>
                     <a class="btn btn-accent-outline btn-compact" id="licence-buy" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy now</a>
+                    <a class="btn btn-ghost btn-compact" id="licence-trial" href="https://anvil-llm.com/#trial" target="_blank" rel="noopener noreferrer" hidden>7 day free trial</a>
                   </div>
                   <small>Send this to the seller when you buy or move a licence. It identifies this machine; it isn't secret.</small>
                 </label>
@@ -1121,7 +1122,7 @@
                 </div>
                 <label class="field"><span>KV cache folder</span><input type="text" id="kv-cache-dir" maxlength="4096" placeholder="data/kv-cache" /></label>
                 <label class="field field-compact"><span>KV cache file limit</span><input type="number" id="kv-cache-max-files" min="1" max="10000" value="32" /></label>
-                <label class="field field-compact"><span>KV cache size limit (MiB)</span><input type="number" id="kv-cache-max-mb" min="1" value="2048" /></label>
+                <label class="field field-compact"><span>KV cache size limit (MiB)</span><input type="number" id="kv-cache-max-mb" min="1" value="2048" /><small class="hint">Long chats can take about 1 GB each. Raise this if you run long agent chats.</small></label>
                 <label class="field field-compact"><span>Save after idle (seconds)</span><input type="number" id="kv-cache-idle" min="1" max="3600" value="8" /></label>
                 <label class="field field-compact"><span>Wait for a free slot (seconds)</span><input type="number" id="kv-cache-slot-wait" min="1" max="3600" value="120" /></label>
                 <div class="btn-row"><button type="button" class="btn btn-ghost" id="kv-cache-clear">Clear KV cache</button> <span class="hint" id="kv-cache-space">0 B used</span></div>

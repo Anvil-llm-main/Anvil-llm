@@ -84,6 +84,7 @@ function renderEngineUpdates(rows) {
     const latest = row.error ? row.error : (row.latest ? `${row.latest}${row.update_available ? "" : " · up to date"}` : "Not checked yet");
     const why = !row.can_update ? ` ${(row.problems || []).join(" ")}` : "";
     const prep = row.prepare_again && String(row.prepare_again).includes("after this Strata update") ? ` ${row.prepare_again}` : "";
+    const rebuild = row.rebuild_note ? ` ${row.rebuild_note}` : "";
     const progress = job.state === "running" ? ` ${job.stage || "Updating"}… ${job.progress || 0}%` : "";
     section.innerHTML = `<h3>${row.name}</h3>
       <dl class="meta-list updates-meta">
@@ -96,7 +97,7 @@ function renderEngineUpdates(rows) {
         <button type="button" class="btn btn-accent" data-engine-apply="${row.id}" ${row.update_available && row.can_update && job.state !== "running" ? "" : "hidden"}>Update ${row.name}</button>
         <button type="button" class="btn btn-ghost" data-engine-rollback="${row.id}" ${row.rollback_available ? "" : "hidden"}>Rollback ${row.name}</button>
       </div>
-      <p class="hint">${why}${prep}${progress}${checked}</p>`;
+      <p class="hint">${why}${prep}${rebuild}${progress}${checked}</p>`;
     box.append(section);
   });
   box.querySelectorAll("[data-engine-notes]").forEach((btn) => btn.addEventListener("click", () => openReleaseNotes(btn.dataset.engineNotes)));

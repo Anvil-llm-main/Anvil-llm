@@ -63,6 +63,31 @@ def _unlink(path: Path) -> None:
         pass
 
 
+def _ever_path() -> Path:
+    return key_path().with_name("ever_licensed")
+
+
+def mark_ever_licensed() -> None:
+    from backend.config import set_setting
+
+    set_setting("ever_licensed", "true")
+    try:
+        _ever_path().write_text("1", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def ever_licensed() -> bool:
+    from backend.config import get_setting
+
+    if (get_setting("ever_licensed", "") or "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if key_path().is_file() and read_key():
+        mark_ever_licensed()
+        return True
+    return _ever_path().is_file()
+
+
 def read_key() -> str:
     try:
         return key_path().read_text(encoding="utf-8").strip()
@@ -168,6 +193,7 @@ def activate_key(text: str, now: int | None = None, hwid: str | None = None) -> 
     s = keys.b32encode(keys.parse_key(text))
     canonical = keys.PREFIX + "-" + "-".join(s[i:i + 6] for i in range(0, len(s), 6))
     _write_private(key_path(), canonical + "\n")
+    mark_ever_licensed()
     _unlink(tombstone_path())  # a new, different licence supersedes an old deregistration notice
     return licence_status(now=t, hwid=hwid)
 

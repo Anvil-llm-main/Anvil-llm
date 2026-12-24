@@ -654,6 +654,46 @@ def _record_path() -> Path:
     return _runtime_dir() / RECORD_FILE
 
 
+def _startup_exit_detail(runtime: ServerRuntime, code: int | None) -> str:
+    engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+    names = {"llama.cpp": "llama-server", "strata": "Strata", "qengine": "QEngine", "basalt": "Basalt"}
+    label = names.get(engine, engine)
+    line = _last_useful_log(runtime.id)
+    lower = line.lower()
+    if "out of memory" in lower or "cuda error: out of memory" in lower or "insufficient memory" in lower:
+        gpu = "0"
+        if "gpu" in lower:
+            for token in line.replace(",", " ").split():
+                if token.isdigit():
+                    gpu = token
+                    break
+        return f"Not enough GPU memory on GPU {gpu}."
+    detail = f"{label} exited during startup (code {code})."
+    if line:
+        detail += " " + line
+    else:
+        detail += " See Live Server Logs."
+    return detail
+
+
+def _last_useful_log(server_id: str) -> str:
+    path = _log_path(server_id)
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines[-80:]):
+        text = line.strip()
+        if not text:
+            continue
+        low = text.lower()
+        if "api_key" in low or "api-key" in low or text.startswith("exec ") or "--api-key" in low:
+            continue
+        if any(word in low for word in ("error", "avx", "memory", "needs", "failed", "exited", "unsupported")):
+            return text[:240]
+    return ""
+
+
 def _log_path(server_id: str) -> Path:
     safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in server_id)
     return _runtime_dir() / "runtime-logs" / f"llama-{safe}.log"
@@ -1137,7 +1177,7 @@ class LlamaServerRunner(Runner):
         async with httpx.AsyncClient(timeout=3.0) as client:
             while time.monotonic() < deadline:
                 if proc.returncode is not None:
-                    raise HTTPException(status_code=500, detail=f"llama-server exited during startup (code {proc.returncode}). See Live Server Logs.")
+                    raise HTTPException(status_code=500, detail=_startup_exit_detail(runtime, proc.returncode))
                 try:
                     response = await client.get(f"{base}/health")
                     if response.status_code == 200:

@@ -84,12 +84,12 @@ def history() -> dict[str, Any]:
     limit = max(24, min(2000, int((keep_hours() * 3600) / max(1, interval_seconds())) + 2))
     for at, label, temp, fan in rows:
         series.setdefault(label, []).append({"at": at, "temp_c": temp, "gap": False})
+        if fan is not None:
+            fans.append(float(fan))
     for label, points in list(series.items()):
         if len(points) > limit:
             step = max(1, len(points) // limit)
             series[label] = points[::step][-limit:]
-        if fan is not None:
-            fans.append(float(fan))
     return {
         "hours": keep_hours(),
         "interval_s": interval_seconds(),

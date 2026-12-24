@@ -84,6 +84,8 @@ def engine_status(name: str) -> dict[str, Any] | None:
         "error": cached.get("error") or "",
         "job": job,
         "prepare_again": req.get("prepare_again") or "",
+        "rebuild": name == "strata" and req.get("engine_choice") == "build",
+        "rebuild_note": "This update rebuilds Strata for this machine. It takes about 10 to 30 minutes." if name == "strata" and req.get("engine_choice") == "build" else "",
     }
 
 
@@ -145,6 +147,8 @@ async def apply_engine(name: str) -> dict[str, Any]:
     mod = _module(name)
     if name == "basalt":
         await mod.install()
+    elif name == "strata":
+        await mod.start_install(source_build=mod.requirements().get("engine_choice") == "build")
     else:
         await mod.start_install()
     return {"ok": True, "job": (mod.requirements().get("job") or {})}

@@ -112,6 +112,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 async def lifespan(_app: FastAPI):
     ensure_layout()
     cleanup_stale_uploads()
+    try:
+        from backend.licensing import store as licence_store
+
+        licence_store.ever_licensed()
+    except Exception:  # noqa: BLE001
+        pass
     await start_collector()
     restore_task = None
     try:

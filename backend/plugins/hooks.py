@@ -263,6 +263,12 @@ async def apply_before_chat(messages: list | None, runtime: Any = None) -> list:
             continue
         for handler in list(getattr(ctx, "_handlers", {}).get("before_chat") or []):
             pairs.append((ctx, handler))
+    if runtime is not None:
+        try:
+            _context_tokens, slots = await per_chat_context(runtime)
+            _chat_slots.set(slots)
+        except Exception:  # noqa: BLE001
+            pass
     if not pairs:
         return original
     token = _depth.set(_depth.get() + 1)

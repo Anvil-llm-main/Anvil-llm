@@ -568,6 +568,16 @@ function renderLicencePanel() {
     buy.href = `https://anvil-llm.com/#buy&hwid=${code}`;
     buy.hidden = fullPro;
   }
+  const trial = document.getElementById("licence-trial");
+  const trialCode = encodeURIComponent(lic.machine_code || "");
+  if (trial) {
+    trial.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    trial.hidden = Boolean(license.ever_licensed);
+  }
+  document.querySelectorAll(".pro-trial-link").forEach((link) => {
+    link.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    link.hidden = Boolean(license.ever_licensed);
+  });
   document.querySelectorAll(".pro-buy-link").forEach((link) => {
     const code = encodeURIComponent(lic.machine_code || "");
     link.href = `https://anvil-llm.com/#buy&hwid=${code}`;
@@ -5412,6 +5422,8 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <div class="btn-row field-full" id="instance-basalt-row" hidden>
             <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
             <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-build" hidden>Build Strata for this machine</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-cancel" hidden>Cancel</button>
             <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
           </div>
           <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
@@ -5421,7 +5433,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
             <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
             <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
             <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
-            <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select></label>
+            <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select><small class="hint" id="instance-strata-spec-hint">Some Strata packs need speculative decoding on. If a start fails with "needs --spec", turn this back on.</small></label>
             <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
             <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
           </div>
@@ -7872,8 +7884,20 @@ function bindSpeedControls(panel, server) {
         const st = await api(`/api/engines/${chosen}/status`);
         const job = st.job || {};
         const engineName = chosen === "qengine" ? "QEngine" : "Strata";
-        basaltBtn.textContent = st.installed ? `Reinstall / update ${engineName}` : `Install ${engineName}`;
-        basaltBtn.disabled = job.state === "running" || !(st.can_install ?? st.ok);
+        if (chosen === "strata" && st.engine_choice === "build") {
+          basaltBtn.textContent = "Build Strata for this machine";
+          basaltBtn.dataset.build = "1";
+        } else {
+          basaltBtn.textContent = st.installed ? `Reinstall / update ${engineName}` : `Install ${engineName}`;
+          basaltBtn.dataset.build = "";
+        }
+        basaltBtn.disabled = job.state === "running" || st.engine_choice === "unsupported" || !(st.can_install ?? st.ok);
+        if (chosen === "strata" && st.engine_reason) engineHint.textContent = st.engine_reason;
+        if (chosen === "strata" && (st.missing_tools || []).length) engineHint.textContent = `${engineHint.textContent} Missing: ${st.missing_tools.join(", ")}.`.trim();
+        const advanced = panel.querySelector("#instance-strata-build");
+        if (advanced) advanced.hidden = !(chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build);
+        const cancelBtn = panel.querySelector("#instance-engine-cancel");
+        if (cancelBtn) cancelBtn.hidden = !(chosen === "strata" && job.state === "running");
         const uninstall = panel.querySelector("#instance-engine-uninstall");
         if (uninstall) uninstall.hidden = !st.installed;
         const cards = (st.gpus || []).map((g) => `${g.name} (sm_${Math.round(Number(g.compute_cap || 0) * 10)})`).join(", ");
@@ -7920,11 +7944,23 @@ function bindSpeedControls(panel, server) {
       basaltStatus.textContent = error.message || "Could not read the Basalt status.";
     }
   };
+  panel.querySelector("#instance-engine-cancel")?.addEventListener("click", () => {
+    api("/api/engines/strata/cancel", { method: "POST" }).then(showBasalt).catch(() => {});
+  });
+  panel.querySelector("#instance-strata-build")?.addEventListener("click", async () => {
+    try {
+      await api("/api/engines/strata/install?source_build=true", { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not start the build.";
+    }
+  });
   basaltBtn.addEventListener("click", async () => {
     try {
       const chosen = engine.value;
       if (chosen === "strata" || chosen === "qengine") {
-        await api(`/api/engines/${chosen}/install`, { method: "POST" });
+        const build = chosen === "strata" && (basaltBtn.dataset.build === "1" || basaltBtn.dataset.advanced === "1");
+        await api(`/api/engines/${chosen}/install${build ? "?source_build=true" : ""}`, { method: "POST" });
       } else {
         await api("/api/basalt/install", { method: "POST" });
       }

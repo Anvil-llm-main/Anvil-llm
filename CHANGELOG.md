@@ -3,6 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Strata build:** a CPU without AVX2 gets a local engine build instead of the ready-made engine. Start errors name the engine and the last useful log line. The Chat tab reports the real slot count, temperature history averages every fan reading, and a never-licensed install can open the 7 day trial.
 - **Chat context:** before_chat receives the answering server and the tokens one chat can use. The Chat tab explains a context overflow in plain text, leaves that failed message out of later turns, and notes when older messages were shortened.
 - **Inference engine:** the engine selector and its install, Strata and QEngine controls sit at the top of the server form, under Server type. The old section is now called Speed.
 - **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
