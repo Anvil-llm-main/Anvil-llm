@@ -620,7 +620,7 @@ function bindLicencePanel() {
   });
   bindNewsletter();
   document.getElementById("licence-deregister")?.addEventListener("click", async () => {
-    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). Press Deregister this machine, then paste the code on the transfer page. You can't use this key here again afterwards.")) return;
+    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). Paste the code on the transfer page. You can't use this key here again afterwards.")) return;
     try {
       const data = await api("/api/license/deregister", { method: "POST", body: JSON.stringify({ confirm: true }) });
       applyLicense(data);
@@ -2963,8 +2963,8 @@ function presetFromServer(server) {
     strata_vision: server.strataVision || "gpu",
     strata_kv: server.strataKv || "int8",
     strata_layer_split: server.strataLayerSplit || "",
-    strata_vram_reserve_mib: Number(server.strataVramReserve) || 700,
-    strata_vram_reserve_later_mib: Number(server.strataVramReserveLater) || 700,
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
     strata_spec: server.strataSpec || "mtp",
     qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
     qengine_kv_bits: Number(server.qengineKvBits) || 8,
@@ -5584,6 +5584,8 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
               <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
               <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
               <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select></label>
+              <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
+              <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
             </div>
             <div class="field-full" id="instance-qengine-fields" hidden>
               <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
@@ -7618,8 +7620,8 @@ function speedStartFields(server) {
     strata_vision: server.strataVision || "gpu",
     strata_kv: server.strataKv || "int8",
     strata_layer_split: server.strataLayerSplit || "",
-    strata_vram_reserve_mib: Number(server.strataVramReserve) || 700,
-    strata_vram_reserve_later_mib: Number(server.strataVramReserveLater) || 700,
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
     strata_spec: server.strataSpec || "mtp",
     qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
     qengine_kv_bits: Number(server.qengineKvBits) || 8,
@@ -7748,8 +7750,8 @@ function bindSpeedControls(panel, server) {
     box.querySelector("#instance-qengine-fields").hidden = !isQengine;
     box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
     engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
-      : isStrata ? "Strata runs supported MoE families. Vision on GPU is the default for this machine's settings."
-      : isQengine ? "QEngine needs sm_86 or newer and binds to loopback; Anvil enforces API keys."
+      : isStrata ? "Strata runs supported MoE families. Prepare the model before the first start."
+      : isQengine ? "QEngine needs compute capability 8.6 or newer and binds to loopback; Anvil enforces API keys."
       : "";
     if (!extra) return;
     if (isStrata || isQengine) {
@@ -7757,9 +7759,13 @@ function bindSpeedControls(panel, server) {
         const st = await api(`/api/engines/${chosen}/status`);
         const job = st.job || {};
         basaltBtn.textContent = st.installed ? `Reinstall / update ${chosen}` : `Install ${chosen}`;
-        basaltBtn.disabled = job.state === "running" || !st.ok;
+        basaltBtn.disabled = job.state === "running" || !(st.can_install ?? st.ok);
         const uninstall = box.querySelector("#instance-engine-uninstall");
         if (uninstall) uninstall.hidden = !st.installed;
+        const cards = (st.gpus || []).map((g) => `${g.name} (sm_${Math.round(Number(g.compute_cap || 0) * 10)})`).join(", ");
+        if (isQengine && cards) engineHint.textContent = `QEngine needs compute capability 8.6 or newer. This host has ${cards}.`;
+        if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
+        if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
         const logEl = box.querySelector("#instance-engine-log");
         if (logEl) {
           logEl.hidden = !(job.log || []).length;
@@ -7822,10 +7828,38 @@ function bindSpeedControls(panel, server) {
     const chosen = engine.value;
     if (chosen !== "strata" && chosen !== "qengine") return;
     try {
-      await api(`/api/engines/${chosen}/uninstall`, { method: "POST" });
+      let url = `/api/engines/${chosen}/uninstall`;
+      if (chosen === "strata") {
+        const packs = await api("/api/engines/strata/packs");
+        if (packs.bytes) {
+          const mb = (packs.bytes / (1024 * 1024)).toFixed(1);
+          if (window.confirm(`Prepared Strata model packs use ${mb} MiB in ${packs.path}. Delete those packs too? Cancel keeps the packs and removes only the engine.`)) {
+            url += "?delete_packs=true";
+          }
+        }
+      }
+      await api(url, { method: "POST" });
       showBasalt();
     } catch (error) {
       basaltStatus.textContent = error.message || "Could not uninstall.";
+    }
+  });
+  box.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
+    const status = box.querySelector("#instance-strata-prepare-status");
+    try {
+      const plan = await api("/api/engines/strata/import-plan", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      const need = plan.disk_needed_bytes ? `${Math.round(plan.disk_needed_bytes / 1e9)} GB` : "about 26-27 GB for a Qwen4 GGUF";
+      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${plan.disk_free_bytes || "unknown"} bytes.\n${plan.launch_plan || plan.import_plan || ""}`;
+      if (status) status.textContent = text.slice(0, 800);
+      if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
+      await api("/api/engines/strata/prepare", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      if (status) status.textContent = "Prepare started. Watch the engine log.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Could not prepare the model.";
     }
   });
   const bindEngineField = (selector, key, read) => {

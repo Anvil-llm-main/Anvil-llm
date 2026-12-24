@@ -66,18 +66,20 @@ def client_ip(peer: str, headers: Any = None) -> str:
     peer = (peer or "").strip() or "local"
     if not proxy_is_trusted(peer):
         return peer
+    forwarded = [part.strip() for part in _header(headers, "x-forwarded-for").split(",") if part.strip()]
+    if forwarded:
+        for candidate in reversed(forwarded):
+            if _parse_ip(candidate) is None:
+                continue
+            if proxy_is_trusted(candidate):
+                continue
+            return candidate
+        if _parse_ip(forwarded[-1]) is not None:
+            return forwarded[-1]
+        return peer
     real_ip = _header(headers, "x-real-ip").strip()
     if _parse_ip(real_ip) is not None:
         return real_ip
-    forwarded = [part.strip() for part in _header(headers, "x-forwarded-for").split(",") if part.strip()]
-    for candidate in reversed(forwarded):
-        if _parse_ip(candidate) is None:
-            continue
-        if proxy_is_trusted(candidate):
-            continue
-        return candidate
-    if forwarded and _parse_ip(forwarded[-1]) is not None:
-        return forwarded[-1]
     return peer
 
 

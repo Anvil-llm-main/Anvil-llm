@@ -3,7 +3,9 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
-- **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`, or from `X-Real-IP` set by a trusted proxy. Bundled nginx now sets `X-Forwarded-For` to `$remote_addr`.
+- **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`. `X-Real-IP` is used only when there is no forward chain. Bundled nginx appends with `$proxy_add_x_forwarded_for`.
+- **Strata launch (review):** install the control package, Prepare model with Strata's own launch plan, then serve the run config Strata wrote. Vision, MTP and drafting follow that config. The API key stays in `STRATA_API_KEY`.
+- **Engine processes (review):** restart re-attaches or stops Strata, QEngine and Basalt by engine, not only `llama-server`. Strata and QEngine pin GPUs in their own settings, not with `CUDA_VISIBLE_DEVICES`.
 - **Worker join (review):** the certificate is pinned on the request connection. Windows PowerShell 5.1 can download again; hashes are still checked. With no fingerprint, normal certificate verification is used. Already-joined workers keep working.
 - **Newsletter (review):** Sign up or No thanks hides the box for good. Settings still reopens it.
 - **Transfer page:** the link is `https://anvil-llm.com/transfer/`. After Deregister this machine, paste the code on that page.

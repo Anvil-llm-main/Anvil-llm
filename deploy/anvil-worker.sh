@@ -15,6 +15,7 @@ MASTER=""
 INSECURE=""
 FINGERPRINT=""
 CA_FILE=""
+AGENT_SHA256=""
 ARGS=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,6 +26,8 @@ while [[ $# -gt 0 ]]; do
     --fingerprint=*) FINGERPRINT="${1#*=}"; shift ;;
     --ca-file) CA_FILE="${2:-}"; shift 2 ;;
     --ca-file=*) CA_FILE="${1#*=}"; shift ;;
+    --agent-sha256) AGENT_SHA256="${2:-}"; shift 2 ;;
+    --agent-sha256=*) AGENT_SHA256="${1#*=}"; shift ;;
     *) shift ;;
   esac
 done
@@ -89,7 +92,9 @@ CURL_TLS=()
 if [[ "$MASTER" == https://* ]]; then
   if [[ -n "$FINGERPRINT" ]]; then
     verify_master_cert
-    CURL_TLS=(--cacert "$CA_FILE")
+    # Pin already checked the certificate bytes. Do not also require the host
+    # name to match: a join by IP often uses a certificate issued for a DNS name.
+    CURL_TLS=(-k)
   elif [[ -n "$CA_FILE" ]]; then
     CURL_TLS=(--cacert "$CA_FILE")
     ARGS+=(--ca-file "$CA_FILE")
@@ -102,6 +107,9 @@ fi
 mkdir -p /opt/anvil-worker
 TMP="$(mktemp)"
 curl -fsSL "${CURL_TLS[@]}" "${MASTER%/}/cluster/anvil_worker.py" -o "$TMP"
+if [[ -n "$AGENT_SHA256" ]]; then
+  echo "${AGENT_SHA256}  ${TMP}" | sha256sum -c -
+fi
 install -m 0755 "$TMP" /opt/anvil-worker/anvil_worker.py
 rm -f "$TMP"
 

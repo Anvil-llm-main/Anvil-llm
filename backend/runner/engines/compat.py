@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 STRATA_FAMILIES = (
-    "qwen4", "qwen3.8-flash", "qwen3.6-35b", "qwen3.6", "hy4", "inkling", "ling-3", "ling3",
+    "qwen4", "qwen3.8-flash", "qwen3.6-35b", "hy4", "inkling", "ling-3", "ling3",
     "nemochonk", "ornith",
 )
 QENGINE_FAMILIES = (
@@ -19,7 +18,7 @@ QENGINE_FAMILIES = (
 def _text(model: dict[str, Any]) -> str:
     return " ".join(
         str(model.get(key) or "")
-        for key in ("name", "filename", "architecture", "path")
+        for key in ("name", "filename", "architecture")
     ).lower()
 
 
@@ -36,48 +35,59 @@ def _is_qengine_checkpoint(path: Path) -> bool:
     if not folder.is_dir():
         return False
     names = {p.name.lower() for p in folder.iterdir()} if folder.is_dir() else set()
-    if "config.json" in names and any(n.endswith(".safetensors") for n in names):
-        return True
-    return "base.safetensors" in names
+    return "base.safetensors" in names and any(n.startswith("layer-") and n.endswith(".safetensors") for n in names)
+
+
+def _looks_like_hf_folder(path: Path) -> bool:
+    folder = path if path.is_dir() else path.parent
+    folder = _follow(folder)
+    if not folder.is_dir():
+        return False
+    names = {p.name.lower() for p in folder.iterdir()}
+    return "config.json" in names and any(n.endswith(".safetensors") for n in names)
 
 
 def engines_for_model(model: dict[str, Any]) -> dict[str, Any]:
     path = Path(str(model.get("path") or ""))
     suffix = path.suffix.lower()
     text = _text(model)
-    engines = ["llama.cpp"]
     notes: list[str] = []
     uncertain: list[str] = []
+    engines: list[str] = []
+
+    projector = bool(model.get("is_projector")) or "mmproj" in path.name.lower()
+    diffusion = bool(model.get("diffusion_role") or model.get("is_diffusion"))
+    if not projector and not diffusion:
+        engines.append("llama.cpp")
 
     if suffix == ".basalt" or str(model.get("engine") or "") == "basalt":
         return {"engines": ["basalt"], "uncertain": [], "notes": ["Basalt pack"]}
 
+    moe = int(model.get("expert_count") or 0) > 1
     if suffix == ".gguf" or suffix == ".strata" or path.is_dir():
         family_hit = next((fam for fam in STRATA_FAMILIES if fam in text), "")
-        if family_hit or suffix == ".strata":
+        if (family_hit or suffix == ".strata") and (moe or suffix == ".strata"):
             engines.append("strata")
             if "abliterat" in text or "custom" in text:
                 notes.append("Custom or abliterated GGUF of a Strata family: import through Strata.")
-        elif int(model.get("expert_count") or 0) > 1:
+        elif moe:
             uncertain.append("strata")
             notes.append("MoE GGUF: Strata compatibility is uncertain until import is planned.")
 
     qe_hit = next((fam for fam in QENGINE_FAMILIES if fam in text), "")
     checkpoint = False
+    hf_folder = False
     try:
         checkpoint = _is_qengine_checkpoint(path)
+        hf_folder = _looks_like_hf_folder(path)
     except OSError:
         checkpoint = False
     if checkpoint:
         engines.append("qengine")
-    elif qe_hit:
-        if "deepseek-v4" in text and suffix == ".gguf":
-            engines.append("qengine")
-        else:
-            uncertain.append("qengine")
-            notes.append("QEngine usually needs its own checkpoint folder, not this GGUF.")
+    elif hf_folder or qe_hit:
+        uncertain.append("qengine")
+        notes.append("QEngine is certain only for its own checkpoint layout (base.safetensors and layer-*.safetensors).")
 
-    # Follow a symlink so NAS / linked libraries still tag correctly.
     if path.is_symlink():
         target = _follow(path)
         if target != path:

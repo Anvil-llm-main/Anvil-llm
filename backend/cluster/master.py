@@ -1107,12 +1107,33 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _tls_verifies(master: str) -> bool:
+    import socket
+    import ssl
+    from urllib.parse import urlparse
+
+    parsed = urlparse(master)
+    host = parsed.hostname or ""
+    if not host:
+        return False
+    port = parsed.port or 443
+    ctx = ssl.create_default_context()
+    try:
+        with socket.create_connection((host, port), timeout=3) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host):
+                return True
+    except (OSError, ssl.SSLError):
+        return False
+
+
 def master_cert_fingerprint(master: str = "") -> str:
     """SHA-256 fingerprint of the certificate a worker will actually see.
 
-    Probe the join URL first so a reverse-proxy certificate is what gets pinned.
-    Fall back to the local nginx / Anvil certificate only when the probe fails.
+    Public certificates that verify normally are not pinned, so a later renewal
+    does not break joined workers. Pin only when verification fails.
     """
+    if master.startswith("https://") and _tls_verifies(master):
+        return ""
     probed = _probe_tls_fingerprint(master) if master.startswith("https://") else ""
     if probed:
         return probed
@@ -1178,8 +1199,10 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
         raise HTTPException(status_code=409, detail="The join token has expired. Make a new token on the Cluster tab.")
     token = store.join_token()
     script_hash = _sha256_file(INSTALLER_FILE)
+    agent_hash = _sha256_file(AGENT_FILE)
     fingerprint = master_cert_fingerprint(base) if base.startswith("https://") else ""
     fp_flag = f" --fingerprint {fingerprint}" if fingerprint else ""
+    agent_flag = f" --agent-sha256 {agent_hash}"
     # Download to a file, check the script hash copied from this dashboard, then run.
     # curl -k is only used because the dashboard certificate is often self-signed; the hash
     # stops a man-in-the-middle from substituting a different installer.
@@ -1189,7 +1212,7 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
     command = (
         f"f=$(mktemp) && curl -fsSL{insecure} {base}/cluster/anvil-worker.sh -o \"$f\" && "
         f"echo '{script_hash}  '\"$f\" | sha256sum -c - && "
-        f"sudo bash \"$f\" --master {base} --token {token}{fp_flag}; rm -f \"$f\""
+        f"sudo bash \"$f\" --master {base} --token {token}{fp_flag}{agent_flag}; rm -f \"$f\""
     )
     return {
         "command": command,

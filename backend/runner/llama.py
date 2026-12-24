@@ -709,15 +709,40 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def pid_is_llama_server(pid: int) -> bool:
-    """On Linux confirm the PID really is a llama-server (guards against PID reuse)."""
+def pid_cmdline(pid: int) -> str:
     cmdline = Path(f"/proc/{pid}/cmdline")
     if not cmdline.parent.exists():
-        return True  # no /proc (non-Linux): rely on the health check
+        return ""
     try:
-        return "llama-server" in cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        return cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
     except OSError:
+        return ""
+
+
+def pid_is_llama_server(pid: int) -> bool:
+    """On Linux confirm the PID really is a llama-server (guards against PID reuse)."""
+    if not Path(f"/proc/{pid}").exists() and Path("/proc").exists():
         return False
+    if not Path("/proc").exists():
+        return True  # no /proc (non-Linux): rely on the health check
+    return "llama-server" in pid_cmdline(pid)
+
+
+def pid_matches_engine(pid: int, engine: str) -> bool:
+    """Confirm the PID still belongs to the engine recorded for this server."""
+    if not Path("/proc").exists():
+        return True
+    text = pid_cmdline(pid)
+    if not text:
+        return False
+    engine = engine or "llama.cpp"
+    if engine == "basalt":
+        return "basalt" in text
+    if engine == "strata":
+        return "strata" in text and "serve" in text
+    if engine == "qengine":
+        return "run.sh" in text or "qengine" in text.lower()
+    return "llama-server" in text
 
 
 def _signal_pid(pid: int, sig: int) -> bool:
@@ -950,6 +975,8 @@ class LlamaServerRunner(Runner):
         label = runtime.name or runtime.id
         append_log("INFO", "basalt", label, "exec " + " ".join(shlex.quote(part) for part in command))
         self._detached = False
+        if await self._try_reattach(runtime, command, api_key):
+            return runtime
         await self._terminate(runtime.id)
         log_file = _log_path(runtime.id)
         runtime.load = None
@@ -1011,6 +1038,8 @@ class LlamaServerRunner(Runner):
         label = runtime.name or runtime.id
         append_log("INFO", engine, label, "exec " + " ".join(shlex.quote(part) for part in command))
         self._detached = False
+        if await self._try_reattach(runtime, command, api_key):
+            return runtime
         await self._terminate(runtime.id)
         log_file = _log_path(runtime.id)
         runtime.load = None
@@ -1020,7 +1049,7 @@ class LlamaServerRunner(Runner):
         except OSError:
             out = None
         env_base = launch_env(runtime, binary, None)
-        env = adapter.env_for(binary, env_base, runtime) if engine == "qengine" else adapter.env_for(binary, env_base)
+        env = adapter.env_for(binary, env_base, runtime)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
@@ -1167,7 +1196,8 @@ class LlamaServerRunner(Runner):
             return False
         pid = int(record.get("pid") or 0)
         label = runtime.name or runtime.id
-        if not pid_alive(pid) or not pid_is_llama_server(pid):
+        engine = str(record.get("engine") or (runtime.config or {}).get("engine") or "llama.cpp")
+        if not pid_alive(pid) or not pid_matches_engine(pid, engine):
             clear_record(runtime.id)
             return False
         same = (
@@ -1277,7 +1307,8 @@ class LlamaServerRunner(Runner):
             # Stale record from a previous dashboard run (e.g. settings changed): stop that process.
             record = load_records().get(server_id)
             stale = int((record or {}).get("pid") or 0)
-            if stale and pid_alive(stale) and pid_is_llama_server(stale):
+            engine = str((record or {}).get("engine") or "llama.cpp")
+            if stale and pid_alive(stale) and pid_matches_engine(stale, engine):
                 pid = stale
         clear_record(server_id)
         if pid is not None:

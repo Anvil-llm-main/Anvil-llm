@@ -1,7 +1,8 @@
 """Strata engine adapter (https://github.com/Niko1221/Strata), MIT licence.
 
-Launch follows upstream: write a run profile, then ``strata serve --profile``.
-Health is ready only when ``/health`` reports ``loaded: true``.
+Install the control package. Prepare a model with Strata's own launch/setup
+commands, then serve the run config Strata wrote, with only Anvil's settings
+overlaid. Health is ready only when ``/health`` reports ``loaded: true``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import asyncio
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +25,10 @@ REPO = "Niko1221/Strata"
 LICENCE = "MIT"
 router = APIRouter(prefix="/api/engines/strata", tags=["engines"])
 _JOB: dict[str, Any] = {"state": "idle", "log": []}
+_PREPARE: dict[str, Any] = {"state": "idle", "log": []}
+_TASK: asyncio.Task | None = None
+_PREPARE_TASK: asyncio.Task | None = None
 
-# Upstream published defaults; the UI can change every one of these.
 DEFAULTS = {
     "strata_vram_reserve_mib": 700,
     "strata_vram_reserve_later_mib": 700,
@@ -39,20 +43,24 @@ def root() -> Path:
     return Path(DATA_DIR) / "engines" / "strata"
 
 
+def data_dir() -> Path:
+    return root() / "data"
+
+
 def find_binary() -> Path | None:
     env = host.env_bin("ANVIL_STRATA_BIN")
     if env:
         return env
-    for candidate in (root() / "bin" / "strata", root() / "strata", *root().glob("**/strata")):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
+    candidate = root() / "bin" / "strata"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
     return host.which("strata")
 
 
-def _cuda_flavour(gpus: list[dict]) -> str:
-    major = host.driver_major(gpus)
-    # CUDA 13 prebuilts need a 580-series driver; older drivers use the CUDA 12 build.
-    return "cuda13" if major >= 580 else "cuda12"
+def _int_setting(cfg: dict[str, Any], key: str, default: int) -> int:
+    if key not in cfg or cfg.get(key) is None or cfg.get(key) == "":
+        return default
+    return int(cfg[key])
 
 
 def requirements() -> dict[str, Any]:
@@ -63,14 +71,18 @@ def requirements() -> dict[str, Any]:
         problems.append("This Anvil build installs Strata on Linux. A Windows port follows.")
     if not arch:
         problems.append("No Strata prebuilt for this CPU architecture.")
-    if gpus:
+    install_problems = list(problems)
+    if not gpus:
+        problems.append("No NVIDIA GPU was found. Strata's published CUDA engines need one.")
+    else:
         major = host.driver_major(gpus)
         if major and major < 525:
             problems.append(f"NVIDIA driver {gpus[0]['driver']} is too old for Strata's CUDA builds.")
     binary = find_binary()
-    disk_needed = 1_200_000_000
+    disk_needed = 400_000_000
     return {
         "ok": not problems,
+        "can_install": not install_problems,
         "problems": problems,
         "licence": LICENCE,
         "repo": f"https://github.com/{REPO}",
@@ -78,15 +90,30 @@ def requirements() -> dict[str, Any]:
         "version": (root() / "VERSION").read_text().strip() if (root() / "VERSION").is_file() else "",
         "gpus": gpus,
         "cpu_features": sorted(host.cpu_features())[:24],
-        "cuda_flavour": _cuda_flavour(gpus) if gpus else "",
+        "cuda_flavour": ("cuda13" if host.driver_major(gpus) >= 580 else "cuda12") if gpus else "",
         "disk_needed_bytes": disk_needed,
         "disk_free_bytes": host.disk_free_bytes(root()),
-        "source_build": not bool(arch),
+        "source_build": False,
         "job": install.public_job(_JOB),
+        "prepare": install.public_job(_PREPARE),
         "defaults": DEFAULTS,
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec"],
+        "packs": pack_usage(),
     }
+
+
+def pack_usage() -> dict[str, Any]:
+    folder = data_dir()
+    total = 0
+    if folder.is_dir():
+        for path in folder.rglob("*"):
+            if path.is_file():
+                try:
+                    total += path.stat().st_size
+                except OSError:
+                    continue
+    return {"path": str(folder), "bytes": total}
 
 
 def preflight(runtime: Any) -> Path:
@@ -101,6 +128,8 @@ def preflight(runtime: Any) -> Path:
         raise HTTPException(status_code=400, detail="Choose a Strata model file or folder that exists.")
     if getattr(runtime, "rpc_endpoints", None) or (getattr(runtime, "config", None) or {}).get("rpc_workers"):
         raise HTTPException(status_code=400, detail="Cluster (RPC) splitting is llama.cpp only.")
+    if not prepared_config(runtime):
+        raise HTTPException(status_code=400, detail="Prepare this model with Strata first. The Prepare model step writes the run config.")
     return binary
 
 
@@ -114,7 +143,8 @@ def _gpus_for(runtime: Any) -> list[int]:
     cfg = _cfg(runtime)
     raw = str(cfg.get("gpu_assignment") or getattr(runtime, "gpu_assignment", "") or "auto")
     if not feature_allowed("multi_gpu"):
-        return [0]
+        gpus = host.nvidia_gpus()
+        return [int(gpus[0]["index"])] if gpus else [0]
     if raw in {"", "auto", "all", "split"}:
         gpus = host.nvidia_gpus()
         return [int(g["index"]) for g in gpus] or [0]
@@ -127,60 +157,119 @@ def _gpus_for(runtime: Any) -> list[int]:
     return out or [0]
 
 
+def _model_key(model: str) -> str:
+    return Path(model).name.replace("/", "_")
+
+
+def prepared_dir(model: str) -> Path:
+    return root() / "prepared" / _model_key(model)
+
+
+def prepared_config(runtime: Any) -> Path | None:
+    folder = prepared_dir(str(getattr(runtime, "model", "") or ""))
+    marker = folder / "run.json"
+    if marker.is_file():
+        return marker
+    return None
+
+
+def _set_arg(args: list[Any], flag: str, value: str | None) -> None:
+    while flag in args:
+        idx = args.index(flag)
+        del args[idx]
+        if idx < len(args) and not str(args[idx]).startswith("-"):
+            del args[idx]
+    if value is not None:
+        args.extend([flag, value])
+
+
+def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
+    """Copy Strata's run config and apply only the user's Anvil settings."""
+    cfg = json.loads(json.dumps(base))
+    user = _cfg(runtime)
+    args = list(cfg.get("args") or [])
+    context = int(getattr(runtime, "context", 0) or user.get("context") or 0)
+    if context:
+        _set_arg(args, "--max-context", str(context))
+        cfg["max_context"] = context
+    kv = str(user.get("strata_kv") or "").strip()
+    if kv:
+        _set_arg(args, "--kv", kv)
+    reserve = _int_setting(user, "strata_vram_reserve_mib", DEFAULTS["strata_vram_reserve_mib"])
+    later = _int_setting(user, "strata_vram_reserve_later_mib", DEFAULTS["strata_vram_reserve_later_mib"])
+    _set_arg(args, "--vram-reserve-mib", str(reserve))
+    _set_arg(args, "--vram-reserve-later-mib", str(later))
+    cfg["gpu"] = _gpus_for(runtime)
+    cfg["parallel"] = int(user.get("parallel") or getattr(runtime, "parallel", 1) or 1)
+    cfg["model_name"] = getattr(runtime, "model_name", "") or cfg.get("model_name") or Path(str(runtime.model)).stem
+    split = str(user.get("strata_layer_split") or "").strip()
+    if split:
+        cfg["layer_split"] = split
+        _set_arg(args, "--layer-split", split)
+    spec = str(user.get("strata_spec") or DEFAULTS["strata_spec"])
+    if spec in {"none", "off"}:
+        cfg["mtp"] = False
+    elif spec == "mtp":
+        cfg["mtp"] = True
+    vision = str(user.get("strata_vision") or DEFAULTS["strata_vision"])
+    if vision == "off":
+        cfg.pop("vision", None)
+        while "--vision" in args:
+            args.remove("--vision")
+    elif isinstance(cfg.get("vision"), dict):
+        cfg["vision"]["gpu"] = vision == "gpu"
+        if vision == "cpu":
+            cfg["vision"]["device"] = "cpu"
+        elif vision == "gpu":
+            cfg["vision"]["device"] = "gpu"
+    cfg["args"] = args
+    cfg.pop("api_key", None)
+    return cfg
+
+
 def write_profile(runtime: Any) -> Path:
-    cfg = _cfg(runtime)
+    source = prepared_config(runtime)
+    if not source:
+        raise HTTPException(status_code=400, detail="Prepare this model with Strata first.")
+    base = json.loads(source.read_text(encoding="utf-8"))
+    if not base.get("exe"):
+        raise HTTPException(status_code=400, detail="The prepared Strata config has no engine path. Run Prepare model again.")
+    profile = overlay_config(base, runtime)
     folder = root() / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{getattr(runtime, 'id', 'server')}.json"
-    gpus = _gpus_for(runtime)
-    reserve = int(cfg.get("strata_vram_reserve_mib") or DEFAULTS["strata_vram_reserve_mib"])
-    later = int(cfg.get("strata_vram_reserve_later_mib") or DEFAULTS["strata_vram_reserve_later_mib"])
-    profile = {
-        "model_name": getattr(runtime, "model_name", "") or Path(str(runtime.model)).stem,
-        "model_path": str(runtime.model),
-        "gpu": gpus,
-        "parallel": int(cfg.get("parallel") or getattr(runtime, "parallel", 1) or 1),
-        "max_context": int(getattr(runtime, "context", 0) or cfg.get("context") or 8192),
-        "vision": str(cfg.get("strata_vision") or DEFAULTS["strata_vision"]),
-        "args": [
-            "--max-context", str(int(getattr(runtime, "context", 0) or 8192)),
-            "--kv", str(cfg.get("strata_kv") or DEFAULTS["strata_kv"]),
-            "--vram-reserve-mib", str(reserve),
-            "--vram-reserve-later-mib", str(later),
-        ],
-    }
-    split = str(cfg.get("strata_layer_split") or "").strip()
-    if split:
-        profile["layer_split"] = split
-        profile["args"].extend(["--layer-split", split])
-    spec = str(cfg.get("strata_spec") or DEFAULTS["strata_spec"])
-    if spec == "mtp":
-        profile["args"].append("--mtp")
-    elif spec.startswith("spec:"):
-        profile["args"].extend(["--spec", spec.split(":", 1)[1]])
     path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
     return path
 
 
 def build_command(binary: Path, runtime: Any, api_key: str | None, host_bind: str) -> list[str]:
     profile = write_profile(runtime)
-    cfg = _cfg(runtime)
-    command = [
+    if not api_key:
+        host_bind = "127.0.0.1"
+    return [
         str(binary), "serve",
         "--profile", str(profile),
         "--host", host_bind,
         "--port", str(int(runtime.port)),
-        "--vision", str(cfg.get("strata_vision") or DEFAULTS["strata_vision"]),
     ]
-    if api_key:
-        command.extend(["--api-key", api_key])
-    return command
 
 
-def env_for(binary: Path, base: dict[str, str]) -> dict[str, str]:
+def env_for(binary: Path, base: dict[str, str], runtime: Any | None = None) -> dict[str, str]:
     env = dict(base)
     env.pop("LLAMA_API_KEY", None)
+    env.pop("CUDA_VISIBLE_DEVICES", None)
+    env.pop("HIP_VISIBLE_DEVICES", None)
+    env.pop("GGML_VK_VISIBLE_DEVICES", None)
+    if runtime is not None:
+        from backend.inference_key import active_key
+
+        key = active_key()
+        if key:
+            env["STRATA_API_KEY"] = key
+        else:
+            env.pop("STRATA_API_KEY", None)
     env["PATH"] = str(binary.parent) + os.pathsep + env.get("PATH", "")
+    env["STRATA_DATA_DIR"] = str(data_dir())
     return env
 
 
@@ -198,36 +287,169 @@ def metrics_url(runtime: Any) -> str:
     return f"http://127.0.0.1:{int(runtime.port)}/metrics"
 
 
-async def prepare_model(model: str) -> dict[str, Any]:
-    """Import a custom / abliterated GGUF through Strata when the binary is present."""
+def _launch_flags(runtime_or_body: dict[str, Any], model: str) -> list[str]:
+    vision = str(runtime_or_body.get("strata_vision") or runtime_or_body.get("vision") or DEFAULTS["strata_vision"])
+    spec = str(runtime_or_body.get("strata_spec") or runtime_or_body.get("spec") or DEFAULTS["strata_spec"])
+    kv = str(runtime_or_body.get("strata_kv") or runtime_or_body.get("kv") or DEFAULTS["strata_kv"])
+    context = int(runtime_or_body.get("context") or 0)
+    flags = [
+        "--model-path", model,
+        "--data-dir", str(data_dir()),
+        "--yes", "--no-tui",
+        "--vision", "off" if vision == "off" else vision,
+        "--kv", kv,
+    ]
+    if context:
+        flags.extend(["--context", str(context)])
+    if spec in {"none", "off"}:
+        flags.extend(["--mtp", "off", "--drafting", "off"])
+    elif spec == "drafting":
+        flags.extend(["--mtp", "auto", "--drafting", "auto"])
+    else:
+        flags.extend(["--mtp", "on", "--drafting", "mtp"])
+    return flags
+
+
+async def plan_model(model: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     binary = find_binary()
     path = Path(model)
     if not binary:
         return {"ok": False, "detail": "Strata is not installed."}
     if not path.exists():
         return {"ok": False, "detail": "Model path does not exist."}
-    target = path.resolve() if path.exists() else path
-    proc = await asyncio.create_subprocess_exec(
-        str(binary), "models", "import", "--plan", "--model-path", str(target),
+    target = str(path.resolve())
+    settings = settings or {}
+    import_proc = await asyncio.create_subprocess_exec(
+        str(binary), "models", "import", target, "--plan", "--output", "json",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
-    out, _ = await proc.communicate()
-    text = (out or b"").decode("utf-8", "replace")
-    return {"ok": proc.returncode == 0, "plan": text[-4000:], "path": str(target)}
+    import_out, _ = await import_proc.communicate()
+    launch_cmd = [str(binary), "launch", "--plan", "--output", "json", *_launch_flags(settings, target)]
+    launch_proc = await asyncio.create_subprocess_exec(
+        *launch_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    launch_out, _ = await launch_proc.communicate()
+    import_text = (import_out or b"").decode("utf-8", "replace")
+    launch_text = (launch_out or b"").decode("utf-8", "replace")
+    disk = _disk_from_plan(launch_text) or _disk_from_plan(import_text)
+    return {
+        "ok": True,
+        "path": target,
+        "import_plan": import_text[-6000:],
+        "launch_plan": launch_text[-6000:],
+        "disk_needed_bytes": disk,
+        "disk_free_bytes": host.disk_free_bytes(data_dir()),
+        "note": "Qwen4 GGUF preparation writes a trunk view and a pack. UD-Q4_K_M needs about 26 GB extra; UD-Q4_K_XL about 27 GB. The original GGUF stays in place.",
+    }
+
+
+def _disk_from_plan(text: str) -> int:
+    try:
+        data = json.loads(text[text.find("{"):] if "{" in text else text)
+    except ValueError:
+        return 0
+    blob = json.dumps(data)
+    for key in ("disk_bytes", "needed_bytes", "download_bytes"):
+        if isinstance(data, dict) and data.get(key):
+            try:
+                return int(data[key])
+            except (TypeError, ValueError):
+                pass
+    if "26" in blob and "GB" in blob:
+        return 27_000_000_000
+    return 0
+
+
+def _find_written_config() -> Path | None:
+    roots = [data_dir(), root(), Path.home() / ".local" / "share" / "strata"]
+    found: list[Path] = []
+    for folder in roots:
+        if not folder.is_dir():
+            continue
+        found.extend(p for p in folder.rglob("strata-*.json") if p.is_file() and not p.name.endswith(".bak"))
+    if not found:
+        return None
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return found[0]
+
+
+async def _prepare(model: str, settings: dict[str, Any]) -> None:
+    _PREPARE.update(state="running", stage="Preparing model", progress=0, error="", log=[], started_at=time.time())
+    try:
+        binary = find_binary()
+        if not binary:
+            raise RuntimeError("Strata is not installed.")
+        plan = await plan_model(model, settings)
+        install.log_line(_PREPARE, plan.get("note") or "")
+        needed = int(plan.get("disk_needed_bytes") or 27_000_000_000)
+        install.require_space(data_dir(), needed, _PREPARE)
+        data_dir().mkdir(parents=True, exist_ok=True)
+        cmd = [str(binary), "launch", *_launch_flags(settings, str(Path(model).resolve()))]
+        install.log_line(_PREPARE, " ".join(cmd))
+        await install.run_logged(cmd, _PREPARE)
+        # launch --no-tui starts a background server; stop it so Anvil owns serving.
+        await install.run_logged([str(binary), "launch", "--stop", "--data-dir", str(data_dir())], _PREPARE)
+        written = _find_written_config()
+        if not written:
+            raise RuntimeError("Strata finished but wrote no run config.")
+        dest = prepared_dir(model)
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(written, dest / "run.json")
+        cfg = json.loads((dest / "run.json").read_text(encoding="utf-8"))
+        if not cfg.get("exe"):
+            raise RuntimeError("Strata's run config has no exe path.")
+        _PREPARE.update(state="done", stage="Prepared", progress=100, finished_at=time.time())
+        install.log_line(_PREPARE, f"Saved run config from {written}")
+    except Exception as exc:  # noqa: BLE001
+        _PREPARE.update(state="error", error=str(exc)[:400], finished_at=time.time())
+        install.log_line(_PREPARE, f"Prepare failed: {exc}")
+
+
+def _engine_busy(engine: str) -> str:
+    from backend.runner.manager import running_servers
+
+    if _JOB.get("state") == "running" or _PREPARE.get("state") == "running":
+        return "An install or model prepare is already running."
+    for item in running_servers():
+        if str((item.config or {}).get("engine") or "") == engine and item.status in {"running", "starting", "loading"}:
+            return f"A {engine} server is running. Stop it first."
+    return ""
+
+
+async def _latest_release() -> dict[str, Any]:
+    from backend.net_proxy import client_kwargs
+
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
+        resp = await client.get(
+            f"https://api.github.com/repos/{REPO}/releases/latest",
+            headers={"Accept": "application/vnd.github+json"},
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"GitHub release lookup failed ({resp.status_code}): {resp.text[:200]}")
+        return resp.json()
+
+
+def _checksum_for(name: str, sums: dict[str, str], asset: dict[str, Any]) -> str:
+    if sums.get(name):
+        return sums[name]
+    digest = str(asset.get("digest") or "")
+    if digest.lower().startswith("sha256:"):
+        return digest.split(":", 1)[1].lower()
+    raise RuntimeError(f"No checksum for {name} in SHA256SUMS.txt or the release digest.")
 
 
 async def _install(source_build: bool = False) -> None:
-    _JOB.update(state="running", stage="Finding the latest release", progress=0, error="", log=[], started_at=__import__("time").time())
+    _JOB.update(state="running", stage="Finding the latest release", progress=0, error="", log=[], started_at=time.time())
     try:
         req = requirements()
         install.require_space(root(), int(req["disk_needed_bytes"]), _JOB)
-        if source_build or req["source_build"]:
+        if source_build:
             await _source_build()
         else:
             await _prebuilt()
-        _JOB.update(state="done", stage="Installed", progress=100, finished_at=__import__("time").time())
+        _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
     except Exception as exc:  # noqa: BLE001
-        _JOB.update(state="error", error=str(exc)[:400], finished_at=__import__("time").time())
+        _JOB.update(state="error", error=str(exc)[:400], finished_at=time.time())
         install.log_line(_JOB, f"Install failed: {exc}")
 
 
@@ -235,57 +457,79 @@ async def _prebuilt() -> None:
     from backend.net_proxy import client_kwargs
 
     arch = host.linux_asset_arch()
-    gpus = host.nvidia_gpus()
-    flavour = _cuda_flavour(gpus)
+    if not arch:
+        raise RuntimeError("No Strata control package for this CPU architecture.")
+    rel = await _latest_release()
+    tag = str(rel.get("tag_name") or "")
+    assets = {str(a.get("name")): a for a in rel.get("assets") or []}
+    sums: dict[str, str] = {}
+    sums_asset = assets.get("SHA256SUMS.txt")
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
-        rel = (await client.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"Accept": "application/vnd.github+json"})).json()
-        tag = str(rel.get("tag_name") or "")
-        assets = {str(a.get("name")): a for a in rel.get("assets") or []}
-        sums_asset = assets.get("SHA256SUMS.txt")
-        sums = {}
         if sums_asset:
-            sums = install.parse_sha256sums((await client.get(sums_asset["browser_download_url"])).text)
-        control = next((n for n in assets if n.startswith("strata-control-") and n.endswith(f"{arch}.tar.gz")), "")
-        engine = next((n for n in assets if n.startswith("strata-q4-lite-") and arch in n and flavour in n), "")
-        if not engine:
-            engine = next((n for n in assets if n.startswith("strata-engine-") and arch in n and flavour in n), "")
-        if not control or not engine:
-            install.log_line(_JOB, "No matching prebuilt; offering a source build.")
-            await _source_build()
-            return
-        root().mkdir(parents=True, exist_ok=True)
-        for name in (control, engine):
-            tmp = root() / name
-            await install.download(assets[name]["browser_download_url"], tmp, _JOB, expected_sha256=sums.get(name, ""))
-            dest = root() / name.replace(".tar.gz", "")
-            install.wipe(dest)
-            install.extract_archive(tmp, dest)
-            tmp.unlink(missing_ok=True)
-        _link_binaries()
-        (root() / "VERSION").write_text(tag)
+            sums_resp = await client.get(sums_asset["browser_download_url"])
+            if sums_resp.status_code != 200:
+                raise RuntimeError(f"Could not download SHA256SUMS.txt ({sums_resp.status_code}).")
+            sums = install.parse_sha256sums(sums_resp.text)
+    control = next((n for n in assets if n.startswith("strata-control-") and n.endswith(f"{arch}.tar.gz")), "")
+    if not control:
+        raise RuntimeError("This release has no Strata control package for this computer. Choose a source build if you want to compile.")
+    root().mkdir(parents=True, exist_ok=True)
+    version_dir = root() / "versions" / (tag or "latest")
+    tmp = root() / control
+    await install.download(assets[control]["browser_download_url"], tmp, _JOB, expected_sha256=_checksum_for(control, sums, assets[control]))
+    install.wipe(version_dir)
+    install.extract_archive(tmp, version_dir)
+    tmp.unlink(missing_ok=True)
+    _link_binaries(version_dir)
+    _drop_old_versions(version_dir)
+    (root() / "VERSION").write_text(tag)
 
 
 async def _source_build() -> None:
+    rel = await _latest_release()
+    tag = str(rel.get("tag_name") or "")
+    if not tag:
+        raise RuntimeError("Could not read the latest Strata release tag.")
     src = root() / "src"
     install.wipe(src)
     root().mkdir(parents=True, exist_ok=True)
-    await install.run_logged(["git", "clone", "--depth", "1", f"https://github.com/{REPO}.git", str(src)], _JOB)
+    await install.run_logged(["git", "clone", "--depth", "1", "--branch", tag, f"https://github.com/{REPO}.git", str(src)], _JOB)
     setup = src / "setup.sh"
     if setup.is_file():
         await install.run_logged(["bash", str(setup), "--yes"], _JOB, cwd=src)
-    _link_binaries()
-    (root() / "VERSION").write_text("source")
+    version_dir = root() / "versions" / tag
+    install.wipe(version_dir)
+    version_dir.mkdir(parents=True, exist_ok=True)
+    binary = next((p for p in src.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
+    if not binary:
+        raise RuntimeError("Source build finished but no strata binary was found.")
+    shutil.copy2(binary, version_dir / "strata")
+    _link_binaries(version_dir)
+    _drop_old_versions(version_dir)
+    (root() / "VERSION").write_text(tag)
 
 
-def _link_binaries() -> None:
+def _link_binaries(version_dir: Path) -> None:
     bindir = root() / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
-    found = next((p for p in root().glob("**/strata") if p.is_file()), None)
-    if found:
-        target = bindir / "strata"
-        if target.exists() or target.is_symlink():
-            target.unlink()
-        target.symlink_to(found)
+    found = version_dir / "bin" / "strata"
+    if not found.is_file():
+        found = next((p for p in version_dir.rglob("strata") if p.is_file() and p.name == "strata"), None)
+    if not found:
+        raise RuntimeError("The installed Strata package has no strata binary.")
+    target = bindir / "strata"
+    if target.exists() or target.is_symlink():
+        target.unlink()
+    target.symlink_to(found.resolve())
+
+
+def _drop_old_versions(keep: Path) -> None:
+    versions = root() / "versions"
+    if not versions.is_dir():
+        return
+    for child in versions.iterdir():
+        if child.resolve() != keep.resolve():
+            install.wipe(child)
 
 
 @router.get("/status")
@@ -295,18 +539,49 @@ def status() -> dict:
 
 @router.post("/install")
 async def start_install(source_build: bool = False) -> dict:
-    if _JOB.get("state") == "running":
-        raise HTTPException(status_code=409, detail="A Strata install is already running.")
-    asyncio.create_task(_install(source_build=source_build))
+    global _TASK
+    busy = _engine_busy("strata")
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
+    _JOB.update(state="running", stage="Starting", progress=0, error="", log=[], started_at=time.time())
+    _TASK = asyncio.create_task(_install(source_build=source_build))
     return install.public_job(_JOB)
 
 
 @router.post("/uninstall")
-def uninstall() -> dict:
+def uninstall(delete_packs: bool = False) -> dict:
+    busy = _engine_busy("strata")
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
+    packs = pack_usage()
+    if packs["bytes"] and not delete_packs:
+        # Engine files go; prepared packs stay unless the caller confirmed.
+        for child in list(root().iterdir()) if root().is_dir() else []:
+            if child.name != "data":
+                install.wipe(child)
+        return {**requirements(), "packs_kept": packs}
     install.wipe(root())
     return requirements()
 
 
+@router.get("/packs")
+def packs() -> dict:
+    return pack_usage()
+
+
 @router.post("/import-plan")
 async def import_plan(body: dict) -> dict:
-    return await prepare_model(str(body.get("model") or ""))
+    return await plan_model(str(body.get("model") or ""), body)
+
+
+@router.post("/prepare")
+async def prepare(body: dict) -> dict:
+    global _PREPARE_TASK
+    if _PREPARE.get("state") == "running" or _JOB.get("state") == "running":
+        raise HTTPException(status_code=409, detail="A Strata install or prepare is already running.")
+    model = str(body.get("model") or "")
+    if not model or not Path(model).exists():
+        raise HTTPException(status_code=400, detail="Choose a model file or folder that exists.")
+    _PREPARE.update(state="running", stage="Starting prepare", progress=0, error="", log=[], started_at=time.time())
+    _PREPARE_TASK = asyncio.create_task(_prepare(model, body))
+    return install.public_job(_PREPARE)

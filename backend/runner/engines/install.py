@@ -71,12 +71,14 @@ async def download(url: str, dest: Path, job: dict[str, Any], *, expected_sha256
                     done += len(chunk)
                     if total:
                         job["progress"] = min(80, int(done * 80 / total))
-    if expected_sha256:
-        got = sha256_file(dest)
-        if got != expected_sha256.lower():
-            dest.unlink(missing_ok=True)
-            raise RuntimeError(f"Checksum mismatch for {dest.name}")
-        log_line(job, f"Checksum OK for {dest.name}")
+    if not expected_sha256:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"No checksum for {dest.name}. Refusing to keep the download.")
+    got = sha256_file(dest)
+    if got != expected_sha256.lower():
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"Checksum mismatch for {dest.name}")
+    log_line(job, f"Checksum OK for {dest.name}")
 
 
 def extract_archive(archive: Path, dest: Path) -> None:
