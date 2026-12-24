@@ -1161,8 +1161,8 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <ol>
     <li>On the master, open the <strong>Cluster</strong> tab and click <strong>Copy command</strong> under <strong>Linux command</strong>.</li>
     <li>Paste it into a terminal on the worker host with <code>sudo</code>:
-<pre><code>curl -fsSL -k https://&lt;master-ip&gt;/cluster/anvil-worker.sh | sudo bash -s -- \
-  --master https://&lt;master-ip&gt; --token anvj_... --insecure</code></pre>
+<pre><code>Copy the Linux command from the Cluster tab. It checks the installer hash
+and the master certificate fingerprint before joining.</code></pre>
     </li>
     <li>The script installs Python if needed, registers with the master, downloads the exact matching <code>llama.cpp</code> build, starts <code>rpc-server</code> on <strong>TCP 50052</strong>, starts the worker agent/status page on <strong>TCP 50070</strong>, and installs the <code>anvil-worker</code> systemd service.</li>
     <li>If the worker runs UFW, allow ports from the master IP:

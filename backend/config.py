@@ -271,6 +271,7 @@ DEFAULT_APP_SETTINGS = {
     "radar_predownload_enabled": "true",
     "download_connections": "8",
     "primary_server_id": "",
+    "trusted_proxies": "",
 }
 SETUP_COMPLETED_KEY = "setup_completed"
 MAX_AUTO_RESTARTS_LIMIT = 20
@@ -351,6 +352,7 @@ def get_app_settings_light() -> dict:
         "download_connections": _coerce_connections(get_setting("download_connections", "8"), 8),
         "nonstream_timeout_seconds": nonstream_timeout_seconds(),
         "primary_server_id": get_setting("primary_server_id", "") or "",
+        "trusted_proxies": get_setting("trusted_proxies", "") or "",
     }
 
 
@@ -440,6 +442,9 @@ def update_app_settings(patch: dict) -> dict:
         if text and any(ch.isspace() for ch in text):
             raise ValueError("primary_server_id is not a server id.")
         set_setting("primary_server_id", text)
+    if "trusted_proxies" in patch:
+        text = str(patch["trusted_proxies"] or "").strip()[:500]
+        set_setting("trusted_proxies", text)
     if "nonstream_timeout_seconds" in patch:
         raw = patch["nonstream_timeout_seconds"]
         try:

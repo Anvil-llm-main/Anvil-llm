@@ -531,6 +531,23 @@ function renderLicencePanel() {
   }
   const hwid = document.getElementById("licence-hwid");
   if (hwid) hwid.textContent = lic.machine_code || "unavailable";
+  const transfers = document.getElementById("licence-transfers");
+  if (transfers) {
+    const label = lic.trial ? "" : (lic.transfers_label || "");
+    transfers.hidden = !label;
+    transfers.textContent = label;
+  }
+  const buy = document.getElementById("licence-buy");
+  const fullPro = isPro() && !lic.trial && lic.state === "active";
+  if (buy) {
+    const code = encodeURIComponent(lic.machine_code || "");
+    buy.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+    buy.hidden = fullPro;
+  }
+  document.querySelectorAll(".pro-buy-link").forEach((link) => {
+    const code = encodeURIComponent(lic.machine_code || "");
+    link.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+  });
   document.getElementById("licence-remove")?.toggleAttribute("hidden", !lic.has_key);
   document.getElementById("licence-deregister")?.toggleAttribute("hidden", !lic.has_key);
   const dereg = document.getElementById("licence-dereg");
@@ -601,6 +618,7 @@ function bindLicencePanel() {
       showToast(error.message || "Could not remove the key.");
     }
   });
+  bindNewsletter();
   document.getElementById("licence-deregister")?.addEventListener("click", async () => {
     if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). You'll get a deregistration code to send to the seller for a new key. You can't use this key here again afterwards.")) return;
     try {
@@ -609,6 +627,60 @@ function bindLicencePanel() {
       showToast("Machine deregistered. Send the code to the seller.");
     } catch (error) {
       showToast(error.message || "Could not deregister.");
+    }
+  });
+}
+
+function newsletterBox() {
+  return document.getElementById("newsletter-box");
+}
+
+function setNewsletterStatus(text, kind) {
+  const el = document.getElementById("newsletter-status");
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || "";
+  el.dataset.kind = kind || "";
+}
+
+async function maybeShowNewsletter() {
+  try {
+    const data = await api("/api/newsletter");
+    const box = newsletterBox();
+    if (box) box.hidden = !data.show;
+  } catch {
+    /* offline dashboard: ignore */
+  }
+}
+
+function bindNewsletter() {
+  maybeShowNewsletter();
+  document.getElementById("newsletter-dismiss")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/dismiss", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = true;
+  });
+  document.getElementById("newsletter-reopen")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/reopen", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = false;
+    setNewsletterStatus("", "");
+  });
+  document.getElementById("newsletter-signup")?.addEventListener("click", async () => {
+    const email = (document.getElementById("newsletter-email")?.value || "").trim();
+    if (!email) {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
+      return;
+    }
+    try {
+      const data = await api("/api/newsletter/subscribe", { method: "POST", body: JSON.stringify({ email }) });
+      setNewsletterStatus(data.message || "Check your inbox and click the link to confirm.", "ok");
+    } catch {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
     }
   });
 }

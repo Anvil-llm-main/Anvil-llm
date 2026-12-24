@@ -201,9 +201,9 @@ def build_command(binary: Path, runtime: Any, api_key: str | None, host: str) ->
     keyf = key_file(api_key)
     if keyf:
         command.extend(["--api-key-file", str(keyf)])
-    from backend.runner.llama import _extra_args
+    from backend.runner.llama import _extra_args, extra_flags_for_launch
 
-    command.extend(_extra_args(getattr(runtime, "extra_flags", "") or ""))
+    command.extend(_extra_args(extra_flags_for_launch(runtime)))
     return command
 
 
@@ -230,7 +230,7 @@ def _safe_extract(archive: Path, dest: Path) -> None:
                 link = (target.parent / member.linkname).resolve()
                 if not str(link).startswith(str(dest_real)):
                     raise RuntimeError(f"Unsafe link in archive: {member.name}")
-        tar.extractall(dest)  # noqa: S202 - members checked above
+        tar.extractall(dest, filter="data")
 
 
 async def _install() -> None:

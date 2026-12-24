@@ -100,6 +100,62 @@ def cpu_safe_defaults() -> dict[str, Any]:
     }
 
 
+_FREE_MULTI_GPU_FLAGS = {"--tensor-split", "-ts", "--split-mode", "-sm", "--main-gpu", "-mg"}
+
+
+def strip_free_multi_gpu_flags(extra: str) -> tuple[str, list[str]]:
+    """On Free, drop multi-GPU flags (and their values) from Extra flags. Saved text is unchanged."""
+    if not extra or not extra.strip():
+        return extra or "", []
+    try:
+        parts = shlex.split(extra)
+    except ValueError:
+        return extra, []
+    kept: list[str] = []
+    dropped: list[str] = []
+    skip_value = False
+    for part in parts:
+        if skip_value:
+            dropped.append(part)
+            skip_value = False
+            continue
+        flag = part.split("=", 1)[0]
+        if flag in _FREE_MULTI_GPU_FLAGS:
+            dropped.append(part)
+            if "=" not in part:
+                skip_value = True
+            continue
+        kept.append(part)
+    return " ".join(shlex.quote(p) for p in kept), dropped
+
+
+def extra_flags_for_launch(runtime: ServerRuntime) -> str:
+    extra = getattr(runtime, "extra_flags", "") or ""
+    try:
+        from backend.licensing.gate import feature_allowed
+
+        if feature_allowed("multi_gpu"):
+            return extra
+    except Exception:  # noqa: BLE001
+        return extra
+    filtered, dropped = strip_free_multi_gpu_flags(extra)
+    if dropped:
+        try:
+            from backend.runner.manager import append_log
+
+            append_log(
+                "WARN",
+                "licence",
+                getattr(runtime, "name", None) or getattr(runtime, "id", "server"),
+                "ignored multi-GPU Extra flags on Free ("
+                + ", ".join(dropped)
+                + "): tensor split and GPU pinning need a Pro licence",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return filtered
+
+
 def _extra_args(extra: str) -> list[str]:
     if not extra or not extra.strip():
         return []
@@ -240,6 +296,15 @@ def embedding_mode(runtime: ServerRuntime) -> bool:
 
 
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
+    original_extra = runtime.extra_flags
+    runtime.extra_flags = extra_flags_for_launch(runtime)
+    try:
+        return _build_command(binary, runtime)
+    finally:
+        runtime.extra_flags = original_extra
+
+
+def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
     rpc_endpoints = list(runtime.rpc_endpoints or [])
     if rpc_endpoints:

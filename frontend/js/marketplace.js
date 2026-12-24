@@ -960,7 +960,7 @@ async function checkRemoteFile(repoId, filename, sourceId, host) {
   }
 }
 
-async function startDownload(repoId, filename, sourceId, destPath, { override = false } = {}) {
+async function startDownload(repoId, filename, sourceId, destPath, { override = false, overrideScanError = false } = {}) {
   const dest = destPath || marketState.dest || document.getElementById("market-dest")?.value;
   if (!dest) {
     if (!writableDestinations().length) await loadDestinations();
@@ -978,6 +978,7 @@ async function startDownload(repoId, filename, sourceId, destPath, { override = 
         target_folder: dest,
         source: sourceId || "huggingface",
         override_malicious: Boolean(override),
+        override_scan_error: Boolean(overrideScanError),
       }),
     });
     if (result?.download) {
@@ -1004,6 +1005,15 @@ async function startDownload(repoId, filename, sourceId, destPath, { override = 
         await startDownload(repoId, filename, sourceId, destPath, { override: true });
       } else {
         hooks.showToast?.(`Blocked ${filename.split("/").pop()} — GGUF-Radar verdict MALICIOUS.`, "error");
+      }
+      return;
+    }
+    if (error?.status === 409 && detail && detail.code === "radar_scan_error") {
+      const message = `${detail.message}\n\n${detail.radar?.error || "The scan did not finish."}\n\nDownload anyway?`;
+      if (window.confirm(message)) {
+        await startDownload(repoId, filename, sourceId, destPath, { override, overrideScanError: true });
+      } else {
+        hooks.showToast?.(`Blocked ${filename.split("/").pop()} — GGUF-Radar scan failed.`, "error");
       }
       return;
     }

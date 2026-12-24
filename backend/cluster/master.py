@@ -10,6 +10,7 @@ themselves are free and need no key (1 Pro key = 1 master, unlimited workers).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import os
 import re
@@ -1070,6 +1071,9 @@ def cluster_state() -> dict[str, Any]:
         "pro": True,
         "feature": FEATURE,
         "join_token_masked": store.mask(store.join_token()),
+        "join_token_expires_at": store.join_token_expires_at(),
+        "join_token_ttl_hours": store.join_token_ttl_hours(),
+        "tls_fingerprint": master_cert_fingerprint(),
         "master_version": __version__,
         "llama_build": build,
         "heartbeat_interval": store.heartbeat_interval(),
@@ -1093,7 +1097,51 @@ def rotate_token() -> dict[str, str]:
     require_cluster()
     token = store.rotate_join_token()
     _log("INFO", "all", "join token rotated (existing workers stay joined)")
-    return {"token": token, "masked": store.mask(token)}
+    return {"token": token, "masked": store.mask(token), "expires_at": str(store.join_token_expires_at())}
+
+
+class TokenTtlBody(BaseModel):
+    hours: int = Field(..., ge=1, le=8760)
+
+
+@router.post("/api/cluster/token/ttl")
+def set_token_ttl(body: TokenTtlBody) -> dict[str, int]:
+    require_cluster()
+    hours = store.set_join_token_ttl_hours(body.hours)
+    return {"hours": hours, "expires_at": store.join_token_expires_at()}
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def master_cert_fingerprint() -> str:
+    """SHA-256 fingerprint of the certificate workers should pin (nginx, then Anvil TLS)."""
+    candidates = [
+        Path("/etc/llm-dash/certs/llm-dash.crt"),
+        Path("/etc/llm-dash/certs/cert.pem"),
+    ]
+    try:
+        from backend.tls import paths as tls_paths
+
+        candidates.append(tls_paths()["cert"])
+    except Exception:  # noqa: BLE001
+        pass
+    for path in candidates:
+        try:
+            pem = path.read_bytes()
+        except OSError:
+            continue
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes
+
+            cert = x509.load_pem_x509_certificate(pem)
+            digest = cert.fingerprint(hashes.SHA256()).hex().upper()
+            return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
 
 
 @router.get("/api/cluster/join-command")
@@ -1102,37 +1150,40 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
     base = master.strip().rstrip("/")
     if not re.fullmatch(r"https?://[A-Za-z0-9_.:\-\[\]]+(/[A-Za-z0-9_.\-/]*)?", base or ""):
         raise HTTPException(status_code=400, detail="master must be this dashboard's address, e.g. https://192.168.1.143")
+    if store.join_token_expired():
+        raise HTTPException(status_code=409, detail="The join token has expired. Make a new token on the Cluster tab.")
     token = store.join_token()
-    insecure = " -k" if base.startswith("https://") else ""
-    flag = " --insecure" if base.startswith("https://") else ""
+    script_hash = _sha256_file(INSTALLER_FILE)
+    fingerprint = master_cert_fingerprint() if base.startswith("https://") else ""
+    fp_flag = f" --fingerprint {fingerprint}" if fingerprint else ""
+    # Download to a file, check the script hash copied from this dashboard, then run.
+    # curl -k is only used because the dashboard certificate is often self-signed; the hash
+    # stops a man-in-the-middle from substituting a different installer.
+    insecure = "k" if base.startswith("https://") else ""
     command = (
-        f"curl -fsSL{insecure} {base}/cluster/anvil-worker.sh | sudo bash -s -- "
-        f"--master {base} --token {token}{flag}"
+        f"f=$(mktemp) && curl -fsSL{insecure} {base}/cluster/anvil-worker.sh -o \"$f\" && "
+        f"echo '{script_hash}  '\"$f\" | sha256sum -c - && "
+        f"sudo bash \"$f\" --master {base} --token {token}{fp_flag}; rm -f \"$f\""
     )
     return {
         "command": command,
-        "windows_command": _windows_powershell_command(base, token),
-        "windows_cmd_command": _windows_cmd_command(base, token),
+        "windows_command": _windows_powershell_command(base, token, fingerprint),
+        "windows_cmd_command": _windows_cmd_command(base, token, fingerprint),
         "master": base,
+        "fingerprint": fingerprint,
+        "script_sha256": script_hash,
     }
 
 
-def _windows_powershell_command(base: str, token: str) -> str:
+def _windows_powershell_command(base: str, token: str, fingerprint: str = "") -> str:
     """Native PowerShell one-liner. Safe to paste into PowerShell 5.1 or pwsh 7 (not cmd)."""
-    insecure = " -Insecure" if base.startswith("https://") else ""
-    # ICertificatePolicy works in Windows PowerShell 5.1; pwsh 7 uses -SkipCertificateCheck.
-    # This is a native script (not powershell -Command "..."), so $m / $d / $p / $env:USERPROFILE
-    # are only expanded when the pasted command actually runs.
+    ps1_hash = _sha256_file(WINDOWS_INSTALLER_FILE)
+    bat_hash = _sha256_file(WINDOWS_LAUNCHER_FILE)
+    fp_arg = f" -Fingerprint '{fingerprint}'" if fingerprint else ""
+    # Download, then check SHA-256 of the scripts against the hashes from this dashboard.
     return (
         "Set-ExecutionPolicy -Scope Process Bypass -Force; "
-        "if (-not ('AnvilTrustAll' -as [type])) { "
-        "try { Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;"
-        "public class AnvilTrustAll:ICertificatePolicy{"
-        "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}' } catch {} }; "
-        "try { [Net.ServicePointManager]::CertificatePolicy = New-Object AnvilTrustAll } catch {}; "
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
-        # v1.6.2: download the .bat and .ps1 into %USERPROFILE%\\Anvil-Worker and run from there,
-        # so the worker installs into that folder (1.6.1c: it lives where the scripts are).
         f"$m='{base}'; $d=Join-Path $env:USERPROFILE 'Anvil-Worker'; "
         "New-Item -ItemType Directory -Force -Path $d | Out-Null; Set-Location -LiteralPath $d; "
         "$p=Join-Path $d 'anvil-worker.ps1'; "
@@ -1140,13 +1191,15 @@ def _windows_powershell_command(base: str, token: str) -> str:
         "foreach ($f in 'anvil-worker.bat','anvil-worker.ps1') { "
         "$iwr = @{ Uri = ($m+'/cluster/'+$f); OutFile = (Join-Path $d $f); UseBasicParsing = $true }; "
         "if ($sk) { $iwr.SkipCertificateCheck = $true }; Invoke-WebRequest @iwr }; "
-        f"& $p -Master $m -Token '{token}'{insecure}"
+        f"if ((Get-FileHash -Algorithm SHA256 (Join-Path $d 'anvil-worker.ps1')).Hash -ne '{ps1_hash.upper()}') {{ throw 'anvil-worker.ps1 hash mismatch' }}; "
+        f"if ((Get-FileHash -Algorithm SHA256 (Join-Path $d 'anvil-worker.bat')).Hash -ne '{bat_hash.upper()}') {{ throw 'anvil-worker.bat hash mismatch' }}; "
+        f"& $p -Master $m -Token '{token}'{fp_arg}"
     )
 
 
-def _windows_cmd_command(base: str, token: str) -> str:
+def _windows_cmd_command(base: str, token: str, fingerprint: str = "") -> str:
     """Command Prompt (cmd.exe) one-liner. Do not paste this into PowerShell."""
-    inner = _windows_powershell_command(base, token).replace('"', '\"')
+    inner = _windows_powershell_command(base, token, fingerprint).replace('"', '\"')
     return 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + inner + '"'
 
 
@@ -1237,6 +1290,9 @@ def _worker_auth(worker_id: str | None, authorization: str | None) -> dict[str, 
 def join(body: JoinBody, request: Request) -> dict[str, Any]:
     if not cluster_allowed():
         raise HTTPException(status_code=403, detail="This Anvil-LLM master is on the Free tier; Cluster Control needs a Pro licence on the master.")
+    if store.join_token_expired():
+        _log("WARN", "all", f"join refused from {_client_host(request) or 'unknown'}: join token expired")
+        raise HTTPException(status_code=403, detail="Join token expired. Make a new token on the master's Cluster tab.")
     if not store.check_join_token(body.token):
         _log("WARN", "all", f"join refused from {_client_host(request) or 'unknown'}: wrong token")
         raise HTTPException(status_code=403, detail="Wrong join token. Copy it again from the master's Cluster tab.")

@@ -270,7 +270,8 @@ function pluginCard(p) {
         <strong>${esc(p.name)}</strong> <span class="plugins-small">v${esc(p.version || "?")}</span>
         ${stateBadge(p)} ${sigBadge(p)} ${tierBadge(p)} ${betaBadge(Boolean(catalogueBetaEntry(p.id)), catalogueBetaEntry(p.id)?.beta_only ? "This plugin is only on the beta catalogue" : "A beta catalogue build of this plugin")}
       </div>
-      <label class="plugin-switch"><span>${p.enabled ? "Enabled" : "Disabled"}</span><input type="checkbox" class="switch-input" role="switch" data-act="toggle" aria-label="${esc(p.name)} enabled" ${p.enabled ? "checked" : ""} ${p.error && !p.version ? "disabled" : ""}></label>
+      <label class="plugin-switch"><span>${p.enabled ? "Enabled" : "Disabled"}</span><input type="checkbox" class="switch-input" role="switch" data-act="toggle" aria-label="${esc(p.name)} enabled" ${p.enabled ? "checked" : ""} ${p.licence_locked || (p.error && !p.version) ? "disabled" : ""} title="${esc(p.licence_lock_reason || "")}"></label>
+      ${p.licence_locked ? `<p class="plugins-small">${esc(p.licence_lock_reason || "Needs a Pro licence")}</p>` : ""}
     </header>
     <p class="plugin-desc">${esc(p.description)}${p.author ? ` <span class="plugins-small">· ${esc(p.author)}</span>` : ""}</p>
     ${bigWarn}
@@ -342,6 +343,10 @@ function applyOverview(data) {
 
 /* ------------------------------------------------------------------ actions */
 async function toggle(p, enabled) {
+  if (p.licence_locked) {
+    toast(p.licence_lock_reason || "Needs a Pro licence", "warning");
+    return renderInstalled();
+  }
   if (enabled) {
     const ok = await modal({
       title: `Turn on ${p.name}?`,

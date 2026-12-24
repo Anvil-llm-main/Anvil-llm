@@ -96,7 +96,16 @@ def _describe(result: keys.VerifyResult, now: int) -> dict:
         "days_left": _days_left(lic.expires, now) if lic else None,
         "trial": bool(lic and lic.is_trial),
         "tier_granted": "free",
+        "transfers_left": None,
+        "transfers_label": "",
     }
+    if lic and not lic.is_trial:
+        if lic.transfers_present:
+            n = int(lic.transfers_left or 0)
+            info["transfers_left"] = n
+            info["transfers_label"] = f"{n} transfer{'s' if n != 1 else ''} left"
+        else:
+            info["transfers_label"] = "Up to 15 transfers a year"
     if result.ok and lic:
         info["tier_granted"] = lic.tier
         info["state"] = "trial" if lic.is_trial else "active"
@@ -135,7 +144,8 @@ def licence_status(now: int | None = None, hwid: str | None = None) -> dict:
         msg = ("This machine was deregistered. You're on Free. Send the code below to the seller."
                if tomb else "No licence key. You're on Free.")
         return {**base, "state": "deregistered" if tomb else "none", "tier_granted": "free", "trial": False,
-                "expires": 0, "days_left": None, "licence_id": "", "issued": 0, "message": msg}
+                "expires": 0, "days_left": None, "licence_id": "", "issued": 0, "message": msg,
+                "transfers_left": None, "transfers_label": ""}
     result = keys.verify_key(text, hwid=hwid, now=t)
     return {**base, **_describe(result, t)}
 

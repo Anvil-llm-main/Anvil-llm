@@ -383,6 +383,7 @@
                 <div id="instance-list" class="instance-list"></div>
                 <div class="pro-nudge" id="pro-nudge" hidden>
                   <p>Multiple concurrent servers are a Pro feature. Extra servers already created stay in the list and stay locked in Free mode.</p>
+                  <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a href="https://anvil-llm.com/" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
                   <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
                 </div>
               </article>
@@ -750,6 +751,7 @@
               </header>
               <div class="pro-nudge">
                 <p>Cluster Control is a Pro feature. With a Pro licence on this dashboard (the master) you can add other machines as workers, see their health and split big models across them with llama.cpp RPC. Workers themselves are free and need no key.</p>
+                <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a> · <a href="https://anvil-llm.com/" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
                 <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
               </div>
             </article>
@@ -792,6 +794,12 @@
                     <button type="button" class="btn btn-ghost btn-compact" id="cluster-token-rotate">New token</button>
                   </div>
                 </div>
+                <p class="hint" id="cluster-token-expiry"></p>
+                <label class="field">
+                  <span>Join token lifetime (hours)</span>
+                  <input type="number" id="cluster-token-ttl" min="1" max="8760" value="168" />
+                </label>
+                <p class="hint" id="cluster-tls-fingerprint"></p>
                 <p class="hint">rpc-server has no password of its own: only add workers on your home network or Tailscale.</p>
               </article>
               <article class="card cluster-workers-card">
@@ -977,11 +985,14 @@
                   <span class="pill tier-badge tier-free" id="licence-pill">FREE</span>
                 </header>
                 <p class="licence-status" id="licence-status" role="status">Checking licence…</p>
+                <p class="hint" id="licence-transfers" hidden></p>
+                <p class="hint"><a id="licence-transfer-link" href="https://anvil-llm.com/transfer" target="_blank" rel="noopener noreferrer">Transfer licence</a></p>
                 <label class="field field-full">
                   <span>Machine code</span>
                   <div class="licence-hwid-row">
                     <code class="licence-hwid" id="licence-hwid">…</code>
                     <button type="button" class="btn btn-ghost btn-compact" id="licence-copy-hwid">Copy</button>
+                    <a class="btn btn-accent-outline btn-compact" id="licence-buy" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy now</a>
                   </div>
                   <small>Send this to the seller when you buy or move a licence. It identifies this machine; it isn't secret.</small>
                 </label>
@@ -999,6 +1010,7 @@
                   <textarea id="licence-dereg-code" rows="4" readonly spellcheck="false"></textarea>
                   <div class="btn-row"><button type="button" class="btn btn-ghost btn-compact" id="licence-copy-dereg">Copy code</button></div>
                 </div>
+                <p class="hint"><button type="button" class="btn btn-ghost btn-compact" id="newsletter-reopen">Get Anvil news by email</button></p>
                 <ul class="feature-list license-features" id="licence-features">
                   <li>Multiple concurrent server instances <span class="pro-badge">PRO</span></li>
                   <li>Standby / fallback models and automatic failover <span class="pro-badge">PRO</span></li>
@@ -1132,6 +1144,11 @@
                     <option value="never">Never expire</option>
                   </select>
                 </div>
+                <label class="field field-full">
+                  <span>Trusted proxies</span>
+                  <input type="text" id="trusted-proxies" maxlength="500" placeholder="e.g. 10.0.0.0/8, 192.168.1.1" />
+                  <small>X-Forwarded-For is trusted only from loopback or these addresses. Leave empty to trust loopback only.</small>
+                </label>
               </article>
               <article class="card settings-collapsible is-collapsed" id="web-interface-card">
                 <header class="card-head">
@@ -2608,6 +2625,21 @@
           <button type="button" class="btn btn-accent" id="wizard-next">Next</button>
         </div>
       </div>
+    </div>
+
+    <div class="newsletter-box card" id="newsletter-box" hidden>
+      <h2>Get Anvil news by email</h2>
+      <p>New releases, new plugins and the occasional Pro offer.</p>
+      <label class="field">
+        <span class="sr-only">Email</span>
+        <input type="email" id="newsletter-email" maxlength="254" placeholder="you@example.com" autocomplete="email" />
+      </label>
+      <div class="btn-row">
+        <button type="button" class="btn btn-accent" id="newsletter-signup">Sign up</button>
+        <button type="button" class="btn btn-ghost" id="newsletter-dismiss">No thanks</button>
+      </div>
+      <p class="hint">Only your email address is sent, and only when you press Sign up.</p>
+      <p class="hint" id="newsletter-status" role="status" hidden></p>
     </div>
 
     <script type="module" src="/js/app.js?v=1.8.1j"></script>

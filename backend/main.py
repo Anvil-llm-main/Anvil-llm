@@ -392,6 +392,9 @@ from backend.runner.autotune import router as autotune_router  # noqa: E402
 
 app.include_router(user_keys_router)
 app.include_router(autotune_router)
+from backend.newsletter import router as newsletter_router  # noqa: E402
+
+app.include_router(newsletter_router)
 
 
 class SettingsUpdate(BaseModel):
@@ -408,6 +411,7 @@ class SettingsUpdate(BaseModel):
     radar_predownload_enabled: bool | None = None
     download_connections: int | None = None
     nonstream_timeout_seconds: int | None = None
+    trusted_proxies: str | None = None
 
 
 @app.get("/api/license")

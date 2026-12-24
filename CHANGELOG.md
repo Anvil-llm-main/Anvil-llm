@@ -2,6 +2,23 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9
+- **Licence end:** when a trial or Pro licence ends (including while Anvil is running), Pro plugins stay installed with their settings, their enable switch is greyed out with a short reason, the primary server keeps running, and every other running server stops without deleting settings. A valid key makes them available again.
+- **Transfers left:** licence keys can carry a transfer count in the existing `flags` field (bit 1 present, bits 4–7 count 0–15). Settings → Licence shows the count, or “Up to 15 transfers a year” for older keys. Trial keys show nothing about transfers.
+- **Licence links:** Settings → Licence has a Transfer licence link (`https://anvil-llm.com/transfer`) and a Buy now link beside the machine code (`https://anvil-llm.com/#buy&hwid=<machine code>`), hidden while a full Pro licence is active.
+- **Pro prompt:** Free users see a short in-app prompt at Pro features, with the Buy link and “Try the Pro features now for 7 days.” Trials still start from a key pasted in Settings → Licence.
+- **Free Extra flags:** on Free, `--tensor-split`, `-ts`, `--split-mode`, `-sm`, `--main-gpu` and `-mg` in Extra flags are ignored and logged. Pro and trial are unchanged.
+- **Newsletter:** an optional box appears once after a fresh install or update (`Get Anvil news by email`). Sign up sends only the email address. Settings can reopen the box.
+- **Login rate limit:** `X-Forwarded-For` is trusted only from loopback or configured trusted proxies, and sign-in is also limited per username.
+- **Worker join:** the Cluster join command checks the installer hash and the master certificate fingerprint instead of a bare `curl -k`.
+- **Diffusion servers:** saved step and CFG settings are no longer replaced by model defaults.
+- **Pre-download scan:** a GGUF-Radar scan error blocks the download until the user confirms.
+- **Worker agent:** split-GGUF checks stay inside the standalone agent and no longer import the `backend` package.
+- **Basalt install:** tar extraction uses `filter="data"`.
+- **Install guide:** `INSTALL.md` uses `https://get.anvil-llm.com/install.sh`.
+- **Cluster join tokens:** tokens expire (lifetime is a Cluster setting, default 168 hours) and can still be rotated.
+- **Marketplace memory fit:** GPU memory falls back to `read_gpus()` (pynvml, nvidia-smi, AMD/Intel sysfs). Failures are logged. A CPU-backend PC is not judged against a small integrated GPU.
+
 ## v1.8.1j
 - **`/v1/raw` routing:** mount `/v1/raw` before `/v1` so authenticated `/v1/raw/models` and `/v1/raw/chat/completions` reach the real handlers instead of the `/v1` catch-all 404.
 
