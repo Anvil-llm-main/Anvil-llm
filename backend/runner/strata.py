@@ -189,10 +189,45 @@ def prepared_config(runtime: Any) -> Path | None:
         wanted = model
     if marker.is_file() and meta.is_file() and meta.read_text(encoding="utf-8").strip() == wanted:
         return marker
-    if marker.is_file() and not meta.is_file() and _config_matches_model(marker, wanted):
+    if marker.is_file() and not meta.is_file() and not _config_names_other_model(marker, wanted):
         meta.write_text(wanted, encoding="utf-8")
         return marker
     return None
+
+
+def _config_names_other_model(path: Path, wanted: str) -> bool:
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    candidates = [cfg.get("model_path"), cfg.get("model"), cfg.get("gguf")]
+    args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
+    for flag in ("--model", "--ple-gguf"):
+        if flag in args:
+            idx = args.index(flag)
+            if idx + 1 < len(args):
+                candidates.append(args[idx + 1])
+    if "--native" in args:
+        idx = args.index("--native")
+        if idx + 1 < len(args):
+            native = str(args[idx + 1])
+            # A prepared trunk is not the model Anvil starts. Only a real .gguf counts.
+            if native.lower().endswith(".gguf"):
+                candidates.append(native)
+    wanted_name = Path(wanted).name
+    for item in candidates:
+        text = str(item or "").strip()
+        if not text or not text.lower().endswith(".gguf"):
+            continue
+        try:
+            resolved = str(Path(text).expanduser().resolve())
+        except OSError:
+            resolved = text
+        if resolved == wanted or Path(text).name == wanted_name:
+            continue
+        if Path(text).is_file():
+            return True
+    return False
 
 
 def _config_matches_model(path: Path, wanted: str) -> bool:

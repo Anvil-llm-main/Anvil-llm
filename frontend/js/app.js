@@ -394,6 +394,8 @@ async function refreshKvCacheUi() {
     if (mb && document.activeElement !== mb) mb.value = String(st.max_mb || 2048);
     const idle = document.getElementById("kv-cache-idle");
     if (idle && document.activeElement !== idle) idle.value = String(st.idle_seconds || 8);
+    const slotWait = document.getElementById("kv-cache-slot-wait");
+    if (slotWait && document.activeElement !== slotWait) slotWait.value = String(st.slot_wait_seconds || 120);
     const space = document.getElementById("kv-cache-space");
     if (space) space.textContent = `${Math.round((st.bytes || 0) / 1024)} KiB used. ${st.skipped || ""}`;
   } catch {
@@ -411,6 +413,8 @@ function refreshSupervisionUi() {
   if (max) max.disabled = appSettings.auto_restart_enabled === false;
   const nonstream = document.getElementById("nonstream-timeout");
   if (nonstream && document.activeElement !== nonstream) nonstream.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
+  const presetTimeout = document.getElementById("preset-start-timeout");
+  if (presetTimeout && document.activeElement !== presetTimeout) presetTimeout.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -9652,13 +9656,14 @@ function init() {
       showToast(error.message || "Could not update the KV cache setting.", "error");
     }
   });
-  ["kv-cache-dir", "kv-cache-max-files", "kv-cache-max-mb", "kv-cache-idle"].forEach((id) => {
+  ["kv-cache-dir", "kv-cache-max-files", "kv-cache-max-mb", "kv-cache-idle", "kv-cache-slot-wait"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", async (event) => {
       const body = {
         dir: document.getElementById("kv-cache-dir")?.value || "",
         max_files: Number(document.getElementById("kv-cache-max-files")?.value) || 32,
         max_mb: Number(document.getElementById("kv-cache-max-mb")?.value) || 2048,
         idle_seconds: Number(document.getElementById("kv-cache-idle")?.value) || 8,
+        slot_wait_seconds: Number(document.getElementById("kv-cache-slot-wait")?.value) || 120,
       };
       try {
         await api("/api/kv-cache", { method: "POST", body: JSON.stringify(body) });
@@ -9701,6 +9706,18 @@ function init() {
     const value = Math.max(1, Math.min(16, Math.round(Number(event.target.value) || 8)));
     saveSettings({ download_connections: value }, `Downloads use ${value} connection${value === 1 ? "" : "s"}.`).catch((error) => {
       showToast(error.message || "Could not update settings.", "error");
+    });
+  });
+  document.getElementById("preset-start-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 30 || value > 3600) {
+      showToast("Preset start timeout must be between 30 and 3600 seconds.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
+      return;
+    }
+    saveSettings({ preset_start_timeout_seconds: value }, "Preset start timeout set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
     });
   });
   document.getElementById("nonstream-timeout")?.addEventListener("change", (event) => {

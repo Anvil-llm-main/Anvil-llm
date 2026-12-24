@@ -216,6 +216,12 @@ async def _relay(runtime, client, response, req=None):
         inflight.finish(req)
         await response.aclose()
         await client.aclose()
+        try:
+            from backend.kv_cache import release_request
+
+            release_request(runtime, _kv_session.get())
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=None):
@@ -274,6 +280,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         raise HTTPException(status_code=502, detail=f"Could not reach the running instance: {_describe(exc)}") from exc
     finally:
         inflight.finish(req)
+        try:
+            from backend.kv_cache import release_request
+
+            release_request(runtime, _kv_session.get())
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _describe(exc: BaseException) -> str:
@@ -551,7 +563,9 @@ async def _route(request: Request, kind: str):
         try:
             from backend.kv_cache import restore_for_request
 
-            body = await restore_for_request(runtime, body, _kv_session.get())
+            body = await restore_for_request(runtime, body, _kv_session.get(), request)
+        except HTTPException:
+            raise
         except Exception:  # noqa: BLE001
             pass
     switching.touch(runtime.id)

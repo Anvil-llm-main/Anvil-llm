@@ -479,6 +479,10 @@ async def server_apply_preset(server_id: str, preset: str) -> dict:
         if started is not None:
             detail = str(getattr(started, "error", "") or getattr(started, "status_text", "") or started.status)
         raise PluginCallError(detail or "Preset start failed. The server is not running.", 500)
+    if isinstance(result, dict):
+        result = dict(result)
+        result["server"] = started.public()
+        result["status"] = started.status
     return result
 
 

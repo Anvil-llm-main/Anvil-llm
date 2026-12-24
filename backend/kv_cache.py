@@ -34,6 +34,9 @@ _OWNER: dict[tuple[str, int], str] = {}
 _GEN: dict[str, int] = {}
 _TIMERS: dict[tuple[str, str], asyncio.Task] = {}
 _SAVE_LOCKS: dict[str, asyncio.Lock] = {}
+_UNCERTAIN: dict[str, set[int]] = {}
+_WAITERS: dict[str, int] = {}
+_INFLIGHT: set[tuple[str, str]] = set()
 FORMAT = 2
 
 DEFAULTS = {
@@ -42,6 +45,7 @@ DEFAULTS = {
     "kv_cache_max_files": "32",
     "kv_cache_max_mb": "2048",
     "kv_cache_idle_seconds": "8",
+    "kv_cache_slot_wait_seconds": "120",
 }
 
 
@@ -106,6 +110,7 @@ def settings_public() -> dict[str, Any]:
         "max_files": _int("kv_cache_max_files", 1, 10000),
         "max_mb": _int("kv_cache_max_mb", 1, 1024 * 1024),
         "idle_seconds": _int("kv_cache_idle_seconds", 1, 3600),
+        "slot_wait_seconds": _int("kv_cache_slot_wait_seconds", 1, 3600),
         "bytes": used,
         "restart_required": True,
         "skipped": "Vision / mmproj and sliding-window (SWA) models are not cached.",
@@ -326,6 +331,9 @@ def clear_server(server_id: str, *, bump: bool = True) -> None:
         _LIVE.pop(key, None)
     for key in [item for item in _OWNER if item[0] == server_id]:
         _OWNER.pop(key, None)
+    _UNCERTAIN.pop(server_id, None)
+    for key in [item for item in _INFLIGHT if item[0] == server_id]:
+        _INFLIGHT.discard(key)
 
 
 def _pin(server_id: str, session: str, slot: int) -> None:
@@ -359,75 +367,133 @@ def _owned_slot(server_id: str, session: str) -> int | None:
         return None
     if _OWNER.get((server_id, slot)) != session:
         return None
+    if slot in _UNCERTAIN.get(server_id, set()):
+        return None
     return slot
 
 
-async def restore_for_request(runtime: Any, body: dict[str, Any], session: str) -> dict[str, Any]:
-    """Pin this session to one slot. Restore only when that slot is not already live."""
+def _forget_server_slots(server_id: str, slot_ids: list[int]) -> None:
+    for key in [item for item in _LIVE if item[0] == server_id]:
+        _LIVE.pop(key, None)
+    for key in [item for item in _OWNER if item[0] == server_id]:
+        _OWNER.pop(key, None)
+    _UNCERTAIN[server_id] = set(slot_ids)
+
+
+async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client: Any, base: str, headers: dict[str, str]) -> dict[str, Any] | None:
+    server_id = str(runtime.id)
+    slots = (await client.get(f"{base}/slots", headers=headers)).json()
+    if not isinstance(slots, list):
+        return body
+    live_slot = _owned_slot(server_id, session)
+    wanted = body.get("id_slot")
+    if live_slot is not None and (wanted is None or int(wanted) == live_slot):
+        out = dict(body)
+        out["id_slot"] = live_slot
+        return out
+    by_id = {int(item.get("id") or 0): item for item in slots if isinstance(item, dict)}
+    if wanted is not None:
+        try:
+            wanted_id = int(wanted)
+        except (TypeError, ValueError):
+            wanted_id = None
+        candidates = [by_id[wanted_id]] if wanted_id in by_id else []
+    else:
+        candidates = list(by_id.values())
+    chosen = None
+    for item in candidates:
+        slot_id = int(item.get("id") or 0)
+        owner = _OWNER.get((server_id, slot_id))
+        uncertain = slot_id in _UNCERTAIN.get(server_id, set())
+        if item.get("is_processing") or (owner and (server_id, owner) in _INFLIGHT):
+            continue
+        if owner and owner != session and not uncertain:
+            chosen = item
+            break
+        if not owner or owner == session or uncertain:
+            chosen = item
+            break
+    if chosen is None:
+        return None
+    slot_id = int(chosen.get("id") or 0)
+    owner = _OWNER.get((server_id, slot_id))
+    if owner and owner != session:
+        await _save_owned(runtime, owner, slot_id, client, base, headers)
+    filename, _saved = lookup(session, server_id, runtime)
+    path = chosen_dir() / "anvil-kv" / filename if filename else None
+    if filename and path is not None and path.is_file():
+        resp = await client.post(
+            f"{base}/slots/{slot_id}?action=restore",
+            json={"filename": filename},
+            headers=headers,
+        )
+        if resp.status_code >= 400:
+            return body
+    else:
+        await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
+    _pin(server_id, session, slot_id)
+    _INFLIGHT.add((server_id, session))
+    uncertain = _UNCERTAIN.get(server_id)
+    if uncertain:
+        uncertain.discard(slot_id)
+    out = dict(body)
+    out["id_slot"] = slot_id
+    return out
+
+
+async def restore_for_request(runtime: Any, body: dict[str, Any], session: str, request: Any = None) -> dict[str, Any]:
+    """Pin this session to one slot. Wait if every slot is busy."""
     if not enabled() or skip_reason(runtime) or not session:
         return body
     if getattr(runtime, "status", "") != "running":
         return body
     server_id = str(runtime.id)
-    async with _save_lock(server_id):
-        try:
-            import httpx
+    deadline = time.monotonic() + _int("kv_cache_slot_wait_seconds", 1, 3600)
+    _WAITERS[server_id] = _WAITERS.get(server_id, 0) + 1
+    try:
+        import httpx
 
-            base = _base(runtime)
-            headers = _headers(runtime)
-            async with httpx.AsyncClient(timeout=10) as client:
-                slots = (await client.get(f"{base}/slots", headers=headers)).json()
-                if not isinstance(slots, list):
-                    return body
-                live_slot = _owned_slot(server_id, session)
-                if live_slot is not None:
+        base = _base(runtime)
+        headers = _headers(runtime)
+        async with httpx.AsyncClient(timeout=10) as client:
+            while True:
+                if request is not None and await request.is_disconnected():
+                    from fastapi import HTTPException
+
+                    raise HTTPException(status_code=499, detail="Client disconnected while waiting for a KV cache slot.")
+                async with _save_lock(server_id):
+                    try:
+                        assigned = await _assign_slot(runtime, body, session, client, base, headers)
+                    except Exception:  # noqa: BLE001
+                        return body
+                    if assigned is not None:
+                        if assigned.get("id_slot") is not None:
+                            _INFLIGHT.add((server_id, session))
+                        return assigned
+                if time.monotonic() >= deadline:
+                    async with _save_lock(server_id):
+                        try:
+                            slots = (await client.get(f"{base}/slots", headers=headers)).json()
+                            ids = [int(item.get("id") or 0) for item in slots if isinstance(item, dict)] if isinstance(slots, list) else []
+                        except Exception:  # noqa: BLE001
+                            ids = [slot for (sid, slot) in _OWNER if sid == server_id]
+                        _forget_server_slots(server_id, ids)
                     out = dict(body)
-                    out["id_slot"] = live_slot
+                    out.pop("id_slot", None)
                     return out
-                owned = {slot for (sid, slot), owner in _OWNER.items() if sid == server_id}
-                free = [
-                    item for item in slots
-                    if isinstance(item, dict) and int(item.get("id") or 0) not in owned
-                ]
-                idle_free = next((item for item in free if not item.get("is_processing")), None)
-                chosen = idle_free or (free[0] if free else None)
-                if chosen is None:
-                    idle_owned = next(
-                        (
-                            item for item in slots
-                            if isinstance(item, dict) and not item.get("is_processing") and int(item.get("id") or 0) in owned
-                        ),
-                        None,
-                    )
-                    if idle_owned is None:
-                        return body
-                    slot_id = int(idle_owned.get("id") or 0)
-                    owner = _OWNER.get((server_id, slot_id))
-                    if owner:
-                        await _save_owned(runtime, owner, slot_id, client, base, headers)
-                else:
-                    slot_id = int(chosen.get("id") or 0)
-                filename, _saved = lookup(session, server_id, runtime)
-                path = chosen_dir() / "anvil-kv" / filename if filename else None
-                if filename and path is not None and path.is_file():
-                    resp = await client.post(
-                        f"{base}/slots/{slot_id}?action=restore",
-                        json={"filename": filename},
-                        headers=headers,
-                    )
-                    if resp.status_code >= 400:
-                        return body
-                else:
-                    await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
-                _pin(server_id, session, slot_id)
-                out = dict(body)
-                out["id_slot"] = slot_id
-                return out
-        except Exception:  # noqa: BLE001
-            return body
+                await asyncio.sleep(0.2)
+    finally:
+        _WAITERS[server_id] = max(0, _WAITERS.get(server_id, 1) - 1)
+
+
+def release_request(runtime: Any, session: str) -> None:
+    if runtime is None or not session:
+        return
+    _INFLIGHT.discard((str(runtime.id), session))
 
 
 def schedule_save(runtime: Any, session: str) -> None:
+    release_request(runtime, session)
     if not enabled() or not session or skip_reason(runtime):
         return
     key = (str(runtime.id), session)
@@ -519,6 +585,8 @@ def write_settings(body: dict) -> dict:
         set_setting("kv_cache_max_mb", str(int(body.get("max_mb") or DEFAULTS["kv_cache_max_mb"])))
     if "idle_seconds" in body:
         set_setting("kv_cache_idle_seconds", str(int(body.get("idle_seconds") or DEFAULTS["kv_cache_idle_seconds"])))
+    if "slot_wait_seconds" in body:
+        set_setting("kv_cache_slot_wait_seconds", str(int(body.get("slot_wait_seconds") or DEFAULTS["kv_cache_slot_wait_seconds"])))
     return settings_public()
 
 

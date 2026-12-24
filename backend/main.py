@@ -322,6 +322,11 @@ from backend.engines.router import router as engines_router
 app.include_router(backup_router)
 app.include_router(storage_router)
 app.include_router(setup_router)
+from backend.runner.strata import router as strata_router  # noqa: E402
+from backend.runner.qengine import router as qengine_router  # noqa: E402
+
+app.include_router(strata_router)
+app.include_router(qengine_router)
 app.include_router(engines_router)
 # v1.5.3a: dynamic model switching, SSL/TLS and custom presets.
 from backend.switching import router as switching_router
@@ -390,11 +395,6 @@ app.include_router(loras_router)
 from backend.runner.basalt import router as basalt_router  # noqa: E402
 
 app.include_router(basalt_router)
-from backend.runner.strata import router as strata_router  # noqa: E402
-from backend.runner.qengine import router as qengine_router  # noqa: E402
-
-app.include_router(strata_router)
-app.include_router(qengine_router)
 from backend.token_usage import router as token_usage_router  # noqa: E402
 
 app.include_router(token_usage_router)
@@ -428,6 +428,7 @@ class SettingsUpdate(BaseModel):
     radar_predownload_enabled: bool | None = None
     download_connections: int | None = None
     nonstream_timeout_seconds: int | None = None
+    preset_start_timeout_seconds: int | None = None
     trusted_proxies: str | None = None
     primary_server_id: str | None = None
 

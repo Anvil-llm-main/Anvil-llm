@@ -1123,6 +1123,7 @@
                 <label class="field field-compact"><span>KV cache file limit</span><input type="number" id="kv-cache-max-files" min="1" max="10000" value="32" /></label>
                 <label class="field field-compact"><span>KV cache size limit (MiB)</span><input type="number" id="kv-cache-max-mb" min="1" value="2048" /></label>
                 <label class="field field-compact"><span>Save after idle (seconds)</span><input type="number" id="kv-cache-idle" min="1" max="3600" value="8" /></label>
+                <label class="field field-compact"><span>Wait for a free slot (seconds)</span><input type="number" id="kv-cache-slot-wait" min="1" max="3600" value="120" /></label>
                 <div class="btn-row"><button type="button" class="btn btn-ghost" id="kv-cache-clear">Clear KV cache</button> <span class="hint" id="kv-cache-space">0 B used</span></div>
               </article>
             </div>
@@ -1483,6 +1484,11 @@
                   <span>Non-streamed request timeout (seconds)</span>
                   <input type="number" id="nonstream-timeout" min="30" max="86400" step="1" value="600" inputmode="numeric" />
                   <span class="hint">Streamed requests (stream: true) have no overall time limit. This only affects non-streamed replies, including plugin tool calls (30 to 86400 s, default 600).</span>
+                </label>
+                <label class="field field-compact">
+                  <span>Preset start timeout (seconds)</span>
+                  <input type="number" id="preset-start-timeout" min="30" max="3600" step="1" value="600" inputmode="numeric" />
+                  <span class="hint">How long a plugin waits for a preset restart to finish loading (30 to 3600 s, default 600).</span>
                 </label>
               </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
