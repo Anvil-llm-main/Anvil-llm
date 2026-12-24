@@ -468,10 +468,28 @@ async def server_apply_preset(server_id: str, preset: str) -> dict:
         raise PluginCallError(_detail(exc), exc.status_code) from None
     if isinstance(result, dict) and result.get("already"):
         raise PluginCallError("Preset was saved but the running server was not restarted.", 500)
+    timeout = _preset_timeout()
+    deadline = time.monotonic() + timeout
     started = get_runtime(server_id)
-    if started is None or started.status not in {"running", "loading"}:
-        raise PluginCallError("Preset start failed. The server is not running.", 500)
+    while started is not None and started.status == "loading" and time.monotonic() < deadline:
+        await asyncio.sleep(0.2)
+        started = get_runtime(server_id)
+    if started is None or started.status != "running":
+        detail = ""
+        if started is not None:
+            detail = str(getattr(started, "error", "") or getattr(started, "status_text", "") or started.status)
+        raise PluginCallError(detail or "Preset start failed. The server is not running.", 500)
     return result
+
+
+def _preset_timeout() -> float:
+    from backend.config import get_setting
+
+    try:
+        value = float(get_setting("preset_start_timeout_seconds", "600") or 600)
+    except (TypeError, ValueError):
+        value = 600.0
+    return max(30.0, min(3600.0, value))
 
 
 async def server_switch(server_id: str, model: str) -> dict:

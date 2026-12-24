@@ -7873,6 +7873,7 @@ function bindSpeedControls(panel, server) {
         if (isQengine && cards) engineHint.textContent = `QEngine needs compute capability 8.6 or newer. This host has ${cards}.`;
         if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
         if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
+        if (isStrata && st.prepare_again) engineHint.textContent = `${engineHint.textContent} ${st.prepare_again}`.trim();
         const logEl = box.querySelector("#instance-engine-log");
         if (logEl) {
           logEl.hidden = !(job.log || []).length;

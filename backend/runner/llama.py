@@ -981,6 +981,12 @@ class LlamaServerRunner(Runner):
             raise
         runtime.load = None
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
@@ -1041,6 +1047,12 @@ class LlamaServerRunner(Runner):
                 await self._terminate(runtime.id)
             raise
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
@@ -1107,6 +1119,12 @@ class LlamaServerRunner(Runner):
                 await self._terminate(runtime.id)
             raise
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
@@ -1264,6 +1282,12 @@ class LlamaServerRunner(Runner):
             else:
                 raise HTTPException(status_code=500, detail="Re-attached llama-server did not become healthy in time.")
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"

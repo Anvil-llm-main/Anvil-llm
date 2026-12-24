@@ -693,6 +693,12 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     sid = runtime.id
     label = runtime.name or sid
     try:
+        from backend.kv_cache import clear_server
+
+        clear_server(sid)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from backend.cluster.master import cluster_handle_crash
 
         if cluster_handle_crash(runtime, runtime.error or f"llama-server exited unexpectedly (code {code})"):
@@ -1323,6 +1329,12 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
             pass
     runner = runner_for(runtime)
     await runner.stop(runtime)
+    try:
+        from backend.kv_cache import clear_server
+
+        clear_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     runtime.status = "stopped"
     runtime.progress = 0
     runtime.status_text = "Stopped"

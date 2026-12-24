@@ -29,8 +29,12 @@ from backend.config import DATA_DIR, get_setting, set_setting
 log = logging.getLogger("anvil.kv")
 router = APIRouter(prefix="/api/kv-cache", tags=["kv-cache"])
 _LOCK = threading.Lock()
-_LIVE: dict[tuple[str, str], int] = {}
+_LIVE: dict[tuple[str, str], tuple[int, int]] = {}
+_OWNER: dict[tuple[str, int], str] = {}
+_GEN: dict[str, int] = {}
 _TIMERS: dict[tuple[str, str], asyncio.Task] = {}
+_SAVE_LOCKS: dict[str, asyncio.Lock] = {}
+FORMAT = 2
 
 DEFAULTS = {
     "kv_cache_enabled": "false",
@@ -132,7 +136,24 @@ def _db() -> sqlite3.Connection:
             fingerprint TEXT NOT NULL, slot INTEGER NOT NULL DEFAULT 0, used_at REAL NOT NULL,
             PRIMARY KEY (session_key, server_id))"""
     )
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(kv_sessions)")}
+    if "format" not in cols:
+        conn.execute("ALTER TABLE kv_sessions ADD COLUMN format INTEGER NOT NULL DEFAULT 1")
+    _drop_old_format(conn)
     return conn
+
+
+def _drop_old_format(conn: sqlite3.Connection) -> None:
+    folder = chosen_dir() / "anvil-kv"
+    rows = conn.execute("SELECT session_key, server_id, filename FROM kv_sessions WHERE format IS NULL OR format != ?", (FORMAT,)).fetchall()
+    for _session, _server, filename in rows:
+        try:
+            (folder / Path(str(filename)).name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    if rows:
+        conn.execute("DELETE FROM kv_sessions WHERE format IS NULL OR format != ?", (FORMAT,))
+        conn.commit()
 
 
 def fingerprint(runtime: Any) -> str:
@@ -212,34 +233,34 @@ def _headers(runtime: Any) -> dict[str, str]:
         return {}
 
 
-def lookup(session: str, server_id: str, runtime: Any) -> tuple[str, int]:
+def lookup(session: str, server_id: str, runtime: Any) -> tuple[str, int | None]:
     fp = fingerprint(runtime)
     with _LOCK, _db() as conn:
         row = conn.execute(
-            "SELECT filename, fingerprint, slot FROM kv_sessions WHERE session_key = ? AND server_id = ?",
+            "SELECT filename, fingerprint, slot, format FROM kv_sessions WHERE session_key = ? AND server_id = ?",
             (session, server_id),
         ).fetchone()
-        if not row:
-            return "", 0
+        if not row or int(row[3] or 1) != FORMAT:
+            return "", None
         if row[1] != fp:
             conn.execute("DELETE FROM kv_sessions WHERE session_key = ? AND server_id = ?", (session, server_id))
-            return "", 0
+            return "", None
         conn.execute(
             "UPDATE kv_sessions SET used_at = ? WHERE session_key = ? AND server_id = ?",
             (time.time(), session, server_id),
         )
-        return str(row[0]), int(row[2] or 0)
+        return str(row[0]), int(row[2])
 
 
 def remember(session: str, server_id: str, runtime: Any, filename: str, slot: int) -> None:
     with _LOCK, _db() as conn:
         conn.execute(
-            """INSERT INTO kv_sessions (session_key, server_id, filename, fingerprint, slot, used_at)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO kv_sessions (session_key, server_id, filename, fingerprint, slot, used_at, format)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(session_key, server_id) DO UPDATE SET
                  filename = excluded.filename, fingerprint = excluded.fingerprint,
-                 slot = excluded.slot, used_at = excluded.used_at""",
-            (session, server_id, filename, fingerprint(runtime), int(slot), time.time()),
+                 slot = excluded.slot, used_at = excluded.used_at, format = excluded.format""",
+            (session, server_id, filename, fingerprint(runtime), int(slot), time.time(), FORMAT),
         )
     prune()
 
@@ -285,44 +306,125 @@ def clear_all() -> dict[str, Any]:
     return settings_public()
 
 
+def _generation(server_id: str) -> int:
+    return int(_GEN.get(server_id) or 0)
+
+
+def note_process_started(server_id: str) -> None:
+    _GEN[server_id] = _generation(server_id) + 1
+    clear_server(server_id, bump=False)
+
+
+def clear_server(server_id: str, *, bump: bool = True) -> None:
+    if bump:
+        _GEN[server_id] = _generation(server_id) + 1
+    for key, task in list(_TIMERS.items()):
+        if key[0] == server_id:
+            task.cancel()
+            _TIMERS.pop(key, None)
+    for key in [item for item in _LIVE if item[0] == server_id]:
+        _LIVE.pop(key, None)
+    for key in [item for item in _OWNER if item[0] == server_id]:
+        _OWNER.pop(key, None)
+
+
+def _pin(server_id: str, session: str, slot: int) -> None:
+    previous = _OWNER.get((server_id, slot))
+    if previous and previous != session:
+        _LIVE.pop((server_id, previous), None)
+        timer = _TIMERS.pop((server_id, previous), None)
+        if timer:
+            timer.cancel()
+    old = _LIVE.get((server_id, session))
+    if old and old[0] != slot and _OWNER.get((server_id, old[0])) == session:
+        _OWNER.pop((server_id, old[0]), None)
+    _OWNER[(server_id, slot)] = session
+    _LIVE[(server_id, session)] = (slot, _generation(server_id))
+
+
+def _save_lock(server_id: str) -> asyncio.Lock:
+    lock = _SAVE_LOCKS.get(server_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SAVE_LOCKS[server_id] = lock
+    return lock
+
+
+def _owned_slot(server_id: str, session: str) -> int | None:
+    live = _LIVE.get((server_id, session))
+    if not live:
+        return None
+    slot, gen = live
+    if gen != _generation(server_id):
+        return None
+    if _OWNER.get((server_id, slot)) != session:
+        return None
+    return slot
+
+
 async def restore_for_request(runtime: Any, body: dict[str, Any], session: str) -> dict[str, Any]:
     """Pin this session to one slot. Restore only when that slot is not already live."""
     if not enabled() or skip_reason(runtime) or not session:
         return body
-    if getattr(runtime, "status", "") not in {"running", ""}:
+    if getattr(runtime, "status", "") != "running":
         return body
-    key = (str(runtime.id), session)
-    try:
-        import httpx
+    server_id = str(runtime.id)
+    async with _save_lock(server_id):
+        try:
+            import httpx
 
-        base = _base(runtime)
-        headers = _headers(runtime)
-        async with httpx.AsyncClient(timeout=10) as client:
-            slots = (await client.get(f"{base}/slots", headers=headers)).json()
-            if not isinstance(slots, list):
-                return body
-            live_slot = _LIVE.get(key)
-            if live_slot is not None:
+            base = _base(runtime)
+            headers = _headers(runtime)
+            async with httpx.AsyncClient(timeout=10) as client:
+                slots = (await client.get(f"{base}/slots", headers=headers)).json()
+                if not isinstance(slots, list):
+                    return body
+                live_slot = _owned_slot(server_id, session)
+                if live_slot is not None:
+                    out = dict(body)
+                    out["id_slot"] = live_slot
+                    return out
+                owned = {slot for (sid, slot), owner in _OWNER.items() if sid == server_id}
+                free = [
+                    item for item in slots
+                    if isinstance(item, dict) and int(item.get("id") or 0) not in owned
+                ]
+                idle_free = next((item for item in free if not item.get("is_processing")), None)
+                chosen = idle_free or (free[0] if free else None)
+                if chosen is None:
+                    idle_owned = next(
+                        (
+                            item for item in slots
+                            if isinstance(item, dict) and not item.get("is_processing") and int(item.get("id") or 0) in owned
+                        ),
+                        None,
+                    )
+                    if idle_owned is None:
+                        return body
+                    slot_id = int(idle_owned.get("id") or 0)
+                    owner = _OWNER.get((server_id, slot_id))
+                    if owner:
+                        await _save_owned(runtime, owner, slot_id, client, base, headers)
+                else:
+                    slot_id = int(chosen.get("id") or 0)
+                filename, _saved = lookup(session, server_id, runtime)
+                path = chosen_dir() / "anvil-kv" / filename if filename else None
+                if filename and path is not None and path.is_file():
+                    resp = await client.post(
+                        f"{base}/slots/{slot_id}?action=restore",
+                        json={"filename": filename},
+                        headers=headers,
+                    )
+                    if resp.status_code >= 400:
+                        return body
+                else:
+                    await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
+                _pin(server_id, session, slot_id)
                 out = dict(body)
-                out["id_slot"] = live_slot
+                out["id_slot"] = slot_id
                 return out
-            filename, saved_slot = lookup(session, str(runtime.id), runtime)
-            idle = next((item for item in slots if isinstance(item, dict) and not item.get("is_processing")), None)
-            slot_id = int((idle or {}).get("id") or saved_slot or 0)
-            if filename and (chosen_dir() / "anvil-kv" / filename).is_file():
-                resp = await client.post(
-                    f"{base}/slots/{slot_id}?action=restore",
-                    json={"filename": filename},
-                    headers=headers,
-                )
-                if resp.status_code >= 400:
-                    slot_id = int((idle or {}).get("id") or 0)
-            _LIVE[key] = slot_id
-            out = dict(body)
-            out["id_slot"] = slot_id
-            return out
-    except Exception:  # noqa: BLE001
-        return body
+        except Exception:  # noqa: BLE001
+            return body
 
 
 def schedule_save(runtime: Any, session: str) -> None:
@@ -348,44 +450,51 @@ def schedule_save(runtime: Any, session: str) -> None:
         return
 
 
+async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, base: str, headers: dict[str, str]) -> None:
+    folder = cache_dir()
+    max_bytes = _int("kv_cache_max_mb", 1, 1024 * 1024) * 1024 * 1024
+    filename = _filename(session, str(runtime.id))
+    if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
+        log.warning("KV cache save skipped for %s: size cap reached", session[:12])
+        return
+    resp = await client.post(
+        f"{base}/slots/{int(slot_id)}?action=save",
+        json={"filename": filename},
+        headers=headers,
+    )
+    if resp.status_code < 400:
+        path = folder / filename
+        if path.is_file():
+            os.chmod(path, 0o600)
+            if path.stat().st_size > max_bytes:
+                path.unlink(missing_ok=True)
+                log.warning("KV cache save discarded for %s: file exceeds the size cap", session[:12])
+                return
+        remember(session, str(runtime.id), runtime, filename, int(slot_id))
+
+
 async def save_runtime(runtime: Any, session: str = "") -> None:
     if not enabled() or skip_reason(runtime):
         return
-    sessions = [session] if session else [item[1] for item in list(_LIVE) if item[0] == str(runtime.id)]
+    server_id = str(runtime.id)
+    sessions = [session] if session else [item[1] for item in list(_LIVE) if item[0] == server_id]
     if not sessions:
         return
-    try:
-        import httpx
+    async with _save_lock(server_id):
+        try:
+            import httpx
 
-        folder = cache_dir()
-        max_bytes = _int("kv_cache_max_mb", 1, 1024 * 1024) * 1024 * 1024
-        base = _base(runtime)
-        headers = _headers(runtime)
-        async with httpx.AsyncClient(timeout=20) as client:
-            for sess in sessions:
-                slot_id = _LIVE.get((str(runtime.id), sess))
-                if slot_id is None:
-                    _filename_saved, slot_id = lookup(sess, str(runtime.id), runtime)
-                filename = _filename(sess, str(runtime.id))
-                if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
-                    log.warning("KV cache save skipped for %s: size cap reached", sess[:12])
-                    continue
-                resp = await client.post(
-                    f"{base}/slots/{int(slot_id)}?action=save",
-                    json={"filename": filename},
-                    headers=headers,
-                )
-                if resp.status_code < 400:
-                    path = folder / filename
-                    if path.is_file():
-                        os.chmod(path, 0o600)
-                        if path.stat().st_size > max_bytes:
-                            path.unlink(missing_ok=True)
-                            log.warning("KV cache save discarded for %s: file exceeds the size cap", sess[:12])
-                            continue
-                    remember(sess, str(runtime.id), runtime, filename, int(slot_id))
-    except Exception:  # noqa: BLE001
-        return
+            base = _base(runtime)
+            headers = _headers(runtime)
+            async with httpx.AsyncClient(timeout=20) as client:
+                for sess in sessions:
+                    slot_id = _owned_slot(server_id, sess)
+                    if slot_id is None:
+                        log.warning("KV cache save skipped for %s: slot ownership unknown", sess[:12])
+                        continue
+                    await _save_owned(runtime, sess, slot_id, client, base, headers)
+        except Exception:  # noqa: BLE001
+            return
 
 
 @router.get("")

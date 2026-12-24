@@ -100,6 +100,7 @@ def requirements() -> dict[str, Any]:
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec"],
         "packs": pack_usage(),
+        "prepare_again": "Prepare needs running again for a saved config that does not name this model path.",
     }
 
 
@@ -183,7 +184,48 @@ def prepared_config(runtime: Any) -> Path | None:
         wanted = model
     if marker.is_file() and meta.is_file() and meta.read_text(encoding="utf-8").strip() == wanted:
         return marker
+    if marker.is_file() and not meta.is_file() and _config_matches_model(marker, wanted):
+        meta.write_text(wanted, encoding="utf-8")
+        return marker
     return None
+
+
+def _config_matches_model(path: Path, wanted: str) -> bool:
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    candidates = [cfg.get("model_path"), cfg.get("model"), cfg.get("gguf")]
+    args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
+    for flag in ("--native", "--model", "--ple-gguf"):
+        if flag in args:
+            idx = args.index(flag)
+            if idx + 1 < len(args):
+                candidates.append(args[idx + 1])
+    for item in candidates:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        try:
+            resolved = str(Path(text).expanduser().resolve())
+        except OSError:
+            resolved = text
+        if resolved == wanted or text == wanted:
+            return True
+        if Path(wanted).name and Path(wanted).name == Path(text).name and Path(text).is_file():
+            try:
+                if str(Path(text).resolve()) == wanted:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def prepared_needs_rerun(runtime: Any) -> bool:
+    model = str(getattr(runtime, "model", "") or "")
+    folder = prepared_dir(model)
+    marker = folder / "run.json"
+    return marker.is_file() and prepared_config(runtime) is None
 
 
 def _set_arg(args: list[Any], flag: str, value: str | None) -> None:
