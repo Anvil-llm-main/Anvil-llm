@@ -12,7 +12,7 @@ from backend.runner import strata
 def test_strata_install_is_not_unknown_engine(monkeypatch):
     from backend.runner import strata
 
-    async def fake_install(source_build: bool = False):
+    async def fake_install(source_build: bool = False, latest: bool = False):
         strata._JOB.update(state="done", stage="Installed", progress=100)
 
     monkeypatch.setattr(strata, "_install", fake_install)
