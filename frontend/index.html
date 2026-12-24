@@ -1110,6 +1110,20 @@
                   <input type="number" id="max-auto-restarts" min="0" max="20" step="1" value="3" inputmode="numeric" />
                   <span class="hint">The counter resets once a server has stayed healthy for 5 minutes.</span>
                 </label>
+                <div class="setting-row">
+                  <div>
+                    <strong>Keep KV cache across restarts</strong>
+                    <p>Off by default. llama.cpp servers only. Chats are stored on disk in the save folder. Vision / mmproj and sliding-window models are skipped. Changing this needs a server restart.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-kv-cache" role="switch" aria-checked="false">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field"><span>KV cache folder</span><input type="text" id="kv-cache-dir" maxlength="4096" placeholder="data/kv-cache" /></label>
+                <label class="field field-compact"><span>KV cache file limit</span><input type="number" id="kv-cache-max-files" min="1" max="10000" value="32" /></label>
+                <label class="field field-compact"><span>KV cache size limit (MiB)</span><input type="number" id="kv-cache-max-mb" min="1" value="2048" /></label>
+                <label class="field field-compact"><span>Save after idle (seconds)</span><input type="number" id="kv-cache-idle" min="1" max="3600" value="8" /></label>
+                <div class="btn-row"><button type="button" class="btn btn-ghost" id="kv-cache-clear">Clear KV cache</button> <span class="hint" id="kv-cache-space">0 B used</span></div>
               </article>
             </div>
             <div class="settings-grid" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-panel="security" hidden>

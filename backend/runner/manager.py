@@ -1334,6 +1334,14 @@ def _plugin_event(event: str, payload: dict[str, Any]) -> None:
 
 @router.post("/api/servers/{server_id}/stop")
 async def stop_server(server_id: str) -> dict:
+    runtime = get_runtime(server_id)
+    if runtime is not None:
+        try:
+            from backend.kv_cache import save_runtime
+
+            await save_runtime(runtime)
+        except Exception:  # noqa: BLE001
+            pass
     return await stop_runtime(server_id, user=True)
 
 
@@ -1449,6 +1457,12 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
             total = len(_RUNTIMES)
     if total <= 1:
         raise _http_error(400, "You can't delete the last remaining server. Add another server first.")
+    try:
+        from backend.kv_cache import drop_server
+
+        drop_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     _delete_persisted(server_id)
     if runtime is None:
         return {"ok": True, "removed": False, "id": server_id}

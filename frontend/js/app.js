@@ -382,7 +382,27 @@ function applySettings(payload) {
   refreshSupervisionUi();
 }
 
+async function refreshKvCacheUi() {
+  try {
+    const st = await api("/api/kv-cache");
+    setSwitch("toggle-kv-cache", Boolean(st.enabled));
+    const dir = document.getElementById("kv-cache-dir");
+    if (dir && document.activeElement !== dir) dir.value = st.dir || "";
+    const files = document.getElementById("kv-cache-max-files");
+    if (files && document.activeElement !== files) files.value = String(st.max_files || 32);
+    const mb = document.getElementById("kv-cache-max-mb");
+    if (mb && document.activeElement !== mb) mb.value = String(st.max_mb || 2048);
+    const idle = document.getElementById("kv-cache-idle");
+    if (idle && document.activeElement !== idle) idle.value = String(st.idle_seconds || 8);
+    const space = document.getElementById("kv-cache-space");
+    if (space) space.textContent = `${Math.round((st.bytes || 0) / 1024)} KiB used. ${st.skipped || ""}`;
+  } catch {
+    /* settings card may load before sign-in */
+  }
+}
+
 function refreshSupervisionUi() {
+  refreshKvCacheUi();
   setSwitch("toggle-auto-restore", appSettings.auto_restore_enabled !== false);
   setSwitch("toggle-auto-restart", appSettings.auto_restart_enabled !== false);
   setSwitch("toggle-radar-predownload", appSettings.radar_predownload_enabled !== false);
@@ -9533,6 +9553,42 @@ function init() {
     else paintIdleCharts();
   });
 
+  document.getElementById("toggle-kv-cache")?.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const on = document.getElementById("toggle-kv-cache")?.getAttribute("aria-checked") !== "true";
+    try {
+      await api("/api/kv-cache", { method: "POST", body: JSON.stringify({ enabled: on }) });
+      showToast(on ? "KV cache on. Restart llama.cpp servers to apply." : "KV cache off. Restart llama.cpp servers to apply.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not update the KV cache setting.", "error");
+    }
+  });
+  ["kv-cache-dir", "kv-cache-max-files", "kv-cache-max-mb", "kv-cache-idle"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", async (event) => {
+      const body = {
+        dir: document.getElementById("kv-cache-dir")?.value || "",
+        max_files: Number(document.getElementById("kv-cache-max-files")?.value) || 32,
+        max_mb: Number(document.getElementById("kv-cache-max-mb")?.value) || 2048,
+        idle_seconds: Number(document.getElementById("kv-cache-idle")?.value) || 8,
+      };
+      try {
+        await api("/api/kv-cache", { method: "POST", body: JSON.stringify(body) });
+        refreshKvCacheUi();
+      } catch (error) {
+        showToast(error.message || "Could not save KV cache settings.", "error");
+      }
+    });
+  });
+  document.getElementById("kv-cache-clear")?.addEventListener("click", async () => {
+    try {
+      await api("/api/kv-cache/clear", { method: "POST" });
+      showToast("KV cache cleared.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not clear the KV cache.", "error");
+    }
+  });
   document.getElementById("toggle-unified-router")?.addEventListener("click", (event) => {
     event.preventDefault();
     const want = !appSettings.unified_router_enabled;

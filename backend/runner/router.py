@@ -179,6 +179,29 @@ def _bind_upstream(req, client, response=None):
         inflight.bind_http(req, client, response)
 
 
+_kv_session: contextvars.ContextVar[str] = contextvars.ContextVar("anvil_kv_session", default="")
+
+
+async def _save_kv_later(runtime) -> None:
+    session = _kv_session.get()
+    if not session:
+        return
+    try:
+        from backend.kv_cache import save_runtime
+
+        await save_runtime(runtime, session)
+    except Exception:  # noqa: BLE001
+        return
+
+
+async def _relay_and_save(runtime, client, response, req, body, request):
+    try:
+        async for chunk in _relay(runtime, client, response, req):
+            yield chunk
+    finally:
+        await _save_kv_later(runtime)
+
+
 async def _relay(runtime, client, response, req=None):
     tracker = throughput.StreamTracker(runtime.id, emulated=False, client=getattr(req, "client", "") or "")
     try:
@@ -211,7 +234,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         except HTTPException:
             inflight.finish(req)
             raise
-        return StreamingResponse(_relay(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream")
+        return StreamingResponse(_relay_and_save(runtime, client, response, req, body, request), media_type=response.headers.get("content-type") or "text/event-stream")
 
     try:
         started = time.perf_counter()
@@ -227,6 +250,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             data = response.json()
             throughput.record_from_response(runtime.id, data, time.perf_counter() - started, client=getattr(req, "client", "") or "")
             inflight.set_tokens(req, int(((data.get("usage") or {}) if isinstance(data, dict) else {}).get("completion_tokens") or 0))
+            await _save_kv_later(runtime)
             return JSONResponse(data, status_code=response.status_code)
     except HTTPException:
         raise
@@ -452,6 +476,16 @@ async def _route(request: Request, kind: str):
         return StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream")
     runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
     runtime = runtime or resolve_runtime(model)
+    if kind == "chat":
+        try:
+            from backend.kv_cache import restore_for_request
+            from backend.session_key import request_user, session_key
+
+            key = session_key(headers=request.headers, body=body, user=request_user(request))
+            _kv_session.set(key)
+            body = await restore_for_request(runtime, body, key)
+        except Exception:  # noqa: BLE001
+            pass
     if getattr(runtime, "status", "") == "unloaded":
         from backend.runner.idle import ensure_loaded
 

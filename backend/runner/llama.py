@@ -354,6 +354,12 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
 
         command.extend(rpc_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
+    try:
+        from backend.kv_cache import launch_args
+
+        command.extend(launch_args(runtime))
+    except Exception:  # noqa: BLE001
+        pass
     return command
 
 
