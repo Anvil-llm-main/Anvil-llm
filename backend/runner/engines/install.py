@@ -129,6 +129,7 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
     )
     assert proc.stdout is not None
     useful = ""
+    fallback = ""
     try:
         while True:
             line = await proc.stdout.readline()
@@ -139,9 +140,10 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
             match = re.search(r"\[\s*(\d+)%\]", text)
             if match:
                 job["progress"] = max(int(job.get("progress") or 0), min(95, int(match.group(1))))
-            low = text.lower()
-            if not useful and "error" in low:
-                useful = text[:300]
+            if not useful:
+                useful = _error_line(text)
+            if not fallback:
+                fallback = _make_failure_line(text)
         code = await proc.wait()
     except asyncio.CancelledError:
         await _kill_group(proc)
@@ -150,7 +152,28 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
         await _kill_group(proc)
         raise
     if code:
-        raise RuntimeError(useful or f"{cmd[0]} failed with code {code}")
+        raise RuntimeError(useful or fallback or f"{cmd[0]} failed with code {code}")
+
+
+def _progress_line(text: str) -> bool:
+    import re
+
+    return bool(re.match(r"\[\s*\d+%\]\s+(Building|Linking|Built target)\b", text))
+
+
+def _error_line(text: str) -> str:
+    if _progress_line(text):
+        return ""
+    low = text.lower()
+    if "error:" in low or "fatal error" in low or "cmake error" in low:
+        return text[:300]
+    return ""
+
+
+def _make_failure_line(text: str) -> str:
+    if _progress_line(text) or "*** [" not in text:
+        return ""
+    return text[:300]
 
 
 def wipe(path: Path) -> None:

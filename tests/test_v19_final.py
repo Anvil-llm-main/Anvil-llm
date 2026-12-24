@@ -218,11 +218,17 @@ def test_failed_command_keeps_first_error_from_full_output():
 
     async def run():
         job = {"log": [], "progress": 0}
-        script = "for i in $(seq 1 350); do echo line $i; done; echo 'src/inkling2/cuda/ink_cuda_backend.cu(1): error: identifier missing'; exit 2"
+        script = (
+            "for i in $(seq 1 350); do echo line $i; done; "
+            "echo '[ 12%] Building C object CMakeFiles/zstd-dec.dir/common/error_private.c.o'; "
+            "echo 'error: identifier \"x\" is undefined'; "
+            "echo 'make[2]: *** [CMakeFiles/strata.dir/build.make:76: strata] Error 1'; "
+            "exit 2"
+        )
         try:
             await install.run_logged(["bash", "-lc", script], job)
         except RuntimeError as exc:
-            assert "error: identifier missing" in str(exc)
+            assert str(exc) == 'error: identifier "x" is undefined'
             return
         raise AssertionError("build failure was not reported")
 

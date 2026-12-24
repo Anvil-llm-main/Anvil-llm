@@ -959,7 +959,7 @@ def status() -> dict:
 @router.post("/install")
 async def start_install(source_build: bool = False, latest: bool = False) -> dict:
     global _TASK
-    if _JOB.get("state") == "running":
+    if _JOB.get("state") == "running" or (_TASK is not None and not _TASK.done()):
         raise HTTPException(status_code=409, detail="A Strata install or build is already running.")
     busy = _engine_busy("strata")
     if busy:
