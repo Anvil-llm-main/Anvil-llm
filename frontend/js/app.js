@@ -218,6 +218,7 @@ function applyLicense(payload) {
     licence: payload.licence || null,
     badge: payload.badge || (payload.tier === "pro" ? "PRO" : "FREE"),
     notice: payload.notice || null,
+    ever_licensed: Boolean(payload.ever_licensed),
   };
   document.documentElement.dataset.tier = license.tier;
   const badge = document.getElementById("tier-badge");
