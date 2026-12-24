@@ -184,6 +184,51 @@ def test_cancel_kills_child_process():
     asyncio.run(run())
 
 
+def test_build_compiles_only_the_strata_target(tmp_path, monkeypatch):
+    import asyncio
+
+    seen = []
+
+    async def fake_logged(cmd, job, cwd=None):
+        seen.append(list(cmd))
+        if "--build" in cmd:
+            binary = tmp_path / "build" / "v1-q4_lite" / "strata"
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_text("#!/bin/sh\necho strata\n", encoding="utf-8")
+            binary.chmod(0o755)
+
+    monkeypatch.setattr(strata, "root", lambda: tmp_path)
+    monkeypatch.setattr(strata, "missing_build_tools", lambda: [])
+    monkeypatch.setattr(strata, "cpu_floor", lambda features=None: "avx")
+    monkeypatch.setattr(strata, "cuda_archs", lambda gpus=None: ["75"])
+    monkeypatch.setattr(strata.install, "run_logged", fake_logged)
+    src = tmp_path / "src" / "v1" / "engine"
+    src.mkdir(parents=True)
+    (src / "CMakeLists.txt").write_text("project(strata)\n", encoding="utf-8")
+    asyncio.run(strata._build_engine("v1", "q4_lite", tmp_path / "versions" / "v1"))
+    build_cmd = next(cmd for cmd in seen if "--build" in cmd)
+    assert "--target" in build_cmd
+    assert build_cmd[build_cmd.index("--target") + 1] == "strata"
+
+
+def test_failed_command_keeps_first_error_from_full_output():
+    import asyncio
+
+    from backend.runner.engines import install
+
+    async def run():
+        job = {"log": [], "progress": 0}
+        script = "for i in $(seq 1 350); do echo line $i; done; echo 'src/inkling2/cuda/ink_cuda_backend.cu(1): error: identifier missing'; exit 2"
+        try:
+            await install.run_logged(["bash", "-lc", script], job)
+        except RuntimeError as exc:
+            assert "error: identifier missing" in str(exc)
+            return
+        raise AssertionError("build failure was not reported")
+
+    asyncio.run(run())
+
+
 def test_geometry_and_gpu_number():
     from backend.runner.llama import _gpu_number
 

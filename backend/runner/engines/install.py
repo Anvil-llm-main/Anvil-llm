@@ -140,7 +140,7 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
             if match:
                 job["progress"] = max(int(job.get("progress") or 0), min(95, int(match.group(1))))
             low = text.lower()
-            if not useful and ("error" in low or low.startswith("cmake error") or "cmake error" in low):
+            if not useful and "error" in low:
                 useful = text[:300]
         code = await proc.wait()
     except asyncio.CancelledError:

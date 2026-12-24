@@ -856,7 +856,7 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     await install.run_logged(["cmake", "-S", str(engine), "-B", str(build), *cmake_args(floor, archs, geometry)], _JOB)
     jobs = str(build_jobs())
     _JOB.update(stage="Compiling", progress=10)
-    await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs], _JOB)
+    await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs, "--target", "strata"], _JOB)
     binary = build / "strata"
     if not binary.is_file():
         binary = next((p for p in build.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
