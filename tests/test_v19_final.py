@@ -34,7 +34,7 @@ def test_strata_cpu_choices(monkeypatch):
 
 def test_missing_nvcc_and_cmake_args(monkeypatch):
     monkeypatch.setattr(strata.shutil, "which", lambda name: None if name == "nvcc" else "/usr/bin/" + name)
-    assert "nvidia-cuda-toolkit" in strata.missing_build_tools()
+    assert "nvidia-cuda-toolkit" not in strata.missing_build_tools()
     args = strata.cmake_args("avx", ["75"], "q4_lite")
     assert "-DSTRATA_GEOMETRY=q4_lite" in args
     assert "-DSTRATA_ISA_FLOOR=avx" in args
@@ -189,7 +189,7 @@ def test_build_compiles_only_the_strata_target(tmp_path, monkeypatch):
 
     seen = []
 
-    async def fake_logged(cmd, job, cwd=None):
+    async def fake_logged(cmd, job, cwd=None, env=None):
         seen.append(list(cmd))
         if "--build" in cmd:
             binary = tmp_path / "build" / "v1-q4_lite" / "strata"
@@ -202,6 +202,13 @@ def test_build_compiles_only_the_strata_target(tmp_path, monkeypatch):
     monkeypatch.setattr(strata, "cpu_floor", lambda features=None: "avx")
     monkeypatch.setattr(strata, "cuda_archs", lambda gpus=None: ["75"])
     monkeypatch.setattr(strata.install, "run_logged", fake_logged)
+
+    async def fake_cuda(root, job, driver, sm120):
+        return tmp_path / "nvcc"
+
+    monkeypatch.setattr(strata.strata_cuda, "ensure_cuda_tools", fake_cuda)
+    monkeypatch.setattr(strata.host, "nvidia_gpus", lambda: [])
+    monkeypatch.setattr(strata.host, "driver_major", lambda gpus=None: 580)
     src = tmp_path / "src" / "v1" / "engine"
     src.mkdir(parents=True)
     (src / "CMakeLists.txt").write_text("project(strata)\n", encoding="utf-8")
@@ -233,6 +240,73 @@ def test_failed_command_keeps_first_error_from_full_output():
         raise AssertionError("build failure was not reported")
 
     asyncio.run(run())
+
+
+def test_cuda_compiler_choice_and_tools_note(tmp_path, monkeypatch):
+    from backend.runner import strata_cuda
+
+    assert strata_cuda.parse_nvcc_version("Cuda compilation tools, release 12.0, V12.0.140") == (12, 0, 140)
+    assert not strata_cuda.nvcc_usable((12, 0, 140), 580, False)
+    assert strata_cuda.nvcc_usable((12, 9, 1), 550, False)
+    assert not strata_cuda.nvcc_usable((13, 0, 2), 550, False)
+    assert strata_cuda.nvcc_usable((13, 0, 2), 580, False)
+    assert not strata_cuda.nvcc_usable((13, 2, 1), 580, True)
+    assert strata_cuda.nvcc_usable((13, 2, 86), 580, True)
+    assert strata_cuda.download_version(580) == "13.0.2"
+    assert strata_cuda.download_version(550) == "12.9.1"
+
+    versions = {
+        str(tmp_path / "old" / "nvcc"): "release 12.0, V12.0.140",
+        str(tmp_path / "mid" / "nvcc"): "release 12.9, V12.9.86",
+        str(tmp_path / "new" / "nvcc"): "release 13.0, V13.0.88",
+    }
+    for path in versions:
+        Path(path).parent.mkdir(parents=True)
+        Path(path).write_text("", encoding="utf-8")
+    monkeypatch.setattr(strata_cuda, "candidate_nvccs", lambda _root: [Path(path) for path in versions])
+    monkeypatch.setattr(strata_cuda, "_nvcc_version", lambda path: strata_cuda.parse_nvcc_version(versions[str(path)]))
+    assert strata_cuda.find_cuda_compiler(tmp_path, 580, False) == tmp_path / "new" / "nvcc"
+    assert strata_cuda.find_cuda_compiler(tmp_path, 550, False) == tmp_path / "mid" / "nvcc"
+
+    gpus = [{"name": "T4", "compute_cap": 7.5, "driver": "580.0"}]
+    monkeypatch.setattr(strata, "root", lambda: tmp_path)
+    monkeypatch.setattr(strata.host, "nvidia_gpus", lambda: gpus)
+    monkeypatch.setattr(strata.host, "system", lambda: "Linux")
+    monkeypatch.setattr(strata.host, "linux_asset_arch", lambda: "linux-x86_64")
+    monkeypatch.setattr(strata.host, "driver_major", lambda _gpus: 580)
+    monkeypatch.setattr(strata.host, "disk_free_bytes", lambda _path: 20_000_000_000)
+    monkeypatch.setattr(strata.host, "cpu_features", lambda: {"avx", "f16c"})
+    monkeypatch.setattr(strata, "find_binary", lambda: None)
+    monkeypatch.setattr(strata, "missing_build_tools", lambda: [])
+    monkeypatch.setattr(strata.strata_cuda, "find_cuda_compiler", lambda *_args: None)
+    req = strata.requirements()
+    assert req["cuda_tools_note"] == strata_cuda.DOWNLOAD_NOTE
+    assert strata_cuda.DOWNLOAD_NOTE in req["engine_reason"]
+    assert req["disk_needed_bytes"] >= 4_000_000_000 + strata_cuda.TOOLS_DISK_BYTES
+
+
+def test_cuda_redist_unpack_strips_and_merges(tmp_path):
+    import io
+    import tarfile
+
+    from backend.runner import strata_cuda
+
+    def archive(name, files):
+        path = tmp_path / name
+        with tarfile.open(path, "w:xz") as tar:
+            for rel, data in files.items():
+                info = tarfile.TarInfo(f"pkg-root/{rel}")
+                payload = data.encode()
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+        return path
+
+    dest = tmp_path / "cuda"
+    strata_cuda.unpack_component(archive("nvcc.tar.xz", {"bin/nvcc": "compiler"}), dest)
+    strata_cuda.unpack_component(archive("cudart.tar.xz", {"lib/libcudart.so.13": "runtime"}), dest)
+    assert (dest / "bin" / "nvcc").read_text(encoding="utf-8") == "compiler"
+    assert (dest / "lib" / "libcudart.so.13").read_text(encoding="utf-8") == "runtime"
+    assert not (dest / "pkg-root").exists()
 
 
 def test_geometry_and_gpu_number():

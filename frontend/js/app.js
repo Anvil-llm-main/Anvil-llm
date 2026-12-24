@@ -7911,6 +7911,9 @@ function bindSpeedControls(panel, server) {
         if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
         if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
         if (isStrata && st.prepare_again) engineHint.textContent = `${engineHint.textContent} ${st.prepare_again}`.trim();
+        if (isStrata && st.cuda_tools_note && (st.engine_choice === "build" || advancedVisible)) {
+          engineHint.textContent = `${engineHint.textContent} ${st.cuda_tools_note}`.trim();
+        }
         const logEl = panel.querySelector("#instance-engine-log");
         if (logEl) {
           logEl.hidden = !(job.log || []).length;

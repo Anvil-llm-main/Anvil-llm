@@ -118,12 +118,12 @@ async def _kill_group(proc: asyncio.subprocess.Process) -> None:
         return
 
 
-async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = None) -> None:
+async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
     import re
 
     log_line(job, " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=str(cwd) if cwd else None,
+        *cmd, cwd=str(cwd) if cwd else None, env=env,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         start_new_session=True,
     )

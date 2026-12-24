@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException
 
 from backend.config import DATA_DIR
 from backend.runner.engines import host, install
+from backend.runner import strata_cuda
 
 REPO = "Niko1221/Strata"
 LICENCE = "MIT"
@@ -97,8 +98,6 @@ def missing_build_tools() -> list[str]:
         missing.append("cmake")
     if not (shutil.which("g++") or shutil.which("c++")):
         missing.append("g++")
-    if not shutil.which("nvcc"):
-        missing.append("nvidia-cuda-toolkit")
     if not shutil.which("git"):
         missing.append("git")
     return missing
@@ -218,6 +217,12 @@ def requirements() -> dict[str, Any]:
     can_build = host.system() == "Linux" and bool(gpus) and floor != "unsupported" and not tools
     binary = find_binary()
     disk_needed = 400_000_000 if choice != "build" else 4_000_000_000
+    cuda_note = ""
+    if can_build and _cuda_download_needed(gpus):
+        cuda_note = strata_cuda.DOWNLOAD_NOTE
+        disk_needed += strata_cuda.TOOLS_DISK_BYTES
+        if choice == "build":
+            reason = f"{reason} {cuda_note}".strip()
     return {
         "ok": not problems,
         "can_install": not install_problems,
@@ -234,6 +239,7 @@ def requirements() -> dict[str, Any]:
         "source_build": can_build,
         "engine_choice": choice,
         "engine_reason": reason,
+        "cuda_tools_note": cuda_note,
         "isa_floor": floor,
         "cuda_archs": archs,
         "missing_tools": tools,
@@ -251,6 +257,24 @@ def requirements() -> dict[str, Any]:
         ),
         "previous_version": (root() / "PREVIOUS").read_text(encoding="utf-8").strip() if (root() / "PREVIOUS").is_file() else "",
     }
+
+
+def _sm120(gpus: list[dict[str, Any]] | None = None) -> bool:
+    cards = gpus if gpus is not None else host.nvidia_gpus()
+    for card in cards:
+        try:
+            if float(card.get("compute_cap") or 0) >= 12.0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def _cuda_download_needed(gpus: list[dict[str, Any]] | None = None) -> bool:
+    cards = gpus if gpus is not None else host.nvidia_gpus()
+    if not cards or host.linux_asset_arch() != "linux-x86_64":
+        return False
+    return strata_cuda.find_cuda_compiler(root(), host.driver_major(cards), _sm120(cards)) is None
 
 
 def pack_usage() -> dict[str, Any]:
@@ -852,26 +876,33 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     build.mkdir(parents=True, exist_ok=True)
     floor = cpu_floor()
     archs = cuda_archs()
+    gpus = host.nvidia_gpus()
+    nvcc = await strata_cuda.ensure_cuda_tools(root(), _JOB, host.driver_major(gpus), _sm120(gpus))
+    args = cmake_args(floor, archs, geometry)
+    args.append(f"-DCMAKE_CUDA_COMPILER={nvcc}")
+    tools = nvcc.parent.parent
+    owned = tools.parent == root() and tools.name.startswith("cuda-")
+    if owned:
+        libs = strata_cuda.lib_dirs(tools)
+        if libs:
+            joined = ";".join(libs)
+            args.append(f"-DCMAKE_BUILD_RPATH={joined}")
+            args.append(f"-DCMAKE_INSTALL_RPATH={joined}")
+    env = os.environ.copy()
+    env["PATH"] = str(nvcc.parent) + os.pathsep + env.get("PATH", "")
+    env["CUDACXX"] = str(nvcc)
     _JOB.update(stage="Configuring", progress=5)
-    await install.run_logged(["cmake", "-S", str(engine), "-B", str(build), *cmake_args(floor, archs, geometry)], _JOB)
+    await install.run_logged(["cmake", "-S", str(engine), "-B", str(build), *args], _JOB, env=env)
     jobs = str(build_jobs())
     _JOB.update(stage="Compiling", progress=10)
-    await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs, "--target", "strata"], _JOB)
+    await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs, "--target", "strata"], _JOB, env=env)
     binary = build / "strata"
     if not binary.is_file():
         binary = next((p for p in build.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
     if not binary:
         raise RuntimeError("The Strata build finished but no strata engine was found.")
     _JOB.update(stage="Checking", progress=96)
-    probe = await asyncio.create_subprocess_exec(str(binary), "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    try:
-        out, _ = await asyncio.wait_for(probe.communicate(), timeout=30)
-    except asyncio.TimeoutError:
-        probe.kill()
-        await probe.wait()
-        raise RuntimeError("The built Strata engine did not answer --version within 30 seconds.")
-    if probe.returncode != 0:
-        raise RuntimeError("The built Strata engine did not start on this CPU.")
+    await _probe_engine(binary)
     parent = dest_parent or (root() / "versions" / tag)
     dest = parent / "built" / geometry
     staging_dest = parent / "built" / f".staging-{geometry}"
@@ -880,12 +911,15 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     target = staging_dest / "strata"
     shutil.copy2(binary, target)
     os.chmod(target, 0o755)
+    await _probe_engine(target)
     record = {
         "tag": tag,
         "isa_floor": floor,
         "cuda_archs": archs,
         "geometry": geometry,
         "built_at": time.time(),
+        "cuda_compiler": str(nvcc),
+        "cuda_tools": str(tools) if owned else "",
     }
     (staging_dest / "build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     if dest.exists():
@@ -893,6 +927,18 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     staging_dest.rename(dest)
     install.wipe(build)
     return dest / "strata"
+
+
+async def _probe_engine(binary: Path) -> None:
+    probe = await asyncio.create_subprocess_exec(str(binary), "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        await asyncio.wait_for(probe.communicate(), timeout=30)
+    except asyncio.TimeoutError:
+        probe.kill()
+        await probe.wait()
+        raise RuntimeError("The built Strata engine did not answer --version within 30 seconds.")
+    if probe.returncode != 0:
+        raise RuntimeError("The built Strata engine did not start on this CPU.")
 
 
 def _verify_binary(version_dir: Path) -> Path:
