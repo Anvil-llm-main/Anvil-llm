@@ -194,7 +194,7 @@ async def _save_kv_later(runtime) -> None:
         return
 
 
-async def _relay_and_save(runtime, client, response, req, body, request):
+async def _relay_and_save(runtime, client, response, req):
     try:
         async for chunk in _relay(runtime, client, response, req):
             yield chunk
@@ -239,7 +239,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         except HTTPException:
             inflight.finish(req)
             raise
-        return StreamingResponse(_relay_and_save(runtime, client, response, req, body, request), media_type=response.headers.get("content-type") or "text/event-stream")
+        return StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream")
 
     try:
         started = time.perf_counter()
