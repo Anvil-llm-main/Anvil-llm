@@ -152,6 +152,7 @@ def requirements() -> dict:
         "asset": suffix or "",
         "installed": bool(binary),
         "version": current_dir().name if current_dir() else "",
+        "previous_version": (root() / "previous").read_text().strip() if (root() / "previous").is_file() else "",
         "venv": bool(_venv(binary)),
         "job": public_job(),
         "repo": f"https://github.com/{REPO}",
@@ -242,14 +243,16 @@ async def _install() -> None:
         if not suffix:
             raise RuntimeError("No Basalt release archive for this platform.")
         async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
-            rel = (await client.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"Accept": "application/vnd.github+json"})).json()
+            from backend.updater.anvil import _headers
+
+            rel = (await client.get(f"https://api.github.com/repos/{REPO}/releases/latest", headers=_headers())).json()
             tag = str(rel.get("tag_name") or "")
             if not re.fullmatch(r"v?[0-9][0-9A-Za-z._-]{0,40}", tag):
                 raise RuntimeError("Could not read the latest Basalt release.")
             asset = next((a for a in rel.get("assets") or [] if str(a.get("name", "")).endswith(f"{suffix}.tar.gz")), None)
             if not asset:
                 raise RuntimeError(f"Release {tag} has no {suffix} archive.")
-            dest = root() / tag
+            dest = root() / f".staging-{tag}"
             tmp = root() / f".{tag}.tar.gz"
             root().mkdir(parents=True, exist_ok=True)
             _JOB.update(stage=f"Downloading {asset['name']}", version=tag)
@@ -280,7 +283,22 @@ async def _install() -> None:
             venv = base / ".venv"
             await _run([py, "-m", "venv", str(venv)])
             await _run([str(venv / "bin" / "python"), "-m", "pip", "install", "-q", "-r", str(req)])
-        (root() / "current").write_text(tag)
+        from backend.runner.engines.versions import activate_dir, keep_current_and_previous, read_marker, write_marker
+
+        if not find_in(dest):
+            raise RuntimeError("The Basalt archive has no basalt binary.")
+        current = read_marker(root() / "current")
+        activate_dir(dest, root() / tag)
+        previous = read_marker(root() / "previous")
+        if current and current != tag:
+            previous = current
+            write_marker(root() / "previous", previous)
+        write_marker(root() / "current", tag)
+        for child in list(root().iterdir()):
+            if child.is_dir() and child.name not in {tag, previous} and re.fullmatch(r"v?[0-9][0-9A-Za-z._-]{0,40}", child.name):
+                shutil.rmtree(child, ignore_errors=True)
+            elif child.name.startswith(".staging-"):
+                shutil.rmtree(child, ignore_errors=True)
         _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
     except Exception as exc:  # noqa: BLE001
         _JOB.update(state="error", error=str(exc)[:400], finished_at=time.time())
@@ -299,10 +317,42 @@ def status() -> dict:
     return requirements()
 
 
+def find_in(folder: Path) -> Path | None:
+    for candidate in (folder / "bin" / "basalt", *folder.glob("*/bin/basalt")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _busy() -> str:
+    from backend.runner.manager import running_servers
+
+    if _JOB.get("state") == "running":
+        return "A Basalt install is already running."
+    for item in running_servers():
+        if str((item.config or {}).get("engine") or "") == "basalt" and item.status in {"running", "starting", "loading"}:
+            return f"{item.name or item.id} is using basalt. Stop it first."
+    return ""
+
+
+def rollback_version() -> str:
+    from backend.runner.engines.versions import read_marker, write_marker
+
+    previous = read_marker(root() / "previous")
+    current = read_marker(root() / "current")
+    if not previous or not (root() / previous).is_dir():
+        raise RuntimeError("No previous Basalt version is kept.")
+    write_marker(root() / "current", previous)
+    if current:
+        write_marker(root() / "previous", current)
+    return previous
+
+
 @router.post("/install")
 async def install(force: bool = False) -> dict:
-    if _JOB.get("state") == "running":
-        raise HTTPException(status_code=409, detail="A Basalt install is already running.")
+    busy = _busy()
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
     req = requirements()
     if not req["ok"] and not force:
         raise HTTPException(status_code=400, detail="This host cannot run Basalt: " + " ".join(req["problems"]))

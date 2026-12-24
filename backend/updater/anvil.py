@@ -42,6 +42,9 @@ SCHEDULE_DEFAULTS = {
     "auto_update_llama": "true",
     "auto_update_anvil": "true",
     "auto_update_radar": "true",
+    "auto_update_strata": "false",
+    "auto_update_qengine": "false",
+    "auto_update_basalt": "false",
 }
 SCHEDULER_INTERVAL = 30.0
 BACKGROUND_CHECK_SECONDS = 12 * 60 * 60
@@ -436,6 +439,12 @@ def notices(status: dict[str, Any] | None = None) -> list[dict[str, Any]]:
             out.append(radar_notice)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from backend.updater import engines
+
+        out.extend(engines.notices())
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -457,6 +466,9 @@ def get_schedule() -> dict[str, Any]:
         "llama": config._as_bool(get("auto_update_llama"), True),
         "anvil": config._as_bool(get("auto_update_anvil"), True),
         "radar": config._as_bool(get("auto_update_radar"), True),
+        "strata": config._as_bool(get("auto_update_strata"), False),
+        "qengine": config._as_bool(get("auto_update_qengine"), False),
+        "basalt": config._as_bool(get("auto_update_basalt"), False),
         "last_run": config.get_setting("auto_update_last_run", "") or None,
         "last_result": last,
         "timezone": time.strftime("%Z") or "local",
@@ -471,6 +483,9 @@ class ScheduleBody(BaseModel):
     llama: bool | None = None
     anvil: bool | None = None
     radar: bool | None = None
+    strata: bool | None = None
+    qengine: bool | None = None
+    basalt: bool | None = None
 
 
 def set_schedule(body: ScheduleBody) -> dict[str, Any]:
@@ -483,7 +498,15 @@ def set_schedule(body: ScheduleBody) -> dict[str, Any]:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", body.time.strip()):
             raise ValueError("Time must be HH:MM (24-hour).")
         config.set_setting("auto_update_time", body.time.strip())
-    for key, value in (("auto_update_enabled", body.enabled), ("auto_update_llama", body.llama), ("auto_update_anvil", body.anvil), ("auto_update_radar", body.radar)):
+    for key, value in (
+        ("auto_update_enabled", body.enabled),
+        ("auto_update_llama", body.llama),
+        ("auto_update_anvil", body.anvil),
+        ("auto_update_radar", body.radar),
+        ("auto_update_strata", body.strata),
+        ("auto_update_qengine", body.qengine),
+        ("auto_update_basalt", body.basalt),
+    ):
         if value is not None:
             config.set_setting(key, "true" if value else "false")
     return get_schedule()
@@ -1037,7 +1060,7 @@ async def run_auto_update(*, now: datetime | None = None) -> dict[str, Any]:
     schedule = get_schedule()
     stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M")
     config.set_setting("auto_update_last_run", stamp)
-    result: dict[str, Any] = {"ran_at": stamp, "llama": None, "radar": None, "anvil": None}
+    result: dict[str, Any] = {"ran_at": stamp, "llama": None, "radar": None, "anvil": None, "strata": None, "qengine": None, "basalt": None}
     snapshot = snapshot_db("pre-auto-update")
     result["db_snapshot"] = str(snapshot) if snapshot else None
     if schedule["llama"]:
@@ -1068,6 +1091,32 @@ async def run_auto_update(*, now: datetime | None = None) -> dict[str, Any]:
             result["radar"] = f"failed: {exc.detail}"
         except Exception as exc:  # noqa: BLE001
             result["radar"] = f"failed: {exc}"
+    try:
+        from backend.updater import engines
+
+        await engines.check_installed()
+        for name in engines.ENGINES:
+            if not schedule.get(name):
+                continue
+            row = engines.engine_status(name)
+            if row is None:
+                result[name] = "not installed"
+                continue
+            try:
+                engines._refuse_if_busy(name)
+            except HTTPException as exc:
+                result[name] = f"skipped: {exc.detail}"
+                continue
+            if not row.get("can_update"):
+                result[name] = "skipped: " + (" ".join(row.get("problems") or []) or "host cannot run it")
+                continue
+            if row.get("update_available"):
+                await engines.apply_engine(name)
+                result[name] = f"started update to {row.get('latest')}"
+            else:
+                result[name] = "up to date"
+    except Exception as exc:  # noqa: BLE001
+        result["engines"] = f"failed: {exc}"
     if schedule["anvil"]:
         try:
             info = await check_anvil()
@@ -1147,6 +1196,7 @@ def updates_overview() -> dict:
         "llama_update": llama_update_info(status),
         "anvil": anvil_status(),
         "radar": _radar_status(),
+        "engines": _engine_rows(),
         "schedule": get_schedule(),
         "notices": notices(status),
         "channels": _channels(),
@@ -1169,6 +1219,15 @@ def channels_set(body: ChannelsBodyRef) -> dict:
     from backend.updater import channels
 
     return channels.set_channels(body)
+
+
+def _engine_rows() -> list[dict[str, Any]]:
+    try:
+        from backend.updater import engines
+
+        return engines.overview()
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _radar_status() -> dict[str, Any] | None:
@@ -1197,6 +1256,12 @@ async def updates_check_all() -> dict:
         from backend.updater import radar
 
         await radar.check()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from backend.updater import engines
+
+        await engines.check_installed()
     except Exception:  # noqa: BLE001
         pass
     payload = updates_overview()
@@ -1255,6 +1320,20 @@ def anvil_token_endpoint(body: TokenBody) -> dict:
 @router.post("/core/apply")
 async def core_apply_endpoint(body: ApplyBody | None = None) -> dict:
     return await apply_core(restart_servers=(body or ApplyBody()).restart_servers)
+
+
+@router.post("/engines/{name}/apply")
+async def engine_apply_endpoint(name: str) -> dict:
+    from backend.updater import engines
+
+    return await engines.apply_engine(name)
+
+
+@router.post("/engines/{name}/rollback")
+def engine_rollback_endpoint(name: str) -> dict:
+    from backend.updater import engines
+
+    return engines.rollback_engine(name)
 
 
 @router.get("/schedule")

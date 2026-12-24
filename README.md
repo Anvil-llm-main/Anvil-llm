@@ -49,7 +49,7 @@ See **[INSTALL.md](INSTALL.md)** for what the installer sets up, first-run steps
 - **Image, speech and embeddings:** image generation with stable-diffusion.cpp (including image servers, img2img, LoRAs and Flux / Qwen-Image component downloads), speech-to-text with whisper.cpp, text-to-speech with Piper or Kokoro, and embedding models.
 - **Plugins and tools:** install signed plugins from the catalogue or from a zip, manage them from the Plugins page, and connect MCP servers so their tools are offered to models through the `/v1` API.
 - **Cluster Control (Pro):** run one Anvil-LLM as a master and add Linux or Windows machines as workers that lend their CPU/GPU over llama.cpp RPC, with worker telemetry, automatic handling of workers that drop out, and workers that can host their own models.
-- **Updates:** in-app updates and rollback for Anvil-LLM and the llama.cpp core, with Stable and Beta channels, and running servers stay up across dashboard updates.
+- **Updates:** in-app updates and rollback for Anvil-LLM, the llama.cpp core, and each installed Strata, QEngine or Basalt engine. Check for Updates looks up GitHub releases for installed engines only. An engine update keeps the previous version for Roll back, and it is refused while a server using that engine is running. Scheduled engine updates are off by default.
 - **Security and admin:** sign-in, optional HTTPS, backup and restore, a First-Run Setup Wizard and Factory Reset.
 
 ### Free and Pro

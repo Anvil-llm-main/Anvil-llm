@@ -39,13 +39,27 @@ def root() -> Path:
     return Path(DATA_DIR) / "engines" / "qengine"
 
 
+def current_tag() -> str:
+    marker = root() / "current"
+    if marker.is_file():
+        return marker.read_text(encoding="utf-8").strip()
+    version = root() / "VERSION"
+    return version.read_text(encoding="utf-8").strip() if version.is_file() else ""
+
+
 def find_runner() -> Path | None:
     env = host.env_bin("ANVIL_QENGINE_BIN")
     if env:
         return env
-    for candidate in (root() / "server" / "run.sh", root() / "src" / "server" / "run.sh", *root().glob("**/server/run.sh")):
-        if candidate.is_file():
-            return candidate
+    tag = current_tag()
+    bases = []
+    if tag:
+        bases.append(root() / "versions" / tag)
+    bases.extend((root(), root() / "src"))
+    for base in bases:
+        for candidate in (base / "server" / "run.sh", base / "src" / "server" / "run.sh"):
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -64,7 +78,8 @@ def requirements() -> dict[str, Any]:
         "licence": LICENCE,
         "repo": f"https://github.com/{REPO}",
         "installed": bool(runner),
-        "version": (root() / "VERSION").read_text().strip() if (root() / "VERSION").is_file() else "",
+        "version": current_tag(),
+        "previous_version": (root() / "PREVIOUS").read_text(encoding="utf-8").strip() if (root() / "PREVIOUS").is_file() else "",
         "gpus": gpus,
         "disk_needed_bytes": 2_000_000_000,
         "disk_free_bytes": host.disk_free_bytes(root()),
@@ -204,9 +219,11 @@ async def _latest_tag() -> str:
     from backend.net_proxy import client_kwargs
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
+        from backend.updater.anvil import _headers
+
         resp = await client.get(
             f"https://api.github.com/repos/{REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
+            headers=_headers(),
         )
         if resp.status_code != 200:
             raise RuntimeError(f"GitHub release lookup failed ({resp.status_code}): {resp.text[:200]}")
@@ -223,7 +240,7 @@ def _busy() -> str:
         return "A QEngine install is already running."
     for item in running_servers():
         if str((item.config or {}).get("engine") or "") == "qengine" and item.status in {"running", "starting", "loading"}:
-            return "A QEngine server is running. Stop it first."
+            return f"{item.name or item.id} is using qengine. Stop it first."
     return ""
 
 
@@ -236,10 +253,13 @@ async def _install(source_build: bool = True) -> None:
         if not req["ok"]:
             raise RuntimeError(" ".join(req["problems"]))
         install.require_space(root(), int(req["disk_needed_bytes"]), _JOB)
-        src = root() / "src"
-        install.wipe(src)
+        from backend.runner.engines.versions import activate_dir, keep_current_and_previous, read_marker, write_marker
+
         root().mkdir(parents=True, exist_ok=True)
         tag = await _latest_tag()
+        staging = root() / "versions" / f".staging-{tag}"
+        install.wipe(staging)
+        src = staging / "src"
         await install.run_logged(["git", "clone", "--depth", "1", "--branch", tag, f"https://github.com/{REPO}.git", str(src)], _JOB)
         if not host.cuda_toolkit_present():
             install.log_line(_JOB, "CUDA toolkit (nvcc) was not found. A source build needs it.")
@@ -248,7 +268,23 @@ async def _install(source_build: bool = True) -> None:
         arch_flag = ";".join(str(a) for a in arches) or "86"
         await install.run_logged(["cmake", "-S", str(src), "-B", str(build), "-G", "Ninja", f"-DCMAKE_CUDA_ARCHITECTURES={arch_flag}"], _JOB)
         await install.run_logged(["cmake", "--build", str(build)], _JOB)
-        (root() / "VERSION").write_text("source")
+        if not (src / "server" / "run.sh").is_file():
+            raise RuntimeError("The QEngine build finished but server/run.sh was not found.")
+        current = read_marker(root() / "current") or read_marker(root() / "VERSION")
+        activate_dir(staging, root() / "versions" / tag)
+        previous = read_marker(root() / "PREVIOUS")
+        if current and current != tag and current != "source":
+            previous = current
+            write_marker(root() / "PREVIOUS", previous)
+        elif current == "source" and (root() / "src").is_dir():
+            legacy = root() / "versions" / "source"
+            if not legacy.exists():
+                (root() / "src").rename(legacy)
+            previous = "source"
+            write_marker(root() / "PREVIOUS", previous)
+        write_marker(root() / "current", tag)
+        write_marker(root() / "VERSION", tag)
+        keep_current_and_previous(root() / "versions", tag, previous)
         _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
     except Exception as exc:  # noqa: BLE001
         _JOB.update(state="error", error=str(exc)[:400], finished_at=time.time())
@@ -280,3 +316,19 @@ def uninstall() -> dict:
         raise HTTPException(status_code=409, detail=busy)
     install.wipe(root())
     return requirements()
+
+
+def rollback_version() -> str:
+    from backend.runner.engines.versions import read_marker, write_marker
+
+    previous = read_marker(root() / "PREVIOUS")
+    current = current_tag()
+    folder = root() / "versions" / previous
+    runner = next((path for path in (folder / "src" / "server" / "run.sh", folder / "server" / "run.sh") if path.is_file()), None)
+    if not previous or runner is None:
+        raise RuntimeError("No previous QEngine version is kept.")
+    write_marker(root() / "current", previous)
+    write_marker(root() / "VERSION", previous)
+    if current:
+        write_marker(root() / "PREVIOUS", current)
+    return previous

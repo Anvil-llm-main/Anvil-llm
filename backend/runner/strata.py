@@ -100,7 +100,12 @@ def requirements() -> dict[str, Any]:
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec"],
         "packs": pack_usage(),
-        "prepare_again": "Prepare needs running again for a saved config that does not name this model path.",
+        "prepare_again": (
+            "Prepare needs running again after this Strata update."
+            if (root() / "PREPARE_AGAIN").is_file()
+            else "Prepare needs running again for a saved config that does not name this model path."
+        ),
+        "previous_version": (root() / "PREVIOUS").read_text(encoding="utf-8").strip() if (root() / "PREVIOUS").is_file() else "",
     }
 
 
@@ -468,6 +473,7 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         if not cfg.get("exe"):
             raise RuntimeError("Strata's run config has no exe path.")
         _PREPARE.update(state="done", stage="Prepared", progress=100, finished_at=time.time())
+        (root() / "PREPARE_AGAIN").unlink(missing_ok=True)
         install.log_line(_PREPARE, f"Saved run config from {written}")
     except Exception as exc:  # noqa: BLE001
         _PREPARE.update(state="error", error=str(exc)[:400], finished_at=time.time())
@@ -481,7 +487,7 @@ def _engine_busy(engine: str) -> str:
         return "An install or model prepare is already running."
     for item in running_servers():
         if str((item.config or {}).get("engine") or "") == engine and item.status in {"running", "starting", "loading"}:
-            return f"A {engine} server is running. Stop it first."
+            return f"{item.name or item.id} is using {engine}. Stop it first."
     return ""
 
 
@@ -489,9 +495,11 @@ async def _latest_release() -> dict[str, Any]:
     from backend.net_proxy import client_kwargs
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
+        from backend.updater.anvil import _headers
+
         resp = await client.get(
             f"https://api.github.com/repos/{REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json"},
+            headers=_headers(),
         )
         if resp.status_code != 200:
             raise RuntimeError(f"GitHub release lookup failed ({resp.status_code}): {resp.text[:200]}")
@@ -543,15 +551,15 @@ async def _prebuilt() -> None:
     if not control:
         raise RuntimeError("This release has no Strata control package for this computer. Choose a source build if you want to compile.")
     root().mkdir(parents=True, exist_ok=True)
-    version_dir = root() / "versions" / (tag or "latest")
+    tag = tag or "latest"
+    staging = root() / "versions" / f".staging-{tag}"
     tmp = root() / control
     await install.download(assets[control]["browser_download_url"], tmp, _JOB, expected_sha256=_checksum_for(control, sums, assets[control]))
-    install.wipe(version_dir)
-    install.extract_archive(tmp, version_dir)
+    install.wipe(staging)
+    install.extract_archive(tmp, staging)
     tmp.unlink(missing_ok=True)
-    _link_binaries(version_dir)
-    _drop_old_versions(version_dir)
-    (root() / "VERSION").write_text(tag)
+    _verify_binary(staging)
+    _activate_version(tag, staging)
 
 
 async def _source_build() -> None:
@@ -566,39 +574,67 @@ async def _source_build() -> None:
     setup = src / "setup.sh"
     if setup.is_file():
         await install.run_logged(["bash", str(setup), "--yes"], _JOB, cwd=src)
-    version_dir = root() / "versions" / tag
-    install.wipe(version_dir)
-    version_dir.mkdir(parents=True, exist_ok=True)
+    staging = root() / "versions" / f".staging-{tag}"
+    install.wipe(staging)
+    staging.mkdir(parents=True, exist_ok=True)
     binary = next((p for p in src.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
     if not binary:
         raise RuntimeError("Source build finished but no strata binary was found.")
-    shutil.copy2(binary, version_dir / "strata")
-    _link_binaries(version_dir)
-    _drop_old_versions(version_dir)
-    (root() / "VERSION").write_text(tag)
+    shutil.copy2(binary, staging / "strata")
+    os.chmod(staging / "strata", 0o755)
+    _verify_binary(staging)
+    _activate_version(tag, staging)
+
+
+def _verify_binary(version_dir: Path) -> Path:
+    found = version_dir / "bin" / "strata"
+    if not found.is_file():
+        found = next((p for p in version_dir.rglob("strata") if p.is_file() and p.name == "strata"), None)
+    if not found or not os.access(found, os.X_OK):
+        raise RuntimeError("The installed Strata package has no strata binary.")
+    return found
 
 
 def _link_binaries(version_dir: Path) -> None:
     bindir = root() / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
-    found = version_dir / "bin" / "strata"
-    if not found.is_file():
-        found = next((p for p in version_dir.rglob("strata") if p.is_file() and p.name == "strata"), None)
-    if not found:
-        raise RuntimeError("The installed Strata package has no strata binary.")
+    found = _verify_binary(version_dir)
     target = bindir / "strata"
     if target.exists() or target.is_symlink():
         target.unlink()
     target.symlink_to(found.resolve())
 
 
-def _drop_old_versions(keep: Path) -> None:
-    versions = root() / "versions"
-    if not versions.is_dir():
-        return
-    for child in versions.iterdir():
-        if child.resolve() != keep.resolve():
-            install.wipe(child)
+def _activate_version(tag: str, staging: Path) -> None:
+    from backend.runner.engines.versions import activate_dir, keep_current_and_previous, read_marker, write_marker
+
+    current = read_marker(root() / "VERSION")
+    final = root() / "versions" / tag
+    activate_dir(staging, final)
+    _link_binaries(final)
+    previous = read_marker(root() / "PREVIOUS")
+    if current and current != tag:
+        previous = current
+        write_marker(root() / "PREVIOUS", previous)
+    write_marker(root() / "VERSION", tag)
+    keep_current_and_previous(root() / "versions", tag, previous)
+    if (root() / "prepared").is_dir() and any((root() / "prepared").iterdir()):
+        write_marker(root() / "PREPARE_AGAIN", "1")
+
+
+def rollback_version() -> str:
+    from backend.runner.engines.versions import read_marker, write_marker
+
+    previous = read_marker(root() / "PREVIOUS")
+    current = read_marker(root() / "VERSION")
+    folder = root() / "versions" / previous
+    if not previous or not folder.is_dir():
+        raise RuntimeError("No previous Strata version is kept.")
+    _link_binaries(folder)
+    write_marker(root() / "VERSION", previous)
+    if current:
+        write_marker(root() / "PREVIOUS", current)
+    return previous
 
 
 @router.get("/status")

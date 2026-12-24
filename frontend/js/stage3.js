@@ -72,7 +72,77 @@ function renderNotes(container, text) {
   if (!container.childElementCount) container.append(el("p", "hint", "No release notes were published for this update."));
 }
 
+function renderEngineUpdates(rows) {
+  const box = $("engine-updates");
+  if (!box) return;
+  box.replaceChildren();
+  rows.forEach((row) => {
+    const section = document.createElement("section");
+    section.className = "settings-subsection radar-update";
+    const job = row.job || {};
+    const checked = row.checked_at ? ` · checked ${row.checked_at}` : "";
+    const latest = row.error ? row.error : (row.latest ? `${row.latest}${row.update_available ? "" : " · up to date"}` : "Not checked yet");
+    const why = !row.can_update ? ` ${(row.problems || []).join(" ")}` : "";
+    const prep = row.prepare_again && String(row.prepare_again).includes("after this Strata update") ? ` ${row.prepare_again}` : "";
+    const progress = job.state === "running" ? ` ${job.stage || "Updating"}… ${job.progress || 0}%` : "";
+    section.innerHTML = `<h3>${row.name}</h3>
+      <dl class="meta-list updates-meta">
+        <div><dt>Installed version</dt><dd>${row.installed || "—"}</dd></div>
+        <div><dt>Latest available</dt><dd class="update-line"><span>${latest}</span>${row.update_available ? ' <span class="pill update-pill">Update available</span>' : ""}</dd></div>
+        <div><dt>Last checked</dt><dd>${row.checked_at || "Not checked yet"}</dd></div>
+      </dl>
+      <div class="btn-row">
+        <button type="button" class="btn btn-ghost btn-compact info-btn" data-engine-notes="${row.id}" ${row.latest ? "" : "hidden"}>Info</button>
+        <button type="button" class="btn btn-accent" data-engine-apply="${row.id}" ${row.update_available && row.can_update && job.state !== "running" ? "" : "hidden"}>Update ${row.name}</button>
+        <button type="button" class="btn btn-ghost" data-engine-rollback="${row.id}" ${row.rollback_available ? "" : "hidden"}>Rollback ${row.name}</button>
+      </div>
+      <p class="hint">${why}${prep}${progress}${checked}</p>`;
+    box.append(section);
+  });
+  box.querySelectorAll("[data-engine-notes]").forEach((btn) => btn.addEventListener("click", () => openReleaseNotes(btn.dataset.engineNotes)));
+  box.querySelectorAll("[data-engine-apply]").forEach((btn) => btn.addEventListener("click", () => applyEngineUpdate(btn.dataset.engineApply)));
+  box.querySelectorAll("[data-engine-rollback]").forEach((btn) => btn.addEventListener("click", () => rollbackEngine(btn.dataset.engineRollback)));
+  if (rows.some((row) => (row.job || {}).state === "running")) {
+    setTimeout(() => loadOverview().catch(() => {}), 1500);
+  }
+}
+
+async function applyEngineUpdate(name) {
+  try {
+    await ctx.api(`/api/updates/engines/${name}/apply`, { method: "POST", body: "{}" });
+    await loadOverview();
+  } catch (error) {
+    toast(error.message || `Could not update ${name}.`, "error");
+  }
+}
+
+async function rollbackEngine(name) {
+  try {
+    await ctx.api(`/api/updates/engines/${name}/rollback`, { method: "POST", body: "{}" });
+    await loadOverview();
+  } catch (error) {
+    toast(error.message || `Could not roll back ${name}.`, "error");
+  }
+}
+
 export function openReleaseNotes(component) {
+  const engine = (overview?.engines || []).find((row) => row.id === component || row.name === component);
+  if (engine) {
+    const title = $("notes-modal-title");
+    const sub = $("notes-modal-sub");
+    const body = $("notes-modal-body");
+    const link = $("notes-modal-link");
+    const update = $("notes-modal-update");
+    title.textContent = `What's Changed · ${engine.name}`;
+    sub.textContent = `${engine.installed || "installed"} → ${engine.latest || "?"}`;
+    renderNotes(body, engine.notes);
+    link.hidden = !engine.html_url;
+    if (engine.html_url) link.href = engine.html_url;
+    update.hidden = !engine.update_available || !engine.can_update;
+    update.onclick = () => applyEngineUpdate(engine.id);
+    openModal("notes-modal");
+    return;
+  }
   const isAnvil = component === "anvil" || component === "Anvil-LLM";
   const data = overview || {};
   const title = $("notes-modal-title");
@@ -157,6 +227,7 @@ export function applyOverview(payload) {
     hint.textContent = anvil.message ? `Anvil-LLM (${anvil.repo || ""}@${anvil.branch || "main"}): ${anvil.message}${checked}` : "";
   }
   applySchedule(data.schedule);
+  renderEngineUpdates(data.engines || []);
   setUpdateNotices(data.notices || []);
   window.dispatchEvent(new CustomEvent("anvil:overview", { detail: data }));
 }
@@ -173,16 +244,19 @@ function applySchedule(schedule) {
   set("auto-update-llama", (n) => { n.checked = schedule.llama !== false; });
   set("auto-update-anvil", (n) => { n.checked = schedule.anvil !== false; });
   set("auto-update-radar", (n) => { n.checked = schedule.radar !== false; });
+  set("auto-update-strata", (n) => { n.checked = schedule.strata === true; });
+  set("auto-update-qengine", (n) => { n.checked = schedule.qengine === true; });
+  set("auto-update-basalt", (n) => { n.checked = schedule.basalt === true; });
   set("auto-update-next", (n) => {
     const parts = [];
     if (schedule.enabled && schedule.next_run) parts.push(`Next run: ${schedule.next_run} (${schedule.timezone || "server time"})`);
     else parts.push("Auto-updates are off.");
     if (schedule.last_run) parts.push(`Last run: ${schedule.last_run}`);
     const last = schedule.last_result;
-    if (last) parts.push(`llama.cpp: ${last.llama || "skipped"} · GGUF-Radar: ${last.radar || "skipped"} · Anvil-LLM: ${last.anvil || "skipped"}`);
+    if (last) parts.push(`llama.cpp: ${last.llama || "skipped"} · GGUF-Radar: ${last.radar || "skipped"} · Anvil-LLM: ${last.anvil || "skipped"} · Strata: ${last.strata || "off"} · QEngine: ${last.qengine || "off"} · Basalt: ${last.basalt || "off"}`);
     n.textContent = parts.join(" · ");
   });
-  ["auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar"].forEach((id) => {
+  ["auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar", "auto-update-strata", "auto-update-qengine", "auto-update-basalt"].forEach((id) => {
     const node = $(id);
     if (node) node.disabled = !schedule.enabled;
   });
@@ -253,6 +327,9 @@ async function saveSchedule() {
     llama: $("auto-update-llama")?.checked !== false,
     anvil: $("auto-update-anvil")?.checked !== false,
     radar: $("auto-update-radar")?.checked !== false,
+    strata: $("auto-update-strata")?.checked === true,
+    qengine: $("auto-update-qengine")?.checked === true,
+    basalt: $("auto-update-basalt")?.checked === true,
   };
   try {
     const schedule = await ctx.api("/api/updates/schedule", { method: "POST", body: JSON.stringify(body) });
@@ -447,6 +524,11 @@ async function runAnvilSelfUpdate({ url, body, title, confirmMessage, successVer
 }
 
 async function applyUpdate(notice) {
+  if (["Strata", "QEngine", "Basalt"].includes(notice?.component)) {
+    const row = (overview?.engines || []).find((item) => item.name === notice.component);
+    if (row) await applyEngineUpdate(row.id);
+    return;
+  }
   if (notice?.component === "GGUF-Radar") {
     window.dispatchEvent(new CustomEvent("anvil:radar-apply"));
     return;
@@ -512,14 +594,14 @@ function bindUpdates() {
   $("anvil-rollback")?.addEventListener("click", () => rollbackAnvil());
   $("anvil-token-save")?.addEventListener("click", () => saveToken(false));
   $("anvil-token-clear")?.addEventListener("click", () => saveToken(true));
-  ["auto-update-enabled", "auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar"].forEach((id) => {
+  ["auto-update-enabled", "auto-update-day", "auto-update-time", "auto-update-llama", "auto-update-anvil", "auto-update-radar", "auto-update-strata", "auto-update-qengine", "auto-update-basalt"].forEach((id) => {
     $(id)?.addEventListener("change", () => {
       if (id === "auto-update-enabled") applySchedule({ ...(overview?.schedule || {}), enabled: $(id).checked });
       saveSchedule();
     });
   });
   setNotificationHooks({
-    onUpdateInfo: (notice) => openReleaseNotes(notice.component === "Anvil-LLM" ? "anvil" : notice.component === "GGUF-Radar" ? "radar" : "llama"),
+    onUpdateInfo: (notice) => openReleaseNotes(["Strata", "QEngine", "Basalt"].includes(notice.component) ? notice.component : notice.component === "Anvil-LLM" ? "anvil" : notice.component === "GGUF-Radar" ? "radar" : "llama"),
     onUpdateApply: (notice) => applyUpdate(notice),
   });
 }
