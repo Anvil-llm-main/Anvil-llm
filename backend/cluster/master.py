@@ -282,17 +282,9 @@ def probe_timeout() -> float:
 # helpers
 # ---------------------------------------------------------------------------------------
 def _client_host(request: Request) -> str:
-    host = request.client.host if request.client else ""
-    try:
-        loopback = ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        loopback = host in {"", "localhost", "testclient"}
-    if loopback:
-        forwarded = request.headers.get("x-real-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0]
-        forwarded = store.clean_host(forwarded.strip())
-        if forwarded:
-            return forwarded
-    return store.clean_host(host)
+    from backend.client_ip import client_ip_from_request
+
+    return store.clean_host(client_ip_from_request(request))
 
 
 def parse_llama_build(text: str) -> str:
@@ -1115,8 +1107,15 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def master_cert_fingerprint() -> str:
-    """SHA-256 fingerprint of the certificate workers should pin (nginx, then Anvil TLS)."""
+def master_cert_fingerprint(master: str = "") -> str:
+    """SHA-256 fingerprint of the certificate a worker will actually see.
+
+    Probe the join URL first so a reverse-proxy certificate is what gets pinned.
+    Fall back to the local nginx / Anvil certificate only when the probe fails.
+    """
+    probed = _probe_tls_fingerprint(master) if master.startswith("https://") else ""
+    if probed:
+        return probed
     candidates = [
         Path("/etc/llm-dash/certs/llm-dash.crt"),
         Path("/etc/llm-dash/certs/cert.pem"),
@@ -1144,6 +1143,31 @@ def master_cert_fingerprint() -> str:
     return ""
 
 
+def _probe_tls_fingerprint(master: str) -> str:
+    import socket
+    import ssl
+    from urllib.parse import urlparse
+
+    parsed = urlparse(master)
+    host = parsed.hostname or ""
+    if not host:
+        return ""
+    port = parsed.port or 443
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=3) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as wrapped:
+                der = wrapped.getpeercert(binary_form=True) or b""
+    except OSError:
+        return ""
+    if not der:
+        return ""
+    digest = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
 @router.get("/api/cluster/join-command")
 def join_command(master: str = Query(default="", max_length=300)) -> dict[str, str]:
     require_cluster()
@@ -1154,12 +1178,14 @@ def join_command(master: str = Query(default="", max_length=300)) -> dict[str, s
         raise HTTPException(status_code=409, detail="The join token has expired. Make a new token on the Cluster tab.")
     token = store.join_token()
     script_hash = _sha256_file(INSTALLER_FILE)
-    fingerprint = master_cert_fingerprint() if base.startswith("https://") else ""
+    fingerprint = master_cert_fingerprint(base) if base.startswith("https://") else ""
     fp_flag = f" --fingerprint {fingerprint}" if fingerprint else ""
     # Download to a file, check the script hash copied from this dashboard, then run.
     # curl -k is only used because the dashboard certificate is often self-signed; the hash
     # stops a man-in-the-middle from substituting a different installer.
-    insecure = "k" if base.startswith("https://") else ""
+    # Self-signed / pinned joins still download with curl -k; the script hash is the check.
+    # A publicly trusted certificate with no fingerprint uses normal curl verification.
+    insecure = "k" if fingerprint else ""
     command = (
         f"f=$(mktemp) && curl -fsSL{insecure} {base}/cluster/anvil-worker.sh -o \"$f\" && "
         f"echo '{script_hash}  '\"$f\" | sha256sum -c - && "
@@ -1179,10 +1205,17 @@ def _windows_powershell_command(base: str, token: str, fingerprint: str = "") ->
     """Native PowerShell one-liner. Safe to paste into PowerShell 5.1 or pwsh 7 (not cmd)."""
     ps1_hash = _sha256_file(WINDOWS_INSTALLER_FILE)
     bat_hash = _sha256_file(WINDOWS_LAUNCHER_FILE)
+    agent_hash = _sha256_file(AGENT_FILE)
     fp_arg = f" -Fingerprint '{fingerprint}'" if fingerprint else ""
-    # Download, then check SHA-256 of the scripts against the hashes from this dashboard.
+    # PowerShell 5.1 has no SkipCertificateCheck; trust-all is only for the download,
+    # then the hashes copied from this dashboard are checked before anything runs.
     return (
         "Set-ExecutionPolicy -Scope Process Bypass -Force; "
+        "if (-not ('AnvilTrustAll' -as [type])) { "
+        "try { Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;"
+        "public class AnvilTrustAll:ICertificatePolicy{"
+        "public bool CheckValidationResult(ServicePoint s,X509Certificate c,WebRequest r,int p){return true;}}' } catch {} }; "
+        "try { [Net.ServicePointManager]::CertificatePolicy = New-Object AnvilTrustAll } catch {}; "
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
         f"$m='{base}'; $d=Join-Path $env:USERPROFILE 'Anvil-Worker'; "
         "New-Item -ItemType Directory -Force -Path $d | Out-Null; Set-Location -LiteralPath $d; "
@@ -1193,7 +1226,7 @@ def _windows_powershell_command(base: str, token: str, fingerprint: str = "") ->
         "if ($sk) { $iwr.SkipCertificateCheck = $true }; Invoke-WebRequest @iwr }; "
         f"if ((Get-FileHash -Algorithm SHA256 (Join-Path $d 'anvil-worker.ps1')).Hash -ne '{ps1_hash.upper()}') {{ throw 'anvil-worker.ps1 hash mismatch' }}; "
         f"if ((Get-FileHash -Algorithm SHA256 (Join-Path $d 'anvil-worker.bat')).Hash -ne '{bat_hash.upper()}') {{ throw 'anvil-worker.bat hash mismatch' }}; "
-        f"& $p -Master $m -Token '{token}'{fp_arg}"
+        f"& $p -Master $m -Token '{token}' -AgentSha256 '{agent_hash.upper()}'{fp_arg}"
     )
 
 

@@ -93,19 +93,9 @@ if [[ "$MASTER" == https://* ]]; then
   elif [[ -n "$CA_FILE" ]]; then
     CURL_TLS=(--cacert "$CA_FILE")
     ARGS+=(--ca-file "$CA_FILE")
-  elif [[ -n "$INSECURE" ]]; then
-    echo "Refusing --insecure: pass --fingerprint from the master's Cluster tab so the join can verify the server." >&2
-    exit 1
   else
-    if [[ -e /dev/tty ]]; then
-      read -r -p "Master certificate SHA-256 fingerprint (from the Cluster tab): " FINGERPRINT </dev/tty
-    fi
-    if [[ -z "$FINGERPRINT" ]]; then
-      echo "HTTPS join needs --fingerprint from the master's Cluster tab." >&2
-      exit 1
-    fi
-    verify_master_cert
-    CURL_TLS=(--cacert "$CA_FILE")
+    # No fingerprint: use normal certificate verification (public CA or a CA already trusted here).
+    CURL_TLS=()
   fi
 fi
 

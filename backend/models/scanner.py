@@ -237,7 +237,14 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         "kv_bytes_per_token": int(info.get("kv_bytes_per_token") or 0),
     }
     # v1.5.5: DIFFUSION pill, [D] marker, and which server kind may use this file.
-    return annotate_diffusion(item, diffusion_role, legacy=legacy)
+    item = annotate_diffusion(item, diffusion_role, legacy=legacy)
+    try:
+        from backend.runner.engines.compat import annotate_model
+
+        return annotate_model(item)
+    except Exception:  # noqa: BLE001
+        item.setdefault("engines", ["llama.cpp"])
+        return item
 
 
 def _model_location(folder: Path) -> str:

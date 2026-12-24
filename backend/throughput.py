@@ -47,6 +47,50 @@ _METRIC_KEYS = {
 }
 
 
+_QENGINE_LINE = re.compile(r"^(qengine:[A-Za-z0-9_]+|qengine_[A-Za-z0-9_]+)(?:\{[^}]*\})?\s+([-+0-9.eE]+)\s*$")
+_QENGINE_KEYS = {
+    "qengine_decode_tokens_per_second": "predicted_tps",
+    "qengine:decode_tokens_per_second": "predicted_tps",
+    "qengine_tokens_total": "tokens_predicted_total",
+}
+
+
+def parse_engine_metrics(response: Any) -> dict[str, float]:
+    """Strata JSON /metrics or QEngine Prometheus / JSON stats."""
+    text = getattr(response, "text", "") or ""
+    out: dict[str, float] = {}
+    try:
+        data = response.json()
+    except Exception:  # noqa: BLE001
+        data = None
+    if isinstance(data, dict):
+        for src, dest in (
+            ("predicted_tps", "predicted_tps"),
+            ("tok_s", "predicted_tps"),
+            ("decode_tokens_per_second", "predicted_tps"),
+            ("prompt_tps", "prompt_tps"),
+            ("tokens_predicted_total", "tokens_predicted_total"),
+        ):
+            if src in data:
+                try:
+                    out[dest] = float(data[src])
+                except (TypeError, ValueError):
+                    pass
+        return out
+    for line in text.splitlines():
+        match = _QENGINE_LINE.match(line.strip())
+        if not match:
+            continue
+        key = _QENGINE_KEYS.get(match.group(1))
+        if not key:
+            continue
+        try:
+            out[key] = float(match.group(2))
+        except ValueError:
+            continue
+    return out
+
+
 def parse_metrics(text: str) -> dict[str, float]:
     """Parse the Prometheus text exposed by ``llama-server --metrics``."""
     out: dict[str, float] = {}
@@ -426,7 +470,13 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
     if now < item.metrics_skip_until:
         return
     try:
-        response = await client.get(f"http://127.0.0.1:{int(runtime.port)}/metrics", headers=headers)
+        engine = str((getattr(runtime, "config", None) or {}).get("engine") or "llama.cpp")
+        url = f"http://127.0.0.1:{int(runtime.port)}/metrics"
+        if engine == "qengine":
+            from backend.runner.qengine import metrics_url
+
+            url = metrics_url(runtime) or url
+        response = await client.get(url, headers=headers)
     except Exception:  # noqa: BLE001
         item.metrics_skip_until = now + METRICS_BACKOFF
         return
@@ -435,6 +485,8 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
         item.metrics_skip_until = now + METRICS_BACKOFF
         return
     parsed = parse_metrics(response.text)
+    if not parsed:
+        parsed = parse_engine_metrics(response)
     if not parsed:
         item.metrics_skip_until = now + METRICS_BACKOFF
         return

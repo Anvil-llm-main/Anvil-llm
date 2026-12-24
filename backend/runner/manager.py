@@ -108,6 +108,16 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
+    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_kv: str = Field(default="int8", max_length=12)
+    strata_layer_split: str = Field(default="", max_length=64)
+    strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
+    strata_vram_reserve_later_mib: int = Field(default=700, ge=0, le=65536)
+    strata_spec: str = Field(default="mtp", max_length=24)
+    qengine_max_seqs: int = Field(default=4, ge=1, le=64)
+    qengine_kv_bits: int = Field(default=8, ge=4, le=8)
+    qengine_small_vram: str = Field(default="auto", max_length=8)
+    qengine_metrics_port: int = Field(default=0, ge=0, le=65535)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -162,9 +172,9 @@ class ServerStartBody(BaseModel):
         text = str(value or "llama.cpp").strip().lower()
         if text in {"", "llama", "llama.cpp", "llamacpp"}:
             return "llama.cpp"
-        if text == "basalt":
-            return "basalt"
-        raise ValueError("engine must be llama.cpp or basalt.")
+        if text in {"basalt", "strata", "qengine"}:
+            return text
+        raise ValueError("engine must be llama.cpp, basalt, strata or qengine.")
 
     @field_validator("flash_attn")
     @classmethod

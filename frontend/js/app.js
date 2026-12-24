@@ -620,11 +620,11 @@ function bindLicencePanel() {
   });
   bindNewsletter();
   document.getElementById("licence-deregister")?.addEventListener("click", async () => {
-    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). You'll get a deregistration code to send to the seller for a new key. You can't use this key here again afterwards.")) return;
+    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). Press Deregister this machine, then paste the code on the transfer page. You can't use this key here again afterwards.")) return;
     try {
       const data = await api("/api/license/deregister", { method: "POST", body: JSON.stringify({ confirm: true }) });
       applyLicense(data);
-      showToast("Machine deregistered. Send the code to the seller.");
+      showToast("Machine deregistered. Paste the code on the transfer page.");
     } catch (error) {
       showToast(error.message || "Could not deregister.");
     }
@@ -1751,6 +1751,19 @@ function renderLibraryTable() {
     pills.classList.add("library-pills");
     if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
     pills.append(makeLocationPill(model));
+    (model.engines || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = engineName;
+      pills.append(tag);
+    });
+    (model.engines_uncertain || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = `${engineName}?`;
+      tag.title = (model.engine_notes || []).join(" ");
+      pills.append(tag);
+    });
     if (isDiffusionModel(model)) {
       const diffusionPill = document.createElement("span");
       diffusionPill.className = "pill diffusion-pill";
@@ -2343,6 +2356,15 @@ function defaultServer() {
     ngramLookup: false,
     ngramCacheDir: "",
     engine: "llama.cpp",
+    strataVision: "gpu",
+    strataKv: "int8",
+    strataLayerSplit: "",
+    strataVramReserve: 700,
+    strataVramReserveLater: 700,
+    strataSpec: "mtp",
+    qengineMaxSeqs: 4,
+    qengineKvBits: 8,
+    qengineSmallVram: "auto",
     chatTemplate: "builtin",
     chatTemplateThinking: "auto",
     cacheTypeK: false,
@@ -2501,7 +2523,16 @@ function normalizeServer(raw, index = 0) {
     overrideTensor: normalizeOverrideTensor(raw?.overrideTensor ?? raw?.override_tensor),
     ngramLookup: Boolean(raw?.ngramLookup ?? raw?.ngram_lookup),
     ngramCacheDir: String(raw?.ngramCacheDir ?? raw?.ngram_cache_dir ?? "").slice(0, 4096),
-    engine: String(raw?.engine ?? "") === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(String(raw?.engine ?? "")) ? String(raw.engine) : "llama.cpp",
+    strataVision: ["off", "cpu", "gpu"].includes(String(raw?.strataVision ?? raw?.strata_vision ?? "")) ? String(raw?.strataVision ?? raw?.strata_vision) : "gpu",
+    strataKv: String(raw?.strataKv ?? raw?.strata_kv ?? "int8"),
+    strataLayerSplit: String(raw?.strataLayerSplit ?? raw?.strata_layer_split ?? ""),
+    strataVramReserve: clampNumber(raw?.strataVramReserve ?? raw?.strata_vram_reserve_mib, 0, 65536, 700, true),
+    strataVramReserveLater: clampNumber(raw?.strataVramReserveLater ?? raw?.strata_vram_reserve_later_mib, 0, 65536, 700, true),
+    strataSpec: String(raw?.strataSpec ?? raw?.strata_spec ?? "mtp"),
+    qengineMaxSeqs: clampNumber(raw?.qengineMaxSeqs ?? raw?.qengine_max_seqs, 1, 64, 4, true),
+    qengineKvBits: clampNumber(raw?.qengineKvBits ?? raw?.qengine_kv_bits, 4, 8, 8, true),
+    qengineSmallVram: ["auto", "on", "off"].includes(String(raw?.qengineSmallVram ?? raw?.qengine_small_vram ?? "")) ? String(raw?.qengineSmallVram ?? raw?.qengine_small_vram) : "auto",
     chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
     cacheTypeK: Boolean(raw?.cacheTypeK ?? raw?.cache_type_k_q8),
     cacheTypeV: Boolean(raw?.cacheTypeV ?? raw?.cache_type_v_q8),
@@ -2890,6 +2921,10 @@ const PRESET_FIELD_MAP = {
   spec_draft_n_max: "specN", spec_draft_gpu_layers: "specLayers", cache_reuse: "cacheReuse",
   llama_device: "llamaDevice", idle_minutes: "idleMinutes", follow_autotune: "followAutotune",
   kind: "kind",
+  strata_vision: "strataVision", strata_kv: "strataKv", strata_layer_split: "strataLayerSplit",
+  strata_vram_reserve_mib: "strataVramReserve", strata_vram_reserve_later_mib: "strataVramReserveLater",
+  strata_spec: "strataSpec", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
+  qengine_small_vram: "qengineSmallVram",
 };
 
 function presetFromServer(server) {
@@ -2925,6 +2960,15 @@ function presetFromServer(server) {
     chat_template: server.chatTemplate || "builtin",
     chat_template_thinking: server.chatTemplateThinking || "auto",
     engine: server.engine || "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number(server.strataVramReserve) || 700,
+    strata_vram_reserve_later_mib: Number(server.strataVramReserveLater) || 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -2990,6 +3034,9 @@ function renderCustomPresetChips(panel, server) {
   if (!wrap) return;
   wrap.replaceChildren();
   customPresets.forEach((preset) => {
+    const presetEngine = String(preset.values?.engine || "llama.cpp");
+    const serverEngine = server.engine || "llama.cpp";
+    if (presetEngine !== serverEngine) return;
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "chip preset-chip preset-chip--custom";
@@ -5519,12 +5566,29 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
               <select id="instance-engine" aria-label="Engine">
                 <option value="llama.cpp">llama.cpp (GGUF)</option>
                 <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
+                <option value="strata">Strata (MIT)</option>
+                <option value="qengine">QEngine (MIT, sm_86+)</option>
               </select>
               <small class="hint" id="instance-engine-hint"></small>
             </label>
             <div class="btn-row field-full" id="instance-basalt-row" hidden>
               <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
+              <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
               <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
+            </div>
+            <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
+            <div class="field-full" id="instance-strata-fields" hidden>
+              <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
+              <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
+              <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+              <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
+              <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
+              <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select></label>
+            </div>
+            <div class="field-full" id="instance-qengine-fields" hidden>
+              <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
+              <label class="field"><span>KV bits</span><select id="instance-qengine-kv"><option value="8">8</option><option value="4">4</option></select></label>
+              <label class="field"><span>Small-VRAM mode</span><select id="instance-qengine-small"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></label>
             </div>
             <label class="field field-full">
               <span>Op offload <button type="button" class="help-tip" data-tip="Auto passes --no-op-offload when the model is split over cluster (RPC) workers and some weights stay on the CPU, which stops prompt processing from shipping weights over the network. On keeps the llama.cpp default; Off always passes --no-op-offload." aria-label="About op offload" aria-expanded="false">?</button></span>
@@ -7550,7 +7614,16 @@ function speedStartFields(server) {
     override_tensor: normalizeOverrideTensor(server.overrideTensor),
     ngram_lookup: Boolean(server.ngramLookup),
     ngram_cache_dir: String(server.ngramCacheDir || "").trim(),
-    engine: server.engine === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number(server.strataVramReserve) || 700,
+    strata_vram_reserve_later_mib: Number(server.strataVramReserveLater) || 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -7657,7 +7730,7 @@ function bindSpeedControls(panel, server) {
   const ngramDir = box.querySelector("#instance-ngram-dir");
   const ngramDirField = box.querySelector("#instance-ngram-dir-field");
   const hint = box.querySelector("#instance-speed-hint");
-  engine.value = server.engine === "basalt" ? "basalt" : "llama.cpp";
+  engine.value = ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp";
   op.value = ["auto", "on", "off"].includes(server.opOffload) ? server.opOffload : "auto";
   ot.value = server.overrideTensor || "";
   ngram.checked = Boolean(server.ngramLookup);
@@ -7665,11 +7738,48 @@ function bindSpeedControls(panel, server) {
   let basaltTimer = null;
   const showBasalt = async () => {
     clearTimeout(basaltTimer);
-    const isBasalt = engine.value === "basalt";
-    basaltRow.hidden = !isBasalt;
-    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = isBasalt; });
-    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only." : "";
-    if (!isBasalt) return;
+    const chosen = engine.value;
+    const isBasalt = chosen === "basalt";
+    const isStrata = chosen === "strata";
+    const isQengine = chosen === "qengine";
+    const extra = isBasalt || isStrata || isQengine;
+    basaltRow.hidden = !extra;
+    box.querySelector("#instance-strata-fields").hidden = !isStrata;
+    box.querySelector("#instance-qengine-fields").hidden = !isQengine;
+    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
+    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
+      : isStrata ? "Strata runs supported MoE families. Vision on GPU is the default for this machine's settings."
+      : isQengine ? "QEngine needs sm_86 or newer and binds to loopback; Anvil enforces API keys."
+      : "";
+    if (!extra) return;
+    if (isStrata || isQengine) {
+      try {
+        const st = await api(`/api/engines/${chosen}/status`);
+        const job = st.job || {};
+        basaltBtn.textContent = st.installed ? `Reinstall / update ${chosen}` : `Install ${chosen}`;
+        basaltBtn.disabled = job.state === "running" || !st.ok;
+        const uninstall = box.querySelector("#instance-engine-uninstall");
+        if (uninstall) uninstall.hidden = !st.installed;
+        const logEl = box.querySelector("#instance-engine-log");
+        if (logEl) {
+          logEl.hidden = !(job.log || []).length;
+          logEl.textContent = (job.log || []).slice(-20).join("\n");
+        }
+        if (job.state === "running") {
+          basaltStatus.textContent = `${job.stage || "Installing"}… ${job.progress || 0}% · needs about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB`;
+          basaltTimer = setTimeout(showBasalt, 1500);
+        } else if (job.state === "error") {
+          basaltStatus.textContent = `Install failed: ${job.error || "unknown error"}`;
+        } else if (!st.ok) {
+          basaltStatus.textContent = (st.problems || []).join(" ");
+        } else {
+          basaltStatus.textContent = st.installed ? `${chosen} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${chosen}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
+        }
+      } catch (error) {
+        basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
+      }
+      return;
+    }
     try {
       const st = await api("/api/basalt/status");
       const job = st.job || {};
@@ -7691,17 +7801,51 @@ function bindSpeedControls(panel, server) {
   };
   basaltBtn.addEventListener("click", async () => {
     try {
-      await api("/api/basalt/install", { method: "POST" });
+      const chosen = engine.value;
+      if (chosen === "strata" || chosen === "qengine") {
+        await api(`/api/engines/${chosen}/install`, { method: "POST" });
+      } else {
+        await api("/api/basalt/install", { method: "POST" });
+      }
       showBasalt();
     } catch (error) {
       basaltStatus.textContent = error.message || "Could not start the install.";
     }
   });
   engine.addEventListener("change", () => {
-    server.engine = engine.value === "basalt" ? "basalt" : "llama.cpp";
+    server.engine = ["basalt", "strata", "qengine"].includes(engine.value) ? engine.value : "llama.cpp";
     persistServers();
     showBasalt();
+    renderCustomPresetChips(panel, server);
   });
+  box.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {
+    const chosen = engine.value;
+    if (chosen !== "strata" && chosen !== "qengine") return;
+    try {
+      await api(`/api/engines/${chosen}/uninstall`, { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not uninstall.";
+    }
+  });
+  const bindEngineField = (selector, key, read) => {
+    const node = box.querySelector(selector);
+    if (!node) return;
+    node.value = read();
+    node.addEventListener("change", () => {
+      server[key] = node.type === "number" ? Number(node.value) : node.value;
+      persistServers();
+    });
+  };
+  bindEngineField("#instance-strata-vram", "strataVramReserve", () => String(server.strataVramReserve ?? 700));
+  bindEngineField("#instance-strata-vram-later", "strataVramReserveLater", () => String(server.strataVramReserveLater ?? 700));
+  bindEngineField("#instance-strata-vision", "strataVision", () => server.strataVision || "gpu");
+  bindEngineField("#instance-strata-kv", "strataKv", () => server.strataKv || "int8");
+  bindEngineField("#instance-strata-split", "strataLayerSplit", () => server.strataLayerSplit || "");
+  bindEngineField("#instance-strata-spec", "strataSpec", () => server.strataSpec || "mtp");
+  bindEngineField("#instance-qengine-seqs", "qengineMaxSeqs", () => String(server.qengineMaxSeqs ?? 4));
+  bindEngineField("#instance-qengine-kv", "qengineKvBits", () => String(server.qengineKvBits ?? 8));
+  bindEngineField("#instance-qengine-small", "qengineSmallVram", () => server.qengineSmallVram || "auto");
   op.addEventListener("change", () => {
     server.opOffload = op.value;
     persistServers();

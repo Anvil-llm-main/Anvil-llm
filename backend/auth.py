@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import os
 import re
 import secrets
@@ -408,55 +407,10 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/")
 
 
-def _peer_ip(request: Request) -> str:
-    return (request.client.host if request.client else "") or "local"
-
-
-def _is_loopback(ip: str) -> bool:
-    try:
-        return ipaddress.ip_address(ip).is_loopback
-    except ValueError:
-        return ip in {"localhost", "local"}
-
-
-def _trusted_proxy_networks() -> list:
-    raw = (get_setting("trusted_proxies", "") or "").strip()
-    nets = []
-    for part in raw.replace(";", ",").split(","):
-        text = part.strip()
-        if not text:
-            continue
-        try:
-            nets.append(ipaddress.ip_network(text, strict=False))
-        except ValueError:
-            continue
-    return nets
-
-
-def _proxy_is_trusted(ip: str) -> bool:
-    if _is_loopback(ip):
-        return True
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    return any(addr in net for net in _trusted_proxy_networks())
-
-
 def _client_ip(request: Request) -> str:
-    peer = _peer_ip(request)
-    if not _proxy_is_trusted(peer):
-        return peer
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    real_ip = (request.headers.get("x-real-ip") or "").strip()
-    candidate = forwarded or real_ip
-    if candidate:
-        try:
-            ipaddress.ip_address(candidate)
-            return candidate
-        except ValueError:
-            pass
-    return peer
+    from backend.client_ip import client_ip_from_request
+
+    return client_ip_from_request(request)
 
 
 def _rate_keys(request: Request, username: str = "") -> list[str]:

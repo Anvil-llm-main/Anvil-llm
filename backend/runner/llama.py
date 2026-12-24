@@ -814,8 +814,11 @@ class LlamaServerRunner(Runner):
 
         # v1.6.1: per-server engine switch. Basalt servers launch `basalt serve` with the same
         # process handling, log file and /health readiness as llama-server.
-        if str((runtime.config or {}).get("engine") or "llama.cpp") == "basalt":
+        engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+        if engine == "basalt":
             return await self._start_basalt(runtime)
+        if engine in {"strata", "qengine"}:
+            return await self._start_engine(runtime, engine)
         try:
             from backend.runner.autotune import apply_to_runtime
 
@@ -993,6 +996,69 @@ class LlamaServerRunner(Runner):
         append_log("INFO", "basalt", label, f"healthy on {base}")
         return runtime
 
+    async def _start_engine(self, runtime: ServerRuntime, engine: str) -> ServerRuntime:
+        from backend.inference_key import active_key
+        from backend.runner.engines.registry import adapter_for
+        from backend.runner.manager import append_log
+
+        adapter = adapter_for(engine)
+        binary = adapter.preflight(runtime)
+        runtime.emulated = False
+        api_key = active_key()
+        # QEngine has no key check: always loopback. Other engines follow LAN bind.
+        bind = "127.0.0.1" if engine == "qengine" else bind_host(runtime)
+        command = adapter.build_command(binary, runtime, api_key, bind)
+        label = runtime.name or runtime.id
+        append_log("INFO", engine, label, "exec " + " ".join(shlex.quote(part) for part in command))
+        self._detached = False
+        await self._terminate(runtime.id)
+        log_file = _log_path(runtime.id)
+        runtime.load = None
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            out = open(log_file, "ab")
+        except OSError:
+            out = None
+        env_base = launch_env(runtime, binary, None)
+        env = adapter.env_for(binary, env_base, runtime) if engine == "qengine" else adapter.env_for(binary, env_base)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=out if out is not None else asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not launch {engine}: {exc}") from exc
+        finally:
+            if out is not None:
+                out.close()
+        self._procs[runtime.id] = proc
+        save_record(runtime.id, {
+            "pid": proc.pid, "port": int(runtime.port), "host": "127.0.0.1", "model": str(runtime.model),
+            "binary": str(binary), "command": command, "key_fp": _key_fingerprint(api_key),
+            "log": str(log_file), "started_at": time.time(), "engine": engine,
+        })
+        if api_key:
+            self._launch_keys[runtime.id] = api_key
+        else:
+            self._launch_keys.pop(runtime.id, None)
+        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc, log_file))
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+        try:
+            await self._wait_healthy(runtime, proc, base, None)
+        except BaseException:
+            if not self._detached:
+                await self._terminate(runtime.id)
+            raise
+        runtime.status = "running"
+        runtime.progress = 100
+        runtime.status_text = _running_text(runtime)
+        runtime.endpoint = f"{base}/v1"
+        append_log("INFO", engine, label, f"healthy on {base}")
+        return runtime
+
     async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str, tracker: Any = None) -> None:
         timeout = start_timeout()
         deadline = time.monotonic() + timeout
@@ -1003,7 +1069,14 @@ class LlamaServerRunner(Runner):
                 try:
                     response = await client.get(f"{base}/health")
                     if response.status_code == 200:
-                        return
+                        engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+                        if engine == "strata":
+                            from backend.runner.strata import health_ok
+
+                            if health_ok(response):
+                                return
+                        else:
+                            return
                 except httpx.HTTPError:
                     pass
                 elapsed = timeout - (deadline - time.monotonic())

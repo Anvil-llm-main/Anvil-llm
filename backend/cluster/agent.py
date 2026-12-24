@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import html
 import json
 import os
@@ -257,19 +258,53 @@ def _assert_master_fingerprint(cfg: dict) -> None:
 
 
 def _ssl_context(cfg: dict):
-    if cfg.get("ca_file"):
+    if cfg.get("ca_file") and not cfg.get("fingerprint"):
         return ssl.create_default_context(cafile=cfg["ca_file"])
     if cfg.get("fingerprint"):
+        # Pin the certificate on this connection. Hostname / IP need not match,
+        # because workers join by LAN IP or Tailscale name.
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
     if cfg.get("insecure"):
+        # Already-joined workers from before fingerprint pinning keep working.
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
     return ssl.create_default_context()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    fingerprint = ""
+
+    def connect(self):
+        super().connect()
+        expected = _normalize_fingerprint(self.fingerprint)
+        if not expected:
+            return
+        der = self.sock.getpeercert(binary_form=True) or b""
+        got = hashlib.sha256(der).hexdigest().upper()
+        if got != expected:
+            self.close()
+            raise ssl.SSLError("master certificate fingerprint did not match")
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, fingerprint: str, context):
+        super().__init__(context=context)
+        self.fingerprint = fingerprint
+
+    def https_open(self, req):
+        fingerprint = self.fingerprint
+
+        def _conn(host, **kwargs):
+            conn = _PinnedHTTPSConnection(host, context=self._context, **kwargs)
+            conn.fingerprint = fingerprint
+            return conn
+
+        return self.do_open(_conn, req)
 
 
 def master_request(cfg: dict, method: str, path: str, body: dict | None = None, *, auth: bool = True, timeout: float = 10.0) -> dict:
@@ -281,12 +316,19 @@ def master_request(cfg: dict, method: str, path: str, body: dict | None = None, 
         headers["Authorization"] = f"Bearer {cfg.get('secret') or ''}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     kwargs = {"timeout": timeout}
+    opener = None
     if url.startswith("https://"):
-        if cfg.get("fingerprint") and not cfg.get("ca_file"):
-            _assert_master_fingerprint(cfg)
-        kwargs["context"] = _ssl_context(cfg)
+        ctx = _ssl_context(cfg)
+        kwargs["context"] = ctx
+        if cfg.get("fingerprint"):
+            opener = urllib.request.build_opener(_PinnedHTTPSHandler(str(cfg.get("fingerprint") or ""), ctx))
     try:
-        with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (master URL is user-chosen)
+        if opener is not None:
+            kwargs.pop("context", None)
+            opened = opener.open(request, timeout=timeout)
+        else:
+            opened = urllib.request.urlopen(request, **kwargs)  # noqa: S310 (master URL is user-chosen)
+        with opened as response:
             raw = response.read()
             return json.loads(raw.decode() or "{}")
     except urllib.error.HTTPError as exc:
@@ -2141,9 +2183,18 @@ class Agent:
                     headers["Range"] = f"bytes={offset}-"
                 request = urllib.request.Request(url, headers=headers)
                 kwargs = {"timeout": 60}
+                opener = None
                 if url.startswith("https://"):
-                    kwargs["context"] = _ssl_context(self.cfg)
-                with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (the master's URL)
+                    ctx = _ssl_context(self.cfg)
+                    kwargs["context"] = ctx
+                    if self.cfg.get("fingerprint"):
+                        opener = urllib.request.build_opener(_PinnedHTTPSHandler(str(self.cfg.get("fingerprint") or ""), ctx))
+                if opener is not None:
+                    kwargs.pop("context", None)
+                    opened = opener.open(request, timeout=60)
+                else:
+                    opened = urllib.request.urlopen(request, **kwargs)  # noqa: S310 (the master's URL)
+                with opened as response:
                     if offset and getattr(response, "status", 200) != 206:
                         offset = 0
                     with open(part, "ab" if offset else "wb") as out:
@@ -3016,14 +3067,12 @@ def cmd_join(args, say=print) -> int:
         say("A master address and join token are both needed.")
         return 2
     fingerprint = str(getattr(args, "fingerprint", "") or cfg.get("fingerprint") or "").strip()
-    insecure = bool(args.insecure or cfg.get("insecure"))
-    if master.startswith("https://") and not fingerprint and not (args.ca_file or cfg.get("ca_file")):
-        if interactive:
-            fingerprint = ask("Master certificate SHA-256 fingerprint (Cluster tab)", "").strip()
-        if not fingerprint:
-            say("HTTPS join needs the master's certificate fingerprint from the Cluster tab.")
-            return 2
-        insecure = False
+    already_joined = bool(cfg.get("worker_id") and cfg.get("secret"))
+    insecure = bool((args.insecure or cfg.get("insecure")) and already_joined and not fingerprint)
+    if master.startswith("https://") and not fingerprint and not (args.ca_file or cfg.get("ca_file")) and interactive and not insecure:
+        typed = ask("Master certificate SHA-256 fingerprint (Cluster tab, blank for a publicly trusted certificate)", "").strip()
+        if typed:
+            fingerprint = typed
     name = args.name or (ask("Name for this worker", cfg.get("name") or socket.gethostname()) if interactive else cfg.get("name") or socket.gethostname())
     rpc_port = int(args.rpc_port or cfg.get("rpc_port") or DEFAULT_RPC_PORT)
     agent_port = int(args.agent_port or cfg.get("agent_port") or DEFAULT_AGENT_PORT)

@@ -141,7 +141,7 @@ def licence_status(now: int | None = None, hwid: str | None = None) -> dict:
                          if tomb else None),
     }
     if not text:
-        msg = ("This machine was deregistered. You're on Free. Send the code below to the seller."
+        msg = ("This machine was deregistered. You're on Free. Press Deregister this machine, then paste the code on the transfer page."
                if tomb else "No licence key. You're on Free.")
         return {**base, "state": "deregistered" if tomb else "none", "tier_granted": "free", "trial": False,
                 "expires": 0, "days_left": None, "licence_id": "", "issued": 0, "message": msg,

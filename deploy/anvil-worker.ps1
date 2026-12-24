@@ -28,6 +28,7 @@ param(
     [string]$Token = "",
     [switch]$Insecure,
     [string]$Fingerprint = "",
+    [string]$AgentSha256 = "",
     [string]$Name = "",
     [int]$RpcPort = 50052,
     [int]$AgentPort = 50070,
@@ -221,6 +222,12 @@ function Get-AgentFromMaster([string]$MasterUrl) {
     if (-not (Test-Path $AgentPath) -or ((Get-Item $AgentPath).Length -lt 100)) {
         throw "The master did not return anvil_worker.py. Check the address and that Cluster Control is available."
     }
+    if ($script:AgentSha256) {
+        $got = (Get-FileHash -Algorithm SHA256 $AgentPath).Hash
+        if ($got -ne $script:AgentSha256.ToUpperInvariant()) {
+            throw "anvil_worker.py hash mismatch. Refusing to continue."
+        }
+    }
     $self = $PSCommandPath
     if ($self) {
         $srcDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $self)).TrimEnd('\')
@@ -368,10 +375,7 @@ function Install-Worker([string]$Python) {
     }
     if (-not $script:Master) { throw "A master address is needed." }
     if ($script:Master.StartsWith("https://") -and -not $script:Fingerprint) {
-        $script:Fingerprint = Ask "Master certificate SHA-256 fingerprint (from the Cluster tab)" ""
-    }
-    if ($script:Master.StartsWith("https://") -and -not $script:Fingerprint) {
-        throw "HTTPS join needs the master's certificate fingerprint from the Cluster tab."
+        $script:Fingerprint = Ask "Master certificate SHA-256 fingerprint (from the Cluster tab, blank if the certificate is publicly trusted)" ""
     }
     if ($script:Master.StartsWith("https://") -and $script:Fingerprint) {
         $uri = [Uri]$script:Master
@@ -482,6 +486,7 @@ Write-Info "Install folder: $InstallDir"
 if ($Master) { $script:Master = ConvertTo-MasterUrl $Master }
 if ($Token) { $script:Token = $Token }
 if ($Fingerprint) { $script:Fingerprint = $Fingerprint }
+if ($AgentSha256) { $script:AgentSha256 = $AgentSha256 }
 
 $python = Get-AnvilPython
 Write-Info "Using Python: $python"

@@ -77,7 +77,9 @@ def client_from_headers(headers: Any, remote: str = "") -> tuple[str, str]:
     try:
         explicit = headers.get("x-anvil-client") or ""
         agent = headers.get("user-agent") or ""
-        forwarded = (headers.get("x-real-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        from backend.client_ip import client_ip
+
+        forwarded = client_ip(remote, headers)
     except Exception:  # noqa: BLE001
         explicit = agent = forwarded = ""
     label = clean_client(explicit) or clean_client(agent.split(" ")[0] if agent else "", 48)

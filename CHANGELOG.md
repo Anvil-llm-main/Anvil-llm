@@ -3,6 +3,11 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`, or from `X-Real-IP` set by a trusted proxy. Bundled nginx now sets `X-Forwarded-For` to `$remote_addr`.
+- **Worker join (review):** the certificate is pinned on the request connection. Windows PowerShell 5.1 can download again; hashes are still checked. With no fingerprint, normal certificate verification is used. Already-joined workers keep working.
+- **Newsletter (review):** Sign up or No thanks hides the box for good. Settings still reopens it.
+- **Transfer page:** the link is `https://anvil-llm.com/transfer/`. After Deregister this machine, paste the code on that page.
+- **Engines:** each server and preset can use llama.cpp, Basalt, Strata or QEngine. Engine choice is free. Install happens only when asked. Strata is MIT; QEngine is MIT.
 - **Licence end:** when a trial or Pro licence ends (including while Anvil is running), Pro plugins stay installed with their settings, their enable switch is greyed out with a short reason, the primary server keeps running, and every other running server stops without deleting settings. A valid key makes them available again.
 - **Transfers left:** licence keys can carry a transfer count in the existing `flags` field (bit 1 present, bits 4–7 count 0–15). Settings → Licence shows the count, or “Up to 15 transfers a year” for older keys. Trial keys show nothing about transfers.
 - **Licence links:** Settings → Licence has a Transfer licence link (`https://anvil-llm.com/transfer`) and a Buy now link beside the machine code (`https://anvil-llm.com/#buy&hwid=<machine code>`), hidden while a full Pro licence is active.
