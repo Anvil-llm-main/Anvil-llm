@@ -19,15 +19,36 @@ def current_agent() -> str:
     return _current.get()
 
 
-def reserved_segments(app) -> set[str]:
-    found = set()
-    for route in getattr(app, "routes", []) or []:
+def _route_paths(routes) -> list[str]:
+    found: list[str] = []
+    for route in routes or []:
         path = str(getattr(route, "path", "") or "")
-        for prefix in ("/v1/", "/v1/raw/"):
-            if path.startswith(prefix):
-                part = path[len(prefix):].split("/", 1)[0]
-                if part and "{" not in part:
-                    found.add(part)
+        if path:
+            found.append(path)
+        nested = getattr(route, "routes", None)
+        if nested:
+            found.extend(_route_paths(nested))
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            found.extend(_route_paths(getattr(original, "routes", None)))
+    return found
+
+
+def reserved_segments(app) -> set[str]:
+    found = {"raw"}
+    for path in _route_paths(getattr(app, "routes", []) or []):
+        text = path
+        for prefix in ("/v1/raw/", "/v1/"):
+            if text.startswith(prefix):
+                text = text[len(prefix):]
+                break
+        else:
+            if not text.startswith("/"):
+                continue
+            text = text[1:]
+        part = text.split("/", 1)[0]
+        if part and "{" not in part:
+            found.add(part)
     return found
 
 
@@ -63,7 +84,16 @@ def rewrite(path: str) -> str:
         return path
     rest = path[len(prefix):]
     first, _, tail = rest.partition("/")
-    if not first or first in _RESERVED or not AGENT_RE.fullmatch(first):
+    reserved = _RESERVED
+    if not reserved:
+        try:
+            from backend.main import app
+
+            remember_reserved(app)
+            reserved = _RESERVED
+        except Exception:  # noqa: BLE001
+            reserved = _RESERVED
+    if not first or first in reserved or not AGENT_RE.fullmatch(first):
         return path
     if not tail:
         return path
