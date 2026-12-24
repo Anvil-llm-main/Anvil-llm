@@ -5398,6 +5398,39 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </select>
           <small class="hint" id="instance-kind-hint"></small>
         </label>
+        <div class="field-full llama-only" id="instance-engine-block">
+          <label class="field field-full">
+            <span>Inference engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models on a CPU or GPU. Strata runs supported MoE models and needs an NVIDIA GPU. QEngine runs its own checkpoints and needs an NVIDIA GPU with compute capability 8.6 or newer. Basalt runs .basalt packs and needs an NVIDIA Blackwell GPU." aria-label="About the inference engine" aria-expanded="false">?</button></span>
+            <select id="instance-engine" aria-label="Inference engine">
+              <option value="llama.cpp">llama.cpp (GGUF)</option>
+              <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
+              <option value="strata">Strata (MIT)</option>
+              <option value="qengine">QEngine (MIT, sm_86+)</option>
+            </select>
+            <small class="hint" id="instance-engine-hint"></small>
+          </label>
+          <div class="btn-row field-full" id="instance-basalt-row" hidden>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
+            <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
+          </div>
+          <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
+          <div class="field-full" id="instance-strata-fields" hidden>
+            <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+            <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
+            <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
+            <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select></label>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
+            <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
+          </div>
+          <div class="field-full" id="instance-qengine-fields" hidden>
+            <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
+            <label class="field"><span>KV bits</span><select id="instance-qengine-kv"><option value="8">8</option><option value="4">4</option></select></label>
+            <label class="field"><span>Small-VRAM mode</span><select id="instance-qengine-small"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></label>
+          </div>
+        </div>
         <label class="field field-full">
           <span class="label-slot" data-label="model"></span>
           <div class="select-with-location">
@@ -5670,39 +5703,8 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </div>
         </details>
         <details class="field-full ss-sub ss-sub-speed llama-only" id="instance-speed-section">
-          <summary>Engine &amp; speed</summary>
+          <summary>Speed</summary>
           <div class="ss-sub-body">
-            <label class="field field-full">
-              <span>Engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models. Basalt (github.com/jesdga95/basalt) runs .basalt packs on NVIDIA Blackwell GPUs only." aria-label="About the engine" aria-expanded="false">?</button></span>
-              <select id="instance-engine" aria-label="Engine">
-                <option value="llama.cpp">llama.cpp (GGUF)</option>
-                <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
-                <option value="strata">Strata (MIT)</option>
-                <option value="qengine">QEngine (MIT, sm_86+)</option>
-              </select>
-              <small class="hint" id="instance-engine-hint"></small>
-            </label>
-            <div class="btn-row field-full" id="instance-basalt-row" hidden>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
-              <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
-            </div>
-            <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
-            <div class="field-full" id="instance-strata-fields" hidden>
-              <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
-              <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
-              <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
-              <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
-              <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
-              <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select></label>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
-              <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
-            </div>
-            <div class="field-full" id="instance-qengine-fields" hidden>
-              <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
-              <label class="field"><span>KV bits</span><select id="instance-qengine-kv"><option value="8">8</option><option value="4">4</option></select></label>
-              <label class="field"><span>Small-VRAM mode</span><select id="instance-qengine-small"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></label>
-            </div>
             <label class="field field-full">
               <span>Op offload <button type="button" class="help-tip" data-tip="Auto passes --no-op-offload when the model is split over cluster (RPC) workers and some weights stay on the CPU, which stops prompt processing from shipping weights over the network. On keeps the llama.cpp default; Off always passes --no-op-offload." aria-label="About op offload" aria-expanded="false">?</button></span>
               <select id="instance-op-offload" aria-label="Op offload">
@@ -7832,11 +7834,11 @@ function bindLaunchExtras(panel, server, { creating = false } = {}) {
 function bindSpeedControls(panel, server) {
   const box = panel.querySelector("#instance-speed-section");
   if (!box) return;
-  const engine = box.querySelector("#instance-engine");
-  const engineHint = box.querySelector("#instance-engine-hint");
-  const basaltRow = box.querySelector("#instance-basalt-row");
-  const basaltBtn = box.querySelector("#instance-basalt-install");
-  const basaltStatus = box.querySelector("#instance-basalt-status");
+  const engine = panel.querySelector("#instance-engine");
+  const engineHint = panel.querySelector("#instance-engine-hint");
+  const basaltRow = panel.querySelector("#instance-basalt-row");
+  const basaltBtn = panel.querySelector("#instance-basalt-install");
+  const basaltStatus = panel.querySelector("#instance-basalt-status");
   const op = box.querySelector("#instance-op-offload");
   const ot = box.querySelector("#instance-override-tensor");
   const ngram = box.querySelector("#instance-ngram");
@@ -7857,8 +7859,8 @@ function bindSpeedControls(panel, server) {
     const isQengine = chosen === "qengine";
     const extra = isBasalt || isStrata || isQengine;
     basaltRow.hidden = !extra;
-    box.querySelector("#instance-strata-fields").hidden = !isStrata;
-    box.querySelector("#instance-qengine-fields").hidden = !isQengine;
+    panel.querySelector("#instance-strata-fields").hidden = !isStrata;
+    panel.querySelector("#instance-qengine-fields").hidden = !isQengine;
     box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
     engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
       : isStrata ? "Strata runs supported MoE families. Prepare the model before the first start."
@@ -7869,16 +7871,17 @@ function bindSpeedControls(panel, server) {
       try {
         const st = await api(`/api/engines/${chosen}/status`);
         const job = st.job || {};
-        basaltBtn.textContent = st.installed ? `Reinstall / update ${chosen}` : `Install ${chosen}`;
+        const engineName = chosen === "qengine" ? "QEngine" : "Strata";
+        basaltBtn.textContent = st.installed ? `Reinstall / update ${engineName}` : `Install ${engineName}`;
         basaltBtn.disabled = job.state === "running" || !(st.can_install ?? st.ok);
-        const uninstall = box.querySelector("#instance-engine-uninstall");
+        const uninstall = panel.querySelector("#instance-engine-uninstall");
         if (uninstall) uninstall.hidden = !st.installed;
         const cards = (st.gpus || []).map((g) => `${g.name} (sm_${Math.round(Number(g.compute_cap || 0) * 10)})`).join(", ");
         if (isQengine && cards) engineHint.textContent = `QEngine needs compute capability 8.6 or newer. This host has ${cards}.`;
         if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
         if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
         if (isStrata && st.prepare_again) engineHint.textContent = `${engineHint.textContent} ${st.prepare_again}`.trim();
-        const logEl = box.querySelector("#instance-engine-log");
+        const logEl = panel.querySelector("#instance-engine-log");
         if (logEl) {
           logEl.hidden = !(job.log || []).length;
           logEl.textContent = (job.log || []).slice(-20).join("\n");
@@ -7891,7 +7894,7 @@ function bindSpeedControls(panel, server) {
         } else if (!st.ok) {
           basaltStatus.textContent = (st.problems || []).join(" ");
         } else {
-          basaltStatus.textContent = st.installed ? `${chosen} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${chosen}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
+          basaltStatus.textContent = st.installed ? `${engineName} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${engineName}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
         }
       } catch (error) {
         basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
@@ -7936,7 +7939,7 @@ function bindSpeedControls(panel, server) {
     showBasalt();
     renderCustomPresetChips(panel, server);
   });
-  box.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {
+  panel.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {
     const chosen = engine.value;
     if (chosen !== "strata" && chosen !== "qengine") return;
     try {
@@ -7956,8 +7959,8 @@ function bindSpeedControls(panel, server) {
       basaltStatus.textContent = error.message || "Could not uninstall.";
     }
   });
-  box.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
-    const status = box.querySelector("#instance-strata-prepare-status");
+  panel.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
+    const status = panel.querySelector("#instance-strata-prepare-status");
     try {
       const plan = await api("/api/engines/strata/import-plan", { method: "POST", body: JSON.stringify({
         model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
@@ -7975,7 +7978,7 @@ function bindSpeedControls(panel, server) {
     }
   });
   const bindEngineField = (selector, key, read) => {
-    const node = box.querySelector(selector);
+    const node = panel.querySelector(selector);
     if (!node) return;
     node.value = read();
     node.addEventListener("change", () => {

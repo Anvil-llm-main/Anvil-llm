@@ -3,6 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Inference engine:** the engine selector and its install, Strata and QEngine controls sit at the top of the server form, under Server type. The old section is now called Speed.
 - **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
 - **Review fixes (busy slots):** a chat waits for a llama.cpp slot Anvil has assigned instead of letting the server pick one. The wait limit is `kv_cache_slot_wait_seconds` (default 120). Strata and QEngine install routes are registered before the generic engine installer. A prepared Strata config in that model's folder is accepted when its paths do not name a different model. Settings shows `preset_start_timeout_seconds`, and applying a preset returns the final server status.
 - **Engine updates:** the Updates page lists each installed Strata, QEngine or Basalt engine with its version, latest release, notes, Update and Roll back. Check for Updates looks up only installed engines. An update installs into a new version folder and keeps the previous version. A server using that engine blocks the update with 409. Scheduled engine updates are off by default.
@@ -330,7 +331,7 @@ All notable changes to Anvil-LLM are documented here.
 - Marketplace: LoRA files on Hugging Face get an **Add to LoRAs** button, which downloads them into the LoRA folder. LoRA folders are no longer listed as models in the Library.
 - Image sizes: new 4K (3840×2160, 2160×3840) and social media presets: square 1080, portrait 4:5, Story/Reel 9:16, 16:9 landscape and link preview 1.91:1. They are labelled with the platforms they suit. Sizes that aren't a multiple of 64 are generated at the nearest multiple of 64 with the same shape (for example 1080×1080 generates at 1088×1088). Image servers accept widths and heights up to 3840.
 - Settings → Engines: the **Multi-Modal Engines** layout was tidied. Cards no longer stretch to match their neighbours. Image Generation spans the full width, with settings on the left and the tester on the right on wide screens. The Timeout help sits under the Timeout field, and spacing is tighter. On phones it is one column.
-- Server settings (LDP-88): new **Engine & speed** section in Advanced.
+- Server settings (LDP-88): new **Speed** section in Advanced.
   - **Op offload**: Auto, On or Off. Auto passes `--no-op-offload` when a model is split over cluster (RPC) workers and some weights stay on the CPU (fewer layers offloaded than the model has, experts kept in RAM, or a tensor override to CPU). This stops prompt processing from sending weights over the network. On keeps the llama.cpp default, and Off always passes the flag.
   - **Tensor overrides** (`-ot` / `--override-tensor`, for example `exps=CPU`).
   - Each flag is passed only when the installed llama-server lists it in `--help`, and a flag already in Extra flags always wins. `--n-cpu-moe` was already in the MoE options.
