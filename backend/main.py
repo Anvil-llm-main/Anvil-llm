@@ -350,6 +350,9 @@ app.include_router(  # v1.8.1i: same OpenAI routes, skip before_chat plugins
 )
 app.include_router(unified_router, prefix="/v1")
 app.include_router(dashboard_chat_router)
+from backend.chat_history import router as chat_history_router  # noqa: E402
+
+app.include_router(chat_history_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router

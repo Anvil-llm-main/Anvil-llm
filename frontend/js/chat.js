@@ -6,6 +6,11 @@
 import { handleUnauthorized } from "./auth.js";
 
 const STORE_KEY = "anvil-chat";
+let storeUser = "local";
+
+function storeKey() {
+  return `${STORE_KEY}:${storeUser}`;
+}
 const MODEL_KEY = "anvil-chat-model";
 
 let apiFn = null;
@@ -53,7 +58,7 @@ function normalizeConversation(raw) {
 
 function loadStore() {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+    const raw = JSON.parse(localStorage.getItem(storeKey()) || localStorage.getItem(STORE_KEY) || "null");
     const conversations = Array.isArray(raw?.conversations) ? raw.conversations.map(normalizeConversation) : [];
     return {
       activeId: typeof raw?.activeId === "string" ? raw.activeId : "",
@@ -99,14 +104,16 @@ function saveStore() {
     })),
   };
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(payload));
+    localStorage.setItem(storeKey(), JSON.stringify(payload));
+    if (apiFn) apiFn("/api/chat/history", { method: "PUT", body: JSON.stringify(payload) }).catch(() => {});
   } catch {
     payload.conversations = payload.conversations.slice(0, 8).map((item) => ({
       ...item,
       messages: item.messages.slice(-20).map((msg) => ({ ...msg, reasoning: "" })),
     }));
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(payload));
+      localStorage.setItem(storeKey(), JSON.stringify(payload));
+    if (apiFn) apiFn("/api/chat/history", { method: "PUT", body: JSON.stringify(payload) }).catch(() => {});
     } catch {
       /* keep the in-memory chat if storage is full */
     }
@@ -759,12 +766,36 @@ async function refreshTools() {
 export function initChat({ api, showToast } = {}) {
   apiFn = api || apiFn;
   toastFn = showToast || toastFn;
+  syncServerHistory().finally(() => {
+    ensureStore();
+    renderConversations();
+    renderMessages();
+  });
   ensureStore();
   wire();
   syncSystemPrompt();
   renderConversations();
   renderMessages();
   growInput();
+}
+
+async function syncServerHistory() {
+  if (!apiFn) return;
+  try {
+    const me = await apiFn("/api/auth/status").catch(() => null);
+    storeUser = String(me?.username || "local");
+    const remote = await apiFn("/api/chat/history");
+    if (remote && Array.isArray(remote.conversations) && remote.conversations.length) {
+      store = {
+        activeId: remote.activeId || "",
+        collapsed: Boolean(remote.collapsed),
+        conversations: remote.conversations.map(normalizeConversation),
+      };
+      ensureStore();
+    }
+  } catch {
+    /* local history stays available */
+  }
 }
 
 export async function refreshChatModels() {

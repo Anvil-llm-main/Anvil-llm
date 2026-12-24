@@ -845,7 +845,7 @@ function bindMounts() {
 /* ------------------------------------------------------------------------------------------ */
 /* Backup & restore                                                                           */
 /* ------------------------------------------------------------------------------------------ */
-const BACKUP_CATEGORIES = ["backend", "media", "servers", "presets", "storage", "marketplace", "switching"];
+const BACKUP_CATEGORIES = ["backend", "media", "servers", "presets", "storage", "marketplace", "switching", "chat_history"];
 
 function selectedBackupCategories() {
   return [...document.querySelectorAll("#backup-categories [data-backup-cat]:checked")].map((el) => el.dataset.backupCat);
