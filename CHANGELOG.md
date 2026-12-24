@@ -3,6 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
 - **Review fixes (busy slots):** a chat waits for a llama.cpp slot Anvil has assigned instead of letting the server pick one. The wait limit is `kv_cache_slot_wait_seconds` (default 120). Strata and QEngine install routes are registered before the generic engine installer. A prepared Strata config in that model's folder is accepted when its paths do not name a different model. Settings shows `preset_start_timeout_seconds`, and applying a preset returns the final server status.
 - **Engine updates:** the Updates page lists each installed Strata, QEngine or Basalt engine with its version, latest release, notes, Update and Roll back. Check for Updates looks up only installed engines. An update installs into a new version folder and keeps the previous version. A server using that engine blocks the update with 409. Scheduled engine updates are off by default.
 - **Review fixes (slot ownership):** a KV cache save uses only the slot that session owns now. Stopping or restarting the model server clears live slot ownership, and older cache files are not restored. Applying a preset waits until the server is running or reports the start error. An older Strata prepared config is reused only when its own model path matches.

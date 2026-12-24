@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -195,37 +196,74 @@ def prepared_config(runtime: Any) -> Path | None:
     return None
 
 
+_SHARD_SUFFIX = re.compile(r"-\d{5}-of-\d{5}(?=\.gguf$)", re.IGNORECASE)
+
+
+def _path_forms(text: str) -> list[str]:
+    forms = [text]
+    try:
+        resolved = str(Path(text).expanduser().resolve())
+    except OSError:
+        resolved = text
+    if resolved not in forms:
+        forms.append(resolved)
+    return forms
+
+
+def _model_key_name(text: str) -> str:
+    return _SHARD_SUFFIX.sub("", Path(text).name).lower()
+
+
+def _same_model_path(text: str, wanted: str) -> bool:
+    wanted_forms = set(_path_forms(wanted))
+    wanted_names = {_model_key_name(item) for item in wanted_forms}
+    for form in _path_forms(text):
+        if form in wanted_forms or form == wanted:
+            return True
+        if _model_key_name(form) and _model_key_name(form) in wanted_names:
+            return True
+    return False
+
+
+def _prepared_trunk(text: str) -> bool:
+    for form in _path_forms(text):
+        path = Path(form)
+        if path.name.lower().startswith("trunk"):
+            return True
+        if any(part.lower() == "prepared" for part in path.parts):
+            return True
+    return False
+
+
+def _config_paths(cfg: dict[str, Any], *, include_native: bool) -> list[str]:
+    found = [cfg.get("model_path"), cfg.get("model"), cfg.get("gguf")]
+    args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
+    flags = ("--model", "--ple-gguf", "--native") if include_native else ("--model", "--ple-gguf")
+    for flag in flags:
+        if flag in args:
+            idx = args.index(flag)
+            if idx + 1 < len(args):
+                found.append(args[idx + 1])
+    return [str(item).strip() for item in found if str(item or "").strip()]
+
+
 def _config_names_other_model(path: Path, wanted: str) -> bool:
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    candidates = [cfg.get("model_path"), cfg.get("model"), cfg.get("gguf")]
+    candidates = _config_paths(cfg, include_native=False)
     args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
-    for flag in ("--model", "--ple-gguf"):
-        if flag in args:
-            idx = args.index(flag)
-            if idx + 1 < len(args):
-                candidates.append(args[idx + 1])
     if "--native" in args:
         idx = args.index("--native")
         if idx + 1 < len(args):
-            native = str(args[idx + 1])
-            # A prepared trunk is not the model Anvil starts. Only a real .gguf counts.
-            if native.lower().endswith(".gguf"):
+            native = str(args[idx + 1]).strip()
+            if native.lower().endswith(".gguf") and not _prepared_trunk(native):
                 candidates.append(native)
-    wanted_name = Path(wanted).name
-    for item in candidates:
-        text = str(item or "").strip()
-        if not text or not text.lower().endswith(".gguf"):
+    for text in candidates:
+        if not text.lower().endswith(".gguf"):
             continue
-        try:
-            resolved = str(Path(text).expanduser().resolve())
-        except OSError:
-            resolved = text
-        if resolved == wanted or Path(text).name == wanted_name:
-            continue
-        if Path(text).is_file():
+        if not _same_model_path(text, wanted):
             return True
     return False
 
@@ -235,29 +273,11 @@ def _config_matches_model(path: Path, wanted: str) -> bool:
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    candidates = [cfg.get("model_path"), cfg.get("model"), cfg.get("gguf")]
-    args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
-    for flag in ("--native", "--model", "--ple-gguf"):
-        if flag in args:
-            idx = args.index(flag)
-            if idx + 1 < len(args):
-                candidates.append(args[idx + 1])
-    for item in candidates:
-        text = str(item or "").strip()
-        if not text:
+    for text in _config_paths(cfg, include_native=True):
+        if _prepared_trunk(text):
             continue
-        try:
-            resolved = str(Path(text).expanduser().resolve())
-        except OSError:
-            resolved = text
-        if resolved == wanted or text == wanted:
+        if _same_model_path(text, wanted):
             return True
-        if Path(wanted).name and Path(wanted).name == Path(text).name and Path(text).is_file():
-            try:
-                if str(Path(text).resolve()) == wanted:
-                    return True
-            except OSError:
-                pass
     return False
 
 
