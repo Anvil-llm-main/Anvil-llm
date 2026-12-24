@@ -578,6 +578,9 @@ function renderLicencePanel() {
     link.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
     link.hidden = Boolean(license.ever_licensed);
   });
+  document.querySelectorAll(".pro-trial-sep").forEach((sep) => {
+    sep.hidden = Boolean(license.ever_licensed);
+  });
   document.querySelectorAll(".pro-buy-link").forEach((link) => {
     const code = encodeURIComponent(lic.machine_code || "");
     link.href = `https://anvil-llm.com/#buy&hwid=${code}`;
@@ -7893,7 +7896,10 @@ function bindSpeedControls(panel, server) {
         }
         basaltBtn.disabled = job.state === "running" || st.engine_choice === "unsupported" || !(st.can_install ?? st.ok);
         if (chosen === "strata" && st.engine_reason) engineHint.textContent = st.engine_reason;
-        if (chosen === "strata" && (st.missing_tools || []).length) engineHint.textContent = `${engineHint.textContent} Missing: ${st.missing_tools.join(", ")}.`.trim();
+        const advancedVisible = chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build;
+        if (chosen === "strata" && (st.engine_choice === "build" || advancedVisible) && (st.missing_tools || []).length) {
+          engineHint.textContent = `${st.engine_reason || engineHint.textContent} Missing: ${st.missing_tools.join(", ")}.`.trim();
+        }
         const advanced = panel.querySelector("#instance-strata-build");
         if (advanced) advanced.hidden = !(chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build);
         const cancelBtn = panel.querySelector("#instance-engine-cancel");

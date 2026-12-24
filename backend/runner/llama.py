@@ -658,15 +658,12 @@ def _startup_exit_detail(runtime: ServerRuntime, code: int | None) -> str:
     engine = str((runtime.config or {}).get("engine") or "llama.cpp")
     names = {"llama.cpp": "llama-server", "strata": "Strata", "qengine": "QEngine", "basalt": "Basalt"}
     label = names.get(engine, engine)
-    line = _last_useful_log(runtime.id)
+    line = _last_useful_log(runtime.id, int(getattr(runtime, "log_start", 0) or 0))
     lower = line.lower()
     if "out of memory" in lower or "cuda error: out of memory" in lower or "insufficient memory" in lower:
-        gpu = "0"
-        if "gpu" in lower:
-            for token in line.replace(",", " ").split():
-                if token.isdigit():
-                    gpu = token
-                    break
+        gpu = _gpu_number(line)
+        if gpu is None:
+            return "Not enough GPU memory."
         return f"Not enough GPU memory on GPU {gpu}."
     detail = f"{label} exited during startup (code {code})."
     if line:
@@ -676,10 +673,18 @@ def _startup_exit_detail(runtime: ServerRuntime, code: int | None) -> str:
     return detail
 
 
-def _last_useful_log(server_id: str) -> str:
+def _gpu_number(line: str) -> str | None:
+    import re
+
+    match = re.search(r"(?:gpu|cuda|device)\s*([0-9]+)", line, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _last_useful_log(server_id: str, offset: int = 0) -> str:
     path = _log_path(server_id)
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        data = path.read_bytes()
+        lines = data[offset:].decode("utf-8", "replace").splitlines()
     except OSError:
         return ""
     for line in reversed(lines[-80:]):
@@ -962,8 +967,10 @@ class LlamaServerRunner(Runner):
         log_file = _log_path(runtime.id)
         try:
             log_start = log_file.stat().st_size
+            runtime.log_start = log_start
         except OSError:
             log_start = 0
+            runtime.log_start = 0
         runtime.load = None
         try:
             log_file.parent.mkdir(parents=True, exist_ok=True)

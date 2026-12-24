@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import shutil
+import signal
 import tarfile
 import time
 import zipfile
@@ -94,21 +96,61 @@ def extract_archive(archive: Path, dest: Path) -> None:
     raise RuntimeError(f"Unsupported archive: {archive.name}")
 
 
+async def _kill_group(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=3)
+        return
+    except (asyncio.TimeoutError, ProcessLookupError):
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.kill()
+    try:
+        await proc.wait()
+    except ProcessLookupError:
+        return
+
+
 async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = None) -> None:
+    import re
+
     log_line(job, " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=str(cwd) if cwd else None,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,
     )
     assert proc.stdout is not None
-    while True:
-        line = await proc.stdout.readline()
-        if not line:
-            break
-        log_line(job, line.decode("utf-8", "replace").rstrip())
-    code = await proc.wait()
+    useful = ""
+    try:
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", "replace").rstrip()
+            log_line(job, text)
+            match = re.search(r"\[\s*(\d+)%\]", text)
+            if match:
+                job["progress"] = max(int(job.get("progress") or 0), min(95, int(match.group(1))))
+            low = text.lower()
+            if not useful and ("error" in low or low.startswith("cmake error") or "cmake error" in low):
+                useful = text[:300]
+        code = await proc.wait()
+    except asyncio.CancelledError:
+        await _kill_group(proc)
+        raise
+    except Exception:
+        await _kill_group(proc)
+        raise
     if code:
-        raise RuntimeError(f"{cmd[0]} failed with code {code}")
+        raise RuntimeError(useful or f"{cmd[0]} failed with code {code}")
 
 
 def wipe(path: Path) -> None:

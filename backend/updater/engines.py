@@ -148,7 +148,7 @@ async def apply_engine(name: str) -> dict[str, Any]:
     if name == "basalt":
         await mod.install()
     elif name == "strata":
-        await mod.start_install(source_build=mod.requirements().get("engine_choice") == "build")
+        await mod.start_install(source_build=mod.requirements().get("engine_choice") == "build", latest=True)
     else:
         await mod.start_install()
     return {"ok": True, "job": (mod.requirements().get("job") or {})}

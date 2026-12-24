@@ -55,6 +55,8 @@ def test_imported_q4_lite_exe_becomes_built_path(tmp_path, monkeypatch):
     built.mkdir(parents=True)
     engine = built / "strata"
     engine.write_text("#!/bin/sh\n", encoding="utf-8")
+    (built / "build.json").write_text(json.dumps({"isa_floor": "avx", "cuda_archs": strata.cuda_archs()}), encoding="utf-8")
+    monkeypatch.setattr(strata, "cpu_floor", lambda features=None: "avx")
     (tmp_path / "VERSION").write_text("v0.2.41", encoding="utf-8")
 
     class Runtime:
@@ -71,13 +73,149 @@ def test_imported_q4_lite_exe_becomes_built_path(tmp_path, monkeypatch):
     assert saved["anvil_original_exe"] == "component:strata-q4-lite"
 
 
-def test_failed_build_keeps_old_engine(tmp_path, monkeypatch):
+def _seed_build_host(tmp_path, monkeypatch):
     monkeypatch.setattr(strata, "root", lambda: tmp_path)
-    old = tmp_path / "versions" / "v1" / "built" / "q4_lite" / "strata"
-    old.parent.mkdir(parents=True)
-    old.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(strata, "cpu_floor", lambda features=None: "avx")
+    monkeypatch.setattr(strata, "cuda_archs", lambda gpus=None: ["75"])
+    monkeypatch.setattr(strata, "missing_build_tools", lambda: [])
+    monkeypatch.setattr(strata, "requirements", lambda: {
+        "engine_choice": "build", "disk_needed_bytes": 1, "engine_reason": "",
+    })
+    old = tmp_path / "versions" / "v1"
+    (old / "bin").mkdir(parents=True)
+    binary = old / "bin" / "strata"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    built = old / "built" / "q4_lite"
+    built.mkdir(parents=True)
+    (built / "strata").write_text("old-engine", encoding="utf-8")
     (tmp_path / "VERSION").write_text("v1", encoding="utf-8")
-    assert strata.built_engine("q4_lite") == old
+    link = tmp_path / "bin"
+    link.mkdir()
+    (link / "strata").symlink_to(binary)
+    return built / "strata"
+
+
+def test_update_on_build_host_moves_to_new_tag(tmp_path, monkeypatch):
+    import asyncio
+
+    old_engine = _seed_build_host(tmp_path, monkeypatch)
+
+    async def stage():
+        staging = tmp_path / "versions" / ".staging-v2"
+        (staging / "bin").mkdir(parents=True)
+        binary = staging / "bin" / "strata"
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        binary.chmod(0o755)
+        return "v2", staging
+
+    async def build(tag, geometry, dest_parent):
+        dest = dest_parent / "built" / geometry
+        dest.mkdir(parents=True)
+        (dest / "strata").write_text("new-engine", encoding="utf-8")
+        (dest / "build.json").write_text("{}", encoding="utf-8")
+        return dest / "strata"
+
+    monkeypatch.setattr(strata, "_stage_prebuilt", stage)
+    monkeypatch.setattr(strata, "_build_engine", build)
+    monkeypatch.setattr(strata.install, "require_space", lambda *args, **kwargs: None)
+    asyncio.run(strata._install(source_build=True, latest=True))
+    assert (tmp_path / "VERSION").read_text(encoding="utf-8") == "v2"
+    assert (tmp_path / "versions" / "v2" / "built" / "q4_lite" / "strata").read_text(encoding="utf-8") == "new-engine"
+    assert old_engine.read_text(encoding="utf-8") == "old-engine"
+
+
+def test_failed_build_keeps_old_engine(tmp_path, monkeypatch):
+    import asyncio
+
+    old_engine = _seed_build_host(tmp_path, monkeypatch)
+    link = tmp_path / "bin" / "strata"
+
+    async def stage():
+        staging = tmp_path / "versions" / ".staging-v2"
+        (staging / "bin").mkdir(parents=True)
+        binary = staging / "bin" / "strata"
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        binary.chmod(0o755)
+        return "v2", staging
+
+    async def build(tag, geometry, dest_parent):
+        raise RuntimeError("cmake error: nvcc failed")
+
+    monkeypatch.setattr(strata, "_stage_prebuilt", stage)
+    monkeypatch.setattr(strata, "_build_engine", build)
+    monkeypatch.setattr(strata.install, "require_space", lambda *args, **kwargs: None)
+    asyncio.run(strata._install(source_build=True, latest=True))
+    assert (tmp_path / "VERSION").read_text(encoding="utf-8") == "v1"
+    assert link.resolve().name == "strata"
+    assert old_engine.read_text(encoding="utf-8") == "old-engine"
+    assert not (tmp_path / "versions" / ".staging-v2").exists()
+    assert "nvcc failed" in str(strata._JOB.get("error") or "")
+
+
+def test_cancel_kills_child_process():
+    import asyncio
+    import os
+
+    from backend.runner.engines import install
+
+    async def run():
+        job = {"log": [], "progress": 0}
+        task = asyncio.create_task(install.run_logged(["sleep", "30"], job))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        # The sleep process must be gone.
+        found = False
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                cmd = open(f"/proc/{pid}/cmdline", "rb").read()
+            except OSError:
+                continue
+            if cmd.startswith(b"sleep\x0030"):
+                found = True
+        assert not found
+
+    asyncio.run(run())
+
+
+def test_geometry_and_gpu_number():
+    from backend.runner.llama import _gpu_number
+
+    assert strata.geometry_of("component:strata-q4-lite") == "q4_lite"
+    assert strata.geometry_of("component:strata-engine") == "default"
+    assert strata.geometry_of("component:strata-ling32") == ""
+    assert _gpu_number("out of memory allocating 512 MiB on GPU 1") == "1"
+    assert _gpu_number("CUDA error on CUDA1") == "1"
+    assert _gpu_number("out of memory allocating 512 MiB") is None
+
+
+def test_prebuilt_host_ignores_card_change(tmp_path, monkeypatch):
+    monkeypatch.setattr(strata, "root", lambda: tmp_path)
+    monkeypatch.setattr(strata, "cpu_floor", lambda features=None: "avx2")
+    monkeypatch.setattr(strata, "needs_built_engine", lambda: False)
+    (tmp_path / "HARDWARE.json").write_text('{"isa_floor":"avx2","cuda_archs":["75"]}', encoding="utf-8")
+    monkeypatch.setattr(strata, "find_binary", lambda: tmp_path / "strata")
+    (tmp_path / "strata").write_text("x", encoding="utf-8")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"gguf")
+    folder = strata.prepared_dir(str(model))
+    folder.mkdir(parents=True)
+    (folder / "model.txt").write_text(str(model.resolve()), encoding="utf-8")
+    (folder / "run.json").write_text('{"exe":"component:strata","args":[]}', encoding="utf-8")
+    monkeypatch.setattr(strata, "requirements", lambda: {"ok": True, "problems": []})
+
+    class Runtime:
+        config = {}
+
+    runtime = Runtime()
+    runtime.model = str(model)
+    assert strata.preflight(runtime) == tmp_path / "strata"
 
 
 def test_fan_average_uses_every_row(monkeypatch, tmp_path):

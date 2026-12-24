@@ -80,10 +80,13 @@ def cuda_archs(gpus: list[dict[str, Any]] | None = None) -> list[str]:
     found = []
     for card in cards:
         try:
-            arch = str(int(round(float(card.get("compute_cap") or 0) * 10)))
+            cap = float(card.get("compute_cap") or 0)
         except (TypeError, ValueError):
             continue
-        if arch and arch != "0" and arch not in found:
+        if cap < 7.5:
+            continue
+        arch = str(int(round(cap * 10)))
+        if arch not in found:
             found.append(arch)
     return found
 
@@ -115,7 +118,9 @@ def build_jobs() -> int:
 
 
 def cmake_args(isa_floor: str, archs: list[str], geometry: str) -> list[str]:
-    arch = ";".join(archs) or "75"
+    if not archs:
+        raise RuntimeError("No NVIDIA card of compute capability 7.5 or newer is available for a Strata build.")
+    arch = ";".join(archs)
     args = [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DSTRATA_ENABLE_CUDA=ON",
@@ -132,9 +137,13 @@ def cmake_args(isa_floor: str, archs: list[str], geometry: str) -> list[str]:
 
 
 def geometry_of(exe: str) -> str:
-    text = str(exe or "").lower()
-    if "q4-lite" in text or "q4_lite" in text:
+    text = str(exe or "").strip().lower()
+    if text == "component:strata-q4-lite" or any(token in text for token in ("q4-lite", "q4_lite", "q4lite")):
         return "q4_lite"
+    if text in {"component:strata-engine", "component:engine", "component:strata"}:
+        return "default"
+    if text.startswith("component:"):
+        return ""
     return "default"
 
 
@@ -146,6 +155,31 @@ def built_engine(geometry: str, tag: str = "") -> Path | None:
 
 def needs_built_engine() -> bool:
     return cpu_floor() != "avx2"
+
+
+_ISA_RANK = {"unsupported": 0, "none": 1, "avx": 2, "avx2": 3}
+
+
+def _build_fits(engine: Path) -> bool:
+    try:
+        record = json.loads((engine.parent / "build.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if _ISA_RANK.get(cpu_floor(), 0) < _ISA_RANK.get(str(record.get("isa_floor") or ""), 0):
+        return False
+    built = {str(item) for item in (record.get("cuda_archs") or [])}
+    return all(arch in built for arch in cuda_archs())
+
+
+def _built_geometries() -> list[str]:
+    version = (root() / "VERSION").read_text(encoding="utf-8").strip() if (root() / "VERSION").is_file() else ""
+    folder = root() / "versions" / version / "built"
+    found = []
+    if folder.is_dir():
+        for child in sorted(folder.iterdir()):
+            if child.is_dir() and (child / "strata").is_file():
+                found.append(child.name)
+    return found or [_geometry_to_build()]
 
 
 def requirements() -> dict[str, Any]:
@@ -171,6 +205,10 @@ def requirements() -> dict[str, Any]:
     if floor == "unsupported":
         choice = "unsupported"
         reason = "This CPU cannot run Strata. It needs SSE4.2 and POPCNT, or newer."
+    elif floor != "avx2" and not archs:
+        choice = "unsupported"
+        reason = "This CPU needs a Strata build, and no NVIDIA card of compute capability 7.5 or newer was found."
+        problems.append(reason)
     elif floor != "avx2":
         choice = "build"
         reason = "This CPU has no AVX2, so the ready-made Strata engine can't run here. Anvil can build one for it. This takes about 10 to 30 minutes, once."
@@ -242,25 +280,21 @@ def preflight(runtime: Any) -> Path:
         raise HTTPException(status_code=400, detail="Cluster (RPC) splitting is llama.cpp only.")
     if not prepared_config(runtime):
         raise HTTPException(status_code=400, detail="Prepare this model with Strata first. The Prepare model step writes the run config.")
-    recorded = root() / "HARDWARE.json"
-    if recorded.is_file():
+    source = prepared_config(runtime)
+    exe = ""
+    if source:
         try:
-            saved = json.loads(recorded.read_text(encoding="utf-8"))
+            exe = str(json.loads(source.read_text(encoding="utf-8")).get("exe") or "")
         except (OSError, ValueError):
-            saved = {}
-        if saved.get("isa_floor") != req.get("isa_floor") or list(saved.get("cuda_archs") or []) != list(req.get("cuda_archs") or []):
-            raise HTTPException(status_code=400, detail="This machine's CPU or GPU changed. Rebuild Strata for this machine.")
-    if needs_built_engine():
-        source = prepared_config(runtime)
-        exe = ""
-        if source:
-            try:
-                exe = str(json.loads(source.read_text(encoding="utf-8")).get("exe") or "")
-            except (OSError, ValueError):
-                exe = ""
-        geometry = geometry_of(exe) if exe else "q4_lite"
-        if not built_engine(geometry):
-            raise HTTPException(status_code=400, detail=f"This model needs the {geometry} Strata engine built for this machine. Build Strata for this machine first.")
+            exe = ""
+    geometry = geometry_of(exe) if exe else "q4_lite"
+    if not geometry and needs_built_engine():
+        raise HTTPException(status_code=400, detail="This model's Strata engine can't be built by Anvil yet, and the ready-made one needs AVX2.")
+    engine = built_engine(geometry) if geometry else None
+    if engine and not _build_fits(engine):
+        engine = None
+    if engine is None and needs_built_engine():
+        raise HTTPException(status_code=400, detail=f"This model needs the {geometry or 'q4_lite'} Strata engine built for this machine. Build Strata for this machine first.")
     return binary
 
 
@@ -484,13 +518,15 @@ def write_profile(runtime: Any) -> Path:
         raise HTTPException(status_code=400, detail="The prepared Strata config has no engine path. Run Prepare model again.")
     original_exe = str(base.get("exe") or "")
     profile = overlay_config(base, runtime)
-    if needs_built_engine():
-        geometry = geometry_of(original_exe)
-        engine = built_engine(geometry)
-        if engine is None:
-            raise HTTPException(status_code=400, detail=f"This model needs the {geometry} Strata engine built for this machine. Build Strata for this machine first.")
+    geometry = geometry_of(original_exe)
+    if not geometry and needs_built_engine():
+        raise HTTPException(status_code=400, detail="This model's Strata engine can't be built by Anvil yet, and the ready-made one needs AVX2.")
+    engine = built_engine(geometry) if geometry else None
+    if engine and _build_fits(engine):
         profile["exe"] = str(engine.resolve())
         profile["anvil_original_exe"] = original_exe
+    elif needs_built_engine():
+        raise HTTPException(status_code=400, detail=f"This model needs the {geometry} Strata engine built for this machine. Build Strata for this machine first.")
     folder = root() / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{getattr(runtime, 'id', 'server')}.json"
@@ -702,28 +738,53 @@ def _checksum_for(name: str, sums: dict[str, str], asset: dict[str, Any]) -> str
     raise RuntimeError(f"No checksum for {name} in SHA256SUMS.txt or the release digest.")
 
 
-async def _install(source_build: bool = False) -> None:
+async def _install(source_build: bool = False, latest: bool = False) -> None:
     _JOB.update(state="running", stage="Finding the latest release", progress=0, error="", log=[], started_at=time.time())
+    staging = None
     try:
         req = requirements()
-        install.require_space(root(), int(req["disk_needed_bytes"]), _JOB)
-        choice = requirements().get("engine_choice")
+        choice = req.get("engine_choice")
         if choice == "unsupported":
-            raise RuntimeError(requirements().get("engine_reason") or "This CPU cannot run Strata.")
-        if source_build or choice == "build":
-            if not find_binary():
-                await _prebuilt()
-            await _source_build()
+            raise RuntimeError(req.get("engine_reason") or "This CPU cannot run Strata.")
+        want_build = source_build or choice == "build"
+        if want_build:
+            tools = missing_build_tools()
+            if tools:
+                raise RuntimeError("Missing build tools: " + ", ".join(tools) + ". Install those packages, then build again.")
+            if not cuda_archs():
+                raise RuntimeError("No NVIDIA card of compute capability 7.5 or newer is available for a Strata build.")
+        install.require_space(root(), int(req["disk_needed_bytes"]), _JOB)
+        installed_tag = (root() / "VERSION").read_text(encoding="utf-8").strip() if (root() / "VERSION").is_file() else ""
+        if latest or not find_binary() or not want_build:
+            tag, staging = await _stage_prebuilt()
         else:
-            await _prebuilt()
-            (root() / "HARDWARE.json").write_text(json.dumps({"isa_floor": cpu_floor(), "cuda_archs": cuda_archs()}), encoding="utf-8")
+            tag = installed_tag
+            if not tag:
+                raise RuntimeError("Strata is not installed yet.")
+        if want_build:
+            geometries = _built_geometries() if installed_tag else [_geometry_to_build()]
+            dest_parent = staging if staging is not None else root() / "versions" / tag
+            for geometry in geometries:
+                if not geometry:
+                    raise RuntimeError("This model's Strata engine can't be built by Anvil yet, and the ready-made one needs AVX2.")
+                await _build_engine(tag, geometry, dest_parent)
+        if staging is not None:
+            _activate_version(tag, staging)
+            staging = None
         _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
+    except asyncio.CancelledError:
+        if staging is not None:
+            install.wipe(staging)
+        _JOB.update(state="error", error="Build cancelled.", finished_at=time.time())
+        raise
     except Exception as exc:  # noqa: BLE001
+        if staging is not None:
+            install.wipe(staging)
         _JOB.update(state="error", error=str(exc)[:400], finished_at=time.time())
         install.log_line(_JOB, f"Install failed: {exc}")
 
 
-async def _prebuilt() -> None:
+async def _stage_prebuilt() -> tuple[str, Path]:
     from backend.net_proxy import client_kwargs
 
     arch = host.linux_asset_arch()
@@ -752,6 +813,11 @@ async def _prebuilt() -> None:
     install.extract_archive(tmp, staging)
     tmp.unlink(missing_ok=True)
     _verify_binary(staging)
+    return tag, staging
+
+
+async def _prebuilt() -> None:
+    tag, staging = await _stage_prebuilt()
     _activate_version(tag, staging)
 
 
@@ -770,7 +836,7 @@ def _geometry_to_build(runtime_exe: str = "") -> str:
     return "q4_lite"
 
 
-async def _build_engine(tag: str, geometry: str) -> Path:
+async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None) -> Path:
     tools = missing_build_tools()
     if tools:
         raise RuntimeError("Missing build tools: " + ", ".join(tools) + ". Install those packages, then build again.")
@@ -778,6 +844,7 @@ async def _build_engine(tag: str, geometry: str) -> Path:
     if not (src / "engine" / "CMakeLists.txt").is_file():
         install.wipe(src)
         src.parent.mkdir(parents=True, exist_ok=True)
+        _JOB.update(stage="Downloading source")
         await install.run_logged(["git", "clone", "--depth", "1", "--branch", tag, f"https://github.com/{REPO}.git", str(src)], _JOB)
     engine = src / "engine"
     build = root() / "build" / f"{tag}-{geometry}"
@@ -785,26 +852,32 @@ async def _build_engine(tag: str, geometry: str) -> Path:
     build.mkdir(parents=True, exist_ok=True)
     floor = cpu_floor()
     archs = cuda_archs()
+    _JOB.update(stage="Configuring", progress=5)
     await install.run_logged(["cmake", "-S", str(engine), "-B", str(build), *cmake_args(floor, archs, geometry)], _JOB)
     jobs = str(build_jobs())
+    _JOB.update(stage="Compiling", progress=10)
     await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs], _JOB)
     binary = build / "strata"
     if not binary.is_file():
         binary = next((p for p in build.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
     if not binary:
         raise RuntimeError("The Strata build finished but no strata engine was found.")
-    probe = await asyncio.create_subprocess_exec(str(binary), "--help", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    out, _ = await probe.communicate()
-    if probe.returncode not in (0, 1) and b"AVX" in (out or b""):
-        raise RuntimeError((out or b"").decode("utf-8", "replace").strip().splitlines()[-1][:300])
-    if probe.returncode not in (0, 1):
-        probe = await asyncio.create_subprocess_exec(str(binary), "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        out, _ = await probe.communicate()
-        if probe.returncode != 0:
-            raise RuntimeError("The built Strata engine did not start on this CPU.")
-    dest = root() / "versions" / tag / "built" / geometry
-    dest.mkdir(parents=True, exist_ok=True)
-    target = dest / "strata"
+    _JOB.update(stage="Checking", progress=96)
+    probe = await asyncio.create_subprocess_exec(str(binary), "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        out, _ = await asyncio.wait_for(probe.communicate(), timeout=30)
+    except asyncio.TimeoutError:
+        probe.kill()
+        await probe.wait()
+        raise RuntimeError("The built Strata engine did not answer --version within 30 seconds.")
+    if probe.returncode != 0:
+        raise RuntimeError("The built Strata engine did not start on this CPU.")
+    parent = dest_parent or (root() / "versions" / tag)
+    dest = parent / "built" / geometry
+    staging_dest = parent / "built" / f".staging-{geometry}"
+    install.wipe(staging_dest)
+    staging_dest.mkdir(parents=True, exist_ok=True)
+    target = staging_dest / "strata"
     shutil.copy2(binary, target)
     os.chmod(target, 0o755)
     record = {
@@ -814,22 +887,12 @@ async def _build_engine(tag: str, geometry: str) -> Path:
         "geometry": geometry,
         "built_at": time.time(),
     }
-    (dest / "build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
-    (root() / "HARDWARE.json").write_text(json.dumps({"isa_floor": floor, "cuda_archs": archs}), encoding="utf-8")
-    return target
-
-
-async def _source_build() -> None:
-    tag = (root() / "VERSION").read_text(encoding="utf-8").strip() if (root() / "VERSION").is_file() else ""
-    if not tag:
-        rel = await _latest_release()
-        tag = str(rel.get("tag_name") or "")
-    if not tag:
-        raise RuntimeError("Could not read the Strata release tag.")
-    if not find_binary():
-        await _prebuilt()
-        tag = (root() / "VERSION").read_text(encoding="utf-8").strip() or tag
-    await _build_engine(tag, _geometry_to_build())
+    (staging_dest / "build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    if dest.exists():
+        install.wipe(dest)
+    staging_dest.rename(dest)
+    install.wipe(build)
+    return dest / "strata"
 
 
 def _verify_binary(version_dir: Path) -> Path:
@@ -864,6 +927,11 @@ def _activate_version(tag: str, staging: Path) -> None:
         write_marker(root() / "PREVIOUS", previous)
     write_marker(root() / "VERSION", tag)
     keep_current_and_previous(root() / "versions", tag, previous)
+    sources = root() / "src"
+    if sources.is_dir():
+        for child in list(sources.iterdir()):
+            if child.name not in {tag, previous}:
+                install.wipe(child)
     if (root() / "prepared").is_dir() and any((root() / "prepared").iterdir()):
         write_marker(root() / "PREPARE_AGAIN", "1")
 
@@ -889,13 +957,15 @@ def status() -> dict:
 
 
 @router.post("/install")
-async def start_install(source_build: bool = False) -> dict:
+async def start_install(source_build: bool = False, latest: bool = False) -> dict:
     global _TASK
+    if _JOB.get("state") == "running":
+        raise HTTPException(status_code=409, detail="A Strata install or build is already running.")
     busy = _engine_busy("strata")
     if busy:
         raise HTTPException(status_code=409, detail=busy)
     _JOB.update(state="running", stage="Starting", progress=0, error="", log=[], started_at=time.time())
-    _TASK = asyncio.create_task(_install(source_build=source_build))
+    _TASK = asyncio.create_task(_install(source_build=source_build, latest=latest))
     return install.public_job(_JOB)
 
 
