@@ -349,6 +349,9 @@ app.include_router(  # v1.8.1i: same OpenAI routes, skip before_chat plugins
     generate_unique_id_function=lambda route: f"raw_{route.name}_{'_'.join(sorted(m.lower() for m in (route.methods or [])))}",
 )
 app.include_router(unified_router, prefix="/v1")
+from backend.agent_paths import AgentPathMiddleware, remember_reserved  # noqa: E402
+
+app.add_middleware(AgentPathMiddleware)
 app.include_router(dashboard_chat_router)
 from backend.chat_history import router as chat_history_router  # noqa: E402
 
@@ -686,6 +689,9 @@ def login_page(request: Request) -> Response:
 @app.get("/licenses")
 def licenses(request: Request) -> Response:
     return _html_page("licenses.html", request)
+
+
+remember_reserved(app)
 
 
 def run() -> None:
