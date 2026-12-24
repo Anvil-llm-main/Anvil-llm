@@ -3,6 +3,15 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Session key:** one helper builds a stable key from `X-Anvil-Session`, then body `user`, then a hash of the system prompt and first user message. Keys are hashed and separated by the signed-in user.
+- **KV cache across restarts:** off by default, llama.cpp only. Settings cover on/off, folder, file and size limits, and idle save. Chats are stored on disk. Vision and sliding-window models are skipped. A failed restore falls back to a normal prompt read. Changing the setting needs a server restart.
+- **route_model:** plugins can choose a model before routing. Timeouts and errors leave the request unchanged. `/v1/raw` and `X-Anvil-Skip-Plugins` skip it.
+- **Plugin hooks:** `ctx.servers.list_presets()`, `ctx.servers.apply_preset()`, `ctx.status.generation()`, and `before_chat` may return `{"reply": "..."}`.
+- **Chat history:** built-in Chat history is stored per signed-in user and can be included in selective backup.
+- **Temperatures:** the dashboard temperature line opens a 72-hour graph. Gaps stay blank. Plugin fan percent is optional.
+- **Prompt sparkline:** the prompt-processing chart uses the last real prompt speed when the live rate is idle.
+- **Usage per app:** `/v1/<name>/...` and `/v1/raw/<name>/...` label a client. The name does not change access. Token usage has a Per client table.
+- **Auto-restore:** the primary server starts first, and restore waits for the llama-server start timeout.
 - **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`. `X-Real-IP` is used only when there is no forward chain. Bundled nginx appends with `$proxy_add_x_forwarded_for`.
 - **Strata launch (review):** install the control package, Prepare model with Strata's own launch plan, then serve the run config Strata wrote. Vision, MTP and drafting follow that config. The API key stays in `STRATA_API_KEY`.
 - **Engine processes (review):** restart re-attaches or stops Strata, QEngine and Basalt by engine, not only `llama-server`. Strata and QEngine pin GPUs in their own settings, not with `CUDA_VISIBLE_DEVICES`.
