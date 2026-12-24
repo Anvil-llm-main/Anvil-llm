@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.1a
+- **Strata live speeds:** the dashboard and server card read Strata's JSON `/metrics` `live` object, so prompt speed, reply speed, token totals and busy state update during a long prompt read. Cached prompt tokens are not counted as read. An idle Strata server stays idle. Older Strata builds without `/metrics/prometheus` fail quietly. llama.cpp and QEngine are unchanged.
+
 ## v1.9
 - **User Manual:** the bundled manual is updated to v1.9 (`docs/Anvil-LLM-User-Manual-v1.9.pdf`, served at `/manual.pdf`).
 - **Strata CUDA tools:** a Strata build uses a CUDA compiler of 12.1 or newer, or 13.0 and newer on driver 580. If none is installed, Anvil downloads NVIDIA's build tools into its own folder and the built engine loads those libraries from there. Ubuntu's CUDA 12.0 package is not used. On an sm_120 card, CUDA 13.2 builds below 13.2.86 are skipped. Checksums and unpacking run off the dashboard's event loop.

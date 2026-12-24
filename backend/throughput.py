@@ -55,6 +55,52 @@ _QENGINE_KEYS = {
 }
 
 
+def parse_strata_metrics(payload: Any) -> dict[str, float]:
+    """Map Strata's nested JSON ``/metrics`` onto the llama.cpp metric keys Anvil already uses.
+
+    ``live.prompt_read`` is the absolute prompt position, including any cached prefix.
+    Newly read tokens are ``prompt_read - reused``. Totals only move when a request finishes,
+    so live speeds come from ``live.prefill_tok_s_mean`` and ``live.tok_s``.
+    """
+    if not isinstance(payload, dict):
+        return {}
+    live = payload.get("live")
+    totals = payload.get("totals")
+    if not isinstance(live, dict) and not isinstance(totals, dict):
+        return {}
+    live = live if isinstance(live, dict) else {}
+    totals = totals if isinstance(totals, dict) else {}
+    state = str(live.get("state") or "")
+    reading = state == "reading"
+    generating = state == "generating"
+    reused = _num(live.get("reused"))
+    prompt_read = _num(live.get("prompt_read"))
+    newly_read = max(0.0, prompt_read - reused)
+    prompt_tokens = _num(live.get("prompt_tokens") or live.get("prompt_total"))
+    out: dict[str, float] = {
+        "requests_processing": 1.0 if reading or generating else 0.0,
+        "predicted_tps": _num(live.get("tok_s")) if generating else 0.0,
+        "prompt_tps": _num(live.get("prefill_tok_s_mean")) if reading else 0.0,
+        "strata_live": 1.0,
+        "strata_generated": _num(live.get("generated")),
+        "strata_prompt_read": newly_read,
+        "strata_prompt_cached": reused,
+        "strata_prompt_tokens": prompt_tokens,
+    }
+    if "output_tokens" in totals:
+        out["tokens_predicted_total"] = _num(totals.get("output_tokens"))
+    if "prompt_tokens" in totals:
+        cached_total = _num(totals.get("reused"))
+        out["prompt_tokens_cached_total"] = cached_total
+        # Strata's JSON prompt_tokens includes the cached prefix; llama.cpp's counter does not.
+        out["prompt_tokens_total"] = max(0.0, _num(totals.get("prompt_tokens")) - cached_total)
+    if "prompt_ms" in totals:
+        out["prompt_seconds_total"] = _num(totals.get("prompt_ms")) / 1000.0
+    if "decode_ms" in totals:
+        out["tokens_predicted_seconds_total"] = _num(totals.get("decode_ms")) / 1000.0
+    return out
+
+
 def parse_engine_metrics(response: Any) -> dict[str, float]:
     """Strata JSON /metrics or QEngine Prometheus / JSON stats."""
     text = getattr(response, "text", "") or ""
@@ -508,6 +554,10 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
             from backend.runner.qengine import metrics_url
 
             url = metrics_url(runtime) or url
+        elif engine == "strata":
+            from backend.runner.strata import metrics_url
+
+            url = metrics_url(runtime) or url
         response = await client.get(url, headers=headers)
     except Exception:  # noqa: BLE001
         item.metrics_skip_until = now + METRICS_BACKOFF
@@ -517,6 +567,22 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
         item.metrics_skip_until = now + METRICS_BACKOFF
         return
     parsed = parse_metrics(response.text)
+    if not parsed and engine == "strata":
+        try:
+            parsed = parse_strata_metrics(response.json())
+        except Exception:  # noqa: BLE001
+            parsed = {}
+        if not parsed:
+            # Older Strata builds have no /metrics/prometheus; a miss stays quiet.
+            try:
+                promo = await client.get(
+                    f"http://127.0.0.1:{int(runtime.port)}/metrics/prometheus",
+                    headers=headers,
+                )
+                if promo.status_code == 200:
+                    parsed = parse_metrics(promo.text)
+            except Exception:  # noqa: BLE001
+                parsed = {}
     if not parsed:
         parsed = parse_engine_metrics(response)
     if not parsed:
@@ -559,6 +625,51 @@ async def _fetch_slots(client: httpx.AsyncClient, runtime: Any, headers: dict[st
     item.slots_at = now
 
 
+def _apply_strata_live(item: _Instance) -> None:
+    """Fill Strata slot gaps from JSON ``live``: generated tokens and uncached prompt progress."""
+    if not item.metrics.get("strata_live"):
+        return
+    generated = int(item.metrics.get("strata_generated") or 0)
+    processed = int(item.metrics.get("strata_prompt_read") or 0)
+    cached = int(item.metrics.get("strata_prompt_cached") or 0)
+    prompt_tokens = int(item.metrics.get("strata_prompt_tokens") or 0)
+    busy = int(item.metrics.get("requests_processing") or 0) > 0
+    pending = max(prompt_tokens - cached, 0)
+    progress = None
+    if busy and generated <= 0 and pending > 0:
+        progress = round(max(0.0, min(100.0, 100.0 * processed / pending)), 1)
+    if not item.slots:
+        if not busy and not prompt_tokens:
+            return
+        item.slots = [{
+            "id": 0,
+            "busy": busy,
+            "n_ctx": 0,
+            "context_used": prompt_tokens + generated,
+            "tokens_generated": generated,
+            "prompt_tokens": prompt_tokens,
+            "prompt_processed": processed,
+            "prompt_cached": cached,
+            "prompt_progress_percent": progress,
+        }]
+        item.slots_at = item.metrics_at or item.slots_at
+        return
+    for slot in item.slots:
+        if busy:
+            slot["busy"] = True
+        if not slot.get("busy") and not busy:
+            slot["tokens_generated"] = 0
+            slot["prompt_progress_percent"] = None
+            continue
+        if prompt_tokens:
+            slot["prompt_tokens"] = prompt_tokens
+            slot["context_used"] = prompt_tokens + generated
+        slot["tokens_generated"] = generated
+        slot["prompt_processed"] = processed
+        slot["prompt_cached"] = cached
+        slot["prompt_progress_percent"] = progress
+
+
 async def _poll_one(client: httpx.AsyncClient, runtime: Any, headers: dict[str, str]) -> None:
     item = _inst(runtime.id, False)
     now = time.time()
@@ -567,6 +678,7 @@ async def _poll_one(client: httpx.AsyncClient, runtime: Any, headers: dict[str, 
         _fetch_slots(client, runtime, headers, item, now),
         return_exceptions=True,
     )
+    _apply_strata_live(item)
     _refresh_rates(item, time.time())
 
 
