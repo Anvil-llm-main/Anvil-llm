@@ -108,6 +108,16 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
+    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_kv: str = Field(default="int8", max_length=12)
+    strata_layer_split: str = Field(default="", max_length=64)
+    strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
+    strata_vram_reserve_later_mib: int = Field(default=700, ge=0, le=65536)
+    strata_spec: str = Field(default="mtp", max_length=24)
+    qengine_max_seqs: int = Field(default=4, ge=1, le=64)
+    qengine_kv_bits: int = Field(default=8, ge=4, le=8)
+    qengine_small_vram: str = Field(default="auto", max_length=8)
+    qengine_metrics_port: int = Field(default=0, ge=0, le=65535)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -162,9 +172,9 @@ class ServerStartBody(BaseModel):
         text = str(value or "llama.cpp").strip().lower()
         if text in {"", "llama", "llama.cpp", "llamacpp"}:
             return "llama.cpp"
-        if text == "basalt":
-            return "basalt"
-        raise ValueError("engine must be llama.cpp or basalt.")
+        if text in {"basalt", "strata", "qengine"}:
+            return text
+        raise ValueError("engine must be llama.cpp, basalt, strata or qengine.")
 
     @field_validator("flash_attn")
     @classmethod
@@ -683,6 +693,12 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     sid = runtime.id
     label = runtime.name or sid
     try:
+        from backend.kv_cache import clear_server
+
+        clear_server(sid)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from backend.cluster.master import cluster_handle_crash
 
         if cluster_handle_crash(runtime, runtime.error or f"llama-server exited unexpectedly (code {code})"):
@@ -930,7 +946,11 @@ def _restore_body(item: dict[str, Any]) -> ServerStartBody:
         return ServerStartBody(**core)
 
 
-async def _wait_restore_status(server_id: str, timeout: float = 180.0) -> str:
+async def _wait_restore_status(server_id: str, timeout: float | None = None) -> str:
+    if timeout is None:
+        from backend.runner.llama import start_timeout
+
+        timeout = start_timeout()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         runtime = get_runtime(server_id)
@@ -967,6 +987,15 @@ async def auto_restore_servers() -> list[str]:
         append_log("INFO", "auto-restore", "all", f"restart hand-off: bringing back {len(items)} server(s) that were running before the restart")
     restored: list[str] = []
     skipped: list[str] = []
+    primary = ""
+    try:
+        from backend.config import get_setting
+
+        primary = (get_setting("primary_server_id", "") or "").strip()
+    except Exception:  # noqa: BLE001
+        primary = ""
+    if primary:
+        items = sorted(items, key=lambda item: 0 if item.get("id") == primary else 1)
     append_log("INFO", "auto-restore", "all", f"found {len(items)} server(s) with desired_running")
     try:
         return await _restore_desired_servers(items, restored, skipped)
@@ -1300,6 +1329,12 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
             pass
     runner = runner_for(runtime)
     await runner.stop(runtime)
+    try:
+        from backend.kv_cache import clear_server
+
+        clear_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     runtime.status = "stopped"
     runtime.progress = 0
     runtime.status_text = "Stopped"
@@ -1324,6 +1359,14 @@ def _plugin_event(event: str, payload: dict[str, Any]) -> None:
 
 @router.post("/api/servers/{server_id}/stop")
 async def stop_server(server_id: str) -> dict:
+    runtime = get_runtime(server_id)
+    if runtime is not None:
+        try:
+            from backend.kv_cache import save_runtime
+
+            await save_runtime(runtime)
+        except Exception:  # noqa: BLE001
+            pass
     return await stop_runtime(server_id, user=True)
 
 
@@ -1439,6 +1482,12 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
             total = len(_RUNTIMES)
     if total <= 1:
         raise _http_error(400, "You can't delete the last remaining server. Add another server first.")
+    try:
+        from backend.kv_cache import drop_server
+
+        drop_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     _delete_persisted(server_id)
     if runtime is None:
         return {"ok": True, "removed": False, "id": server_id}
@@ -1710,7 +1759,16 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
     if isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
-        body = {**body, "messages": await apply_before_chat(body["messages"])}
+        body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
+        from backend.plugins.hooks import take_direct_reply
+
+        reply = take_direct_reply()
+        if reply is not None:
+            return {
+                "id": "chatcmpl-anvil",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+            }
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

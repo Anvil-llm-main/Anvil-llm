@@ -666,7 +666,14 @@ def request_overrides(body: dict[str, Any], headers: Any, remote: str = "") -> d
 
     extra = body.pop("anvil", None)
     extra = extra if isinstance(extra, dict) else {}
-    client, source = inflight.client_from_headers(headers, remote)
+    url_name = ""
+    try:
+        from backend.agent_paths import current_agent
+
+        url_name = current_agent()
+    except Exception:  # noqa: BLE001
+        url_name = ""
+    client, source = inflight.client_from_headers(headers, remote, url_name=url_name)
     try:
         agent = headers.get("user-agent") or ""
         explicit = headers.get("x-anvil-client") or ""

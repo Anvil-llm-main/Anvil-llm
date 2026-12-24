@@ -2,6 +2,50 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9
+- **User Manual:** the bundled manual is updated to v1.9 (`docs/Anvil-LLM-User-Manual-v1.9.pdf`, served at `/manual.pdf`).
+- **Strata CUDA tools:** a Strata build uses a CUDA compiler of 12.1 or newer, or 13.0 and newer on driver 580. If none is installed, Anvil downloads NVIDIA's build tools into its own folder and the built engine loads those libraries from there. Ubuntu's CUDA 12.0 package is not used. On an sm_120 card, CUDA 13.2 builds below 13.2.86 are skipped. Checksums and unpacking run off the dashboard's event loop.
+- **Strata build fixes:** an update on a build host installs the new tag, cancel stops the compile, and a ready-made engine is not blocked by a card change. The build compiles only the `strata` target, and a failed build reports the first real compiler error. A new install waits until a cancelled build has finished stopping.
+- **Strata build:** a CPU without AVX2 gets a local engine build instead of the ready-made engine. Start errors name the engine and the last useful log line. The Chat tab reports the real slot count, temperature history averages every fan reading, and a never-licensed install can open the 7 day trial.
+- **Chat context:** before_chat receives the answering server and the tokens one chat can use. The Chat tab explains a context overflow in plain text, leaves that failed message out of later turns, and notes when older messages were shortened.
+- **Inference engine:** the engine selector and its install, Strata and QEngine controls sit at the top of the server form, under Server type. The old section is now called Speed.
+- **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
+- **Review fixes (busy slots):** a chat waits for a llama.cpp slot Anvil has assigned instead of letting the server pick one. The wait limit is `kv_cache_slot_wait_seconds` (default 120). Strata and QEngine install routes are registered before the generic engine installer. A prepared Strata config in that model's folder is accepted when its paths do not name a different model. Settings shows `preset_start_timeout_seconds`, and applying a preset returns the final server status.
+- **Engine updates:** the Updates page lists each installed Strata, QEngine or Basalt engine with its version, latest release, notes, Update and a Rollback button (for example **Rollback Strata**). Check for Updates looks up only installed engines. An update installs into a new version folder and keeps the previous version. A server using that engine blocks the update with 409. Scheduled engine updates are off by default.
+- **Review fixes (slot ownership):** a KV cache save uses only the slot that session owns now. Stopping or restarting the model server clears live slot ownership, and older cache files are not restored. Applying a preset waits until the server is running or reports the start error. An older Strata prepared config is reused only when its own model path matches.
+- **Review fixes:** chat history no longer truncates JSON and uses a revision so two tabs cannot silently overwrite each other. KV cache files stay in an `anvil-kv` subfolder, one slot per session, and save after idle. The primary server setting is saved. Strata skips `--vram-reserve-later-mib` on q4-lite and keys prepared configs by full model path. Applying a preset restarts a running server.
+- **Session key:** one helper builds a stable key from `X-Anvil-Session`, then body `user`, then a hash of the system prompt and first user message. Keys are hashed and separated by the signed-in user.
+- **KV cache across restarts:** off by default, llama.cpp only. Settings cover on/off, folder, file and size limits, and idle save. Chats are stored on disk. Vision and sliding-window models are skipped. A failed restore falls back to a normal prompt read. Changing the setting needs a server restart.
+- **route_model:** plugins can choose a model before routing. Timeouts and errors leave the request unchanged. `/v1/raw` and `X-Anvil-Skip-Plugins` skip it.
+- **Plugin hooks:** `ctx.servers.list_presets()`, `ctx.servers.apply_preset()`, `ctx.status.generation()`, and `before_chat` may return `{"reply": "..."}`.
+- **Chat history:** built-in Chat history is stored per signed-in user and can be included in selective backup.
+- **Temperatures:** the dashboard temperature line opens a 72-hour graph. Gaps stay blank. Plugin fan percent is optional.
+- **Prompt sparkline:** the prompt-processing chart uses the last real prompt speed when the live rate is idle.
+- **Usage per app:** `/v1/<name>/...` and `/v1/raw/<name>/...` label a client. The name does not change access. Token usage has a Per client table.
+- **Auto-restore:** the primary server starts first, and restore waits for the llama-server start timeout.
+- **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`. `X-Real-IP` is used only when there is no forward chain. Bundled nginx appends with `$proxy_add_x_forwarded_for`.
+- **Strata launch (review):** install the control package, Prepare model with Strata's own launch plan, then serve the run config Strata wrote. Vision, MTP and drafting follow that config. The API key stays in `STRATA_API_KEY`.
+- **Engine processes (review):** restart re-attaches or stops Strata, QEngine and Basalt by engine, not only `llama-server`. Strata and QEngine pin GPUs in their own settings, not with `CUDA_VISIBLE_DEVICES`.
+- **Worker join (review):** the certificate is pinned on the request connection. Windows PowerShell 5.1 can download again; hashes are still checked. With no fingerprint, normal certificate verification is used. Already-joined workers keep working.
+- **Newsletter (review):** Sign up or No thanks hides the box for good. Settings still reopens it.
+- **Transfer page:** the link is `https://anvil-llm.com/transfer/`. After Deregister this machine, paste the code on that page.
+- **Engines:** each server and preset can use llama.cpp, Basalt, Strata or QEngine. Engine choice is free. Install happens only when asked. Strata is MIT; QEngine is MIT.
+- **Licence end:** when a trial or Pro licence ends (including while Anvil is running), Pro plugins stay installed with their settings, their enable switch is greyed out with a short reason, the primary server keeps running, and every other running server stops without deleting settings. A valid key makes them available again.
+- **Transfers left:** licence keys can carry a transfer count in the existing `flags` field (bit 1 present, bits 4–7 count 0–15). Settings → General → Licence shows the count, or “Up to 15 transfers a year” for older keys. Trial keys show nothing about transfers.
+- **Licence links:** Settings → General → Licence has a Transfer licence link (`https://anvil-llm.com/transfer`) and a Buy now link beside the machine code (`https://anvil-llm.com/#buy&hwid=<machine code>`), hidden while a full Pro licence is active.
+- **Pro prompt:** Free users see a short in-app prompt at Pro features, with the Buy link and “Try the Pro features now for 7 days.” Trials still start from a key pasted in Settings → General → Licence.
+- **Free Extra flags:** on Free, `--tensor-split`, `-ts`, `--split-mode`, `-sm`, `--main-gpu` and `-mg` in Extra flags are ignored and logged. Pro and trial are unchanged.
+- **Newsletter:** an optional box appears once after a fresh install or update (`Get Anvil news by email`). Sign up sends only the email address. Settings can reopen the box.
+- **Login rate limit:** `X-Forwarded-For` is trusted only from loopback or configured trusted proxies, and sign-in is also limited per username.
+- **Worker join:** the Cluster join command checks the installer hash and the master certificate fingerprint instead of a bare `curl -k`.
+- **Diffusion servers:** saved step and CFG settings are no longer replaced by model defaults.
+- **Pre-download scan:** a GGUF-Radar scan error blocks the download until the user confirms.
+- **Worker agent:** split-GGUF checks stay inside the standalone agent and no longer import the `backend` package.
+- **Basalt install:** tar extraction uses `filter="data"`.
+- **Install guide:** `INSTALL.md` uses `https://get.anvil-llm.com/install.sh`.
+- **Cluster join tokens:** tokens expire (lifetime is a Cluster setting, default 168 hours) and can still be rotated.
+- **Marketplace memory fit:** GPU memory falls back to `read_gpus()` (pynvml, nvidia-smi, AMD/Intel sysfs). Failures are logged. A CPU-backend PC is not judged against a small integrated GPU.
+
 ## v1.8.1j
 - **`/v1/raw` routing:** mount `/v1/raw` before `/v1` so authenticated `/v1/raw/models` and `/v1/raw/chat/completions` reach the real handlers instead of the `/v1` catch-all 404.
 
@@ -292,7 +336,7 @@ All notable changes to Anvil-LLM are documented here.
 - Marketplace: LoRA files on Hugging Face get an **Add to LoRAs** button, which downloads them into the LoRA folder. LoRA folders are no longer listed as models in the Library.
 - Image sizes: new 4K (3840×2160, 2160×3840) and social media presets: square 1080, portrait 4:5, Story/Reel 9:16, 16:9 landscape and link preview 1.91:1. They are labelled with the platforms they suit. Sizes that aren't a multiple of 64 are generated at the nearest multiple of 64 with the same shape (for example 1080×1080 generates at 1088×1088). Image servers accept widths and heights up to 3840.
 - Settings → Engines: the **Multi-Modal Engines** layout was tidied. Cards no longer stretch to match their neighbours. Image Generation spans the full width, with settings on the left and the tester on the right on wide screens. The Timeout help sits under the Timeout field, and spacing is tighter. On phones it is one column.
-- Server settings (LDP-88): new **Engine & speed** section in Advanced.
+- Server settings (LDP-88): new **Speed** section in Advanced.
   - **Op offload**: Auto, On or Off. Auto passes `--no-op-offload` when a model is split over cluster (RPC) workers and some weights stay on the CPU (fewer layers offloaded than the model has, experts kept in RAM, or a tensor override to CPU). This stops prompt processing from sending weights over the network. On keeps the llama.cpp default, and Off always passes the flag.
   - **Tensor overrides** (`-ot` / `--override-tensor`, for example `exps=CPU`).
   - Each flag is passed only when the installed llama-server lists it in `--help`, and a flag already in Extra flags always wins. `--n-cpu-moe` was already in the MoE options.

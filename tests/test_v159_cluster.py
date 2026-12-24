@@ -187,17 +187,18 @@ def test_token_rotation_and_join_command(cluster):
     _join(client, store, token=new)
     data = client.get("/api/cluster/join-command", params={"master": "https://192.168.1.143"}).json()
     cmd = data["command"]
-    assert "https://192.168.1.143/cluster/anvil-worker.sh" in cmd and f"--token {new}" in cmd and "--insecure" in cmd
+    assert "https://192.168.1.143/cluster/anvil-worker.sh" in cmd and f"--token {new}" in cmd
+    assert "sha256sum -c" in cmd and "| sudo bash" not in cmd
     win = data["windows_command"]
     assert "Set-ExecutionPolicy -Scope Process Bypass" in win
     assert win.strip().startswith("Set-ExecutionPolicy")
     assert "powershell -NoProfile -ExecutionPolicy Bypass -Command" not in win
     assert "$m=" in win and "$d=Join-Path $env:USERPROFILE 'Anvil-Worker'" in win and "$env:TEMP" not in win
     assert "'anvil-worker.bat','anvil-worker.ps1'" in win and "Set-Location -LiteralPath $d" in win
-    assert "anvil-worker.ps1" in win and f"-Token '{new}'" in win and "-Insecure" in win and "192.168.1.143" in win
+    assert "anvil-worker.ps1" in win and f"-Token '{new}'" in win and "Get-FileHash" in win and "192.168.1.143" in win
     cmd = data["windows_cmd_command"]
     assert cmd.startswith("powershell -NoProfile -ExecutionPolicy Bypass -Command")
-    assert "anvil-worker.ps1" in cmd and f"-Token '{new}'" in cmd and "-Insecure" in cmd
+    assert "anvil-worker.ps1" in cmd and f"-Token '{new}'" in cmd and "Get-FileHash" in cmd
     assert client.get("/api/cluster/join-command", params={"master": "javascript:alert(1)"}).status_code == 400
 
 

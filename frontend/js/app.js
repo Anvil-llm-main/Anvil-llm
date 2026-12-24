@@ -218,6 +218,7 @@ function applyLicense(payload) {
     licence: payload.licence || null,
     badge: payload.badge || (payload.tier === "pro" ? "PRO" : "FREE"),
     notice: payload.notice || null,
+    ever_licensed: Boolean(payload.ever_licensed),
   };
   document.documentElement.dataset.tier = license.tier;
   const badge = document.getElementById("tier-badge");
@@ -382,7 +383,29 @@ function applySettings(payload) {
   refreshSupervisionUi();
 }
 
+async function refreshKvCacheUi() {
+  try {
+    const st = await api("/api/kv-cache");
+    setSwitch("toggle-kv-cache", Boolean(st.enabled));
+    const dir = document.getElementById("kv-cache-dir");
+    if (dir && document.activeElement !== dir) dir.value = st.dir || "";
+    const files = document.getElementById("kv-cache-max-files");
+    if (files && document.activeElement !== files) files.value = String(st.max_files || 32);
+    const mb = document.getElementById("kv-cache-max-mb");
+    if (mb && document.activeElement !== mb) mb.value = String(st.max_mb || 2048);
+    const idle = document.getElementById("kv-cache-idle");
+    if (idle && document.activeElement !== idle) idle.value = String(st.idle_seconds || 8);
+    const slotWait = document.getElementById("kv-cache-slot-wait");
+    if (slotWait && document.activeElement !== slotWait) slotWait.value = String(st.slot_wait_seconds || 120);
+    const space = document.getElementById("kv-cache-space");
+    if (space) space.textContent = `${Math.round((st.bytes || 0) / 1024)} KiB used. ${st.skipped || ""}`;
+  } catch {
+    /* settings card may load before sign-in */
+  }
+}
+
 function refreshSupervisionUi() {
+  refreshKvCacheUi();
   setSwitch("toggle-auto-restore", appSettings.auto_restore_enabled !== false);
   setSwitch("toggle-auto-restart", appSettings.auto_restart_enabled !== false);
   setSwitch("toggle-radar-predownload", appSettings.radar_predownload_enabled !== false);
@@ -391,6 +414,8 @@ function refreshSupervisionUi() {
   if (max) max.disabled = appSettings.auto_restart_enabled === false;
   const nonstream = document.getElementById("nonstream-timeout");
   if (nonstream && document.activeElement !== nonstream) nonstream.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
+  const presetTimeout = document.getElementById("preset-start-timeout");
+  if (presetTimeout && document.activeElement !== presetTimeout) presetTimeout.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -531,6 +556,36 @@ function renderLicencePanel() {
   }
   const hwid = document.getElementById("licence-hwid");
   if (hwid) hwid.textContent = lic.machine_code || "unavailable";
+  const transfers = document.getElementById("licence-transfers");
+  if (transfers) {
+    const label = lic.trial ? "" : (lic.transfers_label || "");
+    transfers.hidden = !label;
+    transfers.textContent = label;
+  }
+  const buy = document.getElementById("licence-buy");
+  const fullPro = isPro() && !lic.trial && lic.state === "active";
+  if (buy) {
+    const code = encodeURIComponent(lic.machine_code || "");
+    buy.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+    buy.hidden = fullPro;
+  }
+  const trial = document.getElementById("licence-trial");
+  const trialCode = encodeURIComponent(lic.machine_code || "");
+  if (trial) {
+    trial.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    trial.hidden = Boolean(license.ever_licensed);
+  }
+  document.querySelectorAll(".pro-trial-link").forEach((link) => {
+    link.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    link.hidden = Boolean(license.ever_licensed);
+  });
+  document.querySelectorAll(".pro-trial-sep").forEach((sep) => {
+    sep.hidden = Boolean(license.ever_licensed);
+  });
+  document.querySelectorAll(".pro-buy-link").forEach((link) => {
+    const code = encodeURIComponent(lic.machine_code || "");
+    link.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+  });
   document.getElementById("licence-remove")?.toggleAttribute("hidden", !lic.has_key);
   document.getElementById("licence-deregister")?.toggleAttribute("hidden", !lic.has_key);
   const dereg = document.getElementById("licence-dereg");
@@ -601,14 +656,69 @@ function bindLicencePanel() {
       showToast(error.message || "Could not remove the key.");
     }
   });
+  bindNewsletter();
   document.getElementById("licence-deregister")?.addEventListener("click", async () => {
-    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). You'll get a deregistration code to send to the seller for a new key. You can't use this key here again afterwards.")) return;
+    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). Paste the code on the transfer page. You can't use this key here again afterwards.")) return;
     try {
       const data = await api("/api/license/deregister", { method: "POST", body: JSON.stringify({ confirm: true }) });
       applyLicense(data);
-      showToast("Machine deregistered. Send the code to the seller.");
+      showToast("Machine deregistered. Paste the code on the transfer page.");
     } catch (error) {
       showToast(error.message || "Could not deregister.");
+    }
+  });
+}
+
+function newsletterBox() {
+  return document.getElementById("newsletter-box");
+}
+
+function setNewsletterStatus(text, kind) {
+  const el = document.getElementById("newsletter-status");
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || "";
+  el.dataset.kind = kind || "";
+}
+
+async function maybeShowNewsletter() {
+  try {
+    const data = await api("/api/newsletter");
+    const box = newsletterBox();
+    if (box) box.hidden = !data.show;
+  } catch {
+    /* offline dashboard: ignore */
+  }
+}
+
+function bindNewsletter() {
+  maybeShowNewsletter();
+  document.getElementById("newsletter-dismiss")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/dismiss", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = true;
+  });
+  document.getElementById("newsletter-reopen")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/reopen", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = false;
+    setNewsletterStatus("", "");
+  });
+  document.getElementById("newsletter-signup")?.addEventListener("click", async () => {
+    const email = (document.getElementById("newsletter-email")?.value || "").trim();
+    if (!email) {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
+      return;
+    }
+    try {
+      const data = await api("/api/newsletter/subscribe", { method: "POST", body: JSON.stringify({ email }) });
+      setNewsletterStatus(data.message || "Check your inbox and click the link to confirm.", "ok");
+    } catch {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
     }
   });
 }
@@ -786,7 +896,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.1j";
+    const label = data?.version ? `v${data.version}` : "v1.9";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1679,6 +1789,19 @@ function renderLibraryTable() {
     pills.classList.add("library-pills");
     if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
     pills.append(makeLocationPill(model));
+    (model.engines || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = engineName;
+      pills.append(tag);
+    });
+    (model.engines_uncertain || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = `${engineName}?`;
+      tag.title = (model.engine_notes || []).join(" ");
+      pills.append(tag);
+    });
     if (isDiffusionModel(model)) {
       const diffusionPill = document.createElement("span");
       diffusionPill.className = "pill diffusion-pill";
@@ -2271,6 +2394,15 @@ function defaultServer() {
     ngramLookup: false,
     ngramCacheDir: "",
     engine: "llama.cpp",
+    strataVision: "gpu",
+    strataKv: "int8",
+    strataLayerSplit: "",
+    strataVramReserve: 700,
+    strataVramReserveLater: 700,
+    strataSpec: "mtp",
+    qengineMaxSeqs: 4,
+    qengineKvBits: 8,
+    qengineSmallVram: "auto",
     chatTemplate: "builtin",
     chatTemplateThinking: "auto",
     cacheTypeK: false,
@@ -2429,7 +2561,16 @@ function normalizeServer(raw, index = 0) {
     overrideTensor: normalizeOverrideTensor(raw?.overrideTensor ?? raw?.override_tensor),
     ngramLookup: Boolean(raw?.ngramLookup ?? raw?.ngram_lookup),
     ngramCacheDir: String(raw?.ngramCacheDir ?? raw?.ngram_cache_dir ?? "").slice(0, 4096),
-    engine: String(raw?.engine ?? "") === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(String(raw?.engine ?? "")) ? String(raw.engine) : "llama.cpp",
+    strataVision: ["off", "cpu", "gpu"].includes(String(raw?.strataVision ?? raw?.strata_vision ?? "")) ? String(raw?.strataVision ?? raw?.strata_vision) : "gpu",
+    strataKv: String(raw?.strataKv ?? raw?.strata_kv ?? "int8"),
+    strataLayerSplit: String(raw?.strataLayerSplit ?? raw?.strata_layer_split ?? ""),
+    strataVramReserve: clampNumber(raw?.strataVramReserve ?? raw?.strata_vram_reserve_mib, 0, 65536, 700, true),
+    strataVramReserveLater: clampNumber(raw?.strataVramReserveLater ?? raw?.strata_vram_reserve_later_mib, 0, 65536, 700, true),
+    strataSpec: String(raw?.strataSpec ?? raw?.strata_spec ?? "mtp"),
+    qengineMaxSeqs: clampNumber(raw?.qengineMaxSeqs ?? raw?.qengine_max_seqs, 1, 64, 4, true),
+    qengineKvBits: clampNumber(raw?.qengineKvBits ?? raw?.qengine_kv_bits, 4, 8, 8, true),
+    qengineSmallVram: ["auto", "on", "off"].includes(String(raw?.qengineSmallVram ?? raw?.qengine_small_vram ?? "")) ? String(raw?.qengineSmallVram ?? raw?.qengine_small_vram) : "auto",
     chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
     cacheTypeK: Boolean(raw?.cacheTypeK ?? raw?.cache_type_k_q8),
     cacheTypeV: Boolean(raw?.cacheTypeV ?? raw?.cache_type_v_q8),
@@ -2818,6 +2959,10 @@ const PRESET_FIELD_MAP = {
   spec_draft_n_max: "specN", spec_draft_gpu_layers: "specLayers", cache_reuse: "cacheReuse",
   llama_device: "llamaDevice", idle_minutes: "idleMinutes", follow_autotune: "followAutotune",
   kind: "kind",
+  strata_vision: "strataVision", strata_kv: "strataKv", strata_layer_split: "strataLayerSplit",
+  strata_vram_reserve_mib: "strataVramReserve", strata_vram_reserve_later_mib: "strataVramReserveLater",
+  strata_spec: "strataSpec", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
+  qengine_small_vram: "qengineSmallVram",
 };
 
 function presetFromServer(server) {
@@ -2853,6 +2998,15 @@ function presetFromServer(server) {
     chat_template: server.chatTemplate || "builtin",
     chat_template_thinking: server.chatTemplateThinking || "auto",
     engine: server.engine || "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -2918,6 +3072,9 @@ function renderCustomPresetChips(panel, server) {
   if (!wrap) return;
   wrap.replaceChildren();
   customPresets.forEach((preset) => {
+    const presetEngine = String(preset.values?.engine || "llama.cpp");
+    const serverEngine = server.engine || "llama.cpp";
+    if (presetEngine !== serverEngine) return;
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "chip preset-chip preset-chip--custom";
@@ -3325,6 +3482,100 @@ function renderTelemetryTemps(snapshot) {
     span.className = `temp-value ${value >= crit ? "is-hot" : value >= warn ? "is-warm" : "is-ok"}`;
     span.textContent = `${t.label} ${Math.round(value)}°C`;
     line.append(span);
+  });
+  const fans = (snapshot?.temps || []).map((t) => Number(t.fan_percent)).filter((n) => Number.isFinite(n));
+  if (fans.length) {
+    line.append(document.createTextNode(` · Fan ${Math.round(fans.reduce((a, b) => a + b, 0) / fans.length)}%`));
+  }
+  line.onclick = () => openTempHistory();
+  line.onkeydown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openTempHistory();
+    }
+  };
+}
+
+async function openTempHistory() {
+  const modal = document.getElementById("temp-history-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  document.getElementById("temp-history-close")?.focus();
+  try {
+    const data = await api("/api/temps/history");
+    showTempHistorySettings(data);
+    drawTempHistory(data);
+  } catch (error) {
+    const note = document.getElementById("temp-history-note");
+    if (note) note.textContent = error.message || "Could not load temperature history.";
+  }
+}
+
+function showTempHistorySettings(data) {
+  const interval = document.getElementById("temp-history-interval");
+  const hours = document.getElementById("temp-history-hours");
+  const title = document.getElementById("temp-history-title");
+  if (interval && data.interval_s) interval.value = data.interval_s;
+  if (hours && data.hours) hours.value = data.hours;
+  if (title && data.hours) title.textContent = `Temperatures, last ${data.hours} hour${Number(data.hours) === 1 ? "" : "s"}`;
+}
+
+function drawTempHistory(data) {
+  const canvas = document.getElementById("temp-history-chart");
+  const toggles = document.getElementById("temp-history-toggles");
+  if (!canvas || !toggles) return;
+  const series = data.series || {};
+  const labels = Object.keys(series);
+  const sensors = labels.join("|");
+  if (toggles.dataset.sensors !== sensors) {
+    toggles.replaceChildren();
+    labels.forEach((label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-ghost btn-compact";
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", "true");
+      btn.addEventListener("click", () => {
+        btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") === "true" ? "false" : "true");
+        drawTempHistory(data);
+      });
+      toggles.append(btn);
+    });
+    toggles.dataset.sensors = sensors;
+  }
+  const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.textContent));
+  const ctx = canvas.getContext("2d");
+  const styles = getComputedStyle(document.documentElement);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = styles.getPropertyValue("--text").trim() || "#ddd";
+  const gap = Number(data.gap_seconds) || 180;
+  const colors = ["#d97736", "#4c9be8", "#6bbf73", "#c76ad6", "#e0c15a"];
+  let color = 0;
+  labels.forEach((label) => {
+    if (!enabled.has(label)) return;
+    const points = series[label] || [];
+    ctx.strokeStyle = colors[color % colors.length];
+    color += 1;
+    ctx.beginPath();
+    let started = false;
+    let prev = 0;
+    const times = points.map((p) => p.at);
+    const minT = Math.min(...times, Date.now() / 1000);
+    const maxT = Math.max(...times, minT + 1);
+    points.forEach((point) => {
+      const x = ((point.at - minT) / (maxT - minT)) * (canvas.width - 20) + 10;
+      const y = canvas.height - 10 - (Math.max(0, Math.min(100, Number(point.temp_c) || 0)) / 100) * (canvas.height - 20);
+      if (!started || point.at - prev > gap) {
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      prev = point.at;
+    });
+    ctx.stroke();
   });
 }
 
@@ -3985,7 +4236,11 @@ function seriesFromHistory(key) {
     if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
     if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
-    if (key === "pp") return Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+    if (key === "pp") {
+      const live = Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+      const last = Number(snapshot.throughput?.last_prompt_tokens_per_sec || 0);
+      return live > 0 ? live : last;
+    }
     if (key === "net" || key === "net-rx" || key === "net-tx") {
       const rates = networkRates(snapshot);
       if (key === "net-rx") return rates.rx;
@@ -5168,6 +5423,41 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </select>
           <small class="hint" id="instance-kind-hint"></small>
         </label>
+        <div class="field-full llama-only" id="instance-engine-block">
+          <label class="field field-full">
+            <span>Inference engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models on a CPU or GPU. Strata runs supported MoE models and needs an NVIDIA GPU. QEngine runs its own checkpoints and needs an NVIDIA GPU with compute capability 8.6 or newer. Basalt runs .basalt packs and needs an NVIDIA Blackwell GPU." aria-label="About the inference engine" aria-expanded="false">?</button></span>
+            <select id="instance-engine" aria-label="Inference engine">
+              <option value="llama.cpp">llama.cpp (GGUF)</option>
+              <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
+              <option value="strata">Strata (MIT)</option>
+              <option value="qengine">QEngine (MIT, sm_86+)</option>
+            </select>
+            <small class="hint" id="instance-engine-hint"></small>
+          </label>
+          <div class="btn-row field-full" id="instance-basalt-row" hidden>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-build" hidden>Build Strata for this machine</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-cancel" hidden>Cancel</button>
+            <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
+          </div>
+          <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
+          <div class="field-full" id="instance-strata-fields" hidden>
+            <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+            <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
+            <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
+            <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select><small class="hint" id="instance-strata-spec-hint">Some Strata packs need speculative decoding on. If a start fails with "needs --spec", turn this back on.</small></label>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
+            <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
+          </div>
+          <div class="field-full" id="instance-qengine-fields" hidden>
+            <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
+            <label class="field"><span>KV bits</span><select id="instance-qengine-kv"><option value="8">8</option><option value="4">4</option></select></label>
+            <label class="field"><span>Small-VRAM mode</span><select id="instance-qengine-small"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></label>
+          </div>
+        </div>
         <label class="field field-full">
           <span class="label-slot" data-label="model"></span>
           <div class="select-with-location">
@@ -5440,20 +5730,8 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </div>
         </details>
         <details class="field-full ss-sub ss-sub-speed llama-only" id="instance-speed-section">
-          <summary>Engine &amp; speed</summary>
+          <summary>Speed</summary>
           <div class="ss-sub-body">
-            <label class="field field-full">
-              <span>Engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models. Basalt (github.com/jesdga95/basalt) runs .basalt packs on NVIDIA Blackwell GPUs only." aria-label="About the engine" aria-expanded="false">?</button></span>
-              <select id="instance-engine" aria-label="Engine">
-                <option value="llama.cpp">llama.cpp (GGUF)</option>
-                <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
-              </select>
-              <small class="hint" id="instance-engine-hint"></small>
-            </label>
-            <div class="btn-row field-full" id="instance-basalt-row" hidden>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
-              <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
-            </div>
             <label class="field field-full">
               <span>Op offload <button type="button" class="help-tip" data-tip="Auto passes --no-op-offload when the model is split over cluster (RPC) workers and some weights stay on the CPU, which stops prompt processing from shipping weights over the network. On keeps the llama.cpp default; Off always passes --no-op-offload." aria-label="About op offload" aria-expanded="false">?</button></span>
               <select id="instance-op-offload" aria-label="Op offload">
@@ -7478,7 +7756,16 @@ function speedStartFields(server) {
     override_tensor: normalizeOverrideTensor(server.overrideTensor),
     ngram_lookup: Boolean(server.ngramLookup),
     ngram_cache_dir: String(server.ngramCacheDir || "").trim(),
-    engine: server.engine === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -7574,18 +7861,18 @@ function bindLaunchExtras(panel, server, { creating = false } = {}) {
 function bindSpeedControls(panel, server) {
   const box = panel.querySelector("#instance-speed-section");
   if (!box) return;
-  const engine = box.querySelector("#instance-engine");
-  const engineHint = box.querySelector("#instance-engine-hint");
-  const basaltRow = box.querySelector("#instance-basalt-row");
-  const basaltBtn = box.querySelector("#instance-basalt-install");
-  const basaltStatus = box.querySelector("#instance-basalt-status");
+  const engine = panel.querySelector("#instance-engine");
+  const engineHint = panel.querySelector("#instance-engine-hint");
+  const basaltRow = panel.querySelector("#instance-basalt-row");
+  const basaltBtn = panel.querySelector("#instance-basalt-install");
+  const basaltStatus = panel.querySelector("#instance-basalt-status");
   const op = box.querySelector("#instance-op-offload");
   const ot = box.querySelector("#instance-override-tensor");
   const ngram = box.querySelector("#instance-ngram");
   const ngramDir = box.querySelector("#instance-ngram-dir");
   const ngramDirField = box.querySelector("#instance-ngram-dir-field");
   const hint = box.querySelector("#instance-speed-hint");
-  engine.value = server.engine === "basalt" ? "basalt" : "llama.cpp";
+  engine.value = ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp";
   op.value = ["auto", "on", "off"].includes(server.opOffload) ? server.opOffload : "auto";
   ot.value = server.overrideTensor || "";
   ngram.checked = Boolean(server.ngramLookup);
@@ -7593,11 +7880,72 @@ function bindSpeedControls(panel, server) {
   let basaltTimer = null;
   const showBasalt = async () => {
     clearTimeout(basaltTimer);
-    const isBasalt = engine.value === "basalt";
-    basaltRow.hidden = !isBasalt;
-    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = isBasalt; });
-    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only." : "";
-    if (!isBasalt) return;
+    const chosen = engine.value;
+    const isBasalt = chosen === "basalt";
+    const isStrata = chosen === "strata";
+    const isQengine = chosen === "qengine";
+    const extra = isBasalt || isStrata || isQengine;
+    basaltRow.hidden = !extra;
+    panel.querySelector("#instance-strata-fields").hidden = !isStrata;
+    panel.querySelector("#instance-qengine-fields").hidden = !isQengine;
+    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
+    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
+      : isStrata ? "Strata runs supported MoE families. Prepare the model before the first start."
+      : isQengine ? "QEngine needs compute capability 8.6 or newer and binds to loopback; Anvil enforces API keys."
+      : "";
+    if (!extra) return;
+    if (isStrata || isQengine) {
+      try {
+        const st = await api(`/api/engines/${chosen}/status`);
+        const job = st.job || {};
+        const engineName = chosen === "qengine" ? "QEngine" : "Strata";
+        if (chosen === "strata" && st.engine_choice === "build") {
+          basaltBtn.textContent = "Build Strata for this machine";
+          basaltBtn.dataset.build = "1";
+        } else {
+          basaltBtn.textContent = st.installed ? `Reinstall / update ${engineName}` : `Install ${engineName}`;
+          basaltBtn.dataset.build = "";
+        }
+        basaltBtn.disabled = job.state === "running" || st.engine_choice === "unsupported" || !(st.can_install ?? st.ok);
+        if (chosen === "strata" && st.engine_reason) engineHint.textContent = st.engine_reason;
+        const advancedVisible = chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build;
+        if (chosen === "strata" && (st.engine_choice === "build" || advancedVisible) && (st.missing_tools || []).length) {
+          engineHint.textContent = `${st.engine_reason || engineHint.textContent} Missing: ${st.missing_tools.join(", ")}.`.trim();
+        }
+        const advanced = panel.querySelector("#instance-strata-build");
+        if (advanced) advanced.hidden = !(chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build);
+        const cancelBtn = panel.querySelector("#instance-engine-cancel");
+        if (cancelBtn) cancelBtn.hidden = !(chosen === "strata" && job.state === "running");
+        const uninstall = panel.querySelector("#instance-engine-uninstall");
+        if (uninstall) uninstall.hidden = !st.installed;
+        const cards = (st.gpus || []).map((g) => `${g.name} (sm_${Math.round(Number(g.compute_cap || 0) * 10)})`).join(", ");
+        if (isQengine && cards) engineHint.textContent = `QEngine needs compute capability 8.6 or newer. This host has ${cards}.`;
+        if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
+        if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
+        if (isStrata && st.prepare_again) engineHint.textContent = `${engineHint.textContent} ${st.prepare_again}`.trim();
+        if (isStrata && st.cuda_tools_note && (st.engine_choice === "build" || advancedVisible)) {
+          engineHint.textContent = `${engineHint.textContent} ${st.cuda_tools_note}`.trim();
+        }
+        const logEl = panel.querySelector("#instance-engine-log");
+        if (logEl) {
+          logEl.hidden = !(job.log || []).length;
+          logEl.textContent = (job.log || []).slice(-20).join("\n");
+        }
+        if (job.state === "running") {
+          basaltStatus.textContent = `${job.stage || "Installing"}… ${job.progress || 0}% · needs about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB`;
+          basaltTimer = setTimeout(showBasalt, 1500);
+        } else if (job.state === "error") {
+          basaltStatus.textContent = `Install failed: ${job.error || "unknown error"}`;
+        } else if (!st.ok) {
+          basaltStatus.textContent = (st.problems || []).join(" ");
+        } else {
+          basaltStatus.textContent = st.installed ? `${engineName} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${engineName}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
+        }
+      } catch (error) {
+        basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
+      }
+      return;
+    }
     try {
       const st = await api("/api/basalt/status");
       const job = st.job || {};
@@ -7617,19 +7965,93 @@ function bindSpeedControls(panel, server) {
       basaltStatus.textContent = error.message || "Could not read the Basalt status.";
     }
   };
+  panel.querySelector("#instance-engine-cancel")?.addEventListener("click", () => {
+    api("/api/engines/strata/cancel", { method: "POST" }).then(showBasalt).catch(() => {});
+  });
+  panel.querySelector("#instance-strata-build")?.addEventListener("click", async () => {
+    try {
+      await api("/api/engines/strata/install?source_build=true", { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not start the build.";
+    }
+  });
   basaltBtn.addEventListener("click", async () => {
     try {
-      await api("/api/basalt/install", { method: "POST" });
+      const chosen = engine.value;
+      if (chosen === "strata" || chosen === "qengine") {
+        const build = chosen === "strata" && (basaltBtn.dataset.build === "1" || basaltBtn.dataset.advanced === "1");
+        await api(`/api/engines/${chosen}/install${build ? "?source_build=true" : ""}`, { method: "POST" });
+      } else {
+        await api("/api/basalt/install", { method: "POST" });
+      }
       showBasalt();
     } catch (error) {
       basaltStatus.textContent = error.message || "Could not start the install.";
     }
   });
   engine.addEventListener("change", () => {
-    server.engine = engine.value === "basalt" ? "basalt" : "llama.cpp";
+    server.engine = ["basalt", "strata", "qengine"].includes(engine.value) ? engine.value : "llama.cpp";
     persistServers();
     showBasalt();
+    renderCustomPresetChips(panel, server);
   });
+  panel.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {
+    const chosen = engine.value;
+    if (chosen !== "strata" && chosen !== "qengine") return;
+    try {
+      let url = `/api/engines/${chosen}/uninstall`;
+      if (chosen === "strata") {
+        const packs = await api("/api/engines/strata/packs");
+        if (packs.bytes) {
+          const mb = (packs.bytes / (1024 * 1024)).toFixed(1);
+          if (window.confirm(`Prepared Strata model packs use ${mb} MiB in ${packs.path}. Delete those packs too? Cancel keeps the packs and removes only the engine.`)) {
+            url += "?delete_packs=true";
+          }
+        }
+      }
+      await api(url, { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not uninstall.";
+    }
+  });
+  panel.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
+    const status = panel.querySelector("#instance-strata-prepare-status");
+    try {
+      const plan = await api("/api/engines/strata/import-plan", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      const need = plan.disk_needed_bytes ? `${Math.round(plan.disk_needed_bytes / 1e9)} GB` : "about 26-27 GB for a Qwen4 GGUF";
+      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${plan.disk_free_bytes || "unknown"} bytes.\n${plan.launch_plan || plan.import_plan || ""}`;
+      if (status) status.textContent = text.slice(0, 800);
+      if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
+      await api("/api/engines/strata/prepare", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      if (status) status.textContent = "Prepare started. Watch the engine log.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Could not prepare the model.";
+    }
+  });
+  const bindEngineField = (selector, key, read) => {
+    const node = panel.querySelector(selector);
+    if (!node) return;
+    node.value = read();
+    node.addEventListener("change", () => {
+      server[key] = node.type === "number" ? Number(node.value) : node.value;
+      persistServers();
+    });
+  };
+  bindEngineField("#instance-strata-vram", "strataVramReserve", () => String(server.strataVramReserve ?? 700));
+  bindEngineField("#instance-strata-vram-later", "strataVramReserveLater", () => String(server.strataVramReserveLater ?? 700));
+  bindEngineField("#instance-strata-vision", "strataVision", () => server.strataVision || "gpu");
+  bindEngineField("#instance-strata-kv", "strataKv", () => server.strataKv || "int8");
+  bindEngineField("#instance-strata-split", "strataLayerSplit", () => server.strataLayerSplit || "");
+  bindEngineField("#instance-strata-spec", "strataSpec", () => server.strataSpec || "mtp");
+  bindEngineField("#instance-qengine-seqs", "qengineMaxSeqs", () => String(server.qengineMaxSeqs ?? 4));
+  bindEngineField("#instance-qengine-kv", "qengineKvBits", () => String(server.qengineKvBits ?? 8));
+  bindEngineField("#instance-qengine-small", "qengineSmallVram", () => server.qengineSmallVram || "auto");
   op.addEventListener("change", () => {
     server.opOffload = op.value;
     persistServers();
@@ -9283,6 +9705,43 @@ function init() {
     else paintIdleCharts();
   });
 
+  document.getElementById("toggle-kv-cache")?.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const on = document.getElementById("toggle-kv-cache")?.getAttribute("aria-checked") !== "true";
+    try {
+      await api("/api/kv-cache", { method: "POST", body: JSON.stringify({ enabled: on }) });
+      showToast(on ? "KV cache on. Restart llama.cpp servers to apply." : "KV cache off. Restart llama.cpp servers to apply.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not update the KV cache setting.", "error");
+    }
+  });
+  ["kv-cache-dir", "kv-cache-max-files", "kv-cache-max-mb", "kv-cache-idle", "kv-cache-slot-wait"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", async (event) => {
+      const body = {
+        dir: document.getElementById("kv-cache-dir")?.value || "",
+        max_files: Number(document.getElementById("kv-cache-max-files")?.value) || 32,
+        max_mb: Number(document.getElementById("kv-cache-max-mb")?.value) || 2048,
+        idle_seconds: Number(document.getElementById("kv-cache-idle")?.value) || 8,
+        slot_wait_seconds: Number(document.getElementById("kv-cache-slot-wait")?.value) || 120,
+      };
+      try {
+        await api("/api/kv-cache", { method: "POST", body: JSON.stringify(body) });
+        refreshKvCacheUi();
+      } catch (error) {
+        showToast(error.message || "Could not save KV cache settings.", "error");
+      }
+    });
+  });
+  document.getElementById("kv-cache-clear")?.addEventListener("click", async () => {
+    try {
+      await api("/api/kv-cache/clear", { method: "POST" });
+      showToast("KV cache cleared.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not clear the KV cache.", "error");
+    }
+  });
   document.getElementById("toggle-unified-router")?.addEventListener("click", (event) => {
     event.preventDefault();
     const want = !appSettings.unified_router_enabled;
@@ -9307,6 +9766,18 @@ function init() {
     const value = Math.max(1, Math.min(16, Math.round(Number(event.target.value) || 8)));
     saveSettings({ download_connections: value }, `Downloads use ${value} connection${value === 1 ? "" : "s"}.`).catch((error) => {
       showToast(error.message || "Could not update settings.", "error");
+    });
+  });
+  document.getElementById("preset-start-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 30 || value > 3600) {
+      showToast("Preset start timeout must be between 30 and 3600 seconds.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
+      return;
+    }
+    saveSettings({ preset_start_timeout_seconds: value }, "Preset start timeout set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
     });
   });
   document.getElementById("nonstream-timeout")?.addEventListener("change", (event) => {
@@ -9474,6 +9945,21 @@ function loadDashboardData() {
     formatWatts,
   });
   initTokenUsage({ api, showToast });
+  document.getElementById("temp-history-save")?.addEventListener("click", async () => {
+    try {
+      showTempHistorySettings(await api("/api/temps/settings", { method: "POST", body: JSON.stringify({
+        interval_s: Number(document.getElementById("temp-history-interval")?.value),
+        hours: Number(document.getElementById("temp-history-hours")?.value),
+      }) }));
+      showToast("Temperature history settings saved.");
+    } catch (error) {
+      showToast(error.message || "Could not save temperature history settings.", "error");
+    }
+  });
+  document.getElementById("temp-history-close")?.addEventListener("click", () => {
+    const modal = document.getElementById("temp-history-modal");
+    if (modal) modal.hidden = true;
+  });
   initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });
   initStage4({
     api,

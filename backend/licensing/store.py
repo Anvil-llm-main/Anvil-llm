@@ -63,6 +63,31 @@ def _unlink(path: Path) -> None:
         pass
 
 
+def _ever_path() -> Path:
+    return key_path().with_name("ever_licensed")
+
+
+def mark_ever_licensed() -> None:
+    from backend.config import set_setting
+
+    set_setting("ever_licensed", "true")
+    try:
+        _ever_path().write_text("1", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def ever_licensed() -> bool:
+    from backend.config import get_setting
+
+    if (get_setting("ever_licensed", "") or "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if key_path().is_file() and read_key():
+        mark_ever_licensed()
+        return True
+    return _ever_path().is_file()
+
+
 def read_key() -> str:
     try:
         return key_path().read_text(encoding="utf-8").strip()
@@ -96,7 +121,16 @@ def _describe(result: keys.VerifyResult, now: int) -> dict:
         "days_left": _days_left(lic.expires, now) if lic else None,
         "trial": bool(lic and lic.is_trial),
         "tier_granted": "free",
+        "transfers_left": None,
+        "transfers_label": "",
     }
+    if lic and not lic.is_trial:
+        if lic.transfers_present:
+            n = int(lic.transfers_left or 0)
+            info["transfers_left"] = n
+            info["transfers_label"] = f"{n} transfer{'s' if n != 1 else ''} left"
+        else:
+            info["transfers_label"] = "Up to 15 transfers a year"
     if result.ok and lic:
         info["tier_granted"] = lic.tier
         info["state"] = "trial" if lic.is_trial else "active"
@@ -132,10 +166,11 @@ def licence_status(now: int | None = None, hwid: str | None = None) -> dict:
                          if tomb else None),
     }
     if not text:
-        msg = ("This machine was deregistered. You're on Free. Send the code below to the seller."
+        msg = ("This machine was deregistered. You're on Free. Paste the code below on the transfer page."
                if tomb else "No licence key. You're on Free.")
         return {**base, "state": "deregistered" if tomb else "none", "tier_granted": "free", "trial": False,
-                "expires": 0, "days_left": None, "licence_id": "", "issued": 0, "message": msg}
+                "expires": 0, "days_left": None, "licence_id": "", "issued": 0, "message": msg,
+                "transfers_left": None, "transfers_label": ""}
     result = keys.verify_key(text, hwid=hwid, now=t)
     return {**base, **_describe(result, t)}
 
@@ -158,6 +193,7 @@ def activate_key(text: str, now: int | None = None, hwid: str | None = None) -> 
     s = keys.b32encode(keys.parse_key(text))
     canonical = keys.PREFIX + "-" + "-".join(s[i:i + 6] for i in range(0, len(s), 6))
     _write_private(key_path(), canonical + "\n")
+    mark_ever_licensed()
     _unlink(tombstone_path())  # a new, different licence supersedes an old deregistration notice
     return licence_status(now=t, hwid=hwid)
 

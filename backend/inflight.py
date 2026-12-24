@@ -72,15 +72,39 @@ def clean_client(value: Any, limit: int = 64) -> str:
     return text[:limit]
 
 
-def client_from_headers(headers: Any, remote: str = "") -> tuple[str, str]:
-    """(client label, source) from X-Anvil-Client / User-Agent and the remote address."""
+def client_from_headers(headers: Any, remote: str = "", url_name: str = "") -> tuple[str, str]:
+    """(client label, source). Order: URL name, X-Anvil-Agent, X-Anvil-Client, API key name, User-Agent."""
     try:
         explicit = headers.get("x-anvil-client") or ""
+        named = headers.get("x-anvil-agent") or ""
         agent = headers.get("user-agent") or ""
-        forwarded = (headers.get("x-real-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        from backend.client_ip import client_ip
+
+        forwarded = client_ip(remote, headers)
     except Exception:  # noqa: BLE001
         explicit = agent = forwarded = ""
-    label = clean_client(explicit) or clean_client(agent.split(" ")[0] if agent else "", 48)
+    key_name = ""
+    try:
+        from backend.inference_key import current_user_key
+
+        key_id = current_user_key() or ""
+        key_name = key_id
+        if key_id:
+            try:
+                from backend.user_keys import label_for
+
+                key_name = label_for(key_id) or key_id
+            except Exception:  # noqa: BLE001
+                key_name = key_id
+    except Exception:  # noqa: BLE001
+        key_name = ""
+    label = (
+        clean_client(url_name)
+        or clean_client(named)
+        or clean_client(explicit)
+        or clean_client(key_name)
+        or clean_client(agent.split(" ")[0] if agent else "", 48)
+    )
     source = clean_client(forwarded or remote, 64)
     return label or "unknown", source
 

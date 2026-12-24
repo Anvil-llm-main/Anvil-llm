@@ -392,6 +392,32 @@ async function loadSessionLength() {
   }
 }
 
+async function loadTrustedProxies() {
+  const input = $("trusted-proxies");
+  if (!input) return;
+  try {
+    const settings = await api("/api/settings");
+    if (document.activeElement !== input) input.value = String(settings.trusted_proxies || "");
+  } catch {
+    /* keep empty default */
+  }
+}
+
+async function onTrustedProxiesChange(event) {
+  const input = event.currentTarget;
+  try {
+    const settings = await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ trusted_proxies: input.value }),
+    });
+    input.value = String(settings.trusted_proxies || "");
+    hooks.showToast?.("Trusted proxies saved.");
+  } catch (error) {
+    hooks.showToast?.(error.message || "Could not save trusted proxies.", "error");
+    loadTrustedProxies();
+  }
+}
+
 async function onSessionLengthChange(event) {
   const select = event.currentTarget;
   const value = select.value;
@@ -415,6 +441,8 @@ function bindAuth() {
   mountUserPopover();
   $("session-length")?.addEventListener("change", onSessionLengthChange);
   loadSessionLength();
+  $("trusted-proxies")?.addEventListener("change", onTrustedProxiesChange);
+  loadTrustedProxies();
   $("auth-login-form")?.addEventListener("submit", onLogin);
   $("auth-setup-form")?.addEventListener("submit", onSetup);
   $("auth-password-form")?.addEventListener("submit", onChangePassword);

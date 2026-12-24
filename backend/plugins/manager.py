@@ -40,7 +40,7 @@ EVENTS = {
     "anvil_started", "anvil_stopping", "server_started", "server_stopped", "server_failed", "model_loaded",
     "model_switched", "download_finished", "download_failed", "request_finished", "worker_connected",
     "tools_changed",
-    "worker_disconnected", "licence_changed", "settings_changed", "before_chat", "release_vram",
+    "worker_disconnected", "licence_changed", "settings_changed", "before_chat", "route_model", "release_vram",
 }
 RELEASE_VRAM_TIMEOUT = 8.0
 
@@ -149,6 +149,10 @@ class PluginRecord:
             "loaded_at": self.loaded_at or None,
             "ports": m.get("ports") or [],
             "firewall": self.firewall,
+            "licence_locked": self.effective_tier == "pro" and not PluginManager.licence_is_pro(),
+            "licence_lock_reason": (
+                "Needs a Pro licence" if self.effective_tier == "pro" and not PluginManager.licence_is_pro() else ""
+            ),
         }
 
 
@@ -671,6 +675,9 @@ class PluginManager:
                     continue
                 if tier != "pro" and rec.state == "running":
                     await self._unload(rec.id, state="blocked")
+                    rec.error = "needs a Pro licence"
+                elif tier != "pro" and rec.enabled:
+                    rec.state = "blocked"
                     rec.error = "needs a Pro licence"
                 elif tier == "pro" and rec.enabled and rec.state in {"blocked", "off"}:
                     await self._load(rec.id)

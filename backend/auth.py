@@ -407,24 +407,42 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/")
 
 
-def _client_key(request: Request, username: str = "") -> str:
-    forwarded = request.headers.get("x-forwarded-for") or ""
-    ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else "local")
-    return f"{ip}:{username.strip().lower()}"
+def _client_ip(request: Request) -> str:
+    from backend.client_ip import client_ip_from_request
+
+    return client_ip_from_request(request)
+
+
+def _rate_keys(request: Request, username: str = "") -> list[str]:
+    ip = _client_ip(request)
+    user = username.strip().lower()
+    keys = [f"ip:{ip}"]
+    if user:
+        keys.append(f"user:{user}")
+        keys.append(f"{ip}:{user}")
+    return keys
+
+
+def _prune_attempts(key: str, now: float) -> list[float]:
+    return [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
 
 
 def check_login_rate(request: Request, username: str = "") -> None:
-    key = _client_key(request, username)
     now = time.time()
-    stamps = [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
-    if len(stamps) >= LOGIN_MAX_ATTEMPTS:
-        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
-    stamps.append(now)
-    _LOGIN_ATTEMPTS[key] = stamps
+    keys = _rate_keys(request, username)
+    for key in keys:
+        stamps = _prune_attempts(key, now)
+        if len(stamps) >= LOGIN_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
+    for key in keys:
+        stamps = _prune_attempts(key, now)
+        stamps.append(now)
+        _LOGIN_ATTEMPTS[key] = stamps
 
 
 def clear_login_rate(request: Request, username: str = "") -> None:
-    _LOGIN_ATTEMPTS.pop(_client_key(request, username), None)
+    for key in _rate_keys(request, username):
+        _LOGIN_ATTEMPTS.pop(key, None)
 
 
 def is_public_path(path: str) -> bool:

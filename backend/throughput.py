@@ -47,6 +47,50 @@ _METRIC_KEYS = {
 }
 
 
+_QENGINE_LINE = re.compile(r"^(qengine:[A-Za-z0-9_]+|qengine_[A-Za-z0-9_]+)(?:\{[^}]*\})?\s+([-+0-9.eE]+)\s*$")
+_QENGINE_KEYS = {
+    "qengine_decode_tokens_per_second": "predicted_tps",
+    "qengine:decode_tokens_per_second": "predicted_tps",
+    "qengine_tokens_total": "tokens_predicted_total",
+}
+
+
+def parse_engine_metrics(response: Any) -> dict[str, float]:
+    """Strata JSON /metrics or QEngine Prometheus / JSON stats."""
+    text = getattr(response, "text", "") or ""
+    out: dict[str, float] = {}
+    try:
+        data = response.json()
+    except Exception:  # noqa: BLE001
+        data = None
+    if isinstance(data, dict):
+        for src, dest in (
+            ("predicted_tps", "predicted_tps"),
+            ("tok_s", "predicted_tps"),
+            ("decode_tokens_per_second", "predicted_tps"),
+            ("prompt_tps", "prompt_tps"),
+            ("tokens_predicted_total", "tokens_predicted_total"),
+        ):
+            if src in data:
+                try:
+                    out[dest] = float(data[src])
+                except (TypeError, ValueError):
+                    pass
+        return out
+    for line in text.splitlines():
+        match = _QENGINE_LINE.match(line.strip())
+        if not match:
+            continue
+        key = _QENGINE_KEYS.get(match.group(1))
+        if not key:
+            continue
+        try:
+            out[key] = float(match.group(2))
+        except ValueError:
+            continue
+    return out
+
+
 def parse_metrics(text: str) -> dict[str, float]:
     """Parse the Prometheus text exposed by ``llama-server --metrics``."""
     out: dict[str, float] = {}
@@ -206,8 +250,29 @@ def _inst(instance_id: str, emulated: bool | None = None) -> _Instance:
     return item
 
 
+_LAST_GEN: dict[str, Any] = {}
+
+
+def last_generation() -> dict[str, Any]:
+    return dict(_LAST_GEN)
+
+
+def note_generation_stats(*, tokens_per_sec: float = 0, ttft_s: float | None = None, prompt_tokens: int = 0,
+                          completion_tokens: int = 0, model: str = "", server: str = "") -> None:
+    _LAST_GEN.clear()
+    _LAST_GEN.update({
+        "tokens_per_sec": round(float(tokens_per_sec or 0), 2),
+        "ttft_s": None if ttft_s is None else round(float(ttft_s), 3),
+        "prompt_tokens": int(prompt_tokens or 0),
+        "completion_tokens": int(completion_tokens or 0),
+        "model": str(model or "")[:200],
+        "server": str(server or "")[:120],
+    })
+
+
 def reset() -> None:
     _STATE.clear()
+    _LAST_GEN.clear()
 
 
 def forget(instance_id: str) -> None:
@@ -243,6 +308,17 @@ def record_generation(
 def record_from_response(instance_id: str, payload: Any, elapsed: float, emulated: bool = False, client: str = "") -> float:
     """Record a non-streaming completion response (``timings`` first, ``usage`` + elapsed as fallback)."""
     predicted, prompt = timings_from_response(payload)
+    try:
+        usage_preview = payload.get("usage") if isinstance(payload, dict) else {}
+        note_generation_stats(
+            tokens_per_sec=predicted,
+            prompt_tokens=int((usage_preview or {}).get("prompt_tokens") or 0),
+            completion_tokens=int((usage_preview or {}).get("completion_tokens") or 0),
+            model=str((payload or {}).get("model") or "") if isinstance(payload, dict) else "",
+            server=instance_id,
+        )
+    except Exception:  # noqa: BLE001
+        pass
     usage = payload.get("usage") if isinstance(payload, dict) else None
     tokens = 0
     prompt_tokens = 0
@@ -426,7 +502,13 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
     if now < item.metrics_skip_until:
         return
     try:
-        response = await client.get(f"http://127.0.0.1:{int(runtime.port)}/metrics", headers=headers)
+        engine = str((getattr(runtime, "config", None) or {}).get("engine") or "llama.cpp")
+        url = f"http://127.0.0.1:{int(runtime.port)}/metrics"
+        if engine == "qengine":
+            from backend.runner.qengine import metrics_url
+
+            url = metrics_url(runtime) or url
+        response = await client.get(url, headers=headers)
     except Exception:  # noqa: BLE001
         item.metrics_skip_until = now + METRICS_BACKOFF
         return
@@ -435,6 +517,8 @@ async def _fetch_metrics(client: httpx.AsyncClient, runtime: Any, headers: dict[
         item.metrics_skip_until = now + METRICS_BACKOFF
         return
     parsed = parse_metrics(response.text)
+    if not parsed:
+        parsed = parse_engine_metrics(response)
     if not parsed:
         item.metrics_skip_until = now + METRICS_BACKOFF
         return

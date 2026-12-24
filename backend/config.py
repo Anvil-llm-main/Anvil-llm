@@ -271,6 +271,7 @@ DEFAULT_APP_SETTINGS = {
     "radar_predownload_enabled": "true",
     "download_connections": "8",
     "primary_server_id": "",
+    "trusted_proxies": "",
 }
 SETUP_COMPLETED_KEY = "setup_completed"
 MAX_AUTO_RESTARTS_LIMIT = 20
@@ -330,6 +331,14 @@ NONSTREAM_TIMEOUT_MIN = 30
 NONSTREAM_TIMEOUT_MAX = 86400
 
 
+def _preset_start_timeout_seconds() -> int:
+    try:
+        value = int(float(get_setting("preset_start_timeout_seconds", "600") or 600))
+    except (TypeError, ValueError):
+        value = 600
+    return max(30, min(3600, value))
+
+
 def nonstream_timeout_seconds() -> int:
     """Read on every request, so a change applies without a restart."""
     try:
@@ -350,7 +359,9 @@ def get_app_settings_light() -> dict:
         "radar_predownload_enabled": _as_bool(get_setting("radar_predownload_enabled", "true"), True),
         "download_connections": _coerce_connections(get_setting("download_connections", "8"), 8),
         "nonstream_timeout_seconds": nonstream_timeout_seconds(),
+        "preset_start_timeout_seconds": _preset_start_timeout_seconds(),
         "primary_server_id": get_setting("primary_server_id", "") or "",
+        "trusted_proxies": get_setting("trusted_proxies", "") or "",
     }
 
 
@@ -439,7 +450,15 @@ def update_app_settings(patch: dict) -> dict:
         text = str(patch["primary_server_id"] or "").strip()[:80]
         if text and any(ch.isspace() for ch in text):
             raise ValueError("primary_server_id is not a server id.")
+        if text:
+            from backend.servers_store import get_config
+
+            if get_config(text) is None:
+                raise ValueError("primary_server_id does not match a saved server.")
         set_setting("primary_server_id", text)
+    if "trusted_proxies" in patch:
+        text = str(patch["trusted_proxies"] or "").strip()[:500]
+        set_setting("trusted_proxies", text)
     if "nonstream_timeout_seconds" in patch:
         raw = patch["nonstream_timeout_seconds"]
         try:
@@ -451,4 +470,15 @@ def update_app_settings(patch: dict) -> dict:
         if not value.is_integer() or not NONSTREAM_TIMEOUT_MIN <= value <= NONSTREAM_TIMEOUT_MAX:
             raise ValueError(f"nonstream_timeout_seconds must be a whole number between {NONSTREAM_TIMEOUT_MIN} and {NONSTREAM_TIMEOUT_MAX}.")
         set_setting("nonstream_timeout_seconds", str(int(value)))
+    if "preset_start_timeout_seconds" in patch:
+        raw = patch["preset_start_timeout_seconds"]
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = -1.0
+        if not value.is_integer() or not 30 <= value <= 3600:
+            raise ValueError("preset_start_timeout_seconds must be a whole number between 30 and 3600.")
+        set_setting("preset_start_timeout_seconds", str(int(value)))
     return get_app_settings()

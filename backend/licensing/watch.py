@@ -95,9 +95,14 @@ def current_notice(status: dict | None = None) -> dict | None:
 
 # ----------------------------------------------------------------------------- server handling
 def _free_keep_id(running: list[Any]) -> str | None:
-    """The one llama server Free keeps: the primary (first card) if running, else the first running."""
+    """The one server Free keeps: the primary if it is running, else the first running llama server."""
     from backend import servers_store
+    from backend.config import get_setting
 
+    running_ids = {rt.id for rt in running}
+    primary = (get_setting("primary_server_id", "") or "").strip()
+    if primary and primary in running_ids:
+        return primary
     order = [c["id"] for c in servers_store.list_configs() if (c.get("card") or {}).get("kind", "llama") != "diffusion"]
     plain = [rt for rt in running if not (getattr(rt, "rpc_workers", None) or (rt.config or {}).get("rpc_workers"))]
     pool = plain or []
@@ -105,7 +110,7 @@ def _free_keep_id(running: list[Any]) -> str | None:
     for sid in order:
         if sid in ids:
             return sid
-    return pool[0].id if pool else None
+    return pool[0].id if pool else (running[0].id if running else None)
 
 
 async def suspend_pro_servers() -> list[str]:

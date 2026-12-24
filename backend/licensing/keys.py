@@ -16,7 +16,14 @@ Text = "ANVIL-" + Crockford base32 of the key bytes, groups of 6 joined by "-".
 Key types (generator SPEC.md, "Key types: full Pro and trial"; no new fields, format version stays 1):
 full Pro perpetual = tier 1, flags 0, expires 0 | full Pro dated = tier 1, flags 0, expires = unix time |
 trial = tier 1, flags bit 0 (0x0001) set, expires = issued + days * 86400 (always non-zero; a trial with
-expires 0 is malformed). Other flag bits are reserved and ignored.
+expires 0 is malformed).
+
+flags u16 (format version stays 1; no new payload fields):
+  bit 0  (0x0001) trial, unchanged
+  bit 1  (0x0002) set when a transfer count is present
+  bits 4-7 (mask 0x00F0) transfers left when the key was issued, 0 to 15
+  all other bits reserved and ignored
+Older keys leave bit 1 unset (no transfer count). Trial keys do not carry a transfer count.
 """
 
 from __future__ import annotations
@@ -50,6 +57,9 @@ SIG_LEN = 64
 HWID_BYTES = 10
 TIERS = {1: "pro"}  # tier id -> Anvil tier
 FLAG_TRIAL = 0x0001
+FLAG_TRANSFERS_PRESENT = 0x0002
+FLAG_TRANSFERS_MASK = 0x00F0
+FLAG_TRANSFERS_SHIFT = 4
 
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
 _DECODE = {ch: i for i, ch in enumerate(ALPHABET)}
@@ -148,6 +158,17 @@ class Licence:
     @property
     def is_trial(self) -> bool:
         return bool(self.flags & FLAG_TRIAL)
+
+    @property
+    def transfers_present(self) -> bool:
+        return bool(self.flags & FLAG_TRANSFERS_PRESENT)
+
+    @property
+    def transfers_left(self) -> int | None:
+        """Transfers left at issue time, or None when the key has no count (older keys / trials)."""
+        if self.is_trial or not self.transfers_present:
+            return None
+        return (int(self.flags) & FLAG_TRANSFERS_MASK) >> FLAG_TRANSFERS_SHIFT
 
 
 @dataclass

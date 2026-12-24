@@ -100,6 +100,62 @@ def cpu_safe_defaults() -> dict[str, Any]:
     }
 
 
+_FREE_MULTI_GPU_FLAGS = {"--tensor-split", "-ts", "--split-mode", "-sm", "--main-gpu", "-mg"}
+
+
+def strip_free_multi_gpu_flags(extra: str) -> tuple[str, list[str]]:
+    """On Free, drop multi-GPU flags (and their values) from Extra flags. Saved text is unchanged."""
+    if not extra or not extra.strip():
+        return extra or "", []
+    try:
+        parts = shlex.split(extra)
+    except ValueError:
+        return extra, []
+    kept: list[str] = []
+    dropped: list[str] = []
+    skip_value = False
+    for part in parts:
+        if skip_value:
+            dropped.append(part)
+            skip_value = False
+            continue
+        flag = part.split("=", 1)[0]
+        if flag in _FREE_MULTI_GPU_FLAGS:
+            dropped.append(part)
+            if "=" not in part:
+                skip_value = True
+            continue
+        kept.append(part)
+    return " ".join(shlex.quote(p) for p in kept), dropped
+
+
+def extra_flags_for_launch(runtime: ServerRuntime) -> str:
+    extra = getattr(runtime, "extra_flags", "") or ""
+    try:
+        from backend.licensing.gate import feature_allowed
+
+        if feature_allowed("multi_gpu"):
+            return extra
+    except Exception:  # noqa: BLE001
+        return extra
+    filtered, dropped = strip_free_multi_gpu_flags(extra)
+    if dropped:
+        try:
+            from backend.runner.manager import append_log
+
+            append_log(
+                "WARN",
+                "licence",
+                getattr(runtime, "name", None) or getattr(runtime, "id", "server"),
+                "ignored multi-GPU Extra flags on Free ("
+                + ", ".join(dropped)
+                + "): tensor split and GPU pinning need a Pro licence",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return filtered
+
+
 def _extra_args(extra: str) -> list[str]:
     if not extra or not extra.strip():
         return []
@@ -240,6 +296,15 @@ def embedding_mode(runtime: ServerRuntime) -> bool:
 
 
 def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
+    original_extra = runtime.extra_flags
+    runtime.extra_flags = extra_flags_for_launch(runtime)
+    try:
+        return _build_command(binary, runtime)
+    finally:
+        runtime.extra_flags = original_extra
+
+
+def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     layers = int(runtime.layers or 0) if host_has_gpu() else 0
     rpc_endpoints = list(runtime.rpc_endpoints or [])
     if rpc_endpoints:
@@ -289,6 +354,12 @@ def build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
 
         command.extend(rpc_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
+    try:
+        from backend.kv_cache import launch_args
+
+        command.extend(launch_args(runtime))
+    except Exception:  # noqa: BLE001
+        pass
     return command
 
 
@@ -583,6 +654,51 @@ def _record_path() -> Path:
     return _runtime_dir() / RECORD_FILE
 
 
+def _startup_exit_detail(runtime: ServerRuntime, code: int | None) -> str:
+    engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+    names = {"llama.cpp": "llama-server", "strata": "Strata", "qengine": "QEngine", "basalt": "Basalt"}
+    label = names.get(engine, engine)
+    line = _last_useful_log(runtime.id, int(getattr(runtime, "log_start", 0) or 0))
+    lower = line.lower()
+    if "out of memory" in lower or "cuda error: out of memory" in lower or "insufficient memory" in lower:
+        gpu = _gpu_number(line)
+        if gpu is None:
+            return "Not enough GPU memory."
+        return f"Not enough GPU memory on GPU {gpu}."
+    detail = f"{label} exited during startup (code {code})."
+    if line:
+        detail += " " + line
+    else:
+        detail += " See Live Server Logs."
+    return detail
+
+
+def _gpu_number(line: str) -> str | None:
+    import re
+
+    match = re.search(r"(?:gpu|cuda|device)\s*([0-9]+)", line, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _last_useful_log(server_id: str, offset: int = 0) -> str:
+    path = _log_path(server_id)
+    try:
+        data = path.read_bytes()
+        lines = data[offset:].decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines[-80:]):
+        text = line.strip()
+        if not text:
+            continue
+        low = text.lower()
+        if "api_key" in low or "api-key" in low or text.startswith("exec ") or "--api-key" in low:
+            continue
+        if any(word in low for word in ("error", "avx", "memory", "needs", "failed", "exited", "unsupported")):
+            return text[:240]
+    return ""
+
+
 def _log_path(server_id: str) -> Path:
     safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in server_id)
     return _runtime_dir() / "runtime-logs" / f"llama-{safe}.log"
@@ -644,15 +760,58 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def pid_is_llama_server(pid: int) -> bool:
-    """On Linux confirm the PID really is a llama-server (guards against PID reuse)."""
+def _settings_fp(runtime: Any) -> str:
+    import hashlib
+    import json
+
+    cfg = dict(getattr(runtime, "config", None) or {})
+    blob = json.dumps({
+        "model": str(getattr(runtime, "model", "") or ""),
+        "context": getattr(runtime, "context", 0),
+        "strata_vision": cfg.get("strata_vision"),
+        "strata_kv": cfg.get("strata_kv"),
+        "strata_spec": cfg.get("strata_spec"),
+        "strata_vram_reserve_mib": cfg.get("strata_vram_reserve_mib"),
+        "strata_layer_split": cfg.get("strata_layer_split"),
+        "gpu_assignment": cfg.get("gpu_assignment"),
+    }, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def pid_cmdline(pid: int) -> str:
     cmdline = Path(f"/proc/{pid}/cmdline")
     if not cmdline.parent.exists():
-        return True  # no /proc (non-Linux): rely on the health check
+        return ""
     try:
-        return "llama-server" in cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        return cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
     except OSError:
+        return ""
+
+
+def pid_is_llama_server(pid: int) -> bool:
+    """On Linux confirm the PID really is a llama-server (guards against PID reuse)."""
+    if not Path(f"/proc/{pid}").exists() and Path("/proc").exists():
         return False
+    if not Path("/proc").exists():
+        return True  # no /proc (non-Linux): rely on the health check
+    return "llama-server" in pid_cmdline(pid)
+
+
+def pid_matches_engine(pid: int, engine: str) -> bool:
+    """Confirm the PID still belongs to the engine recorded for this server."""
+    if not Path("/proc").exists():
+        return True
+    text = pid_cmdline(pid)
+    if not text:
+        return False
+    engine = engine or "llama.cpp"
+    if engine == "basalt":
+        return "basalt" in text
+    if engine == "strata":
+        return "strata" in text and "serve" in text
+    if engine == "qengine":
+        return "run.sh" in text or "qengine" in text.lower()
+    return "llama-server" in text
 
 
 def _signal_pid(pid: int, sig: int) -> bool:
@@ -749,8 +908,11 @@ class LlamaServerRunner(Runner):
 
         # v1.6.1: per-server engine switch. Basalt servers launch `basalt serve` with the same
         # process handling, log file and /health readiness as llama-server.
-        if str((runtime.config or {}).get("engine") or "llama.cpp") == "basalt":
+        engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+        if engine == "basalt":
             return await self._start_basalt(runtime)
+        if engine in {"strata", "qengine"}:
+            return await self._start_engine(runtime, engine)
         try:
             from backend.runner.autotune import apply_to_runtime
 
@@ -805,8 +967,10 @@ class LlamaServerRunner(Runner):
         log_file = _log_path(runtime.id)
         try:
             log_start = log_file.stat().st_size
+            runtime.log_start = log_start
         except OSError:
             log_start = 0
+            runtime.log_start = 0
         runtime.load = None
         try:
             log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -864,6 +1028,12 @@ class LlamaServerRunner(Runner):
             raise
         runtime.load = None
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
@@ -882,6 +1052,8 @@ class LlamaServerRunner(Runner):
         label = runtime.name or runtime.id
         append_log("INFO", "basalt", label, "exec " + " ".join(shlex.quote(part) for part in command))
         self._detached = False
+        if await self._try_reattach(runtime, command, api_key):
+            return runtime
         await self._terminate(runtime.id)
         log_file = _log_path(runtime.id)
         runtime.load = None
@@ -922,10 +1094,88 @@ class LlamaServerRunner(Runner):
                 await self._terminate(runtime.id)
             raise
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
         append_log("INFO", "basalt", label, f"healthy on {base}")
+        return runtime
+
+    async def _start_engine(self, runtime: ServerRuntime, engine: str) -> ServerRuntime:
+        from backend.inference_key import active_key
+        from backend.runner.engines.registry import adapter_for
+        from backend.runner.manager import append_log
+
+        adapter = adapter_for(engine)
+        binary = adapter.preflight(runtime)
+        runtime.emulated = False
+        api_key = active_key()
+        # QEngine has no key check: always loopback. Other engines follow LAN bind.
+        bind = "127.0.0.1" if engine == "qengine" else bind_host(runtime)
+        command = adapter.build_command(binary, runtime, api_key, bind)
+        label = runtime.name or runtime.id
+        append_log("INFO", engine, label, "exec " + " ".join(shlex.quote(part) for part in command))
+        self._detached = False
+        if await self._try_reattach(runtime, command, api_key):
+            return runtime
+        await self._terminate(runtime.id)
+        log_file = _log_path(runtime.id)
+        runtime.load = None
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            out = open(log_file, "ab")
+        except OSError:
+            out = None
+        env_base = launch_env(runtime, binary, None)
+        env = adapter.env_for(binary, env_base, runtime)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=out if out is not None else asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not launch {engine}: {exc}") from exc
+        finally:
+            if out is not None:
+                out.close()
+        self._procs[runtime.id] = proc
+        save_record(runtime.id, {
+            "pid": proc.pid, "port": int(runtime.port), "host": "127.0.0.1", "model": str(runtime.model),
+            "binary": str(binary), "command": command, "key_fp": _key_fingerprint(api_key),
+            "log": str(log_file), "started_at": time.time(), "engine": engine,
+            "settings_fp": _settings_fp(runtime) if engine == "strata" else "",
+        })
+        if api_key:
+            self._launch_keys[runtime.id] = api_key
+        else:
+            self._launch_keys.pop(runtime.id, None)
+        self._readers[runtime.id] = asyncio.create_task(self._pump(runtime, proc, log_file))
+        base = f"http://127.0.0.1:{int(runtime.port)}"
+        try:
+            await self._wait_healthy(runtime, proc, base, None)
+        except BaseException:
+            if not self._detached:
+                await self._terminate(runtime.id)
+            raise
+        runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
+        runtime.progress = 100
+        runtime.status_text = _running_text(runtime)
+        runtime.endpoint = f"{base}/v1"
+        append_log("INFO", engine, label, f"healthy on {base}")
         return runtime
 
     async def _wait_healthy(self, runtime: ServerRuntime, proc: asyncio.subprocess.Process, base: str, tracker: Any = None) -> None:
@@ -934,11 +1184,18 @@ class LlamaServerRunner(Runner):
         async with httpx.AsyncClient(timeout=3.0) as client:
             while time.monotonic() < deadline:
                 if proc.returncode is not None:
-                    raise HTTPException(status_code=500, detail=f"llama-server exited during startup (code {proc.returncode}). See Live Server Logs.")
+                    raise HTTPException(status_code=500, detail=_startup_exit_detail(runtime, proc.returncode))
                 try:
                     response = await client.get(f"{base}/health")
                     if response.status_code == 200:
-                        return
+                        engine = str((runtime.config or {}).get("engine") or "llama.cpp")
+                        if engine == "strata":
+                            from backend.runner.strata import health_ok
+
+                            if health_ok(response):
+                                return
+                        else:
+                            return
                 except httpx.HTTPError:
                     pass
                 elapsed = timeout - (deadline - time.monotonic())
@@ -1029,13 +1286,15 @@ class LlamaServerRunner(Runner):
             return False
         pid = int(record.get("pid") or 0)
         label = runtime.name or runtime.id
-        if not pid_alive(pid) or not pid_is_llama_server(pid):
+        engine = str(record.get("engine") or (runtime.config or {}).get("engine") or "llama.cpp")
+        if not pid_alive(pid) or not pid_matches_engine(pid, engine):
             clear_record(runtime.id)
             return False
         same = (
             record.get("command") == command
             and int(record.get("port") or 0) == int(runtime.port)
             and record.get("key_fp") == _key_fingerprint(api_key)
+            and (engine != "strata" or record.get("settings_fp") == _settings_fp(runtime))
         )
         host = record.get("host") or "127.0.0.1"
         base = f"http://{host}:{int(runtime.port)}"
@@ -1070,6 +1329,12 @@ class LlamaServerRunner(Runner):
             else:
                 raise HTTPException(status_code=500, detail="Re-attached llama-server did not become healthy in time.")
         runtime.status = "running"
+        try:
+            from backend.kv_cache import note_process_started
+
+            note_process_started(runtime.id)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         runtime.endpoint = f"{base}/v1"
@@ -1139,7 +1404,8 @@ class LlamaServerRunner(Runner):
             # Stale record from a previous dashboard run (e.g. settings changed): stop that process.
             record = load_records().get(server_id)
             stale = int((record or {}).get("pid") or 0)
-            if stale and pid_alive(stale) and pid_is_llama_server(stale):
+            engine = str((record or {}).get("engine") or "llama.cpp")
+            if stale and pid_alive(stale) and pid_matches_engine(stale, engine):
                 pid = stale
         clear_record(server_id)
         if pid is not None:

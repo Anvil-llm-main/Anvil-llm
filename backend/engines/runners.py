@@ -711,6 +711,8 @@ async def _generate_images_impl(
 
     # v1.5.9h: architecture-aware cfg / sampler / steps when the caller did not set them
     # (or only sent the stock CFG 7 / 20 steps that the old test box always injected).
+    # A running diffusion server keeps its saved steps / CFG; model defaults fill gaps only
+    # on the legacy engine path (no diffusion server).
     profile = generation_defaults(str(model))
     body = dict(body)
     raw_cfg = body.get("cfg_scale")
@@ -724,13 +726,16 @@ async def _generate_images_impl(
         looks_stock_steps = raw_steps not in (None, "") and int(raw_steps) == STOCK_STEPS
     except (TypeError, ValueError):
         looks_stock_steps = False
-    if raw_cfg in (None, "") or (looks_stock_cfg and profile["cfg_scale"] != STOCK_CFG):
-        body.pop("cfg_scale", None)
-        defaults = {**defaults, "sd_cfg_scale": profile["cfg_scale"]}
-    if raw_steps in (None, "") or (looks_stock_steps and profile["steps"] != STOCK_STEPS):
-        body.pop("steps", None)
-        defaults = {**defaults, "sd_steps": profile["steps"]}
-    if not raw_sampler and profile["sampler"]:
+    if server is None:
+        if raw_cfg in (None, "") or (looks_stock_cfg and profile["cfg_scale"] != STOCK_CFG):
+            body.pop("cfg_scale", None)
+            defaults = {**defaults, "sd_cfg_scale": profile["cfg_scale"]}
+        if raw_steps in (None, "") or (looks_stock_steps and profile["steps"] != STOCK_STEPS):
+            body.pop("steps", None)
+            defaults = {**defaults, "sd_steps": profile["steps"]}
+        if not raw_sampler and profile["sampler"]:
+            defaults = {**defaults, "sd_sampler": profile["sampler"]}
+    elif not raw_sampler and not str(defaults.get("sd_sampler") or "").strip() and profile["sampler"]:
         defaults = {**defaults, "sd_sampler": profile["sampler"]}
     try:
         steps = max(1, min(150, int(body.get("steps") or defaults["sd_steps"])))

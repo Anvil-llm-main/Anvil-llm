@@ -70,6 +70,8 @@ async function load() {
       ])),
       el("h3", { text: "Per day" }),
       table(["Day", "Requests", "Prompt", "Completion", "Total"], (data.per_day || []).map((r) => [r.day, n(r.requests), n(r.prompt_tokens), n(r.completion_tokens), n(r.total_tokens)])),
+      el("h3", { text: "Per client" }),
+      table(["Client", "Requests", "Prompt", "Completion", "Total"], (data.per_client || []).map((r) => [r.client, n(r.requests), n(r.prompt_tokens), n(r.completion_tokens), n(r.total_tokens)])),
     );
   } catch (error) {
     if (hint) hint.textContent = error.message || "Could not load token usage.";

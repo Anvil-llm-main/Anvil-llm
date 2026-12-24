@@ -54,6 +54,7 @@ BACKUP_CATEGORIES = (
     "storage",       # Model folders & storage mounts
     "marketplace",   # Marketplace sources
     "switching",     # Per-client switching defaults
+    "chat_history",  # Built-in Chat history for the signed-in user only
 )
 MEDIA_SETTING_PREFIXES = (
     "media_", "image_", "engine_image", "tts_", "stt_", "voice_", "kokoro_", "piper_", "civitai",
@@ -134,7 +135,7 @@ def _rows(conn: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
         return []
 
 
-def build_export(categories: Any = None) -> dict[str, Any]:
+def build_export(categories: Any = None, user: str = "local") -> dict[str, Any]:
     selected = parse_categories(categories)
     from backend.servers_store import init_schema as init_servers
     from backend.storage.mounts import init_schema as init_mounts, public_mount
@@ -208,13 +209,19 @@ def build_export(categories: Any = None) -> dict[str, Any]:
         ]
     if _want(selected, "switching"):
         payload["switch_client_defaults"] = client_defaults
+    if _want(selected, "chat_history"):
+        from backend.chat_history import load_for
+
+        payload["chat_history"] = {"user": user, "history": load_for(user)}
     return payload
 
 
 @router.get("/export")
-def export_backup(categories: str | None = Query(default=None)) -> JSONResponse:
+def export_backup(request: Request, categories: str | None = Query(default=None)) -> JSONResponse:
     try:
-        payload = build_export(categories)
+        from backend.session_key import request_user
+
+        payload = build_export(categories, user=request_user(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -332,6 +339,12 @@ def restore_backup(data: dict[str, Any], categories: Any = None) -> dict[str, An
         if _want(selected, "storage") and "mounts" in data:
             counts["mounts"] = restore_mount_rows(conn, data.get("mounts") or [])
     counts.update(_restore_stage4(data, selected))
+    if _want(selected, "chat_history") and isinstance(data.get("chat_history"), dict):
+        from backend.chat_history import save_for
+
+        history = data["chat_history"].get("history") if isinstance(data["chat_history"].get("history"), dict) else data["chat_history"]
+        # Restore writes only the signed-in user's row. The exported user name is a label.
+        save_for(str(data.get("_restore_user") or "local"), history if isinstance(history, dict) else {}, force=True)
     return {
         "ok": True,
         "restored": counts,
@@ -389,6 +402,10 @@ async def restore_endpoint(request: Request) -> dict:
     elif isinstance(data, dict):
         categories = data.get("restore_categories")
     try:
+        from backend.session_key import request_user
+
+        if isinstance(data, dict):
+            data = {**data, "_restore_user": request_user(request)}
         return restore_backup(data, categories=categories)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
