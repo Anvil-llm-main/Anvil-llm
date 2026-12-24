@@ -451,6 +451,27 @@ async def _route(request: Request, kind: str):
             use_plugin_tools = False
     overrides = switching.request_overrides(body, request.headers, _remote(request))
     stream = bool(body.get("stream"))
+    if kind == "chat":
+        try:
+            from backend.plugins.hooks import apply_route_model, note_route_server
+            from backend.plugins.bridge import servers_status
+            from backend.session_key import request_user, session_key
+
+            session = session_key(headers=request.headers, body=body, user=request_user(request))
+            chosen = await apply_route_model(body, request.headers, session, servers_status())
+            if chosen:
+                known = False
+                try:
+                    resolve_runtime(chosen)
+                    known = True
+                except Exception:  # noqa: BLE001
+                    known = False
+                if known:
+                    body = {**body, "model": chosen}
+                else:
+                    append_log("WARN", "v1-router", "route_model", f"ignored unknown model {chosen}")
+        except Exception as exc:  # noqa: BLE001
+            append_log("WARN", "v1-router", "route_model", f"route_model skipped: {exc}")
     model = body.get("model")
     if switching.needs_swap(model, overrides):
         req = inflight.begin(f"/v1{path}", model=str(model or ""), client=overrides["client"], source=overrides["source"], stream=stream, state="swapping")
@@ -483,6 +504,12 @@ async def _route(request: Request, kind: str):
 
             key = session_key(headers=request.headers, body=body, user=request_user(request))
             _kv_session.set(key)
+            try:
+                from backend.plugins.hooks import note_route_server
+
+                note_route_server(key, str(runtime.id))
+            except Exception:  # noqa: BLE001
+                pass
             body = await restore_for_request(runtime, body, key)
         except Exception:  # noqa: BLE001
             pass
