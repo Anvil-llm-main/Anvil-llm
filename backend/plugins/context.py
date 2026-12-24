@@ -210,6 +210,13 @@ class _Status:
         self._ctx._need("servers.read")
         return await asyncio.to_thread(bridge.workers_status)
 
+    async def generation(self) -> dict:
+        """Last generation stats. No prompt or reply text. Needs ``status``."""
+        self._ctx._need("status")
+        from backend import throughput
+
+        return throughput.last_generation()
+
     def publish_temps(self, entries: list[dict]) -> int:
         """v1.6.2j: show temperatures on the dashboard Telemetry card.
 
@@ -248,6 +255,18 @@ class _Servers:
     async def switch_model(self, server_id: str, model: str) -> dict:
         self._ctx._need("servers.control")
         return await bridge.server_switch(str(server_id), str(model))
+
+    async def list_presets(self) -> dict:
+        """``{"builtin": [...], "presets": [...]}``. Needs ``servers.read``."""
+        self._ctx._need("servers.read")
+        from backend.presets import BUILTIN, list_presets
+
+        return {"builtin": list(BUILTIN), "presets": list_presets()}
+
+    async def apply_preset(self, server_id: str, preset: str) -> dict:
+        """Apply a saved or built-in preset through the dashboard start path. Needs ``servers.control``."""
+        self._ctx._need("servers.control")
+        return await bridge.server_apply_preset(str(server_id), str(preset))
 
 
 class _Storage:

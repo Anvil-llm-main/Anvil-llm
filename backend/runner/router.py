@@ -223,6 +223,11 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         from backend.plugins.hooks import apply_before_chat
 
         body = {**body, "messages": await apply_before_chat(body["messages"])}
+        from backend.plugins.hooks import take_direct_reply
+
+        reply = take_direct_reply()
+        if reply is not None:
+            return _direct_reply_response(runtime, body, reply, stream, req)
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
     headers.update(_headers_for(runtime))
@@ -385,6 +390,27 @@ def _remote(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def _direct_reply_response(runtime, body, reply: str, stream: bool, req):
+    payload = {
+        "id": "chatcmpl-anvil",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": body.get("model") or getattr(runtime, "model_name", "") or "",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+    }
+    if stream:
+        async def events():
+            chunk = _chat_chunk(payload)
+            yield f"data: {json.dumps(chunk)}\n\n"
+            yield "data: [DONE]\n\n"
+            inflight.finish(req)
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+    inflight.finish(req)
+    return payload
+
+
 def _chat_chunk(payload: dict[str, Any]) -> dict[str, Any]:
     message = ((payload.get("choices") or [{}])[0].get("message") or {})
     return {
@@ -414,6 +440,11 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
         from backend.plugins.hooks import apply_before_chat
 
         body = {**body, "messages": await apply_before_chat(body["messages"])}
+        from backend.plugins.hooks import take_direct_reply
+
+        reply = take_direct_reply()
+        if reply is not None:
+            return _direct_reply_response(runtime, body, reply, stream, req)
     inflight.attach(req, runtime)
     try:
         if kind == "chat":

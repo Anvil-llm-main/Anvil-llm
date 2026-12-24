@@ -434,6 +434,35 @@ async def server_stop(server_id: str) -> dict:
         raise PluginCallError(_detail(exc), exc.status_code) from None
 
 
+async def server_apply_preset(server_id: str, preset: str) -> dict:
+    from backend.presets import BUILTIN, list_presets
+    from backend.runner.manager import ServerStartBody, start_server
+
+    values: dict = {}
+    name = str(preset or "").strip()
+    if name in BUILTIN:
+        builtin = {
+            "coding": {"temperature": 0.2, "context": 16384},
+            "creative": {"temperature": 0.85, "context": 8192},
+            "low-vram": {"temperature": 0.7, "context": 4096},
+        }
+        values = dict(builtin[name])
+    else:
+        match = next((item for item in list_presets() if str(item.get("id")) == name or item.get("name") == name), None)
+        if not match:
+            raise PluginCallError("Preset not found.", 404)
+        values = dict(match.get("values") or {})
+    body = _saved_start_body(server_id)
+    payload = body.model_dump()
+    for key, value in values.items():
+        if key in ServerStartBody.model_fields:
+            payload[key] = value
+    try:
+        return await start_server(server_id, ServerStartBody(**payload))
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+
+
 async def server_switch(server_id: str, model: str) -> dict:
     from backend import switching
     from backend.licensing import feature_allowed

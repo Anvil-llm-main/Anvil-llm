@@ -250,8 +250,29 @@ def _inst(instance_id: str, emulated: bool | None = None) -> _Instance:
     return item
 
 
+_LAST_GEN: dict[str, Any] = {}
+
+
+def last_generation() -> dict[str, Any]:
+    return dict(_LAST_GEN)
+
+
+def note_generation_stats(*, tokens_per_sec: float = 0, ttft_s: float | None = None, prompt_tokens: int = 0,
+                          completion_tokens: int = 0, model: str = "", server: str = "") -> None:
+    _LAST_GEN.clear()
+    _LAST_GEN.update({
+        "tokens_per_sec": round(float(tokens_per_sec or 0), 2),
+        "ttft_s": None if ttft_s is None else round(float(ttft_s), 3),
+        "prompt_tokens": int(prompt_tokens or 0),
+        "completion_tokens": int(completion_tokens or 0),
+        "model": str(model or "")[:200],
+        "server": str(server or "")[:120],
+    })
+
+
 def reset() -> None:
     _STATE.clear()
+    _LAST_GEN.clear()
 
 
 def forget(instance_id: str) -> None:
@@ -287,6 +308,17 @@ def record_generation(
 def record_from_response(instance_id: str, payload: Any, elapsed: float, emulated: bool = False, client: str = "") -> float:
     """Record a non-streaming completion response (``timings`` first, ``usage`` + elapsed as fallback)."""
     predicted, prompt = timings_from_response(payload)
+    try:
+        usage_preview = payload.get("usage") if isinstance(payload, dict) else {}
+        note_generation_stats(
+            tokens_per_sec=predicted,
+            prompt_tokens=int((usage_preview or {}).get("prompt_tokens") or 0),
+            completion_tokens=int((usage_preview or {}).get("completion_tokens") or 0),
+            model=str((payload or {}).get("model") or "") if isinstance(payload, dict) else "",
+            server=instance_id,
+        )
+    except Exception:  # noqa: BLE001
+        pass
     usage = payload.get("usage") if isinstance(payload, dict) else None
     tokens = 0
     prompt_tokens = 0

@@ -1735,6 +1735,15 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
         from backend.plugins.hooks import apply_before_chat
 
         body = {**body, "messages": await apply_before_chat(body["messages"])}
+        from backend.plugins.hooks import take_direct_reply
+
+        reply = take_direct_reply()
+        if reply is not None:
+            return {
+                "id": "chatcmpl-anvil",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+            }
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

@@ -23,6 +23,13 @@ _skip_before_chat: contextvars.ContextVar[frozenset[str] | None] = contextvars.C
     "anvil_skip_before_chat", default=None
 )
 _SKIP_ALL = frozenset({"*"})
+_direct_reply: contextvars.ContextVar[str | None] = contextvars.ContextVar("anvil_before_chat_reply", default=None)
+
+
+def take_direct_reply() -> str | None:
+    text = _direct_reply.get()
+    _direct_reply.set(None)
+    return text
 
 
 def parse_skip_plugins(header: str | None) -> frozenset[str] | None:
@@ -211,6 +218,9 @@ async def apply_before_chat(messages: list | None) -> list:
             except Exception as exc:  # noqa: BLE001
                 ctx.log.warning("before_chat failed (%s); sending the messages unchanged", exc)
                 continue
+            if isinstance(result, dict) and isinstance(result.get("reply"), str) and "messages" not in result:
+                _direct_reply.set(result["reply"])
+                return current
             replacement = _messages_from(result)
             if replacement is not None:
                 current = replacement
