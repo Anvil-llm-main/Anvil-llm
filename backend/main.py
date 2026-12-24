@@ -398,6 +398,9 @@ app.include_router(token_usage_router)
 from backend.kv_cache import router as kv_cache_router  # noqa: E402
 
 app.include_router(kv_cache_router)
+from backend.temp_history import router as temp_history_router  # noqa: E402
+
+app.include_router(temp_history_router)
 from backend.user_keys import router as user_keys_router  # noqa: E402
 from backend.runner.autotune import router as autotune_router  # noqa: E402
 

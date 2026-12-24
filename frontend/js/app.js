@@ -3465,6 +3465,89 @@ function renderTelemetryTemps(snapshot) {
     span.textContent = `${t.label} ${Math.round(value)}°C`;
     line.append(span);
   });
+  const fans = (snapshot?.temps || []).map((t) => Number(t.fan_percent)).filter((n) => Number.isFinite(n));
+  if (fans.length) {
+    line.append(document.createTextNode(` · Fan ${Math.round(fans.reduce((a, b) => a + b, 0) / fans.length)}%`));
+  }
+  line.onclick = () => openTempHistory();
+  line.onkeydown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openTempHistory();
+    }
+  };
+}
+
+async function openTempHistory() {
+  const modal = document.getElementById("temp-history-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  document.getElementById("temp-history-close")?.focus();
+  try {
+    const data = await api("/api/temps/history");
+    drawTempHistory(data);
+  } catch (error) {
+    const note = document.getElementById("temp-history-note");
+    if (note) note.textContent = error.message || "Could not load temperature history.";
+  }
+}
+
+function drawTempHistory(data) {
+  const canvas = document.getElementById("temp-history-chart");
+  const toggles = document.getElementById("temp-history-toggles");
+  if (!canvas || !toggles) return;
+  const series = data.series || {};
+  const labels = Object.keys(series);
+  if (!toggles.dataset.ready) {
+    toggles.replaceChildren();
+    labels.forEach((label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-ghost btn-compact";
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", "true");
+      btn.addEventListener("click", () => {
+        btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") === "true" ? "false" : "true");
+        drawTempHistory(data);
+      });
+      toggles.append(btn);
+    });
+    toggles.dataset.ready = "1";
+  }
+  const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.textContent));
+  const ctx = canvas.getContext("2d");
+  const styles = getComputedStyle(document.documentElement);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = styles.getPropertyValue("--text").trim() || "#ddd";
+  const gap = Number(data.gap_seconds) || 180;
+  const colors = ["#d97736", "#4c9be8", "#6bbf73", "#c76ad6", "#e0c15a"];
+  let color = 0;
+  labels.forEach((label) => {
+    if (!enabled.has(label)) return;
+    const points = series[label] || [];
+    ctx.strokeStyle = colors[color % colors.length];
+    color += 1;
+    ctx.beginPath();
+    let started = false;
+    let prev = 0;
+    const times = points.map((p) => p.at);
+    const minT = Math.min(...times, Date.now() / 1000);
+    const maxT = Math.max(...times, minT + 1);
+    points.forEach((point) => {
+      const x = ((point.at - minT) / (maxT - minT)) * (canvas.width - 20) + 10;
+      const y = canvas.height - 10 - (Math.max(0, Math.min(100, Number(point.temp_c) || 0)) / 100) * (canvas.height - 20);
+      if (!started || point.at - prev > gap) {
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      prev = point.at;
+    });
+    ctx.stroke();
+  });
 }
 
 function esc(value) {
@@ -4124,7 +4207,11 @@ function seriesFromHistory(key) {
     if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
     if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
-    if (key === "pp") return Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+    if (key === "pp") {
+      const live = Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+      const last = Number(snapshot.throughput?.last_prompt_tokens_per_sec || 0);
+      return live > 0 ? live : last;
+    }
     if (key === "net" || key === "net-rx" || key === "net-tx") {
       const rates = networkRates(snapshot);
       if (key === "net-rx") return rates.rx;
@@ -9780,6 +9867,10 @@ function loadDashboardData() {
     formatWatts,
   });
   initTokenUsage({ api, showToast });
+  document.getElementById("temp-history-close")?.addEventListener("click", () => {
+    const modal = document.getElementById("temp-history-modal");
+    if (modal) modal.hidden = true;
+  });
   initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });
   initStage4({
     api,

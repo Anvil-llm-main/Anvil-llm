@@ -116,7 +116,7 @@
                   <div>
                     <h2>Telemetry</h2>
                     <p class="card-kicker" id="telemetry-kicker">Live host CPU, memory, and GPU</p>
-                    <p class="card-kicker telemetry-temps" id="telemetry-temps" hidden></p>
+                    <p class="card-kicker telemetry-temps" id="telemetry-temps" hidden role="button" tabindex="0" aria-haspopup="dialog" aria-controls="temp-history-modal" title="Open temperature history"></p>
                   </div>
                   <div class="telemetry-tools">
                     <label class="field field-compact" id="telemetry-gpu-field" hidden>
@@ -2288,6 +2288,17 @@
       </div>
     </div>
 
+    <div class="modal" id="temp-history-modal" hidden>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="temp-history-title">
+        <header class="modal-head">
+          <h2 id="temp-history-title">Temperatures, last 72 hours</h2>
+          <button type="button" class="btn btn-ghost btn-compact" id="temp-history-close" aria-label="Close">Close</button>
+        </header>
+        <div id="temp-history-toggles" class="btn-row"></div>
+        <canvas id="temp-history-chart" width="640" height="240" aria-label="Temperature history"></canvas>
+        <p class="hint" id="temp-history-note">Gaps are left blank. History is stored on this host.</p>
+      </div>
+    </div>
     <div class="modal" id="usage-modal" hidden>
       <div class="modal-backdrop" data-close-usage></div>
       <div class="modal-dialog usage-dialog" role="dialog" aria-modal="true" aria-labelledby="usage-modal-title">
