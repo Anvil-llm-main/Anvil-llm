@@ -3503,11 +3503,21 @@ async function openTempHistory() {
   document.getElementById("temp-history-close")?.focus();
   try {
     const data = await api("/api/temps/history");
+    showTempHistorySettings(data);
     drawTempHistory(data);
   } catch (error) {
     const note = document.getElementById("temp-history-note");
     if (note) note.textContent = error.message || "Could not load temperature history.";
   }
+}
+
+function showTempHistorySettings(data) {
+  const interval = document.getElementById("temp-history-interval");
+  const hours = document.getElementById("temp-history-hours");
+  const title = document.getElementById("temp-history-title");
+  if (interval && data.interval_s) interval.value = data.interval_s;
+  if (hours && data.hours) hours.value = data.hours;
+  if (title && data.hours) title.textContent = `Temperatures, last ${data.hours} hour${Number(data.hours) === 1 ? "" : "s"}`;
 }
 
 function drawTempHistory(data) {
@@ -3516,7 +3526,8 @@ function drawTempHistory(data) {
   if (!canvas || !toggles) return;
   const series = data.series || {};
   const labels = Object.keys(series);
-  if (!toggles.dataset.ready) {
+  const sensors = labels.join("|");
+  if (toggles.dataset.sensors !== sensors) {
     toggles.replaceChildren();
     labels.forEach((label) => {
       const btn = document.createElement("button");
@@ -3530,7 +3541,7 @@ function drawTempHistory(data) {
       });
       toggles.append(btn);
     });
-    toggles.dataset.ready = "1";
+    toggles.dataset.sensors = sensors;
   }
   const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.textContent));
   const ctx = canvas.getContext("2d");
@@ -9936,10 +9947,10 @@ function loadDashboardData() {
   initTokenUsage({ api, showToast });
   document.getElementById("temp-history-save")?.addEventListener("click", async () => {
     try {
-      await api("/api/temps/settings", { method: "POST", body: JSON.stringify({
+      showTempHistorySettings(await api("/api/temps/settings", { method: "POST", body: JSON.stringify({
         interval_s: Number(document.getElementById("temp-history-interval")?.value),
         hours: Number(document.getElementById("temp-history-hours")?.value),
-      }) });
+      }) }));
       showToast("Temperature history settings saved.");
     } catch (error) {
       showToast(error.message || "Could not save temperature history settings.", "error");
