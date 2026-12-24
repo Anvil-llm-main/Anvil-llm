@@ -3,7 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
-- **Strata CUDA tools:** a Strata build uses a CUDA compiler of 12.1 or newer, or 13.0 and newer on driver 580. If none is installed, Anvil downloads NVIDIA's build tools into its own folder and the built engine loads those libraries from there. Ubuntu's CUDA 12.0 package is not used.
+- **Strata CUDA tools:** a Strata build uses a CUDA compiler of 12.1 or newer, or 13.0 and newer on driver 580. If none is installed, Anvil downloads NVIDIA's build tools into its own folder and the built engine loads those libraries from there. Ubuntu's CUDA 12.0 package is not used. On an sm_120 card, CUDA 13.2 builds below 13.2.86 are skipped. Checksums and unpacking run off the dashboard's event loop.
 - **Strata build fixes:** an update on a build host installs the new tag, cancel stops the compile, and a ready-made engine is not blocked by a card change. The build compiles only the `strata` target, and a failed build reports the first real compiler error. A new install waits until a cancelled build has finished stopping.
 - **Strata build:** a CPU without AVX2 gets a local engine build instead of the ready-made engine. Start errors name the engine and the last useful log line. The Chat tab reports the real slot count, temperature history averages every fan reading, and a never-licensed install can open the 7 day trial.
 - **Chat context:** before_chat receives the answering server and the tokens one chat can use. The Chat tab explains a context overflow in plain text, leaves that failed message out of later turns, and notes when older messages were shortened.

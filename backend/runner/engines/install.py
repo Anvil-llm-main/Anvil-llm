@@ -76,7 +76,7 @@ async def download(url: str, dest: Path, job: dict[str, Any], *, expected_sha256
     if not expected_sha256:
         dest.unlink(missing_ok=True)
         raise RuntimeError(f"No checksum for {dest.name}. Refusing to keep the download.")
-    got = sha256_file(dest)
+    got = await asyncio.to_thread(sha256_file, dest)
     if got != expected_sha256.lower():
         dest.unlink(missing_ok=True)
         raise RuntimeError(f"Checksum mismatch for {dest.name}")

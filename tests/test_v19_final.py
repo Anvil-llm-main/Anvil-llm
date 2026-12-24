@@ -250,7 +250,7 @@ def test_cuda_compiler_choice_and_tools_note(tmp_path, monkeypatch):
     assert strata_cuda.nvcc_usable((12, 9, 1), 550, False)
     assert not strata_cuda.nvcc_usable((13, 0, 2), 550, False)
     assert strata_cuda.nvcc_usable((13, 0, 2), 580, False)
-    assert not strata_cuda.nvcc_usable((13, 2, 1), 580, True)
+    assert not strata_cuda.nvcc_usable((13, 2, 51), 580, True)
     assert strata_cuda.nvcc_usable((13, 2, 86), 580, True)
     assert strata_cuda.download_version(580) == "13.0.2"
     assert strata_cuda.download_version(550) == "12.9.1"

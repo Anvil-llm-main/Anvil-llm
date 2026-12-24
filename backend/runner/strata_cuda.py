@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,7 @@ def nvcc_usable(version: tuple[int, int, int] | None, driver: int, sm120: bool) 
     if version >= (13, 0, 0):
         if driver < 580:
             return False
-        if sm120 and version[:2] == (13, 2) and version[2] < 2:
+        if sm120 and version[:2] == (13, 2) and version[2] < 86:
             return False
         return True
     return (12, 1, 0) <= version < (13, 0, 0)
@@ -120,19 +121,30 @@ def lib_dirs(tools: Path) -> list[str]:
     return found
 
 
-def _sha256(path: Path) -> str:
+class _Stopped(Exception):
+    """The download was cancelled while a worker thread was still running."""
+
+
+def _check_stop(stop: threading.Event | None) -> None:
+    if stop is not None and stop.is_set():
+        raise _Stopped()
+
+
+def _sha256(path: Path, stop: threading.Event | None = None) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
+            _check_stop(stop)
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def unpack_component(archive: Path, dest: Path) -> None:
+def unpack_component(archive: Path, dest: Path, stop: threading.Event | None = None) -> None:
     """Unpack one redistributable archive, dropping its top folder, into dest."""
     dest.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:xz") as tar:
         for member in tar:
+            _check_stop(stop)
             parts = Path(member.name).parts
             if not parts or member.name.startswith("/") or ".." in parts:
                 continue
@@ -153,8 +165,27 @@ def unpack_component(archive: Path, dest: Path) -> None:
             if source is None:
                 continue
             with source, open(target, "wb") as out:
-                shutil.copyfileobj(source, out)
+                while True:
+                    _check_stop(stop)
+                    chunk = source.read(1 << 20)
+                    if not chunk:
+                        break
+                    out.write(chunk)
             os.chmod(target, member.mode & 0o777)
+
+
+async def _in_thread(stop: threading.Event, fn, *args):
+    """Run fn in a worker. On cancel, ask it to stop and wait until it has finished."""
+    worker = asyncio.create_task(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        stop.set()
+        try:
+            await worker
+        except Exception:
+            pass
+        raise
 
 
 def _wipe(path: Path) -> None:
@@ -182,7 +213,8 @@ async def ensure_cuda_tools(root: Path, job: dict[str, Any], driver: int, sm120:
     if existing.is_file() and nvcc_usable(_nvcc_version(existing), driver, sm120):
         return existing
     part = root / f".cuda-{version}.part"
-    _wipe(part)
+    stop = threading.Event()
+    await _in_thread(stop, _wipe, part)
     part.mkdir(parents=True, exist_ok=True)
     job.update(stage="Downloading NVIDIA build tools", progress=2)
     install.log_line(job, DOWNLOAD_NOTE)
@@ -214,22 +246,23 @@ async def ensure_cuda_tools(root: Path, job: dict[str, Any], driver: int, sm120:
                             out.write(chunk)
                             done += len(chunk)
                             job["progress"] = min(8, 2 + int(done * 6 / total))
-                if _sha256(archive) != str(asset["sha256"]).lower():
+                if await _in_thread(stop, _sha256, archive, stop) != str(asset["sha256"]).lower():
                     raise RuntimeError(f"Checksum mismatch for {archive.name}")
-                unpack_component(archive, part / "root")
+                await _in_thread(stop, unpack_component, archive, part / "root", stop)
                 archive.unlink(missing_ok=True)
         nvcc = part / "root" / "bin" / "nvcc"
         if not nvcc.is_file():
             raise RuntimeError("NVIDIA's build tools unpacked, but nvcc was not in them.")
         os.chmod(nvcc, 0o755)
-        _wipe(final)
+        await _in_thread(stop, _wipe, final)
         (part / "root").rename(final)
-        _wipe(part)
+        await _in_thread(stop, _wipe, part)
     except asyncio.CancelledError:
-        _wipe(part)
+        stop.set()
+        await asyncio.to_thread(_wipe, part)
         raise
     except Exception:
-        _wipe(part)
+        await asyncio.to_thread(_wipe, part)
         raise
     ready = final / "bin" / "nvcc"
     if not ready.is_file():

@@ -834,7 +834,7 @@ async def _stage_prebuilt() -> tuple[str, Path]:
     tmp = root() / control
     await install.download(assets[control]["browser_download_url"], tmp, _JOB, expected_sha256=_checksum_for(control, sums, assets[control]))
     install.wipe(staging)
-    install.extract_archive(tmp, staging)
+    await asyncio.to_thread(install.extract_archive, tmp, staging)
     tmp.unlink(missing_ok=True)
     _verify_binary(staging)
     return tag, staging
