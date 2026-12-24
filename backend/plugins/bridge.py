@@ -179,19 +179,33 @@ async def models() -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
     loaded_paths: dict[str, Any] = {}
-    for rt in running_servers():
+    answering = None
+    try:
+        from backend.plugins.hooks import answering_server
+
+        answering = answering_server()
+    except Exception:  # noqa: BLE001
+        answering = None
+    servers = list(running_servers())
+    if answering and answering.get("server_id"):
+        servers.sort(key=lambda rt: 0 if str(rt.id) == str(answering.get("server_id")) else 1)
+    for rt in servers:
         if rt.status != "running":
             continue
         mid = rt.model_name or Path(str(rt.model or "")).name or rt.id
         loaded_paths[str(rt.model or "")] = rt
-        if mid in seen:
+        answering_this = bool(answering and str(rt.id) == str(answering.get("server_id")))
+        if mid in seen and not answering_this:
             continue
         seen.add(mid)
         caps = {str(c).lower() for c in (rt.detected_capabilities or [])}
+        context = int(answering.get("context") or 0) if answering_this else int(getattr(rt, "context", 0) or 0)
         out.append({
             "id": mid, "name": mid, "type": "embedding" if "embedding" in caps else "llm", "loaded": True,
-            "server_id": rt.id, "size_bytes": 0, "context": int(getattr(rt, "context", 0) or 0),
+            "server_id": rt.id, "size_bytes": 0, "context": context or int(getattr(rt, "context", 0) or 0),
         })
+    if answering and answering.get("server_id"):
+        out.sort(key=lambda item: 0 if str(item.get("server_id")) == str(answering.get("server_id")) else 1)
     library = await asyncio.to_thread(_library)
     for item in library:
         if item.get("is_projector"):

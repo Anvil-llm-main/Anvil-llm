@@ -45,6 +45,8 @@ function normalizeMessage(raw) {
     stats: raw.stats && typeof raw.stats === "object" ? raw.stats : null,
     error: typeof raw.error === "string" ? raw.error : "",
     stopped: Boolean(raw.stopped),
+    shortened: Boolean(raw.shortened),
+    overflow: Boolean(raw.overflow),
   };
 }
 
@@ -104,6 +106,8 @@ function saveStore() {
         stats: msg.stats || null,
         error: msg.error || "",
         stopped: Boolean(msg.stopped),
+        shortened: Boolean(msg.shortened),
+        overflow: Boolean(msg.overflow),
       })),
     })),
   };
@@ -304,6 +308,12 @@ function paintMessage(el, msg) {
     err.textContent = msg.error;
     el.append(err);
   }
+  if (msg.role === "assistant" && msg.shortened) {
+    const note = document.createElement("p");
+    note.className = "chat-shortened";
+    note.textContent = "Older messages were shortened to fit.";
+    el.append(note);
+  }
   const stats = formatStats(msg.stats);
   if (msg.role === "assistant" && (stats || msg.stopped)) {
     const foot = document.createElement("footer");
@@ -501,13 +511,58 @@ function takeDelta(payload, msg) {
   return 0;
 }
 
-function errorText(payload, fallback) {
+function overflowInfo(value) {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (text.startsWith("{")) {
+      try {
+        return overflowInfo(JSON.parse(text));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+  if (typeof value !== "object") return null;
+  if (value.type === "exceed_context_size_error" || value.error?.type === "exceed_context_size_error") {
+    const src = value.type === "exceed_context_size_error" ? value : value.error;
+    return { need: Number(src.n_prompt_tokens) || 0, allow: Number(src.n_ctx) || 0 };
+  }
+  return overflowInfo(value.detail) || overflowInfo(value.error) || overflowInfo(value.message);
+}
+
+export function overflowMessage(info, slots) {
+  const need = Number(info?.need || 0).toLocaleString("en-US");
+  const allow = Number(info?.allow || 0).toLocaleString("en-US");
+  const tail = Number(slots) > 1
+    ? "Raise the server's context size, lower its parallel slots, or send a shorter message."
+    : "Raise the server's context size or send a shorter message.";
+  return `This chat needs ${need} tokens, but this server allows ${allow} per chat. ${tail}`;
+}
+
+function errorText(payload, fallback, slots) {
+  const overflow = overflowInfo(payload);
+  if (overflow && overflow.need && overflow.allow) return overflowMessage(overflow, slots);
   if (!payload) return fallback;
   if (typeof payload === "string") return payload;
   const detail = payload.detail ?? payload.error ?? payload.message;
   if (typeof detail === "string") return detail;
   if (detail && typeof detail === "object") return detail.message || fallback;
   return fallback;
+}
+
+export function messagesForRequest(convo) {
+  const messages = [];
+  const system = (convo.system || "").trim();
+  if (system) messages.push({ role: "system", content: system });
+  for (const msg of convo.messages || []) {
+    if (msg.streaming || msg.role === "system" || msg.overflow) continue;
+    if ((msg.role === "user" || msg.role === "assistant") && msg.content) {
+      messages.push({ role: msg.role, content: msg.content });
+    }
+  }
+  return messages;
 }
 
 async function readBody(response) {
@@ -545,7 +600,7 @@ async function consumeSse(response, msg, startedAt) {
         continue;
       }
       if (payload?.error) {
-        msg.error = errorText(payload.error, "The model returned an error.");
+        msg.error = errorText(payload, "The model returned an error.", msg.slots || 1);
         continue;
       }
       const added = takeDelta(payload, msg);
@@ -591,15 +646,7 @@ async function sendMessage() {
   renderConversations();
   renderMessages({ stick: true });
 
-  const messages = [];
-  const system = (convo.system || "").trim();
-  if (system) messages.push({ role: "system", content: system });
-  for (const msg of convo.messages) {
-    if (msg.streaming || msg.role === "system") continue;
-    if ((msg.role === "user" || msg.role === "assistant") && msg.content) {
-      messages.push({ role: msg.role, content: msg.content });
-    }
-  }
+  const messages = messagesForRequest(convo);
   const body = {
     model: select.value,
     messages,
@@ -627,8 +674,16 @@ async function sendMessage() {
       reply.error = "Sign in required.";
       return;
     }
+    const slots = Number(response.headers.get("X-Anvil-Parallel-Slots") || 1) || 1;
+    reply.slots = slots;
+    if (response.headers.get("X-Anvil-Chat-Shortened") === "1") reply.shortened = true;
     if (!response.ok) {
-      reply.error = errorText(await readBody(response), `Request failed (${response.status}).`);
+      const body = await readBody(response);
+      reply.error = errorText(body, `Request failed (${response.status}).`, slots);
+      if (overflowInfo(body)) {
+        const failed = [...convo.messages].reverse().find((item) => item.role === "user");
+        if (failed) failed.overflow = true;
+      }
       return;
     }
     const ctype = response.headers.get("content-type") || "";
@@ -638,6 +693,10 @@ async function sendMessage() {
       reply.stats = statsFrom(payload, startedAt, reply.content ? 1 : 0);
     } else {
       await consumeSse(response, reply, startedAt);
+    }
+    if (overflowInfo(reply.error) || (reply.error || "").includes("per chat")) {
+      const failed = [...convo.messages].reverse().find((item) => item.role === "user" && item !== reply);
+      if (failed && (reply.error || "").includes("This chat needs")) failed.overflow = true;
     }
     if (!reply.content && !reply.reasoning && !reply.error) reply.error = "The model returned an empty reply.";
   } catch (error) {

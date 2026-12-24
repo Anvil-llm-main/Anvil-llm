@@ -43,6 +43,20 @@ def _disabled() -> HTTPException:
     return HTTPException(status_code=503, detail="Unified /v1 router is disabled in Settings")
 
 
+def _chat_tab_headers(response):
+    if not _dashboard_chat.get() or response is None or not hasattr(response, "headers"):
+        return response
+    try:
+        from backend.plugins.hooks import chat_slot_count, chat_was_shortened
+
+        response.headers["X-Anvil-Parallel-Slots"] = str(chat_slot_count())
+        if chat_was_shortened():
+            response.headers["X-Anvil-Chat-Shortened"] = "1"
+    except Exception:  # noqa: BLE001
+        return response
+    return response
+
+
 # Set while a dashboard Chat request uses the same handlers as /v1.
 _dashboard_chat: contextvars.ContextVar[bool] = contextvars.ContextVar("anvil_dashboard_chat", default=False)
 
@@ -228,12 +242,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
     if path == "/chat/completions" and isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
-        body = {**body, "messages": await apply_before_chat(body["messages"])}
+        body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
         from backend.plugins.hooks import take_direct_reply
 
         reply = take_direct_reply()
         if reply is not None:
-            return _direct_reply_response(runtime, body, reply, stream, req)
+            return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
     headers.update(_headers_for(runtime))
@@ -245,7 +259,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         except HTTPException:
             inflight.finish(req)
             raise
-        return StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream")
+        return _chat_tab_headers(StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream"))
 
     try:
         started = time.perf_counter()
@@ -262,7 +276,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             throughput.record_from_response(runtime.id, data, time.perf_counter() - started, client=getattr(req, "client", "") or "")
             inflight.set_tokens(req, int(((data.get("usage") or {}) if isinstance(data, dict) else {}).get("completion_tokens") or 0))
             await _save_kv_later(runtime)
-            return JSONResponse(data, status_code=response.status_code)
+            return _chat_tab_headers(JSONResponse(data, status_code=response.status_code))
     except HTTPException:
         raise
     except httpx.TimeoutException as exc:
@@ -451,12 +465,12 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
     if kind == "chat" and isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
-        body = {**body, "messages": await apply_before_chat(body["messages"])}
+        body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
         from backend.plugins.hooks import take_direct_reply
 
         reply = take_direct_reply()
         if reply is not None:
-            return _direct_reply_response(runtime, body, reply, stream, req)
+            return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
     inflight.attach(req, runtime)
     try:
         if kind == "chat":
@@ -468,7 +482,7 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
         raise
     if stream:
         chunk = _chat_chunk(payload) if kind == "chat" else _completion_chunk(payload)
-        return _sse_events([chunk], req, kind=kind)
+        return _chat_tab_headers(_sse_events([chunk], req, kind=kind))
     inflight.set_tokens(req, int((payload.get("usage") or {}).get("completion_tokens") or 0))
     inflight.finish(req)
     return payload
@@ -575,7 +589,7 @@ async def _route(request: Request, kind: str):
     if runtime.emulated:
         result = await _serve_emulated(runtime, kind, body, stream, req)
         if stream:
-            return StreamingResponse(result, media_type="text/event-stream")
+            return _chat_tab_headers(StreamingResponse(result, media_type="text/event-stream"))
         return result
     return await _proxy(runtime, path, body, stream=stream, req=req)
 
@@ -594,13 +608,13 @@ async def _chat_with_plugin_tools(runtime, body: dict[str, Any], stream: bool, o
 
     reply = await plugin_tools.run_chat_with_tools(body, send)
     if not stream:
-        return JSONResponse(reply)
+        return _chat_tab_headers(JSONResponse(reply))
     chunk = _chat_chunk(reply)
     calls = (((reply.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or []
     if calls:  # the client's own tools: pass the calls on in stream form
         chunk["choices"][0]["delta"]["tool_calls"] = [{"index": i, **c} for i, c in enumerate(calls) if isinstance(c, dict)]
         chunk["choices"][0]["finish_reason"] = "tool_calls"
-    return _sse([chunk], None, kind="chat")
+    return _chat_tab_headers(_sse([chunk], None, kind="chat"))
 
 
 async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any], req):
@@ -899,5 +913,11 @@ async def dashboard_chat_completions(request: Request):
     token = _dashboard_chat.set(True)
     try:
         return await unified_chat(request)
+    except HTTPException as exc:
+        from backend.plugins.hooks import chat_slot_count
+
+        headers = dict(exc.headers or {})
+        headers["X-Anvil-Parallel-Slots"] = str(chat_slot_count())
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=headers) from None
     finally:
         _dashboard_chat.reset(token)

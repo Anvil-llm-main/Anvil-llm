@@ -9289,6 +9289,12 @@ body.is-chat-view .page {
   color: var(--danger);
 }
 
+#view-chat .chat-shortened {
+  margin-top: 6px;
+  color: var(--muted, #8b93a7);
+  font-size: 0.85em;
+}
+
 #view-chat .chat-composer {
   align-items: flex-end;
   padding: 10px 12px;

@@ -1759,7 +1759,7 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
     if isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
-        body = {**body, "messages": await apply_before_chat(body["messages"])}
+        body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
         from backend.plugins.hooks import take_direct_reply
 
         reply = take_direct_reply()

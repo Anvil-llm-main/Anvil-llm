@@ -3,6 +3,7 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v1.9
+- **Chat context:** before_chat receives the answering server and the tokens one chat can use. The Chat tab explains a context overflow in plain text, leaves that failed message out of later turns, and notes when older messages were shortened.
 - **Inference engine:** the engine selector and its install, Strata and QEngine controls sit at the top of the server form, under Server type. The old section is now called Speed.
 - **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
 - **Review fixes (busy slots):** a chat waits for a llama.cpp slot Anvil has assigned instead of letting the server pick one. The wait limit is `kv_cache_slot_wait_seconds` (default 120). Strata and QEngine install routes are registered before the generic engine installer. A prepared Strata config in that model's folder is accepted when its paths do not name a different model. Settings shows `preset_start_timeout_seconds`, and applying a preset returns the final server status.

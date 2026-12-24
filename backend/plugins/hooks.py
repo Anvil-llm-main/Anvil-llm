@@ -24,6 +24,66 @@ _skip_before_chat: contextvars.ContextVar[frozenset[str] | None] = contextvars.C
 )
 _SKIP_ALL = frozenset({"*"})
 _direct_reply: contextvars.ContextVar[str | None] = contextvars.ContextVar("anvil_before_chat_reply", default=None)
+_answering: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("anvil_before_chat_server", default=None)
+_shortened: contextvars.ContextVar[bool] = contextvars.ContextVar("anvil_before_chat_shortened", default=False)
+_chat_slots: contextvars.ContextVar[int] = contextvars.ContextVar("anvil_chat_slots", default=1)
+_props_cache: dict[tuple[str, str], tuple[int, int]] = {}
+
+
+def answering_server() -> dict[str, Any] | None:
+    return _answering.get()
+
+
+def chat_was_shortened() -> bool:
+    return bool(_shortened.get())
+
+
+def chat_slot_count() -> int:
+    return int(_chat_slots.get() or 1)
+
+
+def _content_size(messages: list) -> int:
+    total = 0
+    for item in messages:
+        if isinstance(item, dict):
+            total += len(str(item.get("content") or ""))
+    return total
+
+
+async def per_chat_context(runtime: Any) -> tuple[int, int]:
+    """Tokens one chat can use, and slot count. Never raises."""
+    configured = int(getattr(runtime, "context", 0) or 0)
+    slots = int((getattr(runtime, "config", None) or {}).get("parallel") or getattr(runtime, "parallel", 0) or 1)
+    if slots < 1:
+        slots = 1
+    if getattr(runtime, "emulated", False) or getattr(runtime, "status", "") != "running":
+        return configured, slots
+    cache_key = (str(getattr(runtime, "id", "")), f"{getattr(runtime, 'port', '')}:{getattr(runtime, 'model', '')}:{configured}:{slots}")
+    cached = _props_cache.get(cache_key)
+    if cached:
+        return cached
+    try:
+        import httpx
+
+        from backend.runner.router import _base_url, _headers_for
+
+        base = _base_url(runtime)
+        root = base[:-3] if base.endswith("/v1") else base
+        async with httpx.AsyncClient(timeout=0.4) as client:
+            resp = await client.get(f"{root}/props", headers=_headers_for(runtime))
+        if resp.status_code < 400:
+            data = resp.json()
+            settings = data.get("default_generation_settings") if isinstance(data, dict) else None
+            n_ctx = int((settings or {}).get("n_ctx") or 0) if isinstance(settings, dict) else 0
+            total_slots = int(data.get("total_slots") or 0) if isinstance(data, dict) else 0
+            if n_ctx > 0:
+                if total_slots > 0:
+                    slots = total_slots
+                _props_cache[cache_key] = (n_ctx, slots)
+                return n_ctx, slots
+    except Exception:  # noqa: BLE001
+        pass
+    return configured, slots
 
 
 def take_direct_reply() -> str | None:
@@ -180,9 +240,10 @@ def note_route_server(session: str, server_id: str) -> None:
         _last_route_server[session] = server_id
 
 
-async def apply_before_chat(messages: list | None) -> list:
+async def apply_before_chat(messages: list | None, runtime: Any = None) -> list:
     """Return messages to send. Original list if no hook changes them or a hook fails."""
     original = list(messages or [])
+    _shortened.set(False)
     if not original or _depth.get():
         return original
     try:
@@ -206,10 +267,25 @@ async def apply_before_chat(messages: list | None) -> list:
         return original
     token = _depth.set(_depth.get() + 1)
     current = original
+    answer_token = None
     try:
+        context_tokens, slots = await per_chat_context(runtime) if runtime is not None else (0, 1)
+        _chat_slots.set(slots)
+        if runtime is not None:
+            answer_token = _answering.set({
+                "server_id": str(getattr(runtime, "id", "") or ""),
+                "model": str(getattr(runtime, "model_name", "") or ""),
+                "context": context_tokens,
+                "slots": slots,
+            })
         for ctx, handler in pairs:
             try:
-                result = handler({"messages": [dict(item) if isinstance(item, dict) else item for item in current]})
+                payload = {"messages": [dict(item) if isinstance(item, dict) else item for item in current]}
+                if runtime is not None:
+                    payload["model"] = str(getattr(runtime, "model_name", "") or "")
+                    payload["server_id"] = str(getattr(runtime, "id", "") or "")
+                    payload["context"] = context_tokens
+                result = handler(payload)
                 if inspect.isawaitable(result):
                     result = await asyncio.wait_for(result, timeout=BEFORE_CHAT_TIMEOUT)
             except asyncio.TimeoutError:
@@ -224,7 +300,11 @@ async def apply_before_chat(messages: list | None) -> list:
             replacement = _messages_from(result)
             if replacement is not None:
                 current = replacement
+        if len(current) < len(original) or _content_size(current) < _content_size(original):
+            _shortened.set(True)
     finally:
+        if answer_token is not None:
+            _answering.reset(answer_token)
         _depth.reset(token)
     return current
 
