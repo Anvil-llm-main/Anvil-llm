@@ -81,7 +81,7 @@ function renderEngineUpdates(rows) {
     section.className = "settings-subsection radar-update";
     const job = row.job || {};
     const checked = row.checked_at ? ` · checked ${row.checked_at}` : "";
-    const installed = row.is_installed !== false && Boolean(row.installed);
+    const installed = row.is_installed === true || (row.is_installed !== false && Boolean(row.installed));
     const latest = row.error ? row.error : (row.latest ? `${row.latest}${row.update_available ? "" : " · up to date"}` : "Not checked yet");
     const why = (!installed && (row.problems || []).length) ? ` ${(row.problems || []).join(" ")}` : (!row.can_update && installed ? ` ${(row.problems || []).join(" ")}` : "");
     const prep = row.prepare_again && String(row.prepare_again).includes("after this Strata update") ? ` ${row.prepare_again}` : "";
@@ -91,7 +91,7 @@ function renderEngineUpdates(rows) {
     const canInstall = row.can_install !== false && !(row.problems || []).length;
     section.innerHTML = `<h3>${row.name}</h3>
       <dl class="meta-list updates-meta">
-        <div><dt>Installed version</dt><dd>${installed ? (row.installed || "—") : "Not installed"}</dd></div>
+        <div><dt>Installed version</dt><dd>${installed ? (row.installed || "Installed, version unknown") : "Not installed"}</dd></div>
         <div><dt>Latest available</dt><dd class="update-line"><span>${latest}</span>${row.update_available ? ' <span class="pill update-pill">Update available</span>' : ""}</dd></div>
         <div><dt>Last checked</dt><dd>${row.checked_at || "Not checked yet"}</dd></div>
       </dl>

@@ -203,7 +203,8 @@ a {
 .topbar-speed-btn:hover,
 .topbar-speed-btn:focus-visible,
 .topbar-pill:focus-visible {
-  outline: none;
+  outline: var(--focus-outline);
+  box-shadow: var(--focus-ring);
 }
 .temp-history-legend .btn.is-off { opacity: 0.45; }
 .temp-sensor-swatch {

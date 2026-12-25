@@ -331,6 +331,14 @@ NONSTREAM_TIMEOUT_MIN = 30
 NONSTREAM_TIMEOUT_MAX = 86400
 
 
+def _strata_gpu_release_wait_seconds() -> int:
+    try:
+        value = int(float(get_setting("strata_gpu_release_wait_seconds", "30") or 30))
+    except (TypeError, ValueError):
+        value = 30
+    return max(5, min(120, value))
+
+
 def _before_chat_timeout_seconds() -> int:
     try:
         from backend.plugins.hooks import before_chat_timeout
@@ -370,6 +378,7 @@ def get_app_settings_light() -> dict:
         "nonstream_timeout_seconds": nonstream_timeout_seconds(),
         "preset_start_timeout_seconds": _preset_start_timeout_seconds(),
         "before_chat_timeout_seconds": _before_chat_timeout_seconds(),
+        "strata_gpu_release_wait_seconds": _strata_gpu_release_wait_seconds(),
         "primary_server_id": get_setting("primary_server_id", "") or "",
         "trusted_proxies": get_setting("trusted_proxies", "") or "",
     }
@@ -502,4 +511,15 @@ def update_app_settings(patch: dict) -> dict:
         if not value.is_integer() or not 5 <= value <= 900:
             raise ValueError("before_chat_timeout_seconds must be a whole number between 5 and 900.")
         set_setting("before_chat_timeout_seconds", str(int(value)))
+    if "strata_gpu_release_wait_seconds" in patch:
+        raw = patch["strata_gpu_release_wait_seconds"]
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = -1.0
+        if not value.is_integer() or not 5 <= value <= 120:
+            raise ValueError("strata_gpu_release_wait_seconds must be a whole number between 5 and 120.")
+        set_setting("strata_gpu_release_wait_seconds", str(int(value)))
     return get_app_settings()

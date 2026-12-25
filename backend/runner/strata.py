@@ -125,12 +125,79 @@ def _compute_pids() -> set[int]:
     return pids
 
 
+def collect_process_tree(pid: int | None) -> list[tuple[int, float]]:
+    """Parent pid plus descendants, with create_time so a reused pid is ignored later."""
+    if not pid or int(pid) <= 0:
+        return []
+    pid = int(pid)
+    try:
+        import psutil
+
+        root = psutil.Process(pid)
+        procs = [root, *root.children(recursive=True)]
+    except Exception:  # noqa: BLE001
+        from backend.runner.llama import pid_alive
+
+        return [(pid, 0.0)] if pid_alive(pid) else []
+    tree: list[tuple[int, float]] = []
+    for proc in procs:
+        try:
+            tree.append((int(proc.pid), float(proc.create_time())))
+        except Exception:  # noqa: BLE001
+            continue
+    return tree
+
+
+def _same_process(pid: int, created: float) -> bool:
+    from backend.runner.llama import pid_alive
+
+    if not pid_alive(pid):
+        return False
+    if not created:
+        return True
+    try:
+        import psutil
+
+        return abs(float(psutil.Process(pid).create_time()) - float(created)) < 0.05
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def tree_still_holds_gpu(tree: list[tuple[int, float]], gpu_pids: set[int] | None = None) -> bool:
+    """True when any collected pid is still alive or still listed on the GPU."""
+    held = gpu_pids if gpu_pids is not None else _compute_pids()
+    for pid, created in tree:
+        alive = _same_process(pid, created)
+        on_gpu = pid in held and (alive or not created or not _pid_reused(pid, created))
+        if alive or on_gpu:
+            return True
+    return False
+
+
+def _pid_reused(pid: int, created: float) -> bool:
+    if not created:
+        return False
+    try:
+        import psutil
+
+        if not psutil.pid_exists(pid):
+            return False
+        return abs(float(psutil.Process(pid).create_time()) - float(created)) >= 0.05
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def gpus_used_by_pid(pid: int) -> set[int]:
+    return gpus_used_by_pids({int(pid)} if pid else set())
+
+
+def gpus_used_by_pids(pids: set[int]) -> set[int]:
     import shutil
     import subprocess
 
     exe = shutil.which("nvidia-smi")
-    if not exe or pid <= 0:
+    wanted = {int(pid) for pid in pids if int(pid) > 0}
+    if not exe or not wanted:
         return set()
     try:
         out = subprocess.check_output(
@@ -155,30 +222,38 @@ def gpus_used_by_pid(pid: int) -> set[int]:
     used = set()
     for line in out.splitlines():
         parts = [part.strip() for part in line.split(",")]
-        if len(parts) >= 2 and parts[0].isdigit() and int(parts[0]) == pid:
+        if len(parts) >= 2 and parts[0].isdigit() and int(parts[0]) in wanted:
             idx = uuid_to_index.get(parts[1])
             if idx is not None:
                 used.add(idx)
     return used
 
 
-async def wait_for_gpu_release(pid: int | None) -> str:
-    """Wait until this Strata pid has exited and left the GPU. Never waits on other programs."""
-    if not pid:
-        return ""
-    from backend.runner.llama import pid_alive
+def gpus_used_by_tree(tree: list[tuple[int, float]]) -> set[int]:
+    live = {pid for pid, created in tree if _same_process(pid, created) or pid in _compute_pids()}
+    return gpus_used_by_pids(live)
 
+
+async def wait_for_gpu_release(pid_or_tree: int | list[tuple[int, float]] | None) -> str:
+    """Wait until this Strata tree has exited and left the GPU. Never waits on other programs."""
+    if isinstance(pid_or_tree, list):
+        tree = pid_or_tree
+    else:
+        tree = collect_process_tree(pid_or_tree)
+    if not tree:
+        return ""
     timeout = gpu_release_wait_seconds()
     deadline = time.monotonic() + timeout
+    root_pid = tree[0][0]
     while time.monotonic() < deadline:
-        alive = pid_alive(int(pid))
-        on_gpu = int(pid) in _compute_pids()
-        if not alive and not on_gpu:
+        gpu_pids = await asyncio.to_thread(_compute_pids)
+        if not tree_still_holds_gpu(tree, gpu_pids):
             return ""
-        await asyncio.sleep(0.25)
-    if pid_alive(int(pid)) or int(pid) in _compute_pids():
+        await asyncio.sleep(1.0)
+    gpu_pids = await asyncio.to_thread(_compute_pids)
+    if tree_still_holds_gpu(tree, gpu_pids):
         return (
-            f"The previous Strata process (pid {int(pid)}) did not exit and release its GPU memory "
+            f"The previous Strata process (pid {int(root_pid)}) did not exit and release its GPU memory "
             f"within {int(timeout)} s. Starting the next copy anyway."
         )
     return ""

@@ -419,6 +419,8 @@ function refreshSupervisionUi() {
   if (presetTimeout && document.activeElement !== presetTimeout) presetTimeout.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
   const beforeChatTimeout = document.getElementById("before-chat-timeout");
   if (beforeChatTimeout && document.activeElement !== beforeChatTimeout) beforeChatTimeout.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+  const strataGpuWait = document.getElementById("strata-gpu-release-wait");
+  if (strataGpuWait && document.activeElement !== strataGpuWait) strataGpuWait.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -3635,7 +3637,8 @@ function drawTempHistory(data) {
     toggles.dataset.sensors = sensors;
   }
   const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.dataset.sensor));
-  const cutoff = Date.now() / 1000 - tempHistoryRangeHours * 3600;
+  const maxT = Date.now() / 1000;
+  const cutoff = maxT - tempHistoryRangeHours * 3600;
   const width = 640;
   const height = 240;
   const pad = { l: 44, r: 12, t: 16, b: 28 };
@@ -3647,9 +3650,7 @@ function drawTempHistory(data) {
       if (Number(point.at) >= cutoff) visible.push(point);
     });
   });
-  const times = visible.map((p) => Number(p.at)).filter((n) => Number.isFinite(n));
-  const minT = times.length ? Math.min(...times) : cutoff;
-  const maxT = times.length ? Math.max(...times, minT + 1) : minT + 1;
+  const minT = cutoff;
   const values = visible.map((p) => Number(p.temp_c)).filter((n) => Number.isFinite(n));
   let yMin = values.length ? Math.min(...values) : 20;
   let yMax = values.length ? Math.max(...values) : 80;
@@ -3684,7 +3685,10 @@ function drawTempHistory(data) {
     tick.setAttribute("text-anchor", i === 0 ? "start" : i === 4 ? "end" : "middle");
     tick.setAttribute("class", "history-axis");
     const at = minT + ((maxT - minT) * i) / 4;
-    tick.textContent = new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+    const stamp = new Date(at * 1000);
+    tick.textContent = tempHistoryRangeHours > 24
+      ? stamp.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })
+      : stamp.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
     svg.append(tick);
   }
   const gap = Number(data.gap_seconds) || 180;
@@ -9961,6 +9965,18 @@ function init() {
     saveSettings({ before_chat_timeout_seconds: value }, "Plugin chat command limit set to " + value + " s.").catch((error) => {
       showToast(error.message || "Could not update settings.", "error");
       event.target.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+    });
+  });
+  document.getElementById("strata-gpu-release-wait")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 5 || value > 120) {
+      showToast("Strata GPU release wait must be between 5 and 120 seconds.", "error");
+      event.target.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
+      return;
+    }
+    saveSettings({ strata_gpu_release_wait_seconds: value }, "Strata GPU release wait set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
     });
   });
   document.getElementById("preset-start-timeout")?.addEventListener("change", (event) => {

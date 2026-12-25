@@ -34,6 +34,7 @@ LOGIN_SETTING = "login_required"
 ROUTER_SETTING = "unified_router_enabled"
 LOGIN_WINDOW = 60.0
 LOGIN_MAX_ATTEMPTS = 5
+LOGIN_USERNAME_MAX_ATTEMPTS = 30
 
 AUTH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -417,9 +418,7 @@ def _client_ip(request: Request) -> str:
 def _rate_keys(request: Request, username: str = "") -> list[str]:
     """Limit by client address, and by that address plus username.
 
-    A username-only key is not used: bad attempts from one place must not lock
-    the same name out for everyone else. Bundled nginx still supplies the real
-    client address through X-Forwarded-For.
+    Bundled nginx still supplies the real client address through X-Forwarded-For.
     """
     ip = _client_ip(request)
     user = username.strip().lower()
@@ -429,6 +428,11 @@ def _rate_keys(request: Request, username: str = "") -> list[str]:
     return keys
 
 
+def _username_rate_key(username: str = "") -> str:
+    user = username.strip().lower()
+    return f"user:{user}" if user else ""
+
+
 def _prune_attempts(key: str, now: float) -> list[float]:
     return [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
 
@@ -436,19 +440,31 @@ def _prune_attempts(key: str, now: float) -> list[float]:
 def check_login_rate(request: Request, username: str = "") -> None:
     now = time.time()
     keys = _rate_keys(request, username)
+    user_key = _username_rate_key(username)
     for key in keys:
         stamps = _prune_attempts(key, now)
         if len(stamps) >= LOGIN_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
+    if user_key:
+        stamps = _prune_attempts(user_key, now)
+        if len(stamps) >= LOGIN_USERNAME_MAX_ATTEMPTS:
             raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
     for key in keys:
         stamps = _prune_attempts(key, now)
         stamps.append(now)
         _LOGIN_ATTEMPTS[key] = stamps
+    if user_key:
+        stamps = _prune_attempts(user_key, now)
+        stamps.append(now)
+        _LOGIN_ATTEMPTS[user_key] = stamps
 
 
 def clear_login_rate(request: Request, username: str = "") -> None:
     for key in _rate_keys(request, username):
         _LOGIN_ATTEMPTS.pop(key, None)
+    user_key = _username_rate_key(username)
+    if user_key:
+        _LOGIN_ATTEMPTS.pop(user_key, None)
 
 
 def is_public_path(path: str) -> bool:

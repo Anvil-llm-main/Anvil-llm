@@ -917,15 +917,33 @@ def _signal_pid(pid: int, sig: int) -> bool:
 
 
 def _strata_single_gpu_warning(runtime: ServerRuntime, pid: int) -> str:
-    from backend.runner.strata import _gpus_for, gpus_used_by_pid
+    from backend.runner.strata import _gpus_for, collect_process_tree, gpus_used_by_tree
 
     wanted = _gpus_for(runtime)
     if len(wanted) < 2:
         return ""
-    used = gpus_used_by_pid(int(pid or 0))
+    used = gpus_used_by_tree(collect_process_tree(int(pid or 0)))
     if len(used) == 1:
         return "Running on one GPU. This multi-GPU Strata server did not split across the selected cards."
     return ""
+
+
+def _previous_strata_tree(self, server_id: str, engine: str) -> list:
+    from backend.runner.strata import collect_process_tree
+
+    previous_pid = None
+    proc_now = self._procs.get(server_id)
+    if proc_now is not None:
+        previous_pid = proc_now.pid
+    elif server_id in self._attached:
+        previous_pid = self._attached.get(server_id)
+    else:
+        record = load_records().get(server_id)
+        stale = int((record or {}).get("pid") or 0)
+        rec_engine = str((record or {}).get("engine") or engine or "llama.cpp")
+        if stale and pid_alive(stale) and pid_matches_engine(stale, rec_engine):
+            previous_pid = stale
+    return collect_process_tree(previous_pid)
 
 
 def _running_text(runtime: ServerRuntime) -> str:
@@ -1220,17 +1238,12 @@ class LlamaServerRunner(Runner):
         self._detached = False
         if await self._try_reattach(runtime, command, api_key):
             return runtime
-        previous_pid = None
-        proc_now = self._procs.get(runtime.id)
-        if proc_now is not None:
-            previous_pid = proc_now.pid
-        elif runtime.id in self._attached:
-            previous_pid = self._attached.get(runtime.id)
+        previous_tree = _previous_strata_tree(self, runtime.id, engine) if engine == "strata" else []
         await self._terminate(runtime.id)
         if engine == "strata":
             from backend.runner.strata import wait_for_gpu_release
 
-            note = await wait_for_gpu_release(previous_pid)
+            note = await wait_for_gpu_release(previous_tree)
             if note:
                 append_log("WARN", engine, label, note)
         log_file = _log_path(runtime.id)
@@ -1284,7 +1297,7 @@ class LlamaServerRunner(Runner):
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
         if engine == "strata":
-            warning = _strata_single_gpu_warning(runtime, proc.pid)
+            warning = await asyncio.to_thread(_strata_single_gpu_warning, runtime, proc.pid)
             if warning:
                 runtime.status_text = warning
                 append_log("WARN", engine, label, warning)
@@ -1548,18 +1561,13 @@ class LlamaServerRunner(Runner):
 
     async def stop(self, runtime: ServerRuntime) -> ServerRuntime:
         engine = str((runtime.config or {}).get("engine") or "llama.cpp")
-        previous_pid = None
-        proc_now = self._procs.get(runtime.id)
-        if proc_now is not None:
-            previous_pid = proc_now.pid
-        elif runtime.id in self._attached:
-            previous_pid = self._attached.get(runtime.id)
+        previous_tree = _previous_strata_tree(self, runtime.id, engine) if engine == "strata" else []
         await self._terminate(runtime.id)
         if engine == "strata":
             from backend.runner.manager import append_log
             from backend.runner.strata import wait_for_gpu_release
 
-            note = await wait_for_gpu_release(previous_pid)
+            note = await wait_for_gpu_release(previous_tree)
             if note:
                 append_log("WARN", engine, runtime.name or runtime.id, note)
         runtime.status = "stopped"

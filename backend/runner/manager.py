@@ -1266,7 +1266,15 @@ async def start_server_http(server_id: str, request: Request) -> dict:
     except Exception:  # noqa: BLE001
         raw = b""
     text = raw.strip()
-    if not text or text in {b"{}", b"null"}:
+    parsed: Any = None
+    if text:
+        try:
+            import json
+
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = text
+    if not text or parsed in ({}, None):
         saved = _saved_start_body(server_id)
         if saved is None:
             raise _http_error(400, "This server has no saved start settings. Send the start settings in the request body.")

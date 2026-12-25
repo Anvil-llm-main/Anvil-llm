@@ -1518,6 +1518,11 @@
                   <input type="number" id="before-chat-timeout" min="5" max="900" step="1" value="45" inputmode="numeric" />
                   <span class="hint">How long a plugin before_chat or route_model hook may run (5 to 900 s, default 45). Applies without a restart.</span>
                 </label>
+                <label class="field field-compact">
+                  <span>Strata GPU release wait (seconds)</span>
+                  <input type="number" id="strata-gpu-release-wait" min="5" max="120" step="1" value="30" inputmode="numeric" />
+                  <span class="hint">How long Anvil waits for a stopped Strata process tree to leave the GPU (5 to 120 s, default 30).</span>
+                </label>
               </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
                 <header class="card-head">

@@ -436,6 +436,7 @@ class SettingsUpdate(BaseModel):
     nonstream_timeout_seconds: int | None = None
     preset_start_timeout_seconds: int | None = None
     before_chat_timeout_seconds: int | None = None
+    strata_gpu_release_wait_seconds: int | None = None
     trusted_proxies: str | None = None
     primary_server_id: str | None = None
 
