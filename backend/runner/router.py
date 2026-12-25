@@ -184,7 +184,17 @@ async def _open_stream(runtime, path: str, body: dict[str, Any]):
         detail = await response.aread()
         await response.aclose()
         await client.aclose()
-        raise HTTPException(status_code=response.status_code, detail=detail.decode("utf-8", "replace")[:500] or "Upstream instance returned an error.")
+        from backend.runner.llama import forwarded_upstream_detail
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=forwarded_upstream_detail(
+                runtime,
+                response.status_code,
+                detail.decode("utf-8", "replace"),
+                "Upstream instance returned an error.",
+            ),
+        )
     return client, response
 
 
@@ -268,9 +278,16 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             _bind_upstream(req, client)
             response = await client.post(url, json=body, headers=headers, timeout=_request_timeout(runtime, limit))
             if response.status_code >= 400:
+                from backend.runner.llama import forwarded_upstream_detail
+
                 raise HTTPException(
                     status_code=response.status_code,
-                    detail=response.text[:500] or "Upstream instance returned an error.",
+                    detail=forwarded_upstream_detail(
+                        runtime,
+                        response.status_code,
+                        response.text,
+                        "Upstream instance returned an error.",
+                    ),
                 )
             data = response.json()
             throughput.record_from_response(runtime.id, data, time.perf_counter() - started, client=getattr(req, "client", "") or "")

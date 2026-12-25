@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.1b
+- **Strata context limit:** when a Strata server answers HTTP 400 because the chat is too long, Anvil rewords that error the way llama.cpp does (`exceeds the available context size`, type `exceed_context_size_error`) so clients such as OpenHands can shorten the chat. Other errors, and errors from llama.cpp, QEngine and Basalt, are unchanged.
+
 ## v1.9.1a
 - **Strata live speeds:** the dashboard and server card read Strata's JSON `/metrics` `live` object, so prompt speed, reply speed, token totals and busy state update during a long prompt read. Cached prompt tokens are not counted as read. An idle Strata server stays idle. Older Strata builds without `/metrics/prometheus` fail quietly. llama.cpp and QEngine are unchanged.
 
