@@ -53,7 +53,8 @@ ctx.on("before_chat", handler)
 (the dashboard's per-server chat route and `/v1/chat/completions`, including tool rounds).
 Return a new list of messages, or `{"messages": [...]}`, to replace them (for example a
 compacted history). Return nothing to leave the messages as they are. If the handler
-raises or takes longer than 8 seconds, Anvil logs a warning and sends the messages it
+raises or takes longer than the plugin chat command limit (Settings → Servers & API,
+default 45 seconds, range 5 to 900), Anvil logs a warning and sends the messages it
 already had. The hook runs for enabled plugins only and does not need a proxy port or
 an API key.
 

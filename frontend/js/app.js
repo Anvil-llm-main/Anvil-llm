@@ -3,7 +3,7 @@ import { initLoraMarket } from "./lora_market.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.js";
 import { closeUserMenu, handleUnauthorized, initAuth } from "./auth.js";
-import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
+import { applyOverview, checkAllUpdates, initStage3, openTelemetryHistory } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
@@ -416,6 +416,8 @@ function refreshSupervisionUi() {
   if (nonstream && document.activeElement !== nonstream) nonstream.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
   const presetTimeout = document.getElementById("preset-start-timeout");
   if (presetTimeout && document.activeElement !== presetTimeout) presetTimeout.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
+  const beforeChatTimeout = document.getElementById("before-chat-timeout");
+  if (beforeChatTimeout && document.activeElement !== beforeChatTimeout) beforeChatTimeout.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -896,7 +898,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.9.1b";
+    const label = data?.version ? `v${data.version}` : "v1.9.1c";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -3466,25 +3468,87 @@ function aggregateTelemetryGpus(gpus) {
   };
 }
 
-// v1.6.2j: compact temperature line under the Telemetry subtitle (host GPUs, CPU sensors, plugin sensors).
-function renderTelemetryTemps(snapshot) {
-  const line = document.getElementById("telemetry-temps");
-  if (!line) return;
-  const temps = (snapshot?.temps || []).filter((t) => t && t.label && t.temp_c != null && Number.isFinite(Number(t.temp_c)));
-  line.replaceChildren();
-  line.hidden = temps.length === 0;
+const TEMP_SENSOR_COLORS = ["#d97736", "#4c9be8", "#6bbf73", "#c76ad6", "#e0c15a", "#e07a7a", "#7ad0c8", "#b0a0e8"];
+let tempHistoryRangeHours = 72;
+let tempHistoryCache = null;
+const tempSensorColors = new Map();
+
+function tempColorFor(label) {
+  if (!tempSensorColors.has(label)) {
+    tempSensorColors.set(label, TEMP_SENSOR_COLORS[tempSensorColors.size % TEMP_SENSOR_COLORS.length]);
+  }
+  return tempSensorColors.get(label);
+}
+
+function tempReadings(snapshot) {
+  return (snapshot?.temps || []).filter((t) => t && t.label && t.temp_c != null && Number.isFinite(Number(t.temp_c)));
+}
+
+function paintTempSpans(target, temps, { units = true } = {}) {
+  target.replaceChildren();
   temps.forEach((t, i) => {
-    if (i) line.append(document.createTextNode(" · "));
+    if (i) target.append(document.createTextNode(" · "));
     const value = Number(t.temp_c);
     const warn = Number.isFinite(Number(t.warn_c)) && t.warn_c != null ? Number(t.warn_c) : 70;
     const crit = Number.isFinite(Number(t.crit_c)) && t.crit_c != null ? Number(t.crit_c) : 85;
     const span = document.createElement("span");
     span.className = `temp-value ${value >= crit ? "is-hot" : value >= warn ? "is-warm" : "is-ok"}`;
-    span.textContent = `${t.label} ${Math.round(value)}°C`;
-    line.append(span);
+    span.append(document.createTextNode(`${t.label} ${Math.round(value)}`));
+    if (units) {
+      const unit = document.createElement("span");
+      unit.className = "temp-unit";
+      unit.textContent = "°C";
+      span.append(unit);
+    } else {
+      span.append(document.createTextNode("°C"));
+    }
+    target.append(span);
   });
+}
+
+function fitTopbarTemps(pill, items, temps) {
+  paintTempSpans(items, temps);
+  pill.hidden = temps.length === 0;
+  if (pill.hidden) return;
+  const center = document.getElementById("topbar-center");
+  if (!center) return;
+  let keep = temps.length;
+  while (keep > 1 && (items.scrollWidth > items.clientWidth + 1 || pill.scrollWidth > center.clientWidth)) {
+    keep -= 1;
+    paintTempSpans(items, temps.slice(0, keep));
+  }
+  if (temps.length && pill.scrollWidth > center.clientWidth) {
+    pill.hidden = true;
+  }
+}
+
+// v1.6.2j: compact temperature line under the Telemetry subtitle (host GPUs, CPU sensors, plugin sensors).
+function renderTelemetryTemps(snapshot) {
+  const line = document.getElementById("telemetry-temps");
+  const temps = tempReadings(snapshot);
+  const desktop = window.matchMedia("(min-width: 769px)").matches;
+  const pill = document.getElementById("topbar-temps");
+  const items = document.getElementById("topbar-temps-items");
+  if (pill && items) {
+    fitTopbarTemps(pill, items, temps);
+    const worst = temps.reduce((acc, t) => {
+      const value = Number(t.temp_c);
+      const warn = Number.isFinite(Number(t.warn_c)) && t.warn_c != null ? Number(t.warn_c) : 70;
+      const crit = Number.isFinite(Number(t.crit_c)) && t.crit_c != null ? Number(t.crit_c) : 85;
+      if (value >= crit) return "is-hot";
+      if (value >= warn && acc !== "is-hot") return "is-warm";
+      return acc;
+    }, "is-active");
+    const dot = document.getElementById("topbar-temps-dot");
+    if (dot) dot.className = `telemetry-plugin-dot ${worst === "is-hot" ? "is-warn" : "is-active"}`;
+  }
+  if (!line) return;
+  const showCard = !desktop || Boolean(pill?.hidden);
+  line.replaceChildren();
+  line.hidden = !showCard || temps.length === 0;
+  if (!line.hidden) paintTempSpans(line, temps, { units: false });
   const fans = (snapshot?.temps || []).map((t) => Number(t.fan_percent)).filter((n) => Number.isFinite(n));
-  if (fans.length) {
+  if (!line.hidden && fans.length) {
     line.append(document.createTextNode(` · Fan ${Math.round(fans.reduce((a, b) => a + b, 0) / fans.length)}%`));
   }
   line.onclick = () => openTempHistory();
@@ -3494,6 +3558,24 @@ function renderTelemetryTemps(snapshot) {
       openTempHistory();
     }
   };
+}
+
+function renderTopbarSpeeds(snapshot) {
+  const pill = document.getElementById("topbar-speed");
+  if (!pill) return;
+  const tp = snapshot?.throughput || {};
+  const liveTg = Number(tp.tokens_per_sec) || 0;
+  const livePp = Number(tp.prompt_tokens_per_sec) || 0;
+  const tg = liveTg > 0 ? liveTg : Number(tp.last_tokens_per_sec) || 0;
+  const pp = livePp > 0 ? livePp : Number(tp.last_prompt_tokens_per_sec) || 0;
+  const tgEl = document.getElementById("topbar-tg-val");
+  const ppEl = document.getElementById("topbar-pp-val");
+  if (tgEl) tgEl.textContent = formatTps(tg);
+  if (ppEl) ppEl.textContent = formatTps(pp);
+  const idle = liveTg <= 0 && livePp <= 0;
+  pill.classList.toggle("is-idle", idle);
+  const dot = document.getElementById("topbar-speed-dot");
+  if (dot) dot.className = `telemetry-plugin-dot ${idle ? "" : "is-active"}`;
 }
 
 async function openTempHistory() {
@@ -3517,15 +3599,17 @@ function showTempHistorySettings(data) {
   const title = document.getElementById("temp-history-title");
   if (interval && data.interval_s) interval.value = data.interval_s;
   if (hours && data.hours) hours.value = data.hours;
-  if (title && data.hours) title.textContent = `Temperatures, last ${data.hours} hour${Number(data.hours) === 1 ? "" : "s"}`;
+  if (title && data.hours) title.textContent = "Temperature History";
 }
 
 function drawTempHistory(data) {
-  const canvas = document.getElementById("temp-history-chart");
+  tempHistoryCache = data;
+  const svg = document.getElementById("temp-history-chart");
   const toggles = document.getElementById("temp-history-toggles");
-  if (!canvas || !toggles) return;
+  if (!svg || !toggles) return;
   const series = data.series || {};
   const labels = Object.keys(series);
+  labels.forEach((label) => tempColorFor(label));
   const sensors = labels.join("|");
   if (toggles.dataset.sensors !== sensors) {
     toggles.replaceChildren();
@@ -3533,50 +3617,125 @@ function drawTempHistory(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-ghost btn-compact";
-      btn.textContent = label;
+      btn.dataset.sensor = label;
+      const swatch = document.createElement("span");
+      swatch.className = "temp-sensor-swatch";
+      swatch.style.background = tempColorFor(label);
+      btn.append(swatch, document.createTextNode(label));
       btn.setAttribute("aria-pressed", "true");
       btn.addEventListener("click", () => {
-        btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") === "true" ? "false" : "true");
-        drawTempHistory(data);
+        const on = btn.getAttribute("aria-pressed") === "true";
+        btn.setAttribute("aria-pressed", on ? "false" : "true");
+        btn.classList.toggle("is-off", on);
+        drawTempHistory(tempHistoryCache || data);
       });
       toggles.append(btn);
     });
     toggles.dataset.sensors = sensors;
   }
-  const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.textContent));
-  const ctx = canvas.getContext("2d");
-  const styles = getComputedStyle(document.documentElement);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = styles.getPropertyValue("--text").trim() || "#ddd";
+  const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.dataset.sensor));
+  const cutoff = Date.now() / 1000 - tempHistoryRangeHours * 3600;
+  const width = 640;
+  const height = 240;
+  const pad = { l: 44, r: 12, t: 16, b: 28 };
+  const w = width - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+  const visible = [];
+  labels.forEach((label) => {
+    (series[label] || []).forEach((point) => {
+      if (Number(point.at) >= cutoff) visible.push(point);
+    });
+  });
+  const times = visible.map((p) => Number(p.at)).filter((n) => Number.isFinite(n));
+  const minT = times.length ? Math.min(...times) : cutoff;
+  const maxT = times.length ? Math.max(...times, minT + 1) : minT + 1;
+  const values = visible.map((p) => Number(p.temp_c)).filter((n) => Number.isFinite(n));
+  let yMin = values.length ? Math.min(...values) : 20;
+  let yMax = values.length ? Math.max(...values) : 80;
+  yMin = Math.max(0, Math.floor((yMin - 4) / 5) * 5);
+  yMax = Math.ceil((yMax + 4) / 5) * 5;
+  if (yMax - yMin < 10) yMax = yMin + 10;
+  const ns = "http://www.w3.org/2000/svg";
+  svg.replaceChildren();
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  for (let i = 0; i <= 4; i += 1) {
+    const y = pad.t + (h * i) / 4;
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", pad.l);
+    line.setAttribute("x2", width - pad.r);
+    line.setAttribute("y1", y);
+    line.setAttribute("y2", y);
+    line.setAttribute("class", "history-grid");
+    svg.append(line);
+    const label = document.createElementNS(ns, "text");
+    label.setAttribute("x", pad.l - 6);
+    label.setAttribute("y", y + 4);
+    label.setAttribute("text-anchor", "end");
+    label.setAttribute("class", "history-axis");
+    label.textContent = `${Math.round(yMax - ((yMax - yMin) * i) / 4)}°C`;
+    svg.append(label);
+  }
+  for (let i = 0; i <= 4; i += 1) {
+    const x = pad.l + (w * i) / 4;
+    const tick = document.createElementNS(ns, "text");
+    tick.setAttribute("x", x);
+    tick.setAttribute("y", height - 8);
+    tick.setAttribute("text-anchor", i === 0 ? "start" : i === 4 ? "end" : "middle");
+    tick.setAttribute("class", "history-axis");
+    const at = minT + ((maxT - minT) * i) / 4;
+    tick.textContent = new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+    svg.append(tick);
+  }
   const gap = Number(data.gap_seconds) || 180;
-  const colors = ["#d97736", "#4c9be8", "#6bbf73", "#c76ad6", "#e0c15a"];
-  let color = 0;
+  const hoverPoints = [];
   labels.forEach((label) => {
     if (!enabled.has(label)) return;
-    const points = series[label] || [];
-    ctx.strokeStyle = colors[color % colors.length];
-    color += 1;
-    ctx.beginPath();
-    let started = false;
+    const points = (series[label] || []).filter((p) => Number(p.at) >= cutoff);
+    if (!points.length) return;
+    const path = document.createElementNS(ns, "path");
+    let d = "";
     let prev = 0;
-    const times = points.map((p) => p.at);
-    const minT = Math.min(...times, Date.now() / 1000);
-    const maxT = Math.max(...times, minT + 1);
     points.forEach((point) => {
-      const x = ((point.at - minT) / (maxT - minT)) * (canvas.width - 20) + 10;
-      const y = canvas.height - 10 - (Math.max(0, Math.min(100, Number(point.temp_c) || 0)) / 100) * (canvas.height - 20);
-      if (!started || point.at - prev > gap) {
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        started = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
-      prev = point.at;
+      const x = pad.l + ((Number(point.at) - minT) / (maxT - minT)) * w;
+      const y = pad.t + h - ((Math.max(yMin, Math.min(yMax, Number(point.temp_c) || 0)) - yMin) / (yMax - yMin)) * h;
+      d += `${!d || Number(point.at) - prev > gap ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)} `;
+      prev = Number(point.at);
+      hoverPoints.push({ x, y, label, temp: Number(point.temp_c), at: Number(point.at) });
     });
-    ctx.stroke();
+    path.setAttribute("d", d.trim());
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", tempColorFor(label));
+    path.setAttribute("stroke-width", "2");
+    svg.append(path);
   });
+  const cursor = document.createElementNS(ns, "line");
+  cursor.setAttribute("class", "history-cursor");
+  cursor.setAttribute("y1", pad.t);
+  cursor.setAttribute("y2", pad.t + h);
+  cursor.style.display = "none";
+  const readout = document.createElementNS(ns, "text");
+  readout.setAttribute("class", "history-readout");
+  readout.setAttribute("y", pad.t + 12);
+  svg.append(cursor, readout);
+  svg.onpointermove = (event) => {
+    if (!hoverPoints.length) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const x = ((event.clientX - rect.left) / rect.width) * width;
+    let best = hoverPoints[0];
+    hoverPoints.forEach((point) => {
+      if (Math.abs(point.x - x) < Math.abs(best.x - x)) best = point;
+    });
+    cursor.setAttribute("x1", best.x);
+    cursor.setAttribute("x2", best.x);
+    cursor.style.display = "";
+    readout.setAttribute("x", Math.min(width - pad.r - 4, Math.max(pad.l + 4, best.x + 6)));
+    readout.textContent = `${best.label} ${Math.round(best.temp)}°C · ${new Date(best.at * 1000).toLocaleTimeString()}`;
+  };
+  svg.onpointerleave = () => {
+    cursor.style.display = "none";
+    readout.textContent = "";
+  };
 }
 
 function esc(value) {
@@ -3941,6 +4100,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     kicker.textContent = bits.join(" · ");
   }
   renderTelemetryTemps(snapshot);
+  renderTopbarSpeeds(snapshot);
   renderPluginStats(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
@@ -5328,7 +5488,7 @@ function renderInstances() {
       });
       banner.append(text, btn);
       block.append(banner);
-    } else if (!locked && status === "running" && runtime.status_text && String(runtime.status_text).startsWith("degraded:")) {
+    } else if (!locked && status === "running" && runtime.status_text && (String(runtime.status_text).startsWith("degraded:") || String(runtime.status_text).includes("one GPU"))) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text;
@@ -5445,7 +5605,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <div class="field-full" id="instance-strata-fields" hidden>
             <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
             <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
-            <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+            <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><small class="hint" id="instance-strata-vision-hint" hidden></small></label>
             <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
             <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
             <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select><small class="hint" id="instance-strata-spec-hint">Some Strata packs need speculative decoding on. If a start fails with "needs --spec", turn this back on.</small></label>
@@ -7941,6 +8101,11 @@ function bindSpeedControls(panel, server) {
         } else {
           basaltStatus.textContent = st.installed ? `${engineName} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${engineName}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
         }
+        const visionHint = panel.querySelector("#instance-strata-vision-hint");
+        if (visionHint) {
+          visionHint.hidden = chosen !== "strata" || st.vision_available !== false;
+          visionHint.textContent = st.vision_available === false ? "This Strata install has no strata-vision, so Vision does nothing until that program is present." : "";
+        }
       } catch (error) {
         basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
       }
@@ -9196,11 +9361,28 @@ async function checkUpdates() {
     const tag = data.release?.tag;
     const anvil = data.anvil || {};
     const parts = [];
-    if (tag) parts.push(`llama.cpp ${tag}${data.llama_update?.update_available ? " (update available)" : ""}`);
+    if (tag) parts.push(`llama.cpp ${tag}${data.llama_update?.update_available ? " (update available)" : " (up to date)"}`);
     else if (data.llama_error) parts.push(`llama.cpp: ${data.llama_error}`);
+    else parts.push("llama.cpp: check failed");
     if (anvil.update_available) parts.push(`Anvil-LLM v${anvil.latest_version} available`);
-    else if (anvil.message) parts.push(anvil.message);
-    const found = Boolean(data.llama_update?.update_available || anvil.update_available);
+    else if (anvil.status === "error" || anvil.error) parts.push(`Anvil-LLM: ${anvil.message || anvil.error || "check failed"}`);
+    else if (anvil.latest_version) parts.push(`Anvil-LLM v${anvil.latest_version} (up to date)`);
+    else if (anvil.message) parts.push(`Anvil-LLM: ${anvil.message}`);
+    const radar = data.radar || {};
+    if (data.radar_error) parts.push(`GGUF-Radar: ${data.radar_error}`);
+    else if (radar.update_available) parts.push(`GGUF-Radar ${radar.latest?.version || radar.latest?.tag || ""} available`.trim());
+    else if (radar.latest || radar.installed) parts.push("GGUF-Radar (up to date)");
+    else parts.push("GGUF-Radar: not checked");
+    (data.engines || []).forEach((row) => {
+      if (!row) return;
+      if (row.error) parts.push(`${row.name}: ${row.error}`);
+      else if (!row.is_installed && !row.installed) parts.push(`${row.name}: Not installed`);
+      else if (row.update_available) parts.push(`${row.name} ${row.latest} available`);
+      else if (row.latest) parts.push(`${row.name} (up to date)`);
+      else parts.push(`${row.name}: not checked`);
+    });
+    if (data.engine_error) parts.push(`Engines: ${data.engine_error}`);
+    const found = Boolean(data.llama_update?.update_available || anvil.update_available || radar.update_available || (data.engines || []).some((row) => row?.update_available));
     showToast(found ? "Updates available." : "Checked for updates.", found ? "success" : "info", parts.join(" · "), { notify: found });
   } catch (error) {
     showToast(error.message || "Could not check for updates.", "error");
@@ -9768,6 +9950,18 @@ function init() {
       showToast(error.message || "Could not update settings.", "error");
     });
   });
+  document.getElementById("before-chat-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 5 || value > 900) {
+      showToast("Plugin chat command limit must be between 5 and 900 seconds.", "error");
+      event.target.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+      return;
+    }
+    saveSettings({ before_chat_timeout_seconds: value }, "Plugin chat command limit set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+    });
+  });
   document.getElementById("preset-start-timeout")?.addEventListener("change", (event) => {
     const value = Math.round(Number(event.target.value));
     if (!Number.isFinite(value) || value < 30 || value > 3600) {
@@ -9960,6 +10154,24 @@ function loadDashboardData() {
     const modal = document.getElementById("temp-history-modal");
     if (modal) modal.hidden = true;
   });
+  document.querySelector("[data-close-temp-history]")?.addEventListener("click", () => {
+    const modal = document.getElementById("temp-history-modal");
+    if (modal) modal.hidden = true;
+  });
+  document.querySelectorAll("#temp-history-range [data-hours]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      tempHistoryRangeHours = Number(btn.dataset.hours) || 72;
+      document.querySelectorAll("#temp-history-range [data-hours]").forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("is-active", active);
+        other.setAttribute("aria-checked", active ? "true" : "false");
+      });
+      if (tempHistoryCache) drawTempHistory(tempHistoryCache);
+    });
+  });
+  document.getElementById("topbar-temps")?.addEventListener("click", () => openTempHistory());
+  document.getElementById("topbar-tg")?.addEventListener("click", () => openTelemetryHistory("tg"));
+  document.getElementById("topbar-pp")?.addEventListener("click", () => openTelemetryHistory("pp"));
   initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });
   initStage4({
     api,

@@ -71,6 +71,7 @@ PUBLIC_API_PATHS = {
     # Bundled user manual and plugins guide. Public so first-run setup can download them before sign-in.
     "/manual.pdf",
     "/plugins-guide.pdf",
+    "/plugin-developer-guide.pdf",
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}
@@ -414,11 +415,16 @@ def _client_ip(request: Request) -> str:
 
 
 def _rate_keys(request: Request, username: str = "") -> list[str]:
+    """Limit by client address, and by that address plus username.
+
+    A username-only key is not used: bad attempts from one place must not lock
+    the same name out for everyone else. Bundled nginx still supplies the real
+    client address through X-Forwarded-For.
+    """
     ip = _client_ip(request)
     user = username.strip().lower()
     keys = [f"ip:{ip}"]
     if user:
-        keys.append(f"user:{user}")
         keys.append(f"{ip}:{user}")
     return keys
 
@@ -475,7 +481,7 @@ def is_html_redirect_path(path: str) -> bool:
         return True
     if path.startswith("/api/") or path.startswith("/ws/") or path.startswith("/js/") or path.startswith("/css/") or path.startswith("/v1"):
         return False
-    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS or path in {"/manual.pdf", "/plugins-guide.pdf"}:
+    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS or path in {"/manual.pdf", "/plugins-guide.pdf", "/plugin-developer-guide.pdf"}:
         return False
     return True
 

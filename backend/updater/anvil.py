@@ -1252,20 +1252,24 @@ async def updates_check_all() -> dict:
     except HTTPException as exc:
         llama_error = exc.detail
     await check_anvil()
+    radar_error = None
     try:
         from backend.updater import radar
 
         await radar.check()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        radar_error = str(exc)[:300]
+    engine_error = None
     try:
         from backend.updater import engines
 
-        await engines.check_installed()
-    except Exception:  # noqa: BLE001
-        pass
+        await engines._check_names(list(engines.ENGINES))
+    except Exception as exc:  # noqa: BLE001
+        engine_error = str(exc)[:300]
     payload = updates_overview()
     payload["llama_error"] = llama_error
+    payload["radar_error"] = radar_error
+    payload["engine_error"] = engine_error
     return payload
 
 
@@ -1320,6 +1324,13 @@ def anvil_token_endpoint(body: TokenBody) -> dict:
 @router.post("/core/apply")
 async def core_apply_endpoint(body: ApplyBody | None = None) -> dict:
     return await apply_core(restart_servers=(body or ApplyBody()).restart_servers)
+
+
+@router.post("/engines/{name}/check")
+async def engine_check_endpoint(name: str) -> dict:
+    from backend.updater import engines
+
+    return await engines.check_one(name)
 
 
 @router.post("/engines/{name}/apply")

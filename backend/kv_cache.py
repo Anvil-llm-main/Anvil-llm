@@ -219,6 +219,19 @@ def _filename(session: str, server_id: str) -> str:
     return f"{session[:32]}-{safe_server}.bin"
 
 
+_CACHE_NAME = None
+
+
+def is_cache_filename(name: str) -> bool:
+    """True for Anvil's own slot files: 32 hex chars, a server id, then .bin."""
+    import re
+
+    global _CACHE_NAME
+    if _CACHE_NAME is None:
+        _CACHE_NAME = re.compile(r"^[0-9a-f]{32}-[A-Za-z0-9_-]{1,24}\.bin$")
+    return bool(_CACHE_NAME.fullmatch(Path(str(name)).name))
+
+
 def _base(runtime: Any) -> str:
     endpoint = str(getattr(runtime, "endpoint", "") or "").rstrip("/")
     if endpoint.endswith("/v1"):
@@ -302,10 +315,37 @@ def drop_server(server_id: str) -> None:
         (folder / Path(filename).name).unlink(missing_ok=True)
 
 
+def _inside_cache(folder: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(folder.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _unlink_cache_file(folder: Path, name: str) -> None:
+    path = folder / Path(str(name)).name
+    if not is_cache_filename(path.name) or not _inside_cache(folder, path):
+        return
+    try:
+        if path.is_file() and not path.is_symlink():
+            path.unlink(missing_ok=True)
+    except OSError:
+        return
+
+
 def clear_all() -> dict[str, Any]:
     folder = chosen_dir() / "anvil-kv"
     for _session, _server, filename in _recorded_files():
-        (folder / Path(filename).name).unlink(missing_ok=True)
+        _unlink_cache_file(folder, filename)
+    if folder.is_dir():
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            entries = []
+        for path in entries:
+            if path.is_file() and is_cache_filename(path.name):
+                _unlink_cache_file(folder, path.name)
     with _LOCK, _db() as conn:
         conn.execute("DELETE FROM kv_sessions")
     return settings_public()
@@ -471,16 +511,15 @@ async def restore_for_request(runtime: Any, body: dict[str, Any], session: str, 
                             _INFLIGHT.add((server_id, session))
                         return assigned
                 if time.monotonic() >= deadline:
-                    async with _save_lock(server_id):
-                        try:
-                            slots = (await client.get(f"{base}/slots", headers=headers)).json()
-                            ids = [int(item.get("id") or 0) for item in slots if isinstance(item, dict)] if isinstance(slots, list) else []
-                        except Exception:  # noqa: BLE001
-                            ids = [slot for (sid, slot) in _OWNER if sid == server_id]
-                        _forget_server_slots(server_id, ids)
-                    out = dict(body)
-                    out.pop("id_slot", None)
-                    return out
+                    # Keep slot ownership so chats that are still busy can save.
+                    # Do not pin this waiter: llama.cpp must not reuse another chat's slot
+                    # under a guessed id. The caller gets a clear timeout instead.
+                    from fastapi import HTTPException
+
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Timed out waiting for a free KV cache slot. Try again shortly.",
+                    )
                 await asyncio.sleep(0.2)
     finally:
         _WAITERS[server_id] = max(0, _WAITERS.get(server_id, 1) - 1)

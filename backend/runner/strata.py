@@ -59,6 +59,131 @@ def find_binary() -> Path | None:
     return host.which("strata")
 
 
+def find_vision_binary() -> Path | None:
+    binary = find_binary()
+    names = []
+    if binary:
+        names.append(binary.parent / "strata-vision")
+    names.append(root() / "bin" / "strata-vision")
+    for path in names:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    found = host.which("strata-vision")
+    return found
+
+
+def installed_version() -> str:
+    marker = root() / "VERSION"
+    try:
+        return marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", str(text or ""))
+    return tuple(int(item) for item in nums[:3])
+
+
+def supports_reasoning_budget() -> bool:
+    parsed = _version_tuple(installed_version())
+    return bool(parsed) and parsed >= (0, 2, 42)
+
+
+def gpu_release_wait_seconds() -> float:
+    from backend.config import get_setting
+
+    try:
+        value = float(get_setting("strata_gpu_release_wait_seconds", "30") or 30)
+    except (TypeError, ValueError):
+        value = 30.0
+    return max(5.0, min(120.0, value))
+
+
+def _compute_pids() -> set[int]:
+    """PIDs currently holding NVIDIA GPU memory. Empty when nvidia-smi is missing."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return set()
+    try:
+        out = subprocess.check_output(
+            [exe, "--query-compute-apps=pid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pids = set()
+    for line in out.splitlines():
+        text = line.strip().split(",")[0].strip()
+        if text.isdigit():
+            pids.add(int(text))
+    return pids
+
+
+def gpus_used_by_pid(pid: int) -> set[int]:
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    if not exe or pid <= 0:
+        return set()
+    try:
+        out = subprocess.check_output(
+            [exe, "--query-compute-apps=pid,gpu_uuid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+        uuid_out = subprocess.check_output(
+            [exe, "--query-gpu=index,uuid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    uuid_to_index = {}
+    for line in uuid_out.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit():
+            uuid_to_index[parts[1]] = int(parts[0])
+    used = set()
+    for line in out.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit() and int(parts[0]) == pid:
+            idx = uuid_to_index.get(parts[1])
+            if idx is not None:
+                used.add(idx)
+    return used
+
+
+async def wait_for_gpu_release(pid: int | None) -> str:
+    """Wait until this Strata pid has exited and left the GPU. Never waits on other programs."""
+    if not pid:
+        return ""
+    from backend.runner.llama import pid_alive
+
+    timeout = gpu_release_wait_seconds()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        alive = pid_alive(int(pid))
+        on_gpu = int(pid) in _compute_pids()
+        if not alive and not on_gpu:
+            return ""
+        await asyncio.sleep(0.25)
+    if pid_alive(int(pid)) or int(pid) in _compute_pids():
+        return (
+            f"The previous Strata process (pid {int(pid)}) did not exit and release its GPU memory "
+            f"within {int(timeout)} s. Starting the next copy anyway."
+        )
+    return ""
+
+
 def _int_setting(cfg: dict[str, Any], key: str, default: int) -> int:
     if key not in cfg or cfg.get(key) is None or cfg.get(key) == "":
         return default
@@ -230,7 +355,8 @@ def requirements() -> dict[str, Any]:
         "licence": LICENCE,
         "repo": f"https://github.com/{REPO}",
         "installed": bool(binary),
-        "version": (root() / "VERSION").read_text().strip() if (root() / "VERSION").is_file() else "",
+        "version": installed_version(),
+        "vision_available": bool(find_vision_binary()),
         "gpus": gpus,
         "cpu_features": sorted(host.cpu_features())[:24],
         "cuda_flavour": ("cuda13" if host.driver_major(gpus) >= 580 else "cuda12") if gpus else "",
@@ -528,6 +654,21 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
             cfg["vision"]["device"] = "cpu"
         elif vision == "gpu":
             cfg["vision"]["device"] = "gpu"
+    thinking_on = bool(getattr(runtime, "thinking", user.get("thinking", True)))
+    flags = getattr(runtime, "enabled_capabilities", None) or user.get("enabled_capabilities") or {}
+    if isinstance(flags, dict) and flags.get("Thinking") is False:
+        thinking_on = False
+    raw_budget = getattr(runtime, "thinking_budget", None)
+    if raw_budget is None:
+        raw_budget = user.get("thinking_budget", -1)
+    try:
+        budget = int(raw_budget)
+    except (TypeError, ValueError):
+        budget = -1
+    if thinking_on and budget > 0 and supports_reasoning_budget():
+        cfg["reasoning_budget_tokens"] = budget
+    else:
+        cfg.pop("reasoning_budget_tokens", None)
     cfg["args"] = args
     cfg.pop("api_key", None)
     return cfg

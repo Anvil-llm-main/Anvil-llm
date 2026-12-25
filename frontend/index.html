@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=1.9.1b" />
+    <link rel="stylesheet" href="/css/styles.css?v=1.9.1c" />
   </head>
   <body>
     <div class="app">
@@ -17,12 +17,24 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v1.9.1b</span>
+          <span class="pill version-pill" id="version-pill">v1.9.1c</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
           <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
             <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
             <span class="led-group" title="Not running"><span class="led led-red" aria-hidden="true"></span><span id="led-stopped-count">0</span></span>
           </button>
+        </div>
+        <div class="topbar-center" id="topbar-center">
+          <button type="button" class="telemetry-plugin-pill topbar-pill" id="topbar-temps" hidden aria-haspopup="dialog" aria-controls="temp-history-modal" title="Open temperature history">
+            <span class="telemetry-plugin-dot is-active" id="topbar-temps-dot" aria-hidden="true"></span>
+            <strong>Temps</strong>
+            <span class="telemetry-plugin-items" id="topbar-temps-items"></span>
+          </button>
+          <span class="telemetry-plugin-pill topbar-pill topbar-speed" id="topbar-speed">
+            <span class="telemetry-plugin-dot" id="topbar-speed-dot" aria-hidden="true"></span>
+            <button type="button" class="topbar-speed-btn" id="topbar-tg" title="Open reply speed history" aria-label="Reply speed, open history"><strong>tok/s</strong> <span class="topbar-speed-val" id="topbar-tg-val">—</span></button>
+            <button type="button" class="topbar-speed-btn" id="topbar-pp" title="Open prompt speed history" aria-label="Prompt reading speed, open history"><strong>PP/s</strong> <span class="topbar-speed-val" id="topbar-pp-val">—</span></button>
+          </span>
         </div>
         <div class="topbar-right">
           <span class="pill host-badge" title="Host platform">
@@ -751,6 +763,7 @@
               </header>
               <div class="pro-nudge">
                 <p>Cluster Control is a Pro feature. With a Pro licence on this dashboard (the master) you can add other machines as workers, see their health and split big models across them with llama.cpp RPC. Workers themselves are free and need no key.</p>
+                <p>Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet.</p>
                 <p class="pro-nudge-links"><a class="pro-buy-link" href="https://anvil-llm.com/#buy" target="_blank" rel="noopener noreferrer">Buy Pro</a><span class="pro-trial-sep"> · </span><a class="pro-trial-link" href="https://anvil-llm.com/#trial" target="_blank" rel="noopener noreferrer">Try the Pro features now for 7 days.</a></p>
                 <button type="button" class="btn btn-accent-outline" data-open-license>Open License settings</button>
               </div>
@@ -761,6 +774,7 @@
                   <div>
                     <h2>Add a worker</h2>
                     <p class="card-kicker">Other machines lend their CPU/GPU to this dashboard over llama.cpp RPC.</p>
+                    <p class="hint">Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet.</p>
                   </div>
                   <span class="pill" id="cluster-build"></span>
                 </header>
@@ -877,6 +891,7 @@
                       <span id="plugins-browse-label">Browse plugins</span>
                     </button>
                     <label class="btn btn-ghost plugins-upload-label" for="plugins-upload-input">Install from zip…</label>
+                    <a class="btn btn-ghost" href="/plugin-developer-guide.pdf" target="_blank" rel="noopener">Write your own plugin (developer guide, PDF)</a>
                     <input type="file" id="plugins-upload-input" accept=".zip,application/zip" hidden>
                     <button type="button" class="btn btn-ghost" id="plugins-rescan-btn" title="Look for plugins copied into data/plugins">Rescan</button>
                   </div>
@@ -1220,7 +1235,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v1.9.1b</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v1.9.1c</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -1357,6 +1372,13 @@
                     <button type="button" class="segment" data-channel-anvil="beta" aria-checked="false">Beta</button>
                   </div>
                 </div>
+                <div class="setting-row">
+                  <div>
+                    <strong>Strata, QEngine and Basalt</strong>
+                    <p>These engines publish no current pre-releases. Update checks follow the latest stable release only.</p>
+                  </div>
+                  <span class="pill" id="engine-channel-stable">Stable only</span>
+                </div>
                 <p class="hint" id="update-channels-status" aria-live="polite"></p>
               </article>
             </div>
@@ -1490,6 +1512,11 @@
                   <span>Preset start timeout (seconds)</span>
                   <input type="number" id="preset-start-timeout" min="30" max="3600" step="1" value="600" inputmode="numeric" />
                   <span class="hint">How long a plugin waits for a preset restart to finish loading (30 to 3600 s, default 600).</span>
+                </label>
+                <label class="field field-compact">
+                  <span>Plugin chat command limit (seconds)</span>
+                  <input type="number" id="before-chat-timeout" min="5" max="900" step="1" value="45" inputmode="numeric" />
+                  <span class="hint">How long a plugin before_chat or route_model hook may run (5 to 900 s, default 45). Applies without a restart.</span>
                 </label>
               </article>
               <article class="card settings-collapsible is-collapsed card-span-2" id="switching-card">
@@ -2051,10 +2078,12 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v1.9.1b</span>
+            <span id="footer-version">Anvil-LLM v1.9.1c</span>
             <nav class="app-footer-links" aria-label="Footer">
               <a href="/manual.pdf" target="_blank" rel="noopener">User Manual (PDF)</a>
               <a href="/plugins-guide.pdf" target="_blank" rel="noopener">Plugins Guide (PDF)</a>
+              ·
+              <a href="/plugin-developer-guide.pdf" target="_blank" rel="noopener">Plugin Developer Guide (PDF)</a>
               <a href="/licenses">Open-Source Licenses</a>
             </nav>
           </footer>
@@ -2300,18 +2329,32 @@
     </div>
 
     <div class="modal" id="temp-history-modal" hidden>
-      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="temp-history-title">
+      <div class="modal-backdrop" data-close-temp-history></div>
+      <div class="modal-dialog modal-dialog--wide" role="dialog" aria-modal="true" aria-labelledby="temp-history-title">
         <header class="modal-head">
-          <h2 id="temp-history-title">Temperatures, last 72 hours</h2>
+          <div>
+            <h2 id="temp-history-title">Temperature History</h2>
+            <p class="card-kicker" id="temp-history-sub">All sensors, shared time scale</p>
+          </div>
           <button type="button" class="btn btn-ghost btn-compact" id="temp-history-close" aria-label="Close">Close</button>
         </header>
+        <div class="history-toolbar">
+          <div class="segmented" id="temp-history-range" role="radiogroup" aria-label="Time range">
+            <button type="button" class="segment" data-hours="1" aria-checked="false">1h</button>
+            <button type="button" class="segment" data-hours="6" aria-checked="false">6h</button>
+            <button type="button" class="segment" data-hours="24" aria-checked="false">24h</button>
+            <button type="button" class="segment is-active" data-hours="72" aria-checked="true">72h</button>
+          </div>
+        </div>
         <div class="btn-row">
           <label class="field field-compact"><span>Sample every (seconds)</span><input type="number" id="temp-history-interval" min="15" max="3600" value="60" /></label>
           <label class="field field-compact"><span>Keep (hours)</span><input type="number" id="temp-history-hours" min="1" max="168" value="72" /></label>
           <button type="button" class="btn btn-ghost btn-compact" id="temp-history-save">Save</button>
         </div>
-        <div id="temp-history-toggles" class="btn-row"></div>
-        <canvas id="temp-history-chart" width="640" height="240" aria-label="Temperature history"></canvas>
+        <div id="temp-history-toggles" class="btn-row temp-history-legend"></div>
+        <div class="history-chart" id="temp-history-chart-wrap">
+          <svg id="temp-history-chart" class="history-svg" viewBox="0 0 640 240" role="img" aria-label="Temperature history"></svg>
+        </div>
         <p class="hint" id="temp-history-note">Gaps are left blank. History is stored on this host.</p>
       </div>
     </div>
@@ -2684,6 +2727,6 @@
       <p class="hint" id="newsletter-status" role="status" hidden></p>
     </div>
 
-    <script type="module" src="/js/app.js?v=1.9.1b"></script>
+    <script type="module" src="/js/app.js?v=1.9.1c"></script>
   </body>
 </html>

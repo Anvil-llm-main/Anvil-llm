@@ -81,19 +81,24 @@ function renderEngineUpdates(rows) {
     section.className = "settings-subsection radar-update";
     const job = row.job || {};
     const checked = row.checked_at ? ` · checked ${row.checked_at}` : "";
+    const installed = row.is_installed !== false && Boolean(row.installed);
     const latest = row.error ? row.error : (row.latest ? `${row.latest}${row.update_available ? "" : " · up to date"}` : "Not checked yet");
-    const why = !row.can_update ? ` ${(row.problems || []).join(" ")}` : "";
+    const why = (!installed && (row.problems || []).length) ? ` ${(row.problems || []).join(" ")}` : (!row.can_update && installed ? ` ${(row.problems || []).join(" ")}` : "");
     const prep = row.prepare_again && String(row.prepare_again).includes("after this Strata update") ? ` ${row.prepare_again}` : "";
-    const rebuild = row.rebuild_note ? ` ${row.rebuild_note}` : "";
+    const rebuild = row.update_available && row.rebuild_note ? ` ${row.rebuild_note}` : "";
     const progress = job.state === "running" ? ` ${job.stage || "Updating"}… ${job.progress || 0}%` : "";
+    const installLabel = row.install_label || "Install";
+    const canInstall = row.can_install !== false && !(row.problems || []).length;
     section.innerHTML = `<h3>${row.name}</h3>
       <dl class="meta-list updates-meta">
-        <div><dt>Installed version</dt><dd>${row.installed || "—"}</dd></div>
+        <div><dt>Installed version</dt><dd>${installed ? (row.installed || "—") : "Not installed"}</dd></div>
         <div><dt>Latest available</dt><dd class="update-line"><span>${latest}</span>${row.update_available ? ' <span class="pill update-pill">Update available</span>' : ""}</dd></div>
         <div><dt>Last checked</dt><dd>${row.checked_at || "Not checked yet"}</dd></div>
       </dl>
       <div class="btn-row">
+        <button type="button" class="btn btn-accent-outline" data-engine-check="${row.id}">Check for updates</button>
         <button type="button" class="btn btn-ghost btn-compact info-btn" data-engine-notes="${row.id}" ${row.latest ? "" : "hidden"}>Info</button>
+        <button type="button" class="btn btn-accent" data-engine-install="${row.id}" ${!installed && canInstall && job.state !== "running" ? "" : "hidden"}>${installLabel} ${row.name}</button>
         <button type="button" class="btn btn-accent" data-engine-apply="${row.id}" ${row.update_available && row.can_update && job.state !== "running" ? "" : "hidden"}>Update ${row.name}</button>
         <button type="button" class="btn btn-ghost" data-engine-rollback="${row.id}" ${row.rollback_available ? "" : "hidden"}>Rollback ${row.name}</button>
       </div>
@@ -101,10 +106,33 @@ function renderEngineUpdates(rows) {
     box.append(section);
   });
   box.querySelectorAll("[data-engine-notes]").forEach((btn) => btn.addEventListener("click", () => openReleaseNotes(btn.dataset.engineNotes)));
+  box.querySelectorAll("[data-engine-check]").forEach((btn) => btn.addEventListener("click", () => checkEngineUpdate(btn.dataset.engineCheck)));
+  box.querySelectorAll("[data-engine-install]").forEach((btn) => btn.addEventListener("click", () => installEngine(btn.dataset.engineInstall)));
   box.querySelectorAll("[data-engine-apply]").forEach((btn) => btn.addEventListener("click", () => applyEngineUpdate(btn.dataset.engineApply)));
   box.querySelectorAll("[data-engine-rollback]").forEach((btn) => btn.addEventListener("click", () => rollbackEngine(btn.dataset.engineRollback)));
   if (rows.some((row) => (row.job || {}).state === "running")) {
     setTimeout(() => loadOverview().catch(() => {}), 1500);
+  }
+}
+
+async function checkEngineUpdate(name) {
+  try {
+    await ctx.api(`/api/updates/engines/${name}/check`, { method: "POST", body: "{}" });
+    await loadOverview();
+  } catch (error) {
+    toast(error.message || `Could not check ${name}.`, "error");
+  }
+}
+
+async function installEngine(name) {
+  try {
+    const path = name === "basalt" ? "/api/basalt/install" : `/api/engines/${name}/install`;
+    const row = (overview?.engines || []).find((item) => item.id === name) || {};
+    const query = name === "strata" && row.engine_choice === "build" ? "?source_build=true" : "";
+    await ctx.api(`${path}${query}`, { method: "POST", body: "{}" });
+    await loadOverview();
+  } catch (error) {
+    toast(error.message || `Could not install ${name}.`, "error");
   }
 }
 

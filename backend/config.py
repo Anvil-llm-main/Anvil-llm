@@ -331,6 +331,15 @@ NONSTREAM_TIMEOUT_MIN = 30
 NONSTREAM_TIMEOUT_MAX = 86400
 
 
+def _before_chat_timeout_seconds() -> int:
+    try:
+        from backend.plugins.hooks import before_chat_timeout
+
+        return int(before_chat_timeout())
+    except Exception:  # noqa: BLE001
+        return 45
+
+
 def _preset_start_timeout_seconds() -> int:
     try:
         value = int(float(get_setting("preset_start_timeout_seconds", "600") or 600))
@@ -360,6 +369,7 @@ def get_app_settings_light() -> dict:
         "download_connections": _coerce_connections(get_setting("download_connections", "8"), 8),
         "nonstream_timeout_seconds": nonstream_timeout_seconds(),
         "preset_start_timeout_seconds": _preset_start_timeout_seconds(),
+        "before_chat_timeout_seconds": _before_chat_timeout_seconds(),
         "primary_server_id": get_setting("primary_server_id", "") or "",
         "trusted_proxies": get_setting("trusted_proxies", "") or "",
     }
@@ -481,4 +491,15 @@ def update_app_settings(patch: dict) -> dict:
         if not value.is_integer() or not 30 <= value <= 3600:
             raise ValueError("preset_start_timeout_seconds must be a whole number between 30 and 3600.")
         set_setting("preset_start_timeout_seconds", str(int(value)))
+    if "before_chat_timeout_seconds" in patch:
+        raw = patch["before_chat_timeout_seconds"]
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = -1.0
+        if not value.is_integer() or not 5 <= value <= 900:
+            raise ValueError("before_chat_timeout_seconds must be a whole number between 5 and 900.")
+        set_setting("before_chat_timeout_seconds", str(int(value)))
     return get_app_settings()

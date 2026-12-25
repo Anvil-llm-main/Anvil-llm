@@ -1240,7 +1240,44 @@ def read_logs() -> dict:
     return {"logs": list_logs(), "count": len(list_logs())}
 
 
+def _saved_start_body(server_id: str) -> ServerStartBody | None:
+    from backend import servers_store
+
+    cfg = servers_store.get_config(server_id)
+    payload = dict((cfg or {}).get("start_payload") or {})
+    if not payload:
+        runtime = get_runtime(server_id)
+        payload = dict((runtime.config if runtime else {}) or {})
+    if not payload:
+        return None
+    payload["id"] = server_id
+    fields = {key: value for key, value in payload.items() if key in ServerStartBody.model_fields}
+    try:
+        return ServerStartBody(**fields)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.post("/api/servers/{server_id}/start")
+async def start_server_http(server_id: str, request: Request) -> dict:
+    raw = b""
+    try:
+        raw = await request.body()
+    except Exception:  # noqa: BLE001
+        raw = b""
+    text = raw.strip()
+    if not text or text in {b"{}", b"null"}:
+        saved = _saved_start_body(server_id)
+        if saved is None:
+            raise _http_error(400, "This server has no saved start settings. Send the start settings in the request body.")
+        return await start_server(server_id, saved)
+    try:
+        body = ServerStartBody.model_validate_json(text)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(400, f"Start settings are not valid: {exc}") from exc
+    return await start_server(server_id, body)
+
+
 async def start_server(server_id: str, body: ServerStartBody) -> dict:
     sid = (body.id or server_id).strip()
     if not sid:
@@ -1746,7 +1783,7 @@ def proxy_models(server_id: str) -> dict:
 
 
 @router.post("/api/servers/{server_id}/v1/chat/completions")
-async def proxy_chat(server_id: str, request: Request) -> dict:
+async def proxy_chat(server_id: str, request: Request):
     runtime = get_runtime(server_id)
     if not runtime or runtime.status != "running":
         raise _http_error(409, "Server is not running.")
@@ -1764,11 +1801,9 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
 
         reply = take_direct_reply()
         if reply is not None:
-            return {
-                "id": "chatcmpl-anvil",
-                "object": "chat.completion",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
-            }
+            from backend.runner.router import _direct_reply_response
+
+            return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

@@ -923,7 +923,7 @@ export function clusterFieldset() {
             <input type="checkbox" id="instance-rpc-auto-rejoin" />
             <span>Auto-rejoin workers when idle</span>
           </label>
-          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC. <button type="button" class="help-tip" data-tip="Passes --rpc with the ticked workers' addresses." aria-label="About Cluster workers" aria-expanded="false">?</button> If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
+          <small class="hint field-full" id="instance-cluster-hint">Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet. Layers are spread over this machine and the ticked workers with llama.cpp RPC. <button type="button" class="help-tip" data-tip="Passes --rpc with the ticked workers' addresses." aria-label="About Cluster workers" aria-expanded="false">?</button> If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
         </fieldset>`;
 }
 

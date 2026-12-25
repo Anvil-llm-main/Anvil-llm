@@ -165,6 +165,55 @@ a {
   backdrop-filter: blur(10px);
 }
 
+.topbar-center {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 10px;
+}
+
+.topbar-pill {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.topbar-pill .temp-value.is-ok { color: var(--ok); }
+.topbar-pill .temp-value.is-warm { color: var(--accent); }
+.topbar-pill .temp-value.is-hot { color: var(--danger); }
+.topbar-pill .temp-unit { color: var(--text-muted); font-weight: 500; }
+.topbar-speed { cursor: default; }
+.topbar-speed.is-idle { opacity: 0.72; }
+.topbar-speed-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.topbar-speed-val { color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
+.topbar-speed.is-idle .topbar-speed-val { color: var(--text-muted); font-weight: 500; }
+.topbar-speed-btn:hover,
+.topbar-speed-btn:focus-visible,
+.topbar-pill:focus-visible {
+  outline: none;
+}
+.temp-history-legend .btn.is-off { opacity: 0.45; }
+.temp-sensor-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
 .brand,
 .topbar-right,
 .host-badge,
@@ -662,7 +711,7 @@ a {
   display: grid;
   grid-template-columns: 118px minmax(0, 1fr);
   gap: 8px;
-  align-items: end;
+  align-items: center;
 }
 
 .gauge-svg {
@@ -4117,6 +4166,8 @@ button.cap-icon[aria-pressed="false"]:hover {
 
 /* ---- v1.3.3: single-row mobile top bar ---- */
 @media (max-width: 768px) {
+  .topbar-center { display: none; }
+
   .topbar {
     display: flex;
     flex-wrap: nowrap;
@@ -4166,6 +4217,19 @@ button.cap-icon[aria-pressed="false"]:hover {
 }
 
 @media (max-width: 480px) {
+  .instance-list,
+  .instance-block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .instance-title {
+    flex-wrap: wrap;
+  }
+
+  .model-name-pill {
+    max-width: min(14rem, 100%);
+  }
+
   .topbar .version-pill {
     display: none;
   }
