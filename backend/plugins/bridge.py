@@ -440,10 +440,10 @@ async def server_start(server_id: str) -> dict:
 
 
 async def server_stop(server_id: str) -> dict:
-    from backend.runner.manager import stop_runtime
+    from backend.runner.manager import stop_server
 
     try:
-        return await stop_runtime(server_id, user=True)
+        return await stop_server(server_id)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
 

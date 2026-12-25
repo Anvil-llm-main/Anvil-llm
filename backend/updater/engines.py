@@ -58,51 +58,84 @@ def installed_names() -> list[str]:
 
 
 def engine_status(name: str) -> dict[str, Any] | None:
+    row = engine_listing(name)
+    if not row or not row.get("is_installed"):
+        return None
+    return row
+
+
+def engine_listing(name: str) -> dict[str, Any] | None:
+    if name not in ENGINES:
+        return None
     mod = _module(name)
     req = mod.requirements()
-    if not req.get("installed"):
-        return None
     cached = _cached(name)
     current = str(req.get("version") or "")
     latest = str(cached.get("latest") or "")
     job = req.get("job") or {}
     problems = list(req.get("problems") or [])
     can_run = bool(req.get("ok"))
+    installed = bool(req.get("installed"))
+    update_available = bool(installed and latest and current and latest != current)
+    rebuild = name == "strata" and req.get("engine_choice") == "build"
+    can_install = bool(req.get("can_install", can_run))
+    install_label = "Build" if rebuild else "Install"
     return {
         "id": name,
         "name": LABELS[name],
-        "installed": current,
+        "installed": current if installed else "",
+        "is_installed": installed,
         "latest": latest,
         "checked_at": cached.get("checked_at") or "",
         "notes": cached.get("notes") or "",
         "html_url": cached.get("html_url") or "",
-        "update_available": bool(latest and current and latest != current),
+        "update_available": update_available,
         "previous": str(req.get("previous_version") or ""),
-        "rollback_available": bool(req.get("previous_version")),
-        "can_update": can_run,
+        "rollback_available": bool(installed and req.get("previous_version")),
+        "can_update": bool(installed and can_run),
+        "can_install": can_install,
+        "install_label": install_label,
         "problems": problems,
         "error": cached.get("error") or "",
         "job": job,
         "prepare_again": req.get("prepare_again") or "",
-        "rebuild": name == "strata" and req.get("engine_choice") == "build",
-        "rebuild_note": "This update rebuilds Strata for this machine. It takes about 10 to 30 minutes." if name == "strata" and req.get("engine_choice") == "build" else "",
+        "rebuild": rebuild,
+        "rebuild_note": (
+            "This update rebuilds Strata for this machine. It takes about 10 to 30 minutes."
+            if rebuild and update_available
+            else ""
+        ),
+        "engine_choice": req.get("engine_choice") or "",
     }
 
 
 def overview() -> list[dict[str, Any]]:
     rows = []
-    for name in installed_names():
-        row = engine_status(name)
+    for name in ENGINES:
+        row = engine_listing(name)
         if row:
             rows.append(row)
     return rows
 
 
+async def check_one(name: str) -> dict[str, Any]:
+    if name not in ENGINES:
+        raise HTTPException(status_code=404, detail="Unknown engine.")
+    await _check_names([name])
+    row = engine_listing(name)
+    return row or {}
+
+
 async def check_installed() -> list[dict[str, Any]]:
+    await _check_names(list(installed_names()))
+    return overview()
+
+
+async def _check_names(names: list[str]) -> None:
     from backend.net_proxy import client_kwargs
     from backend.updater.anvil import _headers
 
-    for name in installed_names():
+    for name in names:
         cached = {"checked_at": time.strftime("%Y-%m-%d %H:%M"), "latest": "", "notes": "", "html_url": "", "error": ""}
         try:
             async with httpx.AsyncClient(timeout=30, follow_redirects=True, **client_kwargs()) as client:
@@ -121,7 +154,6 @@ async def check_installed() -> list[dict[str, Any]]:
         except Exception as exc:  # noqa: BLE001
             cached["error"] = str(exc)[:300]
         set_setting(_cache_key(name), json.dumps(cached))
-    return overview()
 
 
 def _refuse_if_busy(name: str) -> None:

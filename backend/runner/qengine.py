@@ -100,6 +100,8 @@ def preflight(runtime: Any) -> Path:
     model = Path(getattr(runtime, "model", "") or "")
     if not model.exists():
         raise HTTPException(status_code=400, detail="Choose a QEngine checkpoint folder that exists.")
+    if getattr(runtime, "rpc_endpoints", None) or (getattr(runtime, "config", None) or {}).get("rpc_workers"):
+        raise HTTPException(status_code=400, detail="Cluster (RPC) splitting is llama.cpp only. Clear the cluster workers or switch the engine to llama.cpp.")
     return runner
 
 

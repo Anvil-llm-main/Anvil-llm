@@ -2,6 +2,17 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.1c
+- **KV cache:** a chat that times out waiting for a free slot no longer clears slot ownership, so busy chats can still save. The waiter gets a clear timeout instead of running without a slot. Clear KV cache also removes orphaned Anvil cache files in the cache folder.
+- **Servers:** POST start with an empty body, including `{ }`, uses the saved start settings. Plugin stop saves the KV cache the same way as the Stop button. A plugin direct reply on `/api/servers/{id}/v1/chat/completions` streams when `stream` is true. The Chat tab notes shortened history after a model swap.
+- **Strata:** thinking budget is written as `reasoning_budget_tokens` when the engine is new enough. Stop, restart and start wait until the old Strata process tree, including child GPU processes, has left the GPU. The wait also covers a server known only from the saved record after Anvil itself restarted. The server card warns if a multi-GPU Strata server ends up on one GPU. The Vision option says when `strata-vision` is missing.
+- **Login:** per-address limits stay. One username can have 30 failed tries a minute across all addresses. One address still cannot reach that ceiling by itself. nginx on the same machine still works.
+- **Settings:** plugin chat command limit is adjustable (5 to 900 s, default 45) without a restart. Strata GPU release wait is adjustable (5 to 120 s, default 30).
+- **Updates:** Strata, QEngine and Basalt are always listed. Each engine has Check for updates. The result names every engine and GGUF-Radar, including failures. Those engines show Stable only. An installed engine with no version string shows Installed, version unknown.
+- **Cluster:** workers are llama.cpp only. QEngine refuses a start that still has workers selected.
+- **Dashboard:** System Memory gauge sits beside its graph. Temperature history matches the telemetry history window, and the time axis spans the chosen range ending now. Desktop top bar shows temperatures and tok/s / PP/s. Phone server cards stay inside the screen.
+- **Plugins:** the Plugin Developer Guide PDF is at `/plugin-developer-guide.pdf` and linked on the Plugins page.
+
 ## v1.9.1b
 - **Strata context limit:** when a Strata server answers HTTP 400 because the chat is too long, Anvil rewords that error the way llama.cpp does (`exceeds the available context size`, type `exceed_context_size_error`) so clients such as OpenHands can shorten the chat. Other errors, and errors from llama.cpp, QEngine and Basalt, are unchanged.
 

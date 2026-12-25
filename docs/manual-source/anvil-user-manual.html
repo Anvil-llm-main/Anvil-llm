@@ -950,7 +950,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <h2>2.5 First-Run Setup Wizard &amp; Starter Model</h2>
   <ol>
     <li><strong>Create Admin Account:</strong> Pick your username and strong password. Immediately save the <strong>one-time recovery key</strong> shown on screen in your password manager.</li>
-    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.9 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in.</li>
+    <li><strong>User Manual &amp; Plugins Guide:</strong> The wizard offers the v1.9 User Manual PDF and the Plugins Guide PDF. Both stay available later from the dashboard footer (<code>/manual.pdf</code> and <code>/plugins-guide.pdf</code>) without signing in. The footer also links the <strong>Plugin Developer Guide</strong> (<code>/plugin-developer-guide.pdf</code>), for anyone who wants to write a plugin.</li>
     <li><strong>Download a Starter Model:</strong> On machines with ~24 GB of VRAM, the wizard can suggest <code>Qwen4-35B-A3B-Q4_K_M</code> (<code>bartowski/Qwen4-35B-A3B-GGUF</code>) — a fast, capable Mixture-of-Experts model. Multi-part split GGUF models automatically download all shards.</li>
     <li><strong>Install Multi-Modal Engines (Optional):</strong> Open <strong>Settings &rarr; Engines</strong> and click <strong>Install &amp; Configure</strong> on Image Generation, Text-to-Speech, or Speech-to-Text if you plan to use them.</li>
   </ol>
@@ -1014,7 +1014,8 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
     </div>
     <div class="card">
       <div class="card-title">Compact Temperature Strip</div>
-      <p>Shown beneath the Telemetry subtitle (e.g. <code>GPU0 35&deg;C &middot; GPU1 39&deg;C &middot; CPU1 48&deg;C</code>). Colour-coded automatically: <strong>green</strong> when cool, <strong>amber</strong> when warm (GPU &ge; 70&deg;C, CPU &ge; 70&deg;C), and <strong>red</strong> near thermal limits (GPU &ge; 80&deg;C, CPU &ge; 85&deg;C). Plugins can also publish custom sensors (e.g. chassis inlet temp). <span class="tag tag-new">v1.9</span> Click the temperature line to open <strong>Temperatures, last 72 hours</strong>, a graph of each sensor over time. Use the buttons above the graph to show or hide a sensor. Times with no reading are left blank. You can change <strong>Sample every (seconds)</strong> (default 60) and <strong>Keep (hours)</strong> (default 72, up to 168), then click <strong>Save</strong>. The history is stored on this host.</p>
+      <p>On a desktop screen, the temperatures sit in a <strong>Temps</strong> pill in the middle of the top bar, on every tab (e.g. <code>GPU0 35&deg;C &middot; GPU1 39&deg;C &middot; CPU1 48&deg;C</code>). If the bar is too narrow for every reading, the least important ones are left out. If the temperatures don't fit at all, or on a phone, they are shown beneath the Telemetry subtitle instead. The pill is hidden when there are no readings. Colour-coded automatically: <strong>green</strong> when cool, <strong>amber</strong> when warm (GPU &ge; 70&deg;C, CPU &ge; 70&deg;C), and <strong>red</strong> near thermal limits (GPU &ge; 80&deg;C, CPU &ge; 85&deg;C). Plugins can also publish custom sensors (e.g. chassis inlet temp). <span class="tag tag-new">v1.9</span> Click the temperature pill, or the temperature line under Telemetry, to open <strong>Temperature History</strong>, a graph of every sensor over time on one shared time scale. The graph has gridlines, degrees C up the side and times along the bottom, and pointing at it shows the reading at that time. The coloured sensor buttons above the graph are the legend; click one to show or hide that sensor. Each sensor keeps its own colour when others are switched off. Choose a time range of <strong>1h</strong>, <strong>6h</strong>, <strong>24h</strong> or <strong>72h</strong>. Times with no reading are left blank. You can change <strong>Sample every (seconds)</strong> (default 60) and <strong>Keep (hours)</strong> (default 72, up to 168), then click <strong>Save</strong>. The history is stored on this host.</p>
+      <p style="margin-top: 6px;"><strong>Speed pill:</strong> Next to the temperature pill, a second pill in the top bar shows the live reply speed (<strong>tok/s</strong>) and prompt reading speed (<strong>PP/s</strong>), the same figures as the dashboard strips. It looks quiet while nothing is being generated. Click <strong>tok/s</strong> or <strong>PP/s</strong> to open that speed's telemetry history. Like the temperature pill, it is shown on desktop screens only.</p>
     </div>
   </div>
 
@@ -1094,7 +1095,9 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
     <li><strong>Installing:</strong> Pick the engine, then click <strong>Install Strata</strong>, <strong>Install QEngine</strong> or <strong>Install Basalt</strong>. The status line under the button shows progress, or why this machine can't run that engine. Once installed, the button reads <strong>Reinstall / update</strong>, and an <strong>Uninstall</strong> button appears.</li>
     <li><strong>Which models fit:</strong> In the Models library, each model shows tags for the engines it can run, such as <code>strata</code>. A tag with a question mark, such as <code>qengine?</code>, means Anvil-LLM isn't sure; hover over it for the reason. Neither Strata nor QEngine is a general GGUF runner.</li>
     <li><strong>Presets:</strong> A preset remembers its engine, and a server only offers the presets saved for the engine it is using.</li>
-    <li><strong>Strata settings:</strong> <strong>VRAM reserve first GPU (MiB)</strong> and <strong>VRAM reserve later GPUs (MiB)</strong> (700 each by default) set how much memory Strata leaves free on each card. <strong>Vision</strong> (Off, CPU or GPU), <strong>KV type</strong>, <strong>Layer split</strong> and <strong>Speculative decoding</strong> (Off, MTP or Drafting) are there too. Some Strata packs need speculative decoding on; if a start fails with "needs --spec", turn it back on.</li>
+    <li><strong>Strata settings:</strong> <strong>VRAM reserve first GPU (MiB)</strong> and <strong>VRAM reserve later GPUs (MiB)</strong> (700 each by default) set how much memory Strata leaves free on each card. <strong>Vision</strong> (Off, CPU or GPU), <strong>KV type</strong>, <strong>Layer split</strong> and <strong>Speculative decoding</strong> (Off, MTP or Drafting) are there too. Some Strata packs need speculative decoding on; if a start fails with "needs --spec", turn it back on. If the installed Strata has no <code>strata-vision</code> program, a note beside <strong>Vision</strong> says so, because Vision does nothing without it.</li>
+    <li><strong>Strata thinking budget:</strong> When <strong>Thinking</strong> is on and a token budget is set, Anvil-LLM passes the budget to Strata 0.2.42 or newer. Older Strata versions start as before, without a budget.</li>
+    <li><strong>Strata stop and restart:</strong> When a Strata server stops or restarts, Anvil-LLM waits for the old copy to exit and release its GPU memory before starting the next one, so the new copy can use all the selected GPUs. <strong>Strata GPU release wait (seconds)</strong> sets how long it waits (default 30, range 5 to 120). If the old copy has not finished by then, Anvil-LLM starts the next one anyway and notes it in the log. Other programs using the GPU do not hold up the wait. If a Strata server that should use more than one GPU ends up on one GPU, the server card shows <em>Running on one GPU</em>.</li>
     <li><strong>Start errors:</strong> If a model fails to start, the error names the engine (for example <em>Strata exited during startup</em>) and includes the last useful line from its log, so you can see the reason without opening the logs.</li>
   </ul>
 
@@ -1124,14 +1127,14 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
       <tr><td><strong>KV cache file limit</strong></td><td>32</td><td>The most saved chats kept. The oldest are removed first.</td></tr>
       <tr><td><strong>KV cache size limit (MiB)</strong></td><td>2048</td><td>The most disk space the saved chats may use. <strong>Long chats can take about 1 GB each</strong>, so raise this if you run long agent chats.</td></tr>
       <tr><td><strong>Save after idle (seconds)</strong></td><td>8</td><td>How long a chat must be quiet before it is saved.</td></tr>
-      <tr><td><strong>Wait for a free slot (seconds)</strong></td><td>120</td><td>When every slot is busy, how long a new chat waits for one before it is sent anyway.</td></tr>
+      <tr><td><strong>Wait for a free slot (seconds)</strong></td><td>120</td><td>When every slot is busy, how long a new chat waits for one. If no slot is free by then, the chat gets an error asking it to try again shortly. Chats that are still busy keep their saved state.</td></tr>
     </tbody>
   </table>
   <ul>
     <li>Each chat is saved in its own file, and each returning chat gets its own saved state back.</li>
     <li>Vision models (with an <code>mmproj</code> file) and sliding-window models are skipped.</li>
     <li>If a saved chat can't be restored, the model simply reads the prompt normally.</li>
-    <li><strong>Clear KV cache</strong> deletes the saved chats and shows how much space they use.</li>
+    <li><strong>Clear KV cache</strong> deletes the saved chats, including leftover Anvil cache files in the <code>anvil-kv</code> folder, and shows how much space they use. Other files in that folder are left alone.</li>
   </ul>
 
   <h2>4.3 Complete Server Settings Reference Table</h2>
@@ -1213,7 +1216,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
       </tr>
       <tr>
         <td><strong>Thinking / Reasoning</strong> <span class="tag tag-new">v1.8.1</span><br><code>--reasoning-budget</code></td>
-        <td>Master toggle for reasoning models (Qwen3/4, DeepSeek-R1, Gemma 4). <strong>Off</strong> passes <code>--reasoning-budget 0</code>. <strong>On</strong> can stay unlimited or set a token budget (slider 256–16,384, or any exact value from 1 to 131,072). A budget is passed as <code>--reasoning-budget N</code>; unlimited (<code>-1</code>) omits the flag.</td>
+        <td>Master toggle for reasoning models (Qwen3/4, DeepSeek-R1, Gemma 4). <strong>Off</strong> passes <code>--reasoning-budget 0</code>. <strong>On</strong> can stay unlimited or set a token budget (slider 256–16,384, or any exact value from 1 to 131,072). A budget is passed as <code>--reasoning-budget N</code>; unlimited (<code>-1</code>) omits the flag. For Strata 0.2.42 or newer, a budget set while Thinking is on is passed to Strata instead.</td>
         <td>Per workload</td>
         <td>Keep aligned with <em>Template thinking</em> below — Anvil-LLM displays a warning if the two settings disagree.</td>
       </tr>
@@ -1267,6 +1270,7 @@ sudo journalctl -u llm-dash -f      <span class="cmd-comment"># Follow live logs
   <p>
     <strong>Cluster Control</strong> lets one Pro Anvil-LLM <strong>master</strong> pool GPU and CPU memory from any number of remote Linux or Windows machines over <code>llama.cpp</code> RPC. One Pro licence covers one master and <strong>unlimited workers</strong> — workers are completely free and need no licence key.
   </p>
+  <p>Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet.</p>
 
   <h2>5.1 Joining a Linux Worker (Ubuntu / Debian)</h2>
   <ol>
@@ -1401,6 +1405,10 @@ Stop-Process -Name "rpc-server" -Force -ErrorAction SilentlyContinue</code></pre
   </p>
 
   <p><span class="tag tag-new">v1.9</span> <strong>Preset start timeout (seconds)</strong> sits under the same router settings (default <code>600</code>, range <code>30</code>&ndash;<code>3600</code>). It is how long a plugin waits for a preset restart to finish loading.</p>
+
+  <p><strong>Plugin chat command limit (seconds)</strong> sits under the same router settings (default <code>45</code>, range <code>5</code>&ndash;<code>900</code>). It is how long a plugin's <code>before_chat</code> or <code>route_model</code> step may run before Anvil-LLM carries on without it. Changes apply straight away.</p>
+
+  <p><strong>Strata GPU release wait (seconds)</strong> (default <code>30</code>, range <code>5</code>&ndash;<code>120</code>) is how long Anvil-LLM waits for an old Strata copy to exit and release its GPU memory before starting the next one. See <em>Strata stop and restart</em> in section 4.1.</p>
 
   <h2>6.3 Client Connection Recipes</h2>
 
@@ -1541,6 +1549,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
     <li><strong>Catalogue Installs (Signed):</strong> Click <strong>Browse plugins</strong> to install official plugins. Catalogue packages are cryptographically signed by Anvil and verified against their SHA-256 hash and file size before extraction.</li>
     <li><strong>Manual <code>.zip</code> Upload (Unsigned / Third-Party):</strong> Upload any plugin archive directly. Unsigned or invalidly signed zips display an explicit security warning that you must confirm before installation, and always run capped at the <strong>Free</strong> tier (only signed Pro plugins on a Pro host unlock Pro plugin APIs).</li>
     <li><strong>Card Controls — Settings vs. Panel vs. Logs:</strong> Each installed plugin card provides an <strong>Enable/Disable</strong> toggle, a <strong>Settings</strong> tab for manifest-defined fields (text, numbers, sliders, secrets, model/server pickers), an optional custom <strong>Panel</strong> button (interactive plugin UI), and a live <strong>Logs</strong> view for troubleshooting.</li>
+    <li><strong>Write your own plugin:</strong> Next to <strong>Install from zip&hellip;</strong>, the link <strong>Write your own plugin (developer guide, PDF)</strong> opens the Plugin Developer Guide in a new tab.</li>
   </ul>
 
   <h2>8.2 Plugin Permissions Model</h2>
@@ -1582,7 +1591,7 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       <li>Point Cline, OpenHands, or Open WebUI directly at Anvil-LLM's normal <code>/v1</code> URL — no sidecar proxy or port remapping required.</li>
       <li>When a long conversation nears your context cap, the plugin's <code>before_chat</code> handler intercepts <code>messages</code>, summarises older turns into a compact system/context block, and returns the trimmed list to <code>llama-server</code>.</li>
       <li><span class="tag tag-new">v1.9</span> From v1.9, <code>before_chat</code> is told which server is answering and how many tokens one chat can use on it (the context divided by the parallel slots), and the answering server is listed first when a plugin asks for the running models. A newer Context Compactor can use this to judge long chats more accurately.</li>
-      <li><strong>Fail-safe guarantee:</strong> Each <code>before_chat</code> hook has 45 seconds to finish. If it throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
+      <li><strong>Fail-safe guarantee:</strong> Each <code>before_chat</code> hook has 45 seconds to finish by default. You can change this with <strong>Plugin chat command limit (seconds)</strong> under <strong>Settings &rarr; Servers &amp; API</strong> (5 to 900). If it throws an error or times out, Anvil-LLM logs a warning and forwards the original <code>messages</code> unchanged so your chat never breaks.</li>
     </ol>
   </div>
 
@@ -1640,18 +1649,19 @@ curl -s http://192.168.1.50:8080/api/usage/stats -H "Authorization: Bearer anvil
       </tr>
     </tbody>
   </table>
-  <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing. Archive and non-git updates also copy <code>docs/</code> and <code>CHANGELOG.md</code>, so <code>/manual.pdf</code> and <code>/plugins-guide.pdf</code> stay available after an in-app update.</p>
+  <p>After installing a CUDA <code>llama.cpp</code> update, Anvil-LLM runs <code>llama-server --list-devices</code> to confirm GPU detection and surfaces a one-click repair notice if a CUDA runtime library is missing. Archive and non-git updates also copy <code>docs/</code> and <code>CHANGELOG.md</code>, so <code>/manual.pdf</code>, <code>/plugins-guide.pdf</code> and <code>/plugin-developer-guide.pdf</code> stay available after an in-app update.</p>
 
 
   <h2>9.2 Engine Updates &amp; Rollback (Strata, QEngine, Basalt) <span class="tag tag-new">v1.9</span></h2>
   <p>
-    The <strong>Updates &amp; Core Sync</strong> card also lists each Strata, QEngine or Basalt engine you have installed, below the GGUF-Radar section. Engines you haven't installed are not listed.
+    The <strong>Updates &amp; Core Sync</strong> card also lists Strata, QEngine and Basalt, below the GGUF-Radar section. An engine you haven't installed shows <strong>Not installed</strong>, with an <strong>Install</strong> button (or <strong>Build</strong> for a Strata built for your machine), or the reason this machine can't run it.
   </p>
   <ul>
-    <li>Each engine shows its <strong>Installed version</strong>, <strong>Latest available</strong> and <strong>Last checked</strong>. <strong>Check for Updates</strong> looks up new releases only for the engines that are installed. <strong>Info</strong> shows the release notes.</li>
+    <li>Each engine shows its <strong>Installed version</strong>, <strong>Latest available</strong> and <strong>Last checked</strong>. Each engine has its own <strong>Check for updates</strong> button, and <strong>Check for Updates</strong> at the top checks everything. The result names llama.cpp, Anvil-LLM, GGUF-Radar and each engine, including the ones that are up to date or not installed, and says when a check failed. <strong>Info</strong> shows the release notes.</li>
     <li><strong>Update Strata</strong> (or QEngine, or Basalt) installs the new version into its own folder and keeps the previous version. <strong>Rollback Strata</strong> switches back to that previous version, and appears once there is one to go back to.</li>
     <li>If a server is using that engine, the update or rollback is refused with a message such as <em>&hellip; is using strata. Stop it first.</em> Stop that server and try again.</li>
-    <li>If Strata was built for your machine (a CPU without AVX2), an update rebuilds it, which takes about 10 to 30 minutes.</li>
+    <li>If Strata was built for your machine (a CPU without AVX2), an update rebuilds it, which takes about 10 to 30 minutes. This note is shown only when a Strata update is available.</li>
+    <li>Where update channels are chosen, Strata, QEngine and Basalt show <strong>Stable only</strong>, because they publish no pre-release versions.</li>
     <li>After a Strata update you may see <em>Prepare needs running again after this Strata update.</em> If so, open the server settings and click <strong>Prepare model</strong> again.</li>
     <li>Under <strong>Auto-Updates</strong>, <strong>Strata</strong>, <strong>QEngine</strong> and <strong>Basalt</strong> can be ticked for scheduled updates. They are unticked by default.</li>
   </ul>
@@ -1809,6 +1819,16 @@ curl -sk https://127.0.0.1/api/health          <span class="cmd-comment"># Local
         <td><strong>Extra servers stopped or Pro plugins greyed out</strong></td>
         <td>A trial or Pro licence has ended.</td>
         <td>Nothing was deleted. Activate a valid key in <strong>Settings &rarr; General &rarr; Licence</strong> to get everything back.</td>
+      </tr>
+      <tr>
+        <td><strong>Timed out waiting for a free KV cache slot</strong></td>
+        <td>Every slot on that server was busy with other chats for longer than <strong>Wait for a free slot (seconds)</strong>.</td>
+        <td>Try again shortly, raise <strong>Wait for a free slot (seconds)</strong>, or give the server more <strong>Parallel Slots</strong>.</td>
+      </tr>
+      <tr>
+        <td><strong>Strata server card says Running on one GPU</strong></td>
+        <td>A Strata server set to use more than one GPU started on a single card, for example because another program was using the other card's memory.</td>
+        <td>Stop anything else using the GPUs, then stop and start the server again. Check the Live Server Logs for the reason.</td>
       </tr>
     </tbody>
   </table>

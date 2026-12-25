@@ -17,6 +17,19 @@ from typing import Any
 log = logging.getLogger("anvil.plugins")
 
 BEFORE_CHAT_TIMEOUT = 45.0
+BEFORE_CHAT_TIMEOUT_MIN = 5
+BEFORE_CHAT_TIMEOUT_MAX = 900
+
+
+def before_chat_timeout() -> float:
+    """Seconds a before_chat or route_model hook may run. Read on every call."""
+    from backend.config import get_setting
+
+    try:
+        value = int(float(get_setting("before_chat_timeout_seconds", str(int(BEFORE_CHAT_TIMEOUT))) or BEFORE_CHAT_TIMEOUT))
+    except (TypeError, ValueError):
+        value = int(BEFORE_CHAT_TIMEOUT)
+    return float(max(BEFORE_CHAT_TIMEOUT_MIN, min(BEFORE_CHAT_TIMEOUT_MAX, value)))
 _depth: contextvars.ContextVar[int] = contextvars.ContextVar("anvil_before_chat", default=0)
 # None = run every before_chat hook. frozenset({"*"}) = skip all. Otherwise skip those plugin ids.
 _skip_before_chat: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar(
@@ -200,7 +213,7 @@ async def apply_route_model(body: dict, headers: Any, session: str, servers: lis
             try:
                 result = handler(payload)
                 if inspect.isawaitable(result):
-                    result = await asyncio.wait_for(result, timeout=BEFORE_CHAT_TIMEOUT)
+                    result = await asyncio.wait_for(result, timeout=before_chat_timeout())
             except asyncio.TimeoutError:
                 ctx.log.warning("route_model timed out; leaving the request unchanged")
                 continue
@@ -293,7 +306,7 @@ async def apply_before_chat(messages: list | None, runtime: Any = None) -> list:
                     payload["context"] = context_tokens
                 result = handler(payload)
                 if inspect.isawaitable(result):
-                    result = await asyncio.wait_for(result, timeout=BEFORE_CHAT_TIMEOUT)
+                    result = await asyncio.wait_for(result, timeout=before_chat_timeout())
             except asyncio.TimeoutError:
                 ctx.log.warning("before_chat timed out; sending the messages unchanged")
                 continue

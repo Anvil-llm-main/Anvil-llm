@@ -590,6 +590,10 @@ async function consumeSse(response, msg, startedAt) {
     buffer = lines.pop() || "";
     for (const line of lines) {
       const trimmed = line.trim();
+      if (trimmed.startsWith(": anvil-chat-shortened")) {
+        msg.shortened = true;
+        continue;
+      }
       if (!trimmed.startsWith("data:")) continue;
       const data = trimmed.slice(5).trim();
       if (!data || data === "[DONE]") continue;

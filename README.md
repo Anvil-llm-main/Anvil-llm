@@ -8,7 +8,8 @@
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="docs/MEDIA.md">Media guide</a> ·
     <a href="docs/Anvil-LLM-User-Manual-v1.9.pdf">User Manual (PDF)</a> ·
-    <a href="docs/Anvil-LLM-Plugins-Guide.pdf">Plugins Guide (PDF)</a>
+    <a href="docs/Anvil-LLM-Plugins-Guide.pdf">Plugins Guide (PDF)</a> ·
+    <a href="docs/Anvil-LLM-Plugin-Developer-Guide.pdf">Plugin Developer Guide (PDF)</a>
   </p>
 </div>
 
@@ -84,6 +85,8 @@ When Anvil-LLM runs as a systemd service it installs its drop-ins at startup if 
 ## Cluster Control (Pro)
 
 Run one Anvil-LLM as the **master** and add other machines as **workers** that lend their CPU/GPU over llama.cpp RPC. The master needs a Pro licence (1 Pro key = 1 master, unlimited workers); workers are free and need no key. On Free the Cluster tab shows a "Pro feature" notice.
+
+Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet.
 
 **Add a worker**
 

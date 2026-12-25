@@ -435,6 +435,8 @@ class SettingsUpdate(BaseModel):
     download_connections: int | None = None
     nonstream_timeout_seconds: int | None = None
     preset_start_timeout_seconds: int | None = None
+    before_chat_timeout_seconds: int | None = None
+    strata_gpu_release_wait_seconds: int | None = None
     trusted_proxies: str | None = None
     primary_server_id: str | None = None
 
@@ -675,6 +677,33 @@ def plugins_guide(download: str = "") -> FileResponse:
         path,
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposition}; filename="{_PLUGINS_GUIDE_NAME}"'},
+    )
+
+
+_PLUGIN_DEV_GUIDE_NAME = "Anvil-LLM-Plugin-Developer-Guide.pdf"
+
+
+def _plugin_developer_guide() -> Path | None:
+    """docs/Anvil-LLM-Plugin-Developer-Guide.pdf, only when it sits directly in docs/."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    path = (docs / _PLUGIN_DEV_GUIDE_NAME).resolve()
+    if path.parent != docs or not path.is_file():
+        return None
+    return path
+
+
+@app.get("/plugin-developer-guide.pdf", include_in_schema=False)
+def plugin_developer_guide(download: str = "") -> FileResponse:
+    """Bundled plugin developer guide. Public, same as the Plugins Guide."""
+    path = _plugin_developer_guide()
+    if path is None:
+        raise HTTPException(status_code=404, detail="Plugin developer guide not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{_PLUGIN_DEV_GUIDE_NAME}"'},
     )
 
 

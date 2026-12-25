@@ -568,7 +568,7 @@ async def _route(request: Request, kind: str):
             if runtime.emulated:
                 return await _serve_emulated(runtime, kind, body, False, req)
             return await _proxy(runtime, path, body, stream=False, req=req)
-        return StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream")
+        return _chat_tab_headers(StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream"))
     runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
     runtime = runtime or resolve_runtime(model)
     if kind == "chat":
@@ -662,6 +662,26 @@ async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any],
             return
         switching.touch(runtime.id)
         inflight.attach(req, runtime)
+        if kind == "chat" and isinstance(body.get("messages"), list):
+            from backend.plugins.hooks import apply_before_chat, chat_was_shortened, take_direct_reply
+
+            body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
+            if chat_was_shortened():
+                yield ": anvil-chat-shortened\n\n"
+            reply = take_direct_reply()
+            if reply is not None:
+                payload = {
+                    "id": "chatcmpl-anvil",
+                    "object": "chat.completion",
+                    "created": int(time.time()),
+                    "model": body.get("model") or getattr(runtime, "model_name", "") or "",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+                }
+                finished = True
+                yield f"data: {json.dumps(_chat_chunk(payload))}\n\n"
+                yield "data: [DONE]\n\n"
+                inflight.finish(req)
+                return
         if runtime.emulated:
             payload = await asyncio.to_thread(_emulated_chat if kind == "chat" else _emulated_completion, runtime, body)
             chunk = _chat_chunk(payload) if kind == "chat" else _completion_chunk(payload)

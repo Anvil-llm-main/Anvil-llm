@@ -59,6 +59,206 @@ def find_binary() -> Path | None:
     return host.which("strata")
 
 
+def find_vision_binary() -> Path | None:
+    binary = find_binary()
+    names = []
+    if binary:
+        names.append(binary.parent / "strata-vision")
+    names.append(root() / "bin" / "strata-vision")
+    for path in names:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    found = host.which("strata-vision")
+    return found
+
+
+def installed_version() -> str:
+    marker = root() / "VERSION"
+    try:
+        return marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", str(text or ""))
+    return tuple(int(item) for item in nums[:3])
+
+
+def supports_reasoning_budget() -> bool:
+    parsed = _version_tuple(installed_version())
+    return bool(parsed) and parsed >= (0, 2, 42)
+
+
+def gpu_release_wait_seconds() -> float:
+    from backend.config import get_setting
+
+    try:
+        value = float(get_setting("strata_gpu_release_wait_seconds", "30") or 30)
+    except (TypeError, ValueError):
+        value = 30.0
+    return max(5.0, min(120.0, value))
+
+
+def _compute_pids() -> set[int]:
+    """PIDs currently holding NVIDIA GPU memory. Empty when nvidia-smi is missing."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return set()
+    try:
+        out = subprocess.check_output(
+            [exe, "--query-compute-apps=pid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pids = set()
+    for line in out.splitlines():
+        text = line.strip().split(",")[0].strip()
+        if text.isdigit():
+            pids.add(int(text))
+    return pids
+
+
+def collect_process_tree(pid: int | None) -> list[tuple[int, float]]:
+    """Parent pid plus descendants, with create_time so a reused pid is ignored later."""
+    if not pid or int(pid) <= 0:
+        return []
+    pid = int(pid)
+    try:
+        import psutil
+
+        root = psutil.Process(pid)
+        procs = [root, *root.children(recursive=True)]
+    except Exception:  # noqa: BLE001
+        from backend.runner.llama import pid_alive
+
+        return [(pid, 0.0)] if pid_alive(pid) else []
+    tree: list[tuple[int, float]] = []
+    for proc in procs:
+        try:
+            tree.append((int(proc.pid), float(proc.create_time())))
+        except Exception:  # noqa: BLE001
+            continue
+    return tree
+
+
+def _same_process(pid: int, created: float) -> bool:
+    from backend.runner.llama import pid_alive
+
+    if not pid_alive(pid):
+        return False
+    if not created:
+        return True
+    try:
+        import psutil
+
+        return abs(float(psutil.Process(pid).create_time()) - float(created)) < 0.05
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def tree_still_holds_gpu(tree: list[tuple[int, float]], gpu_pids: set[int] | None = None) -> bool:
+    """True when any collected pid is still alive or still listed on the GPU."""
+    held = gpu_pids if gpu_pids is not None else _compute_pids()
+    for pid, created in tree:
+        alive = _same_process(pid, created)
+        on_gpu = pid in held and (alive or not created or not _pid_reused(pid, created))
+        if alive or on_gpu:
+            return True
+    return False
+
+
+def _pid_reused(pid: int, created: float) -> bool:
+    if not created:
+        return False
+    try:
+        import psutil
+
+        if not psutil.pid_exists(pid):
+            return False
+        return abs(float(psutil.Process(pid).create_time()) - float(created)) >= 0.05
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def gpus_used_by_pid(pid: int) -> set[int]:
+    return gpus_used_by_pids({int(pid)} if pid else set())
+
+
+def gpus_used_by_pids(pids: set[int]) -> set[int]:
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    wanted = {int(pid) for pid in pids if int(pid) > 0}
+    if not exe or not wanted:
+        return set()
+    try:
+        out = subprocess.check_output(
+            [exe, "--query-compute-apps=pid,gpu_uuid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+        uuid_out = subprocess.check_output(
+            [exe, "--query-gpu=index,uuid", "--format=csv,noheader"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    uuid_to_index = {}
+    for line in uuid_out.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit():
+            uuid_to_index[parts[1]] = int(parts[0])
+    used = set()
+    for line in out.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit() and int(parts[0]) in wanted:
+            idx = uuid_to_index.get(parts[1])
+            if idx is not None:
+                used.add(idx)
+    return used
+
+
+def gpus_used_by_tree(tree: list[tuple[int, float]]) -> set[int]:
+    live = {pid for pid, created in tree if _same_process(pid, created) or pid in _compute_pids()}
+    return gpus_used_by_pids(live)
+
+
+async def wait_for_gpu_release(pid_or_tree: int | list[tuple[int, float]] | None) -> str:
+    """Wait until this Strata tree has exited and left the GPU. Never waits on other programs."""
+    if isinstance(pid_or_tree, list):
+        tree = pid_or_tree
+    else:
+        tree = collect_process_tree(pid_or_tree)
+    if not tree:
+        return ""
+    timeout = gpu_release_wait_seconds()
+    deadline = time.monotonic() + timeout
+    root_pid = tree[0][0]
+    while time.monotonic() < deadline:
+        gpu_pids = await asyncio.to_thread(_compute_pids)
+        if not tree_still_holds_gpu(tree, gpu_pids):
+            return ""
+        await asyncio.sleep(1.0)
+    gpu_pids = await asyncio.to_thread(_compute_pids)
+    if tree_still_holds_gpu(tree, gpu_pids):
+        return (
+            f"The previous Strata process (pid {int(root_pid)}) did not exit and release its GPU memory "
+            f"within {int(timeout)} s. Starting the next copy anyway."
+        )
+    return ""
+
+
 def _int_setting(cfg: dict[str, Any], key: str, default: int) -> int:
     if key not in cfg or cfg.get(key) is None or cfg.get(key) == "":
         return default
@@ -230,7 +430,8 @@ def requirements() -> dict[str, Any]:
         "licence": LICENCE,
         "repo": f"https://github.com/{REPO}",
         "installed": bool(binary),
-        "version": (root() / "VERSION").read_text().strip() if (root() / "VERSION").is_file() else "",
+        "version": installed_version(),
+        "vision_available": bool(find_vision_binary()),
         "gpus": gpus,
         "cpu_features": sorted(host.cpu_features())[:24],
         "cuda_flavour": ("cuda13" if host.driver_major(gpus) >= 580 else "cuda12") if gpus else "",
@@ -528,6 +729,21 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
             cfg["vision"]["device"] = "cpu"
         elif vision == "gpu":
             cfg["vision"]["device"] = "gpu"
+    thinking_on = bool(getattr(runtime, "thinking", user.get("thinking", True)))
+    flags = getattr(runtime, "enabled_capabilities", None) or user.get("enabled_capabilities") or {}
+    if isinstance(flags, dict) and flags.get("Thinking") is False:
+        thinking_on = False
+    raw_budget = getattr(runtime, "thinking_budget", None)
+    if raw_budget is None:
+        raw_budget = user.get("thinking_budget", -1)
+    try:
+        budget = int(raw_budget)
+    except (TypeError, ValueError):
+        budget = -1
+    if thinking_on and budget > 0 and supports_reasoning_budget():
+        cfg["reasoning_budget_tokens"] = budget
+    else:
+        cfg.pop("reasoning_budget_tokens", None)
     cfg["args"] = args
     cfg.pop("api_key", None)
     return cfg
