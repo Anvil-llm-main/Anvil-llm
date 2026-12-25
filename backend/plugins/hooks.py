@@ -69,6 +69,14 @@ async def per_chat_context(runtime: Any) -> tuple[int, int]:
     slots = int((getattr(runtime, "config", None) or {}).get("parallel") or getattr(runtime, "parallel", 0) or 1)
     if slots < 1:
         slots = 1
+    try:
+        from backend.voice_slot import chat_context
+
+        split = chat_context(runtime)
+        if split:
+            return split
+    except Exception:  # noqa: BLE001
+        pass
     if getattr(runtime, "emulated", False) or getattr(runtime, "status", "") != "running":
         return configured, slots
     cache_key = (str(getattr(runtime, "id", "")), f"{getattr(runtime, 'port', '')}:{getattr(runtime, 'model', '')}:{configured}:{slots}")

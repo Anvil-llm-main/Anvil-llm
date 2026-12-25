@@ -885,6 +885,16 @@ def _live_view(item: _Instance | None, runtime: Any, now: float) -> dict[str, An
         prompt = max(prompt, item.last_prompt_tps)
 
     slots = [dict(s) for s in item.slots] if slots_ok else []
+    try:
+        from backend.voice_slot import active_slot
+
+        voice_id = active_slot(runtime)
+    except Exception:  # noqa: BLE001
+        voice_id = None
+    if voice_id is not None:
+        for slot in slots:
+            if int(slot.get("id") or 0) == voice_id:
+                slot["voice"] = True
     busy_slots = sum(1 for s in slots if s.get("busy"))
     slot_count = len(slots)
     idle_slots = max(0, slot_count - busy_slots)

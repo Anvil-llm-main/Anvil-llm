@@ -246,6 +246,12 @@ async def _relay(runtime, client, response, req=None):
             release_request(runtime, _kv_session.get())
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from backend.voice_slot import release as release_voice
+
+            release_voice(runtime)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=None):
@@ -258,6 +264,15 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+    try:
+        from backend.voice_slot import prepare as prepare_voice
+
+        body = await prepare_voice(runtime, path, body)
+    except HTTPException:
+        inflight.finish(req)
+        raise
+    except Exception:  # noqa: BLE001
+        pass
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
     headers.update(_headers_for(runtime))
@@ -268,6 +283,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             _bind_upstream(req, client, response)
         except HTTPException:
             inflight.finish(req)
+            try:
+                from backend.voice_slot import release as release_voice
+
+                release_voice(runtime)
+            except Exception:  # noqa: BLE001
+                pass
             raise
         return _chat_tab_headers(StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream"))
 
@@ -315,6 +336,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             from backend.kv_cache import release_request
 
             release_request(runtime, _kv_session.get())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from backend.voice_slot import release as release_voice
+
+            release_voice(runtime)
         except Exception:  # noqa: BLE001
             pass
 

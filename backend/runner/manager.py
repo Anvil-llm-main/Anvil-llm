@@ -73,6 +73,9 @@ class ServerStartBody(BaseModel):
     fallback_server_id: str = Field(default="", max_length=80)
     # v1.5.5: dedicated Parallel Slots + RoPE / YaRN context-extension settings (0/"" = model default).
     parallel: int = Field(default=0, ge=0, le=64)
+    # Voice split: one extra llama.cpp slot reserved for a voice plugin. Off by default.
+    voice_slot: bool = False
+    voice_slot_tokens: int = Field(default=2048, ge=1024, le=6144)
     rope_scaling: str = Field(default="", max_length=10)
     rope_scale: float = Field(default=0.0, ge=0.0, le=64.0)
     yarn_orig_ctx: int = Field(default=0, ge=0, le=1_048_576)
@@ -870,6 +873,8 @@ _RESTORE_CAMEL = {
     "fallbackServerId": "fallback_server_id",
     "ubatchSize": "ubatch_size",
     "parallelSlots": "parallel",
+    "voiceSlot": "voice_slot",
+    "voiceSlotTokens": "voice_slot_tokens",
     "ropeScaling": "rope_scaling",
     "ropeScale": "rope_scale",
     "yarnOrigCtx": "yarn_orig_ctx",
@@ -1759,8 +1764,14 @@ async def test_server(server_id: str) -> dict:
             append_log("WARN", "test", label, "server test: /health did not answer")
             raise _http_error(502, "Server did not answer its health check.")
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                response = await client.post(f"{base}/v1/chat/completions", json=body, headers=headers)
+            from backend.voice_slot import prepare as prepare_voice, release as release_voice
+
+            body = await prepare_voice(runtime, "/chat/completions", body)
+            try:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    response = await client.post(f"{base}/v1/chat/completions", json=body, headers=headers)
+            finally:
+                release_voice(runtime)
         except httpx.HTTPError as exc:
             raise _http_error(502, f"Test request failed: {exc}") from exc
         latency = time.perf_counter() - started

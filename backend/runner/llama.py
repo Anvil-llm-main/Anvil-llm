@@ -418,7 +418,15 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
     command.extend(gpu_args(runtime))
-    command.extend(context_args(runtime))
+    command.extend(context_args(runtime, binary))
+    try:
+        from backend.voice_slot import launch_args as voice_launch_args
+
+        command.extend(voice_launch_args(runtime, binary))
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        pass
     command.extend(ubatch_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
@@ -574,7 +582,7 @@ def _fmt(number: float) -> str:
     return f"{float(number):.6g}"
 
 
-def context_args(runtime: ServerRuntime) -> list[str]:
+def context_args(runtime: ServerRuntime, binary: Path | None = None) -> list[str]:
     """v1.5.5: --parallel and RoPE / YaRN flags from the instance's dedicated settings.
 
     Values are validated numbers / a fixed set of words (never free text) and are passed as
@@ -584,7 +592,14 @@ def context_args(runtime: ServerRuntime) -> list[str]:
     user = _user_flags(runtime.extra_flags)
     args: list[str] = []
     slots = _num_arg(cfg.get("parallel"), int, low=0, high=64)
-    if slots and not (user & _PARALLEL_FLAGS):
+    skip_parallel = False
+    try:
+        from backend.voice_slot import skip_dedicated_parallel
+
+        skip_parallel = skip_dedicated_parallel(runtime, binary)
+    except Exception:  # noqa: BLE001
+        skip_parallel = False
+    if slots and not (user & _PARALLEL_FLAGS) and not skip_parallel:
         args += ["--parallel", str(int(slots))]
     scaling = str(cfg.get("rope_scaling") or "").strip().lower()
     if scaling in _ROPE_TYPES and not (user & _ROPE_SCALING_FLAGS):
@@ -1151,6 +1166,16 @@ class LlamaServerRunner(Runner):
             pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
+        try:
+            from backend.voice_slot import note_started, note_text
+
+            note_started(runtime, command)
+            extra = note_text(runtime)
+            if extra:
+                runtime.status_text = f"{runtime.status_text} · {extra}"
+                append_log("WARN", self.name, label, extra)
+        except Exception:  # noqa: BLE001
+            pass
         runtime.endpoint = f"{base}/v1"
         append_log("INFO", self.name, label, f"healthy on {base}")
         return runtime
@@ -1464,6 +1489,15 @@ class LlamaServerRunner(Runner):
             pass
         runtime.progress = 100
         runtime.status_text = _running_text(runtime)
+        try:
+            from backend.voice_slot import note_started, note_text
+
+            note_started(runtime, command)
+            extra = note_text(runtime)
+            if extra:
+                runtime.status_text = f"{runtime.status_text} · {extra}"
+        except Exception:  # noqa: BLE001
+            pass
         runtime.endpoint = f"{base}/v1"
         runtime.error = ""
         return True
@@ -1592,6 +1626,9 @@ class LlamaServerRunner(Runner):
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
         payload = dict(body or {})
         payload["stream"] = False
+        from backend.voice_slot import prepare_sync, release as release_voice
+
+        payload = prepare_sync(runtime, payload)
         started = time.perf_counter()
         try:
             response = httpx.post(
@@ -1602,6 +1639,8 @@ class LlamaServerRunner(Runner):
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Could not reach llama-server: {exc}") from exc
+        finally:
+            release_voice(runtime)
         if response.status_code >= 400:
             raise HTTPException(
                 status_code=response.status_code,

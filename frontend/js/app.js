@@ -2385,6 +2385,8 @@ function defaultServer() {
     failover: false,
     fallbackServerId: "",
     parallelSlots: 0,
+    voiceSlot: false,
+    voiceSlotTokens: 2048,
     ropeScaling: "",
     ropeScale: 0,
     yarnOrigCtx: 0,
@@ -2553,6 +2555,8 @@ function normalizeServer(raw, index = 0) {
     failover: Boolean(raw?.failover),
     fallbackServerId: /^[A-Za-z0-9_.-]{1,80}$/.test(String(raw?.fallbackServerId ?? raw?.fallback_server_id ?? "")) ? String(raw?.fallbackServerId ?? raw?.fallback_server_id) : "",
     parallelSlots: clampNumber(raw?.parallelSlots ?? raw?.parallel, 0, 64, 0, true),
+    voiceSlot: Boolean(raw?.voiceSlot ?? raw?.voice_slot),
+    voiceSlotTokens: clampVoiceTokens(raw?.voiceSlotTokens ?? raw?.voice_slot_tokens),
     ropeScaling: ["none", "linear", "yarn"].includes(String(raw?.ropeScaling ?? raw?.rope_scaling ?? "")) ? String(raw?.ropeScaling ?? raw?.rope_scaling) : "",
     ropeScale: clampNumber(raw?.ropeScale ?? raw?.rope_scale, 0, 64, 0),
     yarnOrigCtx: clampNumber(raw?.yarnOrigCtx ?? raw?.yarn_orig_ctx, 0, 1048576, 0, true),
@@ -2955,6 +2959,7 @@ const PRESET_FIELD_MAP = {
   main_gpu: "mainGpu", gpu_assignment: "gpuAssignment", tensor_split: "tensorSplit",
   extra_flags: "extraFlags", thinking: "thinking", thinking_budget: "thinkingBudget", lan_bind: "lanBind", mmproj: "mmproj",
   model: "model", model_name: "modelName", ubatch_size: "ubatchSize", parallel: "parallelSlots",
+  voice_slot: "voiceSlot", voice_slot_tokens: "voiceSlotTokens",
   rope_scaling: "ropeScaling", rope_scale: "ropeScale", yarn_orig_ctx: "yarnOrigCtx",
   rope_freq_base: "ropeFreqBase", cpu_moe: "moeCpu", n_cpu_moe: "moeNCpu",
   moe_cache_mib: "moeCacheMib", flash_attn: "flashAttn", op_offload: "opOffload",
@@ -2989,6 +2994,8 @@ function presetFromServer(server) {
     main_gpu: Number.isInteger(server.mainGpu) ? server.mainGpu : -1,
     tensor_split: server.tensorSplit || "",
     parallel: Number(server.parallelSlots) || 0,
+    voice_slot: Boolean(server.voiceSlot),
+    voice_slot_tokens: clampVoiceTokens(server.voiceSlotTokens),
     rope_scaling: server.ropeScaling || "",
     rope_scale: Number(server.ropeScale) || 0,
     yarn_orig_ctx: Number(server.yarnOrigCtx) || 0,
@@ -3046,6 +3053,7 @@ function applyCustomPreset(server, preset, panel) {
   server.preset = `custom:${preset.id}`;
   persistServers();
   const root = panel || document;
+  root.dispatchEvent?.(new CustomEvent("anvil:voice-sync"));
   const sliders = { "#context-length": server.context, "#temperature": server.temperature, "#gpu-layers": server.layers };
   Object.entries(sliders).forEach(([selector, value]) => {
     const input = root.querySelector(selector);
@@ -5153,7 +5161,9 @@ function paintServerLiveStats(serverId, stats) {
       const pill = document.createElement("span");
       pill.className = `pill instance-slot-pill${slot.busy ? " is-busy" : ""}`;
       const number = Number.isInteger(slot.id) ? slot.id + 1 : index + 1;
-      pill.textContent = slotCount === 1
+      pill.textContent = slot.voice
+        ? `Voice · ${slot.busy ? "Busy" : "Idle"}`
+        : slotCount === 1
         ? (slot.busy ? "Busy" : "Idle")
         : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
       slotsWrap.append(pill);
@@ -5757,6 +5767,21 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <small class="hint" id="ctx-kv-estimate"></small>
           <small class="hint ctx-warning" id="ctx-warning" role="status" hidden></small>
         </label>
+        <div class="field-full voice-slot-block" id="instance-voice-slot-block">
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-voice-slot" />
+            <span>Reserve a voice slot <button type="button" class="help-tip" data-tip="Keeps one extra llama.cpp slot for a voice plugin. Everyday chats stay on the main slots. Needs a server restart." aria-label="About the voice slot" aria-expanded="false">?</button></span>
+          </label>
+          <label class="field field-full field-slider" id="instance-voice-slot-size">
+            <span class="slider-label">
+              <span>Voice slot size</span>
+              <output id="voice-slot-readout" for="instance-voice-slot-range">2,048</output>
+            </span>
+            <input type="range" id="instance-voice-slot-range" min="1024" max="6144" step="256" value="2048" aria-label="Voice slot size in tokens" />
+          </label>
+          <small class="hint field-full" id="instance-voice-slot-split" role="status"></small>
+          <small class="hint field-full">Needs a server restart. Only a voice plugin uses this slot.</small>
+        </div>
         <label class="field field-full field-slider">
           <span class="slider-label">
             <span class="label-slot" data-label="temperature"></span>
@@ -6350,6 +6375,30 @@ function formatTokens(value) {
   return Math.round(Number(value) || 0).toLocaleString("en-GB");
 }
 
+function clampVoiceTokens(value) {
+  const raw = Math.round(Number(value));
+  const n = Number.isFinite(raw) ? raw : 2048;
+  const stepped = 1024 + Math.round((Math.max(1024, Math.min(6144, n)) - 1024) / 256) * 256;
+  return Math.max(1024, Math.min(6144, stepped));
+}
+
+function formatVoiceShare(tokens) {
+  const n = Math.max(0, Math.round(Number(tokens) || 0));
+  if (n >= 1024 && n % 1024 === 0) return `${n / 1024}K`;
+  return formatTokens(n);
+}
+
+function serverIsEmbeddingOnly(server) {
+  const caps = capabilitiesForServer(server);
+  return caps.includes("Embedding") && !caps.includes("Chat");
+}
+
+function voiceSlotVisible(server) {
+  return serverKind(server) !== "diffusion"
+    && (server.engine || "llama.cpp") === "llama.cpp"
+    && !serverIsEmbeddingOnly(server);
+}
+
 /* f16 KV cache estimate; falls back to a generic 160 KB/token when the header lacks it. */
 const CTX_SNAPS = [2048, 4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 163840, 196608, 262144];
 
@@ -6934,6 +6983,65 @@ function bindThinkingBudget(panel, server, { creating = false } = {}) {
   return sync;
 }
 
+function bindVoiceSlotControls(panel, server, { creating = false } = {}) {
+  const block = panel.querySelector("#instance-voice-slot-block");
+  const box = panel.querySelector("#instance-voice-slot");
+  const range = panel.querySelector("#instance-voice-slot-range");
+  const readout = panel.querySelector("#voice-slot-readout");
+  const split = panel.querySelector("#instance-voice-slot-split");
+  if (!block || !box || !range) return;
+  const sync = () => {
+    const visible = voiceSlotVisible(server);
+    block.hidden = !visible;
+    server.voiceSlotTokens = clampVoiceTokens(server.voiceSlotTokens);
+    box.checked = Boolean(server.voiceSlot);
+    range.value = String(server.voiceSlotTokens);
+    range.disabled = !server.voiceSlot;
+    if (readout) readout.textContent = formatTokens(server.voiceSlotTokens);
+    if (!split) return;
+    if (!server.voiceSlot) {
+      split.textContent = "";
+      split.classList.remove("ctx-warning");
+      return;
+    }
+    const context = Number(server.context) || 0;
+    const voice = server.voiceSlotTokens;
+    const mains = Number(server.parallelSlots) > 0 ? Number(server.parallelSlots) : 1;
+    const chats = Math.max(0, context - voice);
+    if (chats < Math.max(256, mains * 256) || Math.floor(chats / mains) < 256) {
+      split.textContent = `The context (${formatTokens(context)} tokens) is too small for a ${formatTokens(voice)}-token voice slot. Raise Context Length or lower the voice slot size.`;
+      split.classList.add("ctx-warning");
+      return;
+    }
+    split.classList.remove("ctx-warning");
+    split.textContent = `${formatVoiceShare(chats)} for chats, ${formatVoiceShare(voice)} for voice.`;
+  };
+  panel.addEventListener("anvil:voice-sync", sync);
+  box.addEventListener("change", () => {
+    server.voiceSlot = Boolean(box.checked);
+    persistServers();
+    sync();
+    if (!creating) {
+      const status = runtimeFor(server.id).status;
+      if (status === "running" || status === "loading") showToast(`Restart ${server.name} to apply the voice slot.`, "info", "", { notify: false });
+    }
+  });
+  range.addEventListener("input", () => {
+    server.voiceSlotTokens = clampVoiceTokens(range.value);
+    range.value = String(server.voiceSlotTokens);
+    if (readout) readout.textContent = formatTokens(server.voiceSlotTokens);
+    sync();
+  });
+  range.addEventListener("change", () => {
+    persistServers();
+    if (!creating) {
+      const status = runtimeFor(server.id).status;
+      if (status === "running" || status === "loading") showToast(`Restart ${server.name} to apply the voice slot.`, "info", "", { notify: false });
+    }
+  });
+  sync();
+}
+
 function bindContextControls(panel, server, { creating = false } = {}) {
   const context = panel.querySelector("#context-length");
   const exact = panel.querySelector("#context-exact");
@@ -6946,6 +7054,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
   const scale = panel.querySelector("#instance-rope-scale");
   const orig = panel.querySelector("#instance-yarn-orig-ctx");
   const freq = panel.querySelector("#instance-rope-freq-base");
+  bindVoiceSlotControls(panel, server, { creating });
   if (parallel) parallel.value = String(server.parallelSlots || 0);
   if (scaling) scaling.value = ROPE_TYPES.has(server.ropeScaling) ? server.ropeScaling : "";
   if (scale) scale.value = server.ropeScale ? String(server.ropeScale) : "";
@@ -7001,6 +7110,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
         ? `Context is split across slots: each of the ${slots} slots gets ${formatTokens(Math.floor((Number(server.context) || 0) / slots))} tokens. Raise Context Length to ${slots} × the per-request context you need.`
         : "0 = llama-server default. The context is shared between slots.";
     }
+    panel.dispatchEvent(new CustomEvent("anvil:voice-sync"));
     const yarn = server.ropeScaling === "yarn";
     const scaled = yarn || server.ropeScaling === "linear";
     if (scale) scale.disabled = !scaled;
@@ -7025,6 +7135,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
       warning.textContent = text;
     }
     if (parallelHint && Number(server.parallelSlots) > 1) sync();
+    panel.dispatchEvent(new CustomEvent("anvil:voice-sync"));
     if (kvLine) {
       const bytes = estimateKvBytes(modelRecordFor(server), server.context, server);
       kvLine.textContent = bytes ? `KV cache ≈ ${formatGb(bytes / (1024 ** 3))} VRAM at ${formatTokens(server.context)} tokens.` : "";
@@ -7054,6 +7165,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     sync();
     restartNote();
   });
+  panel.addEventListener("anvil:voice-sync", () => {});
   scaling?.addEventListener("change", () => {
     const next = ROPE_TYPES.has(scaling.value) ? scaling.value : "";
     server.ropeScaling = next;
@@ -7890,6 +8002,8 @@ function serverStartPayload(server) {
     failover: featureAllowed("failover") && Boolean(server.failover),
     fallback_server_id: featureAllowed("failover") && server.failover ? server.fallbackServerId || "" : "",
     parallel: clampNumber(server.parallelSlots, 0, 64, 0, true),
+    voice_slot: Boolean(server.voiceSlot),
+    voice_slot_tokens: clampVoiceTokens(server.voiceSlotTokens),
     rope_scaling: ["none", "linear", "yarn"].includes(server.ropeScaling) ? server.ropeScaling : "",
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
@@ -8164,6 +8278,7 @@ function bindSpeedControls(panel, server) {
     server.engine = ["basalt", "strata", "qengine"].includes(engine.value) ? engine.value : "llama.cpp";
     persistServers();
     showBasalt();
+    panel.dispatchEvent(new CustomEvent("anvil:voice-sync"));
     renderCustomPresetChips(panel, server);
   });
   panel.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {

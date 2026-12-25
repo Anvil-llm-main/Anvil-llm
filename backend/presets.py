@@ -25,6 +25,7 @@ ALLOWED_KEYS = {
     "main_gpu": (int, -1, 63),
     "ubatch_size": (int, 0, 65536),
     "parallel": (int, 0, 64),
+    "voice_slot_tokens": (int, 1024, 6144),
     "n_cpu_moe": (int, 0, 4096),
     "moe_cache_mib": (int, 0, 1_048_576),
     "yarn_orig_ctx": (int, 0, 1_048_576),
@@ -70,6 +71,7 @@ STR_KEYS = {
 }
 BOOL_KEYS = {
     "thinking", "lan_bind", "cpu_moe", "cache_type_k_q8", "cache_type_v_q8",
+    "voice_slot",
     "ngram_lookup", "follow_autotune", "rpc_auto_rejoin",
 }
 

@@ -29,6 +29,8 @@ class PluginCallError(RuntimeError):
 
 def _detail(exc: HTTPException) -> str:
     detail = exc.detail
+    if isinstance(detail, dict) and detail.get("message"):
+        return str(detail.get("message"))[:500]
     return detail if isinstance(detail, str) else json.dumps(detail)[:500]
 
 
@@ -94,7 +96,12 @@ async def chat(plugin_id: str, body: dict[str, Any]):
     from backend.runner import router as v1
 
     stream = bool(body.get("stream"))
+    voice = bool(body.pop("_anvil_voice", False))
+    token = None
     try:
+        from backend.voice_slot import bind_voice
+
+        token = bind_voice(voice)
         runtime = await _resolve_chat_runtime(plugin_id, body)
         req = inflight.begin("/v1/chat/completions", model=str(body.get("model") or runtime.model_name or ""), runtime=runtime,
                              client=f"plugin:{plugin_id}", source="plugin", stream=stream)
@@ -104,6 +111,14 @@ async def chat(plugin_id: str, body: dict[str, Any]):
             result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
+    finally:
+        if token is not None:
+            try:
+                from backend.voice_slot import reset_voice
+
+                reset_voice(token)
+            except Exception:  # noqa: BLE001
+                pass
     if not stream:
         if isinstance(result, dict):
             return result

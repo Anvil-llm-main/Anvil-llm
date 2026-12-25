@@ -183,6 +183,8 @@ def fingerprint(runtime: Any) -> str:
         "cache_k": cfg.get("cache_type_k_q8"),
         "cache_v": cfg.get("cache_type_v_q8"),
         "parallel": cfg.get("parallel"),
+        "voice_slot": cfg.get("voice_slot"),
+        "voice_slot_tokens": cfg.get("voice_slot_tokens"),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -427,11 +429,27 @@ async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client:
         return body
     live_slot = _owned_slot(server_id, session)
     wanted = body.get("id_slot")
+    try:
+        from backend.voice_slot import active_slot
+
+        voice_id = active_slot(runtime)
+    except Exception:  # noqa: BLE001
+        voice_id = None
+    if voice_id is not None and live_slot == voice_id:
+        live_slot = None
     if live_slot is not None and (wanted is None or int(wanted) == live_slot):
         out = dict(body)
         out["id_slot"] = live_slot
         return out
     by_id = {int(item.get("id") or 0): item for item in slots if isinstance(item, dict)}
+    if voice_id is not None:
+        by_id.pop(voice_id, None)
+        if wanted is not None:
+            try:
+                if int(wanted) == voice_id:
+                    wanted = None
+            except (TypeError, ValueError):
+                wanted = None
     if wanted is not None:
         try:
             wanted_id = int(wanted)
@@ -483,6 +501,13 @@ async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client:
 
 async def restore_for_request(runtime: Any, body: dict[str, Any], session: str, request: Any = None) -> dict[str, Any]:
     """Pin this session to one slot. Wait if every slot is busy."""
+    try:
+        from backend.voice_slot import voice_requested
+
+        if voice_requested(body):
+            return body
+    except Exception:  # noqa: BLE001
+        pass
     if not enabled() or skip_reason(runtime) or not session:
         return body
     if getattr(runtime, "status", "") != "running":
@@ -562,6 +587,18 @@ async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, bas
     if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
         log.warning("KV cache save skipped for %s: size cap reached", session[:12])
         return
+    try:
+        slots = (await client.get(f"{base}/slots", headers=headers)).json()
+        if isinstance(slots, list):
+            for item in slots:
+                if isinstance(item, dict) and int(item.get("id") or 0) == int(slot_id):
+                    used = int(item.get("n_past") or item.get("n_prompt_tokens") or 0)
+                    if used <= 0:
+                        log.warning("KV cache save skipped for %s: slot %s is empty", session[:12], slot_id)
+                        return
+                    break
+    except Exception:  # noqa: BLE001
+        pass
     resp = await client.post(
         f"{base}/slots/{int(slot_id)}?action=save",
         json={"filename": filename},
@@ -596,6 +633,15 @@ async def save_runtime(runtime: Any, session: str = "") -> None:
                     slot_id = _owned_slot(server_id, sess)
                     if slot_id is None:
                         log.warning("KV cache save skipped for %s: slot ownership unknown", sess[:12])
+                        continue
+                    try:
+                        from backend.voice_slot import active_slot
+
+                        voice_id = active_slot(runtime)
+                    except Exception:  # noqa: BLE001
+                        voice_id = None
+                    if voice_id is not None and slot_id == voice_id:
+                        log.warning("KV cache save skipped for %s: voice slot is not cached", sess[:12])
                         continue
                     await _save_owned(runtime, sess, slot_id, client, base, headers)
         except Exception:  # noqa: BLE001

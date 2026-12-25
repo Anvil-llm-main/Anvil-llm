@@ -361,12 +361,14 @@ class PluginContext:
     # -------------------------------------------------------------- models
     async def chat(self, messages: list[dict] | None = None, model: str = "default", max_tokens: int | None = 512,
                    temperature: float | None = 0.7, stream: bool = False, tools: list | None = None,
-                   response_format: dict | None = None, **kwargs: Any):
+                   response_format: dict | None = None, voice: bool = False, **kwargs: Any):
         self._need("chat")
         unknown = set(kwargs) - _CHAT_EXTRA
         if unknown:
             raise TypeError(f"ctx.chat() got unexpected keyword(s): {', '.join(sorted(unknown))}")
         body: dict[str, Any] = {"messages": list(messages or []), "stream": bool(stream)}
+        if voice:
+            body["_anvil_voice"] = True
         if model and model != "default":
             body["model"] = str(model)
         if max_tokens is not None:

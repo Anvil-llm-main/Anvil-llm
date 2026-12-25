@@ -91,6 +91,14 @@ async def _chat(runtime, messages: list[dict[str, str]]) -> str:
     }
     headers = {"Content-Type": "application/json", **_headers_for(runtime)}
     try:
+        from backend.voice_slot import prepare as prepare_voice
+
+        body = await prepare_voice(runtime, "/chat/completions", body)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         async with httpx.AsyncClient(timeout=ENHANCE_TIMEOUT) as client:
             response = await client.post(f"{_base_url(runtime)}/chat/completions", json=body, headers=headers)
             if response.status_code >= 400 and "reasoning_budget" in body:
@@ -103,6 +111,13 @@ async def _chat(runtime, messages: list[dict[str, str]]) -> str:
         raise HTTPException(status_code=504, detail="The chat model took too long to rewrite the prompt.") from None
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Could not reach the chat model: {exc}") from exc
+    finally:
+        try:
+            from backend.voice_slot import release as release_voice
+
+            release_voice(runtime)
+        except Exception:  # noqa: BLE001
+            pass
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail=f"The chat model returned an error: {response.text[:300]}")
     try:

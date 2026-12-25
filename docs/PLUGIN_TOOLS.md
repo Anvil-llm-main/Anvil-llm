@@ -43,6 +43,14 @@ uninstall and reload, and when a running plugin replaces a tool. Handlers use `c
 a tool this plugin already registered. Registering the same name again does the same.
 Both emit `tools_changed` with that name in `changed`.
 
+## `await ctx.chat(..., voice=False)`
+
+`ctx.chat()` needs the `chat` permission. The optional `voice=True` argument asks Anvil to run the request on the reserved voice slot of the chosen llama.cpp server.
+
+If that server has no voice slot (the setting is off, the engine is not llama.cpp, or the installed llama-server cannot reserve one), the call runs as a normal chat and does not raise.
+
+A voice prompt that leaves no room for an answer fails before the model runs. The plugin sees `PluginCallError` whose message starts with `voice_slot_prompt_too_long`. Existing plugins that omit `voice` are unchanged.
+
 ## `before_chat`
 
 ```python
