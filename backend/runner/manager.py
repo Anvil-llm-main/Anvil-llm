@@ -1274,7 +1274,7 @@ async def start_server_http(server_id: str, request: Request) -> dict:
     try:
         body = ServerStartBody.model_validate_json(text)
     except Exception as exc:  # noqa: BLE001
-        raise _http_error(400, f"Start settings are not valid: {exc}") from exc
+        raise _http_error(422, f"Start settings are not valid: {exc}") from exc
     return await start_server(server_id, body)
 
 
