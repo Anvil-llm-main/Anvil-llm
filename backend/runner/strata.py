@@ -991,9 +991,12 @@ async def plan_model(model: str, settings: dict[str, Any] | None = None) -> dict
                 detail += f" (GGUF architecture: {architecture})"
             if reason:
                 detail += f": {reason}"
+            result.update(ok=False, detail=detail, unsupported=True)
         else:
-            detail = f"Strata cannot prepare this model: {reason}" if reason else "Strata cannot prepare this model."
-        result.update(ok=False, detail=detail, unsupported=unsupported)
+            # Strata's plan can refuse a model it can still prepare (for example a
+            # custom Qwen4 quant: "this is not a model size Strata knows").
+            # Warn, but let the user confirm and let prepare try.
+            result.update(ok=True, unsupported=False, warning=f"Strata's plan reported: {reason}" if reason else "Strata's plan reported a problem with this model.")
     elif not import_data and not launch_data:
         result.update(ok=False, detail="Strata did not return a plan for this model.")
     return result
@@ -1051,6 +1054,8 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         if plan.get("ok") is False:
             raise RuntimeError(str(plan.get("detail") or "Strata cannot prepare this model."))
         install.log_line(_PREPARE, plan.get("note") or "")
+        if plan.get("warning"):
+            install.log_line(_PREPARE, str(plan["warning"]))
         needed = int(plan.get("disk_needed_bytes") or 0)
         install.require_space(data_dir(), needed, _PREPARE)
         data_dir().mkdir(parents=True, exist_ok=True)
