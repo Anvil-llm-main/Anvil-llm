@@ -43,6 +43,20 @@ uninstall and reload, and when a running plugin replaces a tool. Handlers use `c
 a tool this plugin already registered. Registering the same name again does the same.
 Both emit `tools_changed` with that name in `changed`.
 
+## `await ctx.chat(..., second_slot=False)`
+
+Needs `chat`. `second_slot=True` asks Anvil to run this chat on the reserved second slot of the answering llama.cpp server. If that server has no working second slot (feature off, another engine, or a build without the flags), the chat runs as a normal chat and does not raise. A prompt that leaves no room in the second slot fails with error type `second_slot_prompt_too_large`. If another plugin is already using the second slot, this call waits.
+
+## `await ctx.second_slot(model="default")`
+
+Needs `chat`. Read-only. Uses the same server `ctx.chat()` would use for that model.
+
+```python
+{"available": bool, "size": int, "server_id": str, "reason": str}
+```
+
+When a working second slot is running, `available` is True and `size` is the slot size in tokens. Otherwise `available` is False, `size` is 0, and `reason` is `"no second slot"`. This is not an error.
+
 ## `before_chat`
 
 ```python

@@ -7570,6 +7570,8 @@ a.btn[hidden] {
 
 /* v1.5.5: diffusion (Stable Diffusion) servers + diffusion models in the main models folder */
 .instance-panel[data-kind="diffusion"] .llama-only { display: none !important; }
+.second-slot-block { display: grid; gap: 8px; margin-top: 4px; }
+.second-slot-block[hidden] { display: none !important; }
 .instance-panel:not([data-kind="diffusion"]) .diffusion-only { display: none !important; }
 .diffusion-fieldset {
   display: grid;

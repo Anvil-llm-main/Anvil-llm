@@ -96,12 +96,19 @@ async def chat(plugin_id: str, body: dict[str, Any]):
     stream = bool(body.get("stream"))
     try:
         runtime = await _resolve_chat_runtime(plugin_id, body)
+        want_second = bool(body.pop("_anvil_second_slot", False))
+        from backend.second_slot import bind_request, reset_request
+
+        token = bind_request(want_second)
         req = inflight.begin("/v1/chat/completions", model=str(body.get("model") or runtime.model_name or ""), runtime=runtime,
-                             client=f"plugin:{plugin_id}", source="plugin", stream=stream)
-        if runtime.emulated:
-            result = await v1._serve_emulated(runtime, "chat", body, stream, req)
-        else:
-            result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
+                             client=f"plugin:{plugin_id}", source="plugin", stream=stream, second_slot=want_second)
+        try:
+            if runtime.emulated:
+                result = await v1._serve_emulated(runtime, "chat", body, stream, req)
+            else:
+                result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
+        finally:
+            reset_request(token)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
     if not stream:
@@ -110,6 +117,21 @@ async def chat(plugin_id: str, body: dict[str, Any]):
         return json.loads(bytes(result.body).decode("utf-8"))
     source = getattr(result, "body_iterator", result)
     return _sse_dicts(source)
+
+
+async def second_slot(plugin_id: str, model: str = "default") -> dict[str, Any]:
+    from backend.second_slot import public_status
+
+    body: dict[str, Any] = {}
+    if model and model != "default":
+        body["model"] = str(model)
+    try:
+        runtime = await _resolve_chat_runtime(plugin_id, body)
+    except HTTPException:
+        return public_status(None)
+    except Exception:  # noqa: BLE001
+        return public_status(None)
+    return public_status(runtime)
 
 
 async def embed(plugin_id: str, texts: list[str], model: str | None) -> list[list[float]]:

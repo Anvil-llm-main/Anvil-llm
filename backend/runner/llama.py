@@ -418,6 +418,12 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
     command.extend(gpu_args(runtime))
+    from backend.second_slot import launch_args as second_slot_args
+    from backend.second_slot import strip_extra
+
+    second_args = second_slot_args(runtime, binary)
+    if second_args:
+        runtime.extra_flags = strip_extra(runtime.extra_flags)
     command.extend(context_args(runtime))
     command.extend(ubatch_args(runtime))
     command.extend(moe_command_args(runtime, binary))
@@ -439,6 +445,7 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
 
         command.extend(rpc_command_args(runtime, binary))
     command.extend(_extra_args(runtime.extra_flags))
+    command.extend(second_args)
     try:
         from backend.kv_cache import launch_args
 
@@ -584,7 +591,7 @@ def context_args(runtime: ServerRuntime) -> list[str]:
     user = _user_flags(runtime.extra_flags)
     args: list[str] = []
     slots = _num_arg(cfg.get("parallel"), int, low=0, high=64)
-    if slots and not (user & _PARALLEL_FLAGS):
+    if slots and not (user & _PARALLEL_FLAGS) and not getattr(runtime, "second_slot_active", False):
         args += ["--parallel", str(int(slots))]
     scaling = str(cfg.get("rope_scaling") or "").strip().lower()
     if scaling in _ROPE_TYPES and not (user & _ROPE_SCALING_FLAGS):
@@ -959,6 +966,9 @@ def _running_text(runtime: ServerRuntime) -> str:
         base = f"Running · split over {count} worker{'s' if count != 1 else ''}"
     else:
         base = "Running"
+    note = str(getattr(runtime, "second_slot_note", "") or "")
+    if note:
+        base = f"{base} · {note}"
     if waiting:
         names = ", ".join(item.get("name") or item.get("id") or "worker" for item in waiting if isinstance(item, dict))
         suffix = f" · Worker back: restart to use {names}" if names else " · Worker back: restart to use it"
@@ -1592,6 +1602,12 @@ class LlamaServerRunner(Runner):
     def openai_chat(self, runtime: ServerRuntime, body: dict[str, Any]) -> dict[str, Any]:
         payload = dict(body or {})
         payload["stream"] = False
+        try:
+            from backend.second_slot import pin_main_sync
+
+            payload = pin_main_sync(runtime, payload)
+        except Exception:  # noqa: BLE001
+            pass
         started = time.perf_counter()
         try:
             response = httpx.post(

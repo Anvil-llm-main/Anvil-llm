@@ -42,6 +42,7 @@ ALLOWED_KEYS = {
     "qengine_max_seqs": (int, 1, 64),
     "qengine_kv_bits": (int, 4, 8),
     "qengine_metrics_port": (int, 0, 65535),
+    "second_slot_size": (int, 1024, 6144),
 }
 STR_KEYS = {
     "gpu_assignment": re.compile(r"^(auto|split|all|\d{1,2}(,\d{1,2}){0,15})$"),
@@ -70,7 +71,7 @@ STR_KEYS = {
 }
 BOOL_KEYS = {
     "thinking", "lan_bind", "cpu_moe", "cache_type_k_q8", "cache_type_v_q8",
-    "ngram_lookup", "follow_autotune", "rpc_auto_rejoin",
+    "ngram_lookup", "follow_autotune", "rpc_auto_rejoin", "second_slot",
 }
 
 

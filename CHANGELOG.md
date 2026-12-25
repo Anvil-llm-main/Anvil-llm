@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.3
+- **Second slot:** llama.cpp chat servers can reserve one extra slot for plugin quick replies. Off by default. Size 1K to 6K, default 2K. Needs a restart. Plugins use `ctx.chat(..., second_slot=True)` and `await ctx.second_slot()`. Normal chats never use the reserved slot. If the build lacks `--kv-unified` / `--kv-unified-per-slot`, the server starts without it.
+
 ## v1.9.2
 - **KV cache:** a chat that times out waiting for a free slot no longer clears slot ownership, so busy chats can still save. The waiter gets a clear timeout instead of running without a slot. Clear KV cache also removes orphaned Anvil cache files in the cache folder.
 - **Servers:** POST start with an empty body, including `{ }`, uses the saved start settings. Plugin stop saves the KV cache the same way as the Stop button. A plugin direct reply on `/api/servers/{id}/v1/chat/completions` streams when `stream` is true. The Chat tab notes shortened history after a model swap.

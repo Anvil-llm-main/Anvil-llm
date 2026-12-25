@@ -91,6 +91,12 @@ async def _chat(runtime, messages: list[dict[str, str]]) -> str:
     }
     headers = {"Content-Type": "application/json", **_headers_for(runtime)}
     try:
+        from backend.second_slot import pin_main
+
+        body = await pin_main(runtime, body)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         async with httpx.AsyncClient(timeout=ENHANCE_TIMEOUT) as client:
             response = await client.post(f"{_base_url(runtime)}/chat/completions", json=body, headers=headers)
             if response.status_code >= 400 and "reasoning_budget" in body:

@@ -621,6 +621,15 @@ async def _fetch_slots(client: httpx.AsyncClient, runtime: Any, headers: dict[st
         item.slots_skip_until = now + METRICS_BACKOFF
         item.slots = []
         return
+    try:
+        from backend.second_slot import slot_id
+
+        reserved = slot_id(runtime)
+        if reserved is not None:
+            for slot in parsed:
+                slot["second_slot"] = int(slot.get("id") or 0) == int(reserved)
+    except Exception:  # noqa: BLE001
+        pass
     item.slots = parsed
     item.slots_at = now
 

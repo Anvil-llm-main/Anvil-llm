@@ -41,6 +41,7 @@ class InflightRequest:
     http_client: Any = None
     http_response: Any = None
     placement: str = ""
+    second_slot: bool = False
 
     def view(self, now: float | None = None) -> dict[str, Any]:
         stamp = time.monotonic() if now is None else now
@@ -129,7 +130,7 @@ def _placement_for(instance_id: str) -> str:
         return ""
 
 
-def begin(path: str, *, model: str = "", runtime: Any = None, client: str = "", source: str = "", stream: bool = False, state: str = "running") -> InflightRequest:
+def begin(path: str, *, model: str = "", runtime: Any = None, client: str = "", source: str = "", stream: bool = False, state: str = "running", second_slot: bool = False) -> InflightRequest:
     req = InflightRequest(
         id=f"req-{next(_COUNTER)}",
         path=str(path)[:64],
@@ -138,6 +139,7 @@ def begin(path: str, *, model: str = "", runtime: Any = None, client: str = "", 
         source=clean_client(source),
         stream=bool(stream),
         state=state,
+        second_slot=bool(second_slot),
     )
     if runtime is not None:
         attach(req, runtime)
@@ -238,7 +240,7 @@ def active_count() -> int:
 
 def busy_instances() -> set[str]:
     with _LOCK:
-        return {item.instance_id for item in _ACTIVE.values() if item.instance_id}
+        return {item.instance_id for item in _ACTIVE.values() if item.instance_id and not item.second_slot}
 
 
 def reset() -> None:

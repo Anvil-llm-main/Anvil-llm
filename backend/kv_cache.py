@@ -183,6 +183,8 @@ def fingerprint(runtime: Any) -> str:
         "cache_k": cfg.get("cache_type_k_q8"),
         "cache_v": cfg.get("cache_type_v_q8"),
         "parallel": cfg.get("parallel"),
+        "second_slot": cfg.get("second_slot"),
+        "second_slot_size": cfg.get("second_slot_size"),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -427,11 +429,30 @@ async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client:
         return body
     live_slot = _owned_slot(server_id, session)
     wanted = body.get("id_slot")
+    try:
+        from backend.second_slot import keep_main_slot
+
+        if live_slot is not None and not keep_main_slot(runtime, live_slot):
+            live_slot = None
+        if wanted is not None and not keep_main_slot(runtime, int(wanted)):
+            wanted = None
+    except Exception:  # noqa: BLE001
+        pass
     if live_slot is not None and (wanted is None or int(wanted) == live_slot):
         out = dict(body)
         out["id_slot"] = live_slot
         return out
     by_id = {int(item.get("id") or 0): item for item in slots if isinstance(item, dict)}
+    try:
+        from backend.second_slot import keep_main_slot, slot_id
+
+        reserved = slot_id(runtime)
+        if reserved is not None:
+            by_id = {key: item for key, item in by_id.items() if keep_main_slot(runtime, key)}
+            if live_slot is not None and not keep_main_slot(runtime, live_slot):
+                live_slot = None
+    except Exception:  # noqa: BLE001
+        reserved = None
     if wanted is not None:
         try:
             wanted_id = int(wanted)
@@ -470,7 +491,13 @@ async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client:
         if resp.status_code >= 400:
             return body
     else:
-        await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
+        try:
+            from backend.second_slot import keep_main_slot
+
+            if keep_main_slot(runtime, slot_id):
+                await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
+        except Exception:  # noqa: BLE001
+            await client.post(f"{base}/slots/{slot_id}?action=erase", headers=headers)
     _pin(server_id, session, slot_id)
     _INFLIGHT.add((server_id, session))
     uncertain = _UNCERTAIN.get(server_id)
@@ -485,6 +512,13 @@ async def restore_for_request(runtime: Any, body: dict[str, Any], session: str, 
     """Pin this session to one slot. Wait if every slot is busy."""
     if not enabled() or skip_reason(runtime) or not session:
         return body
+    try:
+        from backend.second_slot import is_second_request
+
+        if is_second_request():
+            return body
+    except Exception:  # noqa: BLE001
+        pass
     if getattr(runtime, "status", "") != "running":
         return body
     server_id = str(runtime.id)
@@ -559,6 +593,24 @@ async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, bas
     folder = cache_dir()
     max_bytes = _int("kv_cache_max_mb", 1, 1024 * 1024) * 1024 * 1024
     filename = _filename(session, str(runtime.id))
+    try:
+        from backend.second_slot import keep_main_slot
+
+        if not keep_main_slot(runtime, slot_id):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        slots = (await client.get(f"{base}/slots", headers=headers)).json()
+        if isinstance(slots, list):
+            match = next((item for item in slots if isinstance(item, dict) and int(item.get("id") or 0) == int(slot_id)), None)
+            if match is not None:
+                used = int(match.get("n_past") or match.get("n_prompt_tokens") or 0)
+                if used <= 0:
+                    log.warning("KV cache save skipped for %s: slot is empty", session[:12])
+                    return
+    except Exception:  # noqa: BLE001
+        pass
     if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
         log.warning("KV cache save skipped for %s: size cap reached", session[:12])
         return
@@ -597,6 +649,13 @@ async def save_runtime(runtime: Any, session: str = "") -> None:
                     if slot_id is None:
                         log.warning("KV cache save skipped for %s: slot ownership unknown", sess[:12])
                         continue
+                    try:
+                        from backend.second_slot import keep_main_slot
+
+                        if not keep_main_slot(runtime, slot_id):
+                            continue
+                    except Exception:  # noqa: BLE001
+                        pass
                     await _save_owned(runtime, sess, slot_id, client, base, headers)
         except Exception:  # noqa: BLE001
             return

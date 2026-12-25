@@ -92,8 +92,29 @@ async def per_chat_context(runtime: Any) -> tuple[int, int]:
             if n_ctx > 0:
                 if total_slots > 0:
                     slots = total_slots
+                try:
+                    from backend.second_slot import active as second_active
+
+                    if second_active(runtime):
+                        main = int(getattr(runtime, "second_slot_main", 1) or 1)
+                        per = int(getattr(runtime, "context", 0) or 0) - int(getattr(runtime, "second_slot_tokens", 0) or 0)
+                        if main > 0 and per > 0:
+                            n_ctx = per // main
+                            slots = main
+                except Exception:  # noqa: BLE001
+                    pass
                 _props_cache[cache_key] = (n_ctx, slots)
                 return n_ctx, slots
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from backend.second_slot import active as second_active
+
+        if second_active(runtime):
+            main = int(getattr(runtime, "second_slot_main", 1) or 1)
+            per = int(getattr(runtime, "context", 0) or 0) - int(getattr(runtime, "second_slot_tokens", 0) or 0)
+            if main > 0 and per > 0:
+                return per // main, main
     except Exception:  # noqa: BLE001
         pass
     return configured, slots

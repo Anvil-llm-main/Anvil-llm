@@ -901,7 +901,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.9.2";
+    const label = data?.version ? `v${data.version}` : "v1.9.3";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2399,6 +2399,8 @@ function defaultServer() {
     ngramLookup: false,
     ngramCacheDir: "",
     engine: "llama.cpp",
+    secondSlot: false,
+    secondSlotSize: 2048,
     strataVision: "gpu",
     strataKv: "int8",
     strataLayerSplit: "",
@@ -2587,6 +2589,8 @@ function normalizeServer(raw, index = 0) {
     llamaDevice: ["auto", "cpu", "gpu", "cuda"].includes(String(raw?.llamaDevice ?? raw?.llama_device ?? "auto")) ? String(raw?.llamaDevice ?? raw?.llama_device ?? "auto") : "auto",
     idleMinutes: clampNumber(raw?.idleMinutes ?? raw?.idle_minutes, 0, 10080, 0, true),
     followAutotune: (raw?.followAutotune ?? raw?.follow_autotune) !== false,
+    secondSlot: Boolean(raw?.secondSlot ?? raw?.second_slot),
+    secondSlotSize: clampSecondSlotSize(raw?.secondSlotSize ?? raw?.second_slot_size),
     chatTemplateThinking: normalizeTemplateThinking(raw?.chatTemplateThinking ?? raw?.chat_template_thinking),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
@@ -2968,6 +2972,7 @@ const PRESET_FIELD_MAP = {
   strata_vram_reserve_mib: "strataVramReserve", strata_vram_reserve_later_mib: "strataVramReserveLater",
   strata_spec: "strataSpec", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
   qengine_small_vram: "qengineSmallVram",
+  second_slot: "secondSlot", second_slot_size: "secondSlotSize",
 };
 
 function presetFromServer(server) {
@@ -3022,6 +3027,8 @@ function presetFromServer(server) {
     llama_device: server.llamaDevice || "auto",
     idle_minutes: Number(server.idleMinutes) || 0,
     follow_autotune: server.followAutotune !== false,
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
     kind: serverKind(server),
   };
 }
@@ -5153,9 +5160,11 @@ function paintServerLiveStats(serverId, stats) {
       const pill = document.createElement("span");
       pill.className = `pill instance-slot-pill${slot.busy ? " is-busy" : ""}`;
       const number = Number.isInteger(slot.id) ? slot.id + 1 : index + 1;
-      pill.textContent = slotCount === 1
-        ? (slot.busy ? "Busy" : "Idle")
-        : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
+      pill.textContent = slot.second_slot
+        ? `Second slot · ${slot.busy ? "Busy" : "Idle"}`
+        : slotCount === 1
+          ? (slot.busy ? "Busy" : "Idle")
+          : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
       slotsWrap.append(pill);
     });
     list.append(makeLiveStat("slots", slotCount === 1 ? "Slot" : "Slots", "", "", slotsWrap));
@@ -5769,6 +5778,22 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <span>Thinking / Reasoning</span>
         </label>
         <p class="hint thinking-hint">On allows thinking. Set a token budget below, or leave it unlimited. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0. On with a budget passes --reasoning-budget N. Unlimited omits the flag." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <div class="second-slot-block field-full" id="instance-second-slot-block">
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-second-slot" />
+            <span>Enable second slot</span>
+          </label>
+          <label class="field field-full field-slider">
+            <span class="slider-label">
+              <span>Second slot size</span>
+              <output id="second-slot-readout" for="instance-second-slot-size">2,048</output>
+            </span>
+            <input type="range" id="instance-second-slot-size" min="1024" max="6144" step="256" value="2048" aria-label="Second slot size" />
+          </label>
+          <p class="hint" id="instance-second-slot-split">30K for chats, 2K for second slot</p>
+          <p class="hint">A small reserved slot that plugins can use for quick replies. Normal chats never use it. Needs a server restart.</p>
+          <p class="hint ctx-warning" id="instance-second-slot-warning" role="status" hidden></p>
+        </div>
         <div class="thinking-budget field-full" id="thinking-budget" hidden>
           <div class="thinking-budget-head">
             <span class="thinking-budget-title">Thinking budget</span>
@@ -6303,6 +6328,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   });
 
   bindContextControls(panel, server, { creating });
+  bindSecondSlotControls(panel, server, { creating });
   bindMoeControls(panel, server, { creating });
   bindClusterControls(panel, server, {
     save: () => {
@@ -6348,6 +6374,25 @@ function contextLimitFor(model, server) {
 
 function formatTokens(value) {
   return Math.round(Number(value) || 0).toLocaleString("en-GB");
+}
+
+function clampSecondSlotSize(value) {
+  const n = Math.round(Number(value));
+  const raw = Number.isFinite(n) ? n : 2048;
+  const stepped = 1024 + Math.round((raw - 1024) / 256) * 256;
+  return Math.max(1024, Math.min(6144, stepped));
+}
+
+function formatSlotShare(value) {
+  const n = Math.round(Number(value) || 0);
+  return n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : formatTokens(n);
+}
+
+function secondSlotVisible(server) {
+  if (serverKind(server) !== "llama") return false;
+  if ((server.engine || "llama.cpp") !== "llama.cpp") return false;
+  const caps = capabilitiesForServer(server);
+  return !(caps.includes("Embedding") && !caps.includes("Chat"));
 }
 
 /* f16 KV cache estimate; falls back to a generic 160 KB/token when the header lacks it. */
@@ -7015,6 +7060,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     updateSlider(context);
     persistServers();
     sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
   });
   context?.addEventListener("input", () => {
     server.context = Number(context.value) || server.context;
@@ -7025,6 +7071,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
       warning.textContent = text;
     }
     if (parallelHint && Number(server.parallelSlots) > 1) sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
     if (kvLine) {
       const bytes = estimateKvBytes(modelRecordFor(server), server.context, server);
       kvLine.textContent = bytes ? `KV cache ≈ ${formatGb(bytes / (1024 ** 3))} VRAM at ${formatTokens(server.context)} tokens.` : "";
@@ -7052,6 +7099,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     parallel.value = String(server.parallelSlots);
     persistServers();
     sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
     restartNote();
   });
   scaling?.addEventListener("change", () => {
@@ -7100,6 +7148,62 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     persistServers();
     restartNote();
   });
+}
+
+function bindSecondSlotControls(panel, server, { creating = false } = {}) {
+  const block = panel.querySelector("#instance-second-slot-block");
+  const box = panel.querySelector("#instance-second-slot");
+  const slider = panel.querySelector("#instance-second-slot-size");
+  const readout = panel.querySelector("#second-slot-readout");
+  const split = panel.querySelector("#instance-second-slot-split");
+  const warning = panel.querySelector("#instance-second-slot-warning");
+  if (!block || !box || !slider) return;
+
+  const restartNote = () => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status === "running" || status === "loading") showToast(`Restart ${server.name} to apply the second slot.`, "info", "", { notify: false });
+  };
+
+  const sync = () => {
+    server.secondSlotSize = clampSecondSlotSize(server.secondSlotSize);
+    const visible = secondSlotVisible(server);
+    block.hidden = !visible;
+    box.checked = Boolean(server.secondSlot);
+    slider.value = String(server.secondSlotSize);
+    slider.disabled = !server.secondSlot;
+    if (readout) readout.textContent = formatTokens(server.secondSlotSize);
+    const context = Number(server.context) || 0;
+    const chat = Math.max(0, context - server.secondSlotSize);
+    if (split) split.textContent = `${formatSlotShare(chat)} for chats, ${formatSlotShare(server.secondSlotSize)} for second slot`;
+    const tooSmall = Boolean(server.secondSlot) && context <= server.secondSlotSize;
+    if (warning) {
+      warning.hidden = !tooSmall;
+      warning.textContent = tooSmall
+        ? `This context is too small for a ${formatTokens(server.secondSlotSize)}-token second slot. Raise Context Size or lower the second slot size.`
+        : "";
+    }
+  };
+
+  box.addEventListener("change", () => {
+    server.secondSlot = box.checked;
+    persistServers();
+    sync();
+    restartNote();
+  });
+  slider.addEventListener("input", () => {
+    server.secondSlotSize = clampSecondSlotSize(slider.value);
+    slider.value = String(server.secondSlotSize);
+    if (readout) readout.textContent = formatTokens(server.secondSlotSize);
+    sync();
+  });
+  slider.addEventListener("change", () => {
+    persistServers();
+    restartNote();
+  });
+  panel.addEventListener("anvil:second-slot-sync", sync);
+  panel.addEventListener("anvil:context-sync", sync);
+  sync();
 }
 
 function beginRename(serverId) {
@@ -7890,6 +7994,8 @@ function serverStartPayload(server) {
     failover: featureAllowed("failover") && Boolean(server.failover),
     fallback_server_id: featureAllowed("failover") && server.failover ? server.fallbackServerId || "" : "",
     parallel: clampNumber(server.parallelSlots, 0, 64, 0, true),
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
     rope_scaling: ["none", "linear", "yarn"].includes(server.ropeScaling) ? server.ropeScaling : "",
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
@@ -7941,6 +8047,8 @@ function speedStartFields(server) {
     llama_device: server.llamaDevice || "auto",
     idle_minutes: clampNumber(server.idleMinutes, 0, 10080, 0, true),
     follow_autotune: server.followAutotune !== false,
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
   };
 }
 
@@ -8164,6 +8272,7 @@ function bindSpeedControls(panel, server) {
     server.engine = ["basalt", "strata", "qengine"].includes(engine.value) ? engine.value : "llama.cpp";
     persistServers();
     showBasalt();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
     renderCustomPresetChips(panel, server);
   });
   panel.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {

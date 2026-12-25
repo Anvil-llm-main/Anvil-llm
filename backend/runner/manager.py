@@ -148,6 +148,9 @@ class ServerStartBody(BaseModel):
     llama_device: str = Field(default="auto", max_length=12)
     idle_minutes: int = Field(default=0, ge=0, le=10080)
     follow_autotune: bool = True
+    # v1.9.3: reserved second slot for plugin quick replies (llama.cpp chat servers).
+    second_slot: bool = False
+    second_slot_size: int = Field(default=2048, ge=1024, le=6144)
 
 
     @field_validator("op_offload")
@@ -216,6 +219,13 @@ class ServerStartBody(BaseModel):
         if number == -1 or 1 <= number <= 131072:
             return number
         raise ValueError("thinking_budget must be -1 (unlimited) or an integer from 1 to 131072.")
+
+    @field_validator("second_slot_size", mode="before")
+    @classmethod
+    def _check_second_slot_size(cls, value: Any) -> int:
+        from backend.second_slot import clamp_size
+
+        return clamp_size(value if value not in (None, "") else 2048)
 
     @field_validator("spec_type")
     @classmethod
@@ -899,6 +909,8 @@ _RESTORE_CAMEL = {
     "llamaDevice": "llama_device",
     "idleMinutes": "idle_minutes",
     "followAutotune": "follow_autotune",
+    "secondSlot": "second_slot",
+    "secondSlotSize": "second_slot_size",
 }
 
 
@@ -1759,6 +1771,12 @@ async def test_server(server_id: str) -> dict:
             append_log("WARN", "test", label, "server test: /health did not answer")
             raise _http_error(502, "Server did not answer its health check.")
         try:
+            try:
+                from backend.second_slot import pin_main
+
+                body = await pin_main(runtime, body)
+            except Exception:  # noqa: BLE001
+                pass
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(f"{base}/v1/chat/completions", json=body, headers=headers)
         except httpx.HTTPError as exc:
@@ -1812,6 +1830,12 @@ async def proxy_chat(server_id: str, request: Request):
             from backend.runner.router import _direct_reply_response
 
             return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
+    try:
+        from backend.second_slot import pin_main
+
+        body = await pin_main(runtime, body)
+    except Exception:  # noqa: BLE001
+        pass
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

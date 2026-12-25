@@ -246,6 +246,12 @@ async def _relay(runtime, client, response, req=None):
             release_request(runtime, _kv_session.get())
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from backend.second_slot import release
+
+            release(runtime)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=None):
@@ -258,6 +264,19 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+    try:
+        from backend.second_slot import prepare_request
+
+        body = await prepare_request(runtime, body, path)
+    except HTTPException:
+        inflight.finish(req)
+        try:
+            from backend.second_slot import release
+
+            release(runtime)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     url = f"{_base_url(runtime)}{path}"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}
     headers.update(_headers_for(runtime))
@@ -268,6 +287,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             _bind_upstream(req, client, response)
         except HTTPException:
             inflight.finish(req)
+            try:
+                from backend.second_slot import release
+
+                release(runtime)
+            except Exception:  # noqa: BLE001
+                pass
             raise
         return _chat_tab_headers(StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream"))
 
@@ -315,6 +340,12 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
             from backend.kv_cache import release_request
 
             release_request(runtime, _kv_session.get())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from backend.second_slot import release
+
+            release(runtime)
         except Exception:  # noqa: BLE001
             pass
 
@@ -593,8 +624,10 @@ async def _route(request: Request, kind: str):
     if kind == "chat":
         try:
             from backend.kv_cache import restore_for_request
+            from backend.second_slot import is_second_request
 
-            body = await restore_for_request(runtime, body, _kv_session.get(), request)
+            if not is_second_request():
+                body = await restore_for_request(runtime, body, _kv_session.get(), request)
         except HTTPException:
             raise
         except Exception:  # noqa: BLE001
