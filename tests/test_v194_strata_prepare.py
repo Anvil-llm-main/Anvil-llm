@@ -150,3 +150,51 @@ def test_prepare_stops_when_plan_fails(tmp_path, monkeypatch):
     assert "Model not supported by Strata" in strata._PREPARE["error"]
     assert not (tmp_path / "strata-root" / "prepared").exists()
     assert sys.platform
+
+
+WARNING_IMPORT = {
+    "schema_version": 1,
+    "ok": False,
+    "plan": {
+        "metadata": {"architecture": "qwen4exp"},
+        "issues": ["unrecognized_or_unsupported_model_variant"],
+        "plain_issues": ["this is not a model size Strata knows"],
+    },
+}
+WARNING_LAUNCH = {
+    "schema_version": 1,
+    "ok": False,
+    "error": {"code": 5, "message": "These files cannot be used as they are (this is not a model size Strata knows)."},
+}
+
+
+def test_non_architecture_plan_problem_is_warning(tmp_path, monkeypatch):
+    models = _models(tmp_path, monkeypatch)
+    (models / "qwen4.gguf").write_bytes(b"GGUF")
+    binary = _fake_strata(tmp_path, WARNING_IMPORT, WARNING_LAUNCH)
+    monkeypatch.setattr(strata, "find_binary", lambda: binary)
+    plan = asyncio.run(strata.plan_model("qwen4.gguf", {}))
+    assert plan["ok"] is True
+    assert plan["unsupported"] is False
+    assert "this is not a model size Strata knows" in plan["warning"]
+
+
+def test_prepare_continues_after_plan_warning(tmp_path, monkeypatch):
+    models = _models(tmp_path, monkeypatch)
+    (models / "qwen4.gguf").write_bytes(b"GGUF")
+    binary = _fake_strata(tmp_path, WARNING_IMPORT, WARNING_LAUNCH)
+    monkeypatch.setattr(strata, "find_binary", lambda: binary)
+    monkeypatch.setattr(strata.install, "require_space", lambda *args, **kwargs: None)
+    launches = []
+
+    async def fake_run(cmd, job):
+        launches.append(list(cmd))
+
+    written = tmp_path / "strata-written.json"
+    written.write_text(json.dumps({"exe": "/opt/strata", "args": []}), encoding="utf-8")
+    monkeypatch.setattr(strata.install, "run_logged", fake_run)
+    monkeypatch.setattr(strata, "_find_written_config", lambda: written)
+    asyncio.run(strata._prepare("qwen4.gguf", {}))
+    assert strata._PREPARE["state"] == "done", strata._PREPARE
+    assert any(cmd[1] == "launch" and "--model-path" in cmd for cmd in launches)
+    assert (strata.prepared_dir(str(models / "qwen4.gguf")) / "run.json").is_file()

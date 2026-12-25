@@ -8337,7 +8337,8 @@ function bindSpeedControls(panel, server) {
       }
       const need = gb(plan.disk_needed_bytes) || "not reported by Strata";
       const free = gb(plan.disk_free_bytes) || "unknown";
-      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${free}.\n${plan.launch_plan || plan.import_plan || ""}`;
+      const warning = plan.warning ? `Warning: ${plan.warning}\n` : "";
+      const text = `${warning}${plan.note || ""}\nDisk needed: ${need}. Free: ${free}.\n${plan.launch_plan || plan.import_plan || ""}`;
       if (status) status.textContent = text.slice(0, 800);
       if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
       await api("/api/engines/strata/prepare", { method: "POST", body });
