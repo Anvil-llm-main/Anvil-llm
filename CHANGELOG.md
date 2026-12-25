@@ -2,6 +2,9 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.4
+- **Strata Prepare model:** Prepare model now finds the selected model when the server card sends a Library model id or a path relative to the models folder, so models such as Ornith-1.5-35B no longer fail with "Model path does not exist." A plan that fails shows Strata's real reason instead of the "about 26-27 GB for a Qwen4 GGUF" text, and a model Strata cannot use says "Model not supported by Strata" with its GGUF architecture. Free disk space is shown in GB, and the prepare status shows progress and any prepare error.
+
 ## v1.9.3
 - **Second slot:** llama.cpp chat servers can reserve one extra slot for plugin quick replies. Off by default. Size 1K to 6K, default 2K. Needs a restart. Plugins use `ctx.chat(..., second_slot=True)` and `await ctx.second_slot()`. Normal chats never use the reserved slot. If the build lacks `--kv-unified` / `--kv-unified-per-slot`, the server starts without it.
 
