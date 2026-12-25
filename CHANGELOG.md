@@ -2,7 +2,7 @@
 
 All notable changes to Anvil-LLM are documented here.
 
-## v1.9.1c
+## v1.9.2
 - **KV cache:** a chat that times out waiting for a free slot no longer clears slot ownership, so busy chats can still save. The waiter gets a clear timeout instead of running without a slot. Clear KV cache also removes orphaned Anvil cache files in the cache folder.
 - **Servers:** POST start with an empty body, including `{ }`, uses the saved start settings. Plugin stop saves the KV cache the same way as the Stop button. A plugin direct reply on `/api/servers/{id}/v1/chat/completions` streams when `stream` is true. The Chat tab notes shortened history after a model swap.
 - **Strata:** thinking budget is written as `reasoning_budget_tokens` when the engine is new enough. Stop, restart and start wait until the old Strata process tree, including child GPU processes, has left the GPU. The wait also covers a server known only from the saved record after Anvil itself restarted. The server card warns if a multi-GPU Strata server ends up on one GPU. The Vision option says when `strata-vision` is missing.
