@@ -240,7 +240,7 @@ def active_count() -> int:
 
 def busy_instances() -> set[str]:
     with _LOCK:
-        return {item.instance_id for item in _ACTIVE.values() if item.instance_id and not item.second_slot}
+        return {item.instance_id for item in _ACTIVE.values() if item.instance_id}
 
 
 def reset() -> None:

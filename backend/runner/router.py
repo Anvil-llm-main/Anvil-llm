@@ -268,7 +268,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         from backend.second_slot import prepare_request
 
         body = await prepare_request(runtime, body, path)
-    except HTTPException:
+    except BaseException:
         inflight.finish(req)
         try:
             from backend.second_slot import release
@@ -285,7 +285,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         try:
             client, response = await _open_stream(runtime, path, body)
             _bind_upstream(req, client, response)
-        except HTTPException:
+        except BaseException as exc:
             inflight.finish(req)
             try:
                 from backend.second_slot import release
@@ -293,6 +293,8 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
                 release(runtime)
             except Exception:  # noqa: BLE001
                 pass
+            if isinstance(exc, HTTPException):
+                raise
             raise
         return _chat_tab_headers(StreamingResponse(_relay_and_save(runtime, client, response, req), media_type=response.headers.get("content-type") or "text/event-stream"))
 
@@ -724,6 +726,12 @@ async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any],
             return
         if req is not None and getattr(req, "cancelled", False):
             return
+        try:
+            from backend.second_slot import pin_main
+
+            body = await pin_main(runtime, body)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             client, response = await _open_stream(runtime, path, body)
             _bind_upstream(req, client, response)

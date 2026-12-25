@@ -7177,11 +7177,14 @@ function bindSecondSlotControls(panel, server, { creating = false } = {}) {
     const chat = Math.max(0, context - server.secondSlotSize);
     if (split) split.textContent = `${formatSlotShare(chat)} for chats, ${formatSlotShare(server.secondSlotSize)} for second slot`;
     const tooSmall = Boolean(server.secondSlot) && context <= server.secondSlotSize;
+    const autoSlots = Boolean(server.secondSlot) && !(Number(server.parallelSlots) > 0);
     if (warning) {
-      warning.hidden = !tooSmall;
+      warning.hidden = !tooSmall && !autoSlots;
       warning.textContent = tooSmall
         ? `This context is too small for a ${formatTokens(server.secondSlotSize)}-token second slot. Raise Context Size or lower the second slot size.`
-        : "";
+        : autoSlots
+          ? "Parallel Slots is Auto, so with the second slot on this server uses 1 chat slot plus the second slot. Set Parallel Slots to 2 or more if you want more chat slots."
+          : "";
     }
   };
 

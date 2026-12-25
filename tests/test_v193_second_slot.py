@@ -233,3 +233,87 @@ def test_settings_and_preset_round_trip_including_old_database():
             saved = presets.clean_values({"second_slot": True, "second_slot_size": 2048, "context": 32768})
             assert saved["second_slot"] is True
             assert saved["second_slot_size"] == 2048
+
+
+def test_client_key_cannot_take_second_slot_and_fingerprint_off_matches_beta():
+    import hashlib
+    import json
+
+    from backend import inflight, kv_cache
+
+    runtime = _runtime(parallel=2, second_slot=True, second_slot_size=2048)
+    runtime.second_slot_active = True
+    runtime.second_slot_id = 2
+    runtime.second_slot_tokens = 2048
+    runtime.second_slot_main = 2
+
+    async def fake_slots(_runtime):
+        return [{"id": 0, "is_processing": False}, {"id": 1, "is_processing": False}, {"id": 2, "is_processing": False}]
+
+    async def run():
+        with mock.patch.object(second_slot, "_slots", fake_slots), mock.patch.object(
+            second_slot, "count_prompt_tokens", mock.AsyncMock(return_value=5)
+        ):
+            second_slot._RECENT_MAIN.clear()
+            first = await second_slot.prepare_request(
+                runtime, {"messages": [], "_anvil_second_slot": True, "second_slot": True}, "/chat/completions"
+            )
+            second = await second_slot.prepare_request(runtime, {"messages": []}, "/chat/completions")
+            assert first["id_slot"] in (0, 1) and second["id_slot"] in (0, 1)
+            assert first["id_slot"] != second["id_slot"]
+            assert "_anvil_second_slot" not in first and "second_slot" not in first
+            assert not second_slot._lock_for("s1").locked()
+
+    asyncio.run(run())
+
+    off = _runtime(parallel=1, second_slot=False, second_slot_size=2048)
+    cfg = off.config
+    model = Path(str(off.model))
+    beta_payload = {
+        "model": str(model), "build": "", "context": 32768,
+        "cache_k": cfg.get("cache_type_k_q8"), "cache_v": cfg.get("cache_type_v_q8"), "parallel": 1,
+    }
+    beta = hashlib.sha256(json.dumps(beta_payload, sort_keys=True, default=str).encode()).hexdigest()
+    assert kv_cache.fingerprint(off) == beta
+    runtime.config["second_slot_size"] = 2048
+    assert kv_cache.fingerprint(runtime) != beta
+
+    inflight.reset()
+    inflight.begin("/v1/chat/completions", runtime=runtime, second_slot=True)
+    assert "s1" in inflight.busy_instances()
+    inflight.reset()
+
+
+def test_cancelled_second_slot_request_frees_the_lock():
+    runtime = _runtime(second_slot=True)
+    runtime.second_slot_active = True
+    runtime.second_slot_id = 1
+    runtime.second_slot_tokens = 2048
+
+    async def run():
+        started = asyncio.Event()
+
+        async def slow_count(*_args, **_kwargs):
+            started.set()
+            await asyncio.sleep(10)
+            return 5
+
+        async def call():
+            token = second_slot.bind_request(True)
+            try:
+                await second_slot.prepare_request(runtime, {"messages": []}, "/chat/completions")
+            finally:
+                second_slot.reset_request(token)
+
+        with mock.patch.object(second_slot, "count_prompt_tokens", slow_count):
+            task = asyncio.create_task(call())
+            await started.wait()
+            assert second_slot._lock_for("s1").locked()
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        assert not second_slot._lock_for("s1").locked()
+
+    asyncio.run(run())

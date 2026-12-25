@@ -183,9 +183,15 @@ def fingerprint(runtime: Any) -> str:
         "cache_k": cfg.get("cache_type_k_q8"),
         "cache_v": cfg.get("cache_type_v_q8"),
         "parallel": cfg.get("parallel"),
-        "second_slot": cfg.get("second_slot"),
-        "second_slot_size": cfg.get("second_slot_size"),
     }
+    try:
+        from backend.second_slot import active as second_active
+
+        if second_active(runtime):
+            payload["second_slot"] = True
+            payload["second_slot_size"] = cfg.get("second_slot_size")
+    except Exception:  # noqa: BLE001
+        pass
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -601,16 +607,23 @@ async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, bas
     except Exception:  # noqa: BLE001
         pass
     try:
-        slots = (await client.get(f"{base}/slots", headers=headers)).json()
-        if isinstance(slots, list):
-            match = next((item for item in slots if isinstance(item, dict) and int(item.get("id") or 0) == int(slot_id)), None)
-            if match is not None:
-                used = int(match.get("n_past") or match.get("n_prompt_tokens") or 0)
-                if used <= 0:
-                    log.warning("KV cache save skipped for %s: slot is empty", session[:12])
-                    return
+        from backend.second_slot import active as second_active
+
+        second_on = second_active(runtime)
     except Exception:  # noqa: BLE001
-        pass
+        second_on = False
+    if second_on:
+        try:
+            slots = (await client.get(f"{base}/slots", headers=headers)).json()
+            if isinstance(slots, list):
+                match = next((item for item in slots if isinstance(item, dict) and int(item.get("id") or 0) == int(slot_id)), None)
+                if match is not None:
+                    used = int(match.get("n_past") or match.get("n_prompt_tokens") or 0)
+                    if used <= 0:
+                        log.warning("KV cache save skipped for %s: slot is empty", session[:12])
+                        return
+        except Exception:  # noqa: BLE001
+            pass
     if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
         log.warning("KV cache save skipped for %s: size cap reached", session[:12])
         return
