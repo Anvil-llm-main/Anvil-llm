@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from backend import __version__
@@ -43,6 +43,21 @@ SERVER_COLUMNS = (
     "id", "position", "name", "port", "model", "standby_model", "ctx_size", "gpu_layers", "threads",
     "temp", "extra_flags", "lan_bind", "enabled_capabilities", "desired_running", "card", "start_payload",
     "updated_at", "mmproj", "thinking_enabled", "preset",
+)
+
+# v1.8.1h: selective Backup & Restore categories. Missing / empty filter = every category.
+BACKUP_CATEGORIES = (
+    "backend",       # Backend / General settings
+    "media",         # Image / Media settings
+    "servers",       # Server configs
+    "presets",       # Custom presets
+    "storage",       # Model folders & storage mounts
+    "marketplace",   # Marketplace sources
+    "switching",     # Per-client switching defaults
+    "chat_history",  # Built-in Chat history for the signed-in user only
+)
+MEDIA_SETTING_PREFIXES = (
+    "media_", "image_", "engine_image", "tts_", "stt_", "voice_", "kokoro_", "piper_", "civitai",
 )
 
 
@@ -85,6 +100,34 @@ def is_sensitive_setting(key: str) -> bool:
     return bool(_SENSITIVE_PATTERN.search(key))
 
 
+def is_media_setting(key: str) -> bool:
+    low = str(key or "").strip().lower()
+    return any(low.startswith(prefix) for prefix in MEDIA_SETTING_PREFIXES)
+
+
+def parse_categories(value: Any) -> set[str] | None:
+    """Return selected category ids, or None when the caller wants every category."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        items = [part.strip().lower() for part in value.split(",") if part.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        items = [str(part).strip().lower() for part in value if str(part).strip()]
+    else:
+        raise ValueError("Backup categories must be a list or comma-separated string.")
+    if not items:
+        raise ValueError("Select at least one backup category.")
+    unknown = [item for item in items if item not in BACKUP_CATEGORIES]
+    if unknown:
+        label = "categories" if len(unknown) > 1 else "category"
+        raise ValueError(f"Unknown backup {label}: {', '.join(unknown)}.")
+    return set(items)
+
+
+def _want(categories: set[str] | None, name: str) -> bool:
+    return categories is None or name in categories
+
+
 def _rows(conn: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
     try:
         return [dict(row) for row in conn.execute(sql).fetchall()]
@@ -92,7 +135,8 @@ def _rows(conn: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
         return []
 
 
-def build_export() -> dict[str, Any]:
+def build_export(categories: Any = None, user: str = "local") -> dict[str, Any]:
+    selected = parse_categories(categories)
     from backend.servers_store import init_schema as init_servers
     from backend.storage.mounts import init_schema as init_mounts, public_mount
 
@@ -122,6 +166,11 @@ def build_export() -> dict[str, Any]:
             continue
         if key in LOCAL_ONLY_SETTING_KEYS:
             continue
+        media = is_media_setting(key)
+        if media and not _want(selected, "media"):
+            continue
+        if not media and not _want(selected, "backend"):
+            continue
         settings[key] = row["value"]
     for item in servers:
         for key in ("enabled_capabilities", "card", "start_payload"):
@@ -129,21 +178,13 @@ def build_export() -> dict[str, Any]:
                 item[key] = json.loads(item.get(key) or "{}")
             except ValueError:
                 item[key] = {}
-    return {
+    payload: dict[str, Any] = {
         "format": BACKUP_FORMAT,
         "schema_version": BACKUP_SCHEMA_VERSION,
         "app": "Anvil-LLM",
         "app_version": __version__,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "settings": settings,
-        "folders": [{"path": row["path"], "recursive": bool(row["recursive"])} for row in folders],
-        "servers": servers,
-        "marketplace_sources": sources,
-        "mounts": [public_mount(row) for row in mounts],
-        "custom_presets": [
-            {"name": row["name"], "description": row["description"], "values": json.loads(row["values_json"] or "{}")} for row in presets
-        ],
-        "switch_client_defaults": client_defaults,
+        "categories": sorted(selected) if selected is not None else list(BACKUP_CATEGORIES),
         "excluded": {
             "settings": sorted(excluded),
             "note": (
@@ -153,11 +194,36 @@ def build_export() -> dict[str, Any]:
             ),
         },
     }
+    if _want(selected, "backend") or _want(selected, "media"):
+        payload["settings"] = settings
+    if _want(selected, "storage"):
+        payload["folders"] = [{"path": row["path"], "recursive": bool(row["recursive"])} for row in folders]
+        payload["mounts"] = [public_mount(row) for row in mounts]
+    if _want(selected, "servers"):
+        payload["servers"] = servers
+    if _want(selected, "marketplace"):
+        payload["marketplace_sources"] = sources
+    if _want(selected, "presets"):
+        payload["custom_presets"] = [
+            {"name": row["name"], "description": row["description"], "values": json.loads(row["values_json"] or "{}")} for row in presets
+        ]
+    if _want(selected, "switching"):
+        payload["switch_client_defaults"] = client_defaults
+    if _want(selected, "chat_history"):
+        from backend.chat_history import load_for
+
+        payload["chat_history"] = {"user": user, "history": load_for(user)}
+    return payload
 
 
 @router.get("/export")
-def export_backup() -> JSONResponse:
-    payload = build_export()
+def export_backup(request: Request, categories: str | None = Query(default=None)) -> JSONResponse:
+    try:
+        from backend.session_key import request_user
+
+        payload = build_export(categories, user=request_user(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     stamp = time.strftime("%Y%m%d-%H%M%S")
     return JSONResponse(
         payload,
@@ -195,27 +261,34 @@ def _dump(value: Any) -> str:
     return json.dumps(value if value is not None else {})
 
 
-def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
+def restore_backup(data: dict[str, Any], categories: Any = None) -> dict[str, Any]:
     from backend.servers_store import init_schema as init_servers
     from backend.storage.mounts import init_schema as init_mounts, restore_mount_rows
 
     validate_backup(data)
+    selected = parse_categories(categories if categories is not None else data.get("restore_categories"))
     snapshot = snapshot_db("pre-restore")
     counts = {"settings": 0, "folders": 0, "servers": 0, "marketplace_sources": 0, "mounts": 0}
     with config.connect() as conn:
         config._init_schema(conn)
         init_servers(conn)
         init_mounts(conn)
-        for key, value in (data.get("settings") or {}).items():
-            key = str(key)[:120]
-            if is_sensitive_setting(key) or key in LOCAL_ONLY_SETTING_KEYS:
-                continue
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, str(value)[:4096]),
-            )
-            counts["settings"] += 1
-        if "folders" in data:
+        if _want(selected, "backend") or _want(selected, "media"):
+            for key, value in (data.get("settings") or {}).items():
+                key = str(key)[:120]
+                if is_sensitive_setting(key) or key in LOCAL_ONLY_SETTING_KEYS:
+                    continue
+                media = is_media_setting(key)
+                if media and not _want(selected, "media"):
+                    continue
+                if not media and not _want(selected, "backend"):
+                    continue
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, str(value)[:4096]),
+                )
+                counts["settings"] += 1
+        if _want(selected, "storage") and "folders" in data:
             folders = config.normalize_folders(data.get("folders"))
             conn.execute("DELETE FROM folders")
             conn.executemany(
@@ -223,7 +296,7 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
                 [(item["path"], 1 if item["recursive"] else 0) for item in folders],
             )
             counts["folders"] = len(folders)
-        if "servers" in data:
+        if _want(selected, "servers") and "servers" in data:
             conn.execute("DELETE FROM server_configs")
             for index, item in enumerate(data.get("servers") or []):
                 row = {col: item.get(col) for col in SERVER_COLUMNS}
@@ -252,7 +325,7 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
                 "INSERT INTO settings (key, value) VALUES ('servers_localstorage_migrated', 'true') "
                 "ON CONFLICT(key) DO UPDATE SET value = 'true'"
             )
-        if "marketplace_sources" in data:
+        if _want(selected, "marketplace") and "marketplace_sources" in data:
             conn.execute("DELETE FROM marketplace_sources")
             for item in data.get("marketplace_sources") or []:
                 if not isinstance(item, dict) or not item.get("id") or not item.get("url"):
@@ -263,9 +336,15 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
                      1 if item.get("enabled", True) else 0, str(item.get("created_at") or "")),
                 )
                 counts["marketplace_sources"] += 1
-        if "mounts" in data:
+        if _want(selected, "storage") and "mounts" in data:
             counts["mounts"] = restore_mount_rows(conn, data.get("mounts") or [])
-    counts.update(_restore_stage4(data))
+    counts.update(_restore_stage4(data, selected))
+    if _want(selected, "chat_history") and isinstance(data.get("chat_history"), dict):
+        from backend.chat_history import save_for
+
+        history = data["chat_history"].get("history") if isinstance(data["chat_history"].get("history"), dict) else data["chat_history"]
+        # Restore writes only the signed-in user's row. The exported user name is a label.
+        save_for(str(data.get("_restore_user") or "local"), history if isinstance(history, dict) else {}, force=True)
     return {
         "ok": True,
         "restored": counts,
@@ -275,12 +354,12 @@ def restore_backup(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _restore_stage4(data: dict[str, Any]) -> dict[str, int]:
+def _restore_stage4(data: dict[str, Any], categories: set[str] | None = None) -> dict[str, int]:
     """v1.5.3a: custom presets + client defaults (validated through their own modules)."""
     from backend import presets, switching
 
     counts = {"custom_presets": 0, "switch_client_defaults": 0}
-    if "custom_presets" in data:
+    if _want(categories, "presets") and "custom_presets" in data:
         with config.connect() as conn:
             presets._ensure(conn)
             conn.execute("DELETE FROM custom_presets")
@@ -291,7 +370,7 @@ def _restore_stage4(data: dict[str, Any]) -> dict[str, int]:
                 counts["custom_presets"] += 1
             except Exception:  # noqa: BLE001
                 continue
-    if "switch_client_defaults" in data:
+    if _want(categories, "switching") and "switch_client_defaults" in data:
         with config.connect() as conn:
             switching.init_schema(conn)
             conn.execute("DELETE FROM switch_client_defaults")
@@ -316,10 +395,18 @@ async def restore_endpoint(request: Request) -> dict:
         data = json.loads(raw.decode("utf-8") or "null")
     except (UnicodeDecodeError, ValueError):
         raise HTTPException(status_code=400, detail="Backup file is not valid JSON.") from None
+    categories = None
     if isinstance(data, dict) and isinstance(data.get("backup"), dict):
+        categories = data.get("restore_categories") or data.get("categories")
         data = data["backup"]
+    elif isinstance(data, dict):
+        categories = data.get("restore_categories")
     try:
-        return restore_backup(data)
+        from backend.session_key import request_user
+
+        if isinstance(data, dict):
+            data = {**data, "_restore_user": request_user(request)}
+        return restore_backup(data, categories=categories)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

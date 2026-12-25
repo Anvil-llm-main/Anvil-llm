@@ -99,6 +99,16 @@ def record(instance_id: str, prompt_tokens: int = 0, completion_tokens: int = 0,
                 pass
             if kind == "chat":
                 stamp = time.time() if now is None else now
+                label = (str(client or "").strip() or "unknown")[:64]
+                try:
+                    limit = int(__import__("backend.config", fromlist=["get_setting"]).get_setting("usage_client_limit", "200") or 200)
+                except (TypeError, ValueError):
+                    limit = 200
+                limit = max(10, min(5000, limit))
+                known = conn.execute("SELECT 1 FROM usage_clients WHERE client = ? LIMIT 1", (label,)).fetchone()
+                distinct = conn.execute("SELECT COUNT(DISTINCT client) FROM usage_clients").fetchone()[0]
+                if not known and int(distinct or 0) >= limit:
+                    label = "other"
                 conn.execute(
                     """INSERT INTO usage_clients (client, model, requests, prompt_tokens, completion_tokens, first_at, last_at)
                        VALUES (?, ?, 1, ?, ?, ?, ?)
@@ -107,7 +117,7 @@ def record(instance_id: str, prompt_tokens: int = 0, completion_tokens: int = 0,
                          prompt_tokens = prompt_tokens + excluded.prompt_tokens,
                          completion_tokens = completion_tokens + excluded.completion_tokens,
                          last_at = excluded.last_at""",
-                    ((str(client or "").strip() or "unknown")[:64], name, prompt, completion, stamp, stamp),
+                    (label, name, prompt, completion, stamp, stamp),
                 )
     except Exception:  # noqa: BLE001
         pass
@@ -155,6 +165,16 @@ def summary(days: int = 30, *, detailed: bool) -> dict[str, Any]:
     payload["per_day"] = [{"day": day, **_sum(items)} for day, items in sorted(per_day.items(), reverse=True)]
     payload["per_model"] = sorted(
         ({"model": model, "kinds": sorted({r["kind"] for r in items}), **_sum(items)} for model, items in per_model.items()),
+        key=lambda item: item["total_tokens"], reverse=True,
+    )
+    grouped: dict[str, dict[str, int]] = {}
+    for row in clients():
+        item = grouped.setdefault(row["client"], {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0})
+        item["requests"] += int(row["requests"])
+        item["prompt_tokens"] += int(row["prompt_tokens"])
+        item["completion_tokens"] += int(row["completion_tokens"])
+    payload["per_client"] = sorted(
+        ({"client": name, **vals, "total_tokens": vals["prompt_tokens"] + vals["completion_tokens"]} for name, vals in grouped.items()),
         key=lambda item: item["total_tokens"], reverse=True,
     )
     return payload

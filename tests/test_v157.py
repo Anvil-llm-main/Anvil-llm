@@ -246,7 +246,7 @@ def test_image_header_dimensions_and_fit():
     webp = b"RIFF" + b"\0" * 4 + b"WEBPVP8X" + b"\0" * 8 + (1023).to_bytes(3, "little") + (767).to_bytes(3, "little")
     assert images.dimensions(webp) == (1024, 768)
     assert images.fit_size(640, 480) == (640, 512)
-    assert images.fit_size(4000, 3000) == (2048, 1536)
+    assert images.fit_size(4000, 3000) == (1024, 768)
     assert images.image_flag("auto", "/m/Qwen-Image-Edit-2509-Q4.gguf") == "--ref-image"
     assert images.image_flag("auto", "/m/sd_xl.safetensors") == "--init-img"
     with pytest.raises(Exception):
@@ -264,7 +264,7 @@ def test_img2img_test_box_passes_init_img_and_strength(monkeypatch):
         assert argv[argv.index("-W") + 1] == "640" and argv[argv.index("-H") + 1] == "512"
         # an explicit size wins
         data = env.client.post("/api/engines/image/test", json={"prompt": "x", "init_image": src, "size": "256x256", "steps": 1}).json()
-        assert data["size"] == "256x256" and data["strength"] == 0.75
+        assert data["size"] == "256x256" and data["strength"] == 0.45
         bad = env.client.post("/api/engines/image/test", json={"prompt": "x", "init_image": base64.b64encode(b"hello").decode(), "steps": 1})
         assert bad.status_code == 400
 
@@ -277,7 +277,9 @@ def test_v1_images_edits_multipart_and_json(monkeypatch):
             data={"prompt": "make it snowy", "strength": "0.6", "n": "1", "steps": "3"},
         )
         assert resp.status_code == 200, resp.text
-        assert set(resp.json()) == {"created", "data"}
+        payload = resp.json()
+        assert {"created", "data"} <= set(payload)
+        assert payload["revised_prompt"] == "make it snowy" and payload["strength"] == 0.6
         argv = env.calls()[-1]
         assert argv[argv.index("--init-img") + 1].endswith("init.jpeg") and argv[argv.index("--strength") + 1] == "0.6"
         assert argv[argv.index("--steps") + 1] == "3"

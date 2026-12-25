@@ -84,6 +84,12 @@ def _forget_cached_checks(changed: list[str]) -> None:
             cache = anvil._read_cache()
             cache.pop("anvil", None)
             anvil._write_cache(cache)
+            try:
+                from backend.plugins import catalog
+
+                catalog.invalidate()
+            except Exception:  # noqa: BLE001
+                pass
         if "llama" in changed:
             from backend.updater import core
 

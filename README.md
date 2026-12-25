@@ -7,12 +7,15 @@
     <a href="INSTALL.md">Install guide</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="docs/MEDIA.md">Media guide</a> ·
-    <a href="docs/Anvil-LLM-User-Manual-v1.8.1.pdf">User Manual (PDF)</a> ·
-    <a href="docs/Anvil-LLM-Plugins-Guide.pdf">Plugins Guide (PDF)</a>
+    <a href="docs/Anvil-LLM-User-Manual-v1.9.pdf">User Manual (PDF)</a> ·
+    <a href="docs/Anvil-LLM-Plugins-Guide.pdf">Plugins Guide (PDF)</a> ·
+    <a href="docs/Anvil-LLM-Plugin-Developer-Guide.pdf">Plugin Developer Guide (PDF)</a>
   </p>
 </div>
 
 Anvil-LLM is a web dashboard for running and managing local `llama.cpp` / `llama-server` inference on your own hardware. It brings server control, live telemetry, a model library and downloads, a unified OpenAI-compatible `/v1` API, image and speech engines, cluster (RPC) workers, sign-in, self-update and plugins together in one place.
+
+v1.9 can also run Basalt, Strata and QEngine where the host and model fit. Strata and QEngine support is new. Strata needs a supported MoE family, a Prepare model step, and an NVIDIA GPU for the published CUDA engines. QEngine needs compute capability 8.6 or newer and its own checkpoint layout. Neither engine is a general GGUF runner. Lower-bit quants can be less reliable at tool calling.
 
 ## Quick start
 
@@ -47,12 +50,12 @@ See **[INSTALL.md](INSTALL.md)** for what the installer sets up, first-run steps
 - **Image, speech and embeddings:** image generation with stable-diffusion.cpp (including image servers, img2img, LoRAs and Flux / Qwen-Image component downloads), speech-to-text with whisper.cpp, text-to-speech with Piper or Kokoro, and embedding models.
 - **Plugins and tools:** install signed plugins from the catalogue or from a zip, manage them from the Plugins page, and connect MCP servers so their tools are offered to models through the `/v1` API.
 - **Cluster Control (Pro):** run one Anvil-LLM as a master and add Linux or Windows machines as workers that lend their CPU/GPU over llama.cpp RPC, with worker telemetry, automatic handling of workers that drop out, and workers that can host their own models.
-- **Updates:** in-app updates and rollback for Anvil-LLM and the llama.cpp core, with Stable and Beta channels, and running servers stay up across dashboard updates.
+- **Updates:** in-app updates and rollback for Anvil-LLM, the llama.cpp core, and each installed Strata, QEngine or Basalt engine. Check for Updates looks up GitHub releases for installed engines only. An engine update keeps the previous version for Roll back, and it is refused while a server using that engine is running. Scheduled engine updates are off by default.
 - **Security and admin:** sign-in, optional HTTPS, backup and restore, a First-Run Setup Wizard and Factory Reset.
 
 ### Free and Pro
 
-Free covers one llama server on one GPU. Pro (a licence key, checked offline) adds more servers, standby models, failover, multi-GPU placement, dynamic switching and Cluster Control.
+Free covers one server on one GPU. Pro (a licence key, checked offline) adds more servers, standby models, failover, multi-GPU placement, dynamic switching and Cluster Control. Engine choice itself is not a Pro feature.
 
 ## Requirements
 
@@ -83,11 +86,13 @@ When Anvil-LLM runs as a systemd service it installs its drop-ins at startup if 
 
 Run one Anvil-LLM as the **master** and add other machines as **workers** that lend their CPU/GPU over llama.cpp RPC. The master needs a Pro licence (1 Pro key = 1 master, unlimited workers); workers are free and need no key. On Free the Cluster tab shows a "Pro feature" notice.
 
+Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet.
+
 **Add a worker**
 
 1. On the master open the **Cluster** tab. There is a **Linux command** and a **Windows command**.
 2. **Linux (Debian/Ubuntu):** press **Copy command** and paste it on the worker as a user with sudo. It looks like:
-   `curl -fsSL -k https://<master>/cluster/anvil-worker.sh | sudo bash -s -- --master https://<master> --token anvj_… --insecure`
+   Copy the command from the Cluster tab. It downloads the installer, checks its SHA-256, and passes `--fingerprint` so the worker verifies the master's certificate.
    It installs Python if needed, joins the master, downloads the same llama.cpp build as the master, starts `rpc-server` (port 50052) and installs the `anvil-worker` systemd service.
 3. **Windows 11:** press **Copy command** next to **Windows PowerShell** and paste it in PowerShell, or use the **Windows Command Prompt** command in cmd.exe, or download `anvil-worker.bat` from the Cluster tab and double-click it. It asks for the master address and join token if they were not already in the command, installs a portable Python if needed, downloads the official llama.cpp Windows **CUDA 12** `rpc-server` plus its cudart zip, prompts to add Windows Firewall rules for ports 50052 and 50070, and starts the worker in the background for this session. It then asks whether to start the worker automatically at logon (scheduled task `Anvil-Worker`, default No); change that later with menu option 6 or `anvil-worker autostart on|off|status`. Files live in `%USERPROFILE%\Anvil-Worker` (the folder that command downloads into). Older installs used `%LOCALAPPDATA%\Anvil-Worker`.
 4. The worker appears in the Cluster tab within ~10 seconds, with its CPU, RAM and GPU (nvidia-smi). To use it, open a server's settings → **Cluster**, tick the worker(s) and start (or restart) the server.

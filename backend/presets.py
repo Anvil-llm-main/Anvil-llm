@@ -37,6 +37,12 @@ ALLOWED_KEYS = {
     "moe_cache_cpu_share": (float, -1.0, 1.0),
     # v1.8.0c: -1 unlimited, or a positive token budget. 0 is rejected below.
     "thinking_budget": (int, -1, 131072),
+    "strata_vram_reserve_mib": (int, 0, 65536),
+    "strata_vram_reserve_later_mib": (int, 0, 65536),
+    "qengine_max_seqs": (int, 1, 64),
+    "qengine_kv_bits": (int, 4, 8),
+    "qengine_metrics_port": (int, 0, 65535),
+    "second_slot_size": (int, 1024, 6144),
 }
 STR_KEYS = {
     "gpu_assignment": re.compile(r"^(auto|split|all|\d{1,2}(,\d{1,2}){0,15})$"),
@@ -52,7 +58,12 @@ STR_KEYS = {
     "rope_scaling": re.compile(r"^(none|linear|yarn)$"),
     "chat_template": re.compile(r"^[\w.:/\-]{1,160}$"),
     "chat_template_thinking": re.compile(r"^(auto|on|off)$"),
-    "engine": re.compile(r"^(llama\.cpp|basalt)$"),
+    "engine": re.compile(r"^(llama\.cpp|basalt|strata|qengine)$"),
+    "strata_vision": re.compile(r"^(off|cpu|gpu|no|yes)$"),
+    "strata_kv": re.compile(r"^(fp16|int8|fp8|k8v4|q4_0)$"),
+    "strata_layer_split": re.compile(r"^[0-9,.\- ]{0,64}$"),
+    "strata_spec": re.compile(r"^(none|mtp|drafting|spec:[0-9]{1,2})$"),
+    "qengine_small_vram": re.compile(r"^(auto|on|off)$"),
     "override_tensor": re.compile(r"^[^\s]{0,512}$"),
     "spec_draft_model": re.compile(r"^[A-Za-z0-9_./:\\+\- ]{0,4096}$"),
     "ngram_cache_dir": re.compile(r"^[A-Za-z0-9_./:\\+\- ]{0,4096}$"),
@@ -60,7 +71,7 @@ STR_KEYS = {
 }
 BOOL_KEYS = {
     "thinking", "lan_bind", "cpu_moe", "cache_type_k_q8", "cache_type_v_q8",
-    "ngram_lookup", "follow_autotune", "rpc_auto_rejoin",
+    "ngram_lookup", "follow_autotune", "rpc_auto_rejoin", "second_slot",
 }
 
 

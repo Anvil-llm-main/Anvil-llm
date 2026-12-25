@@ -50,6 +50,20 @@ if [[ $USE_HTTPS -eq 1 ]]; then
 fi
 apt-get install -y -qq "${PKGS[@]}"
 
+# Best-effort NVIDIA CUDA toolkit (nvcc) so stable-diffusion.cpp can be built with CUDA.
+if command -v nvcc >/dev/null 2>&1; then
+  echo "==> nvcc already present; skipping nvidia-cuda-toolkit"
+elif command -v nvidia-smi >/dev/null 2>&1 || lspci 2>/dev/null | grep -qi nvidia; then
+  echo "==> NVIDIA GPU detected; attempting best-effort install of nvidia-cuda-toolkit"
+  if apt-get install -y -qq nvidia-cuda-toolkit; then
+    echo "==> installed nvidia-cuda-toolkit"
+  else
+    echo "Note: nvidia-cuda-toolkit install failed or is unavailable (non-fatal)."
+  fi
+else
+  echo "==> no NVIDIA GPU detected; skipping nvidia-cuda-toolkit"
+fi
+
 # Best-effort bubblewrap + Ubuntu AppArmor userns profile (for Programmatic Tool Calling).
 # A missing package must not fail the install.
 if apt-get install -y -qq bubblewrap >/dev/null 2>&1; then
@@ -222,6 +236,6 @@ if [[ $USE_HTTPS -eq 1 ]]; then
 else
   echo " Open: http://$HOST_IP:8080"
 fi
-echo " Service: sudo systemctl status llm-dash"
-echo " Logs:    sudo journalctl -u llm-dash -f"
+echo " Anvil-LLM service: sudo systemctl status llm-dash"
+echo " Anvil-LLM logs:    sudo journalctl -u llm-dash -f"
 echo "============================================"

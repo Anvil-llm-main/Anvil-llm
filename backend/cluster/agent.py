@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import html
 import json
 import os
@@ -230,15 +231,80 @@ class MasterError(Exception):
         self.payload = payload
 
 
+def _normalize_fingerprint(value: str) -> str:
+    return "".join(ch for ch in str(value or "").upper() if ch in "0123456789ABCDEF")
+
+
+def _peer_fingerprint(host: str, port: int, timeout: float = 10.0) -> str:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        with ctx.wrap_socket(sock, server_hostname=host) as wrapped:
+            der = wrapped.getpeercert(binary_form=True) or b""
+    return hashlib.sha256(der).hexdigest().upper()
+
+
+def _assert_master_fingerprint(cfg: dict) -> None:
+    expected = _normalize_fingerprint(cfg.get("fingerprint") or "")
+    if not expected:
+        return
+    parsed = urllib.parse.urlparse(str(cfg.get("master") or ""))
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    got = _peer_fingerprint(host, port)
+    if got != expected:
+        raise MasterError(0, "master certificate fingerprint did not match; refusing to join")
+
+
 def _ssl_context(cfg: dict):
-    if cfg.get("ca_file"):
+    if cfg.get("ca_file") and not cfg.get("fingerprint"):
         return ssl.create_default_context(cafile=cfg["ca_file"])
+    if cfg.get("fingerprint"):
+        # Pin the certificate on this connection. Hostname / IP need not match,
+        # because workers join by LAN IP or Tailscale name.
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
     if cfg.get("insecure"):
+        # Already-joined workers from before fingerprint pinning keep working.
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
     return ssl.create_default_context()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    fingerprint = ""
+
+    def connect(self):
+        super().connect()
+        expected = _normalize_fingerprint(self.fingerprint)
+        if not expected:
+            return
+        der = self.sock.getpeercert(binary_form=True) or b""
+        got = hashlib.sha256(der).hexdigest().upper()
+        if got != expected:
+            self.close()
+            raise ssl.SSLError("master certificate fingerprint did not match")
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, fingerprint: str, context):
+        super().__init__(context=context)
+        self.fingerprint = fingerprint
+
+    def https_open(self, req):
+        fingerprint = self.fingerprint
+
+        def _conn(host, **kwargs):
+            conn = _PinnedHTTPSConnection(host, context=self._context, **kwargs)
+            conn.fingerprint = fingerprint
+            return conn
+
+        return self.do_open(_conn, req)
 
 
 def master_request(cfg: dict, method: str, path: str, body: dict | None = None, *, auth: bool = True, timeout: float = 10.0) -> dict:
@@ -250,10 +316,19 @@ def master_request(cfg: dict, method: str, path: str, body: dict | None = None, 
         headers["Authorization"] = f"Bearer {cfg.get('secret') or ''}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     kwargs = {"timeout": timeout}
+    opener = None
     if url.startswith("https://"):
-        kwargs["context"] = _ssl_context(cfg)
+        ctx = _ssl_context(cfg)
+        kwargs["context"] = ctx
+        if cfg.get("fingerprint"):
+            opener = urllib.request.build_opener(_PinnedHTTPSHandler(str(cfg.get("fingerprint") or ""), ctx))
     try:
-        with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (master URL is user-chosen)
+        if opener is not None:
+            kwargs.pop("context", None)
+            opened = opener.open(request, timeout=timeout)
+        else:
+            opened = urllib.request.urlopen(request, **kwargs)  # noqa: S310 (master URL is user-chosen)
+        with opened as response:
             raw = response.read()
             return json.loads(raw.decode() or "{}")
     except urllib.error.HTTPError as exc:
@@ -1388,6 +1463,35 @@ def normalize_model_path(value: str) -> Path:
     return Path(text).expanduser()
 
 
+_SPLIT_GGUF_RE = re.compile(r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE)
+
+
+def _missing_split_parts_message(path: Path) -> str | None:
+    """Self-contained split-GGUF check so workers do not import the backend package."""
+    match = _SPLIT_GGUF_RE.fullmatch(path.name)
+    if not match:
+        return None
+    prefix, total = match.group("prefix"), int(match.group("total"))
+    if total < 2:
+        return None
+    missing = []
+    for index in range(1, total + 1):
+        candidate = path.parent / f"{prefix}-{index:05d}-of-{total:05d}.gguf"
+        if not candidate.is_file():
+            missing.append(index)
+    if not missing:
+        return None
+    if len(missing) == 1:
+        which = f"part {missing[0]} of {total}"
+    else:
+        which = "parts " + ", ".join(str(i) for i in missing) + f" of {total}"
+    first = f"{prefix}-00001-of-{total:05d}.gguf"
+    return (
+        f"This model is incomplete ({which}). "
+        f"Put every part in the same folder as {first} before starting a server."
+    )
+
+
 def validate_gguf(path: Path) -> Path:
     if not str(path):
         raise ValueError("A model file path is required")
@@ -1397,14 +1501,9 @@ def validate_gguf(path: Path) -> Path:
         raise ValueError(f"Not a file: {path}")
     if path.suffix.lower() != ".gguf":
         raise ValueError("The model must be a .gguf file")
-    try:
-        from backend.models.shards import missing_parts_message
-
-        missing = missing_parts_message(path)
-        if missing:
-            raise ValueError(missing)
-    except ImportError:
-        pass
+    missing = _missing_split_parts_message(path)
+    if missing:
+        raise ValueError(missing)
     try:
         return path.resolve()
     except OSError:
@@ -2084,9 +2183,18 @@ class Agent:
                     headers["Range"] = f"bytes={offset}-"
                 request = urllib.request.Request(url, headers=headers)
                 kwargs = {"timeout": 60}
+                opener = None
                 if url.startswith("https://"):
-                    kwargs["context"] = _ssl_context(self.cfg)
-                with urllib.request.urlopen(request, **kwargs) as response:  # noqa: S310 (the master's URL)
+                    ctx = _ssl_context(self.cfg)
+                    kwargs["context"] = ctx
+                    if self.cfg.get("fingerprint"):
+                        opener = urllib.request.build_opener(_PinnedHTTPSHandler(str(self.cfg.get("fingerprint") or ""), ctx))
+                if opener is not None:
+                    kwargs.pop("context", None)
+                    opened = opener.open(request, timeout=60)
+                else:
+                    opened = urllib.request.urlopen(request, **kwargs)  # noqa: S310 (the master's URL)
+                with opened as response:
                     if offset and getattr(response, "status", 200) != 206:
                         offset = 0
                     with open(part, "ab" if offset else "wb") as out:
@@ -2958,15 +3066,22 @@ def cmd_join(args, say=print) -> int:
     if not master or not token:
         say("A master address and join token are both needed.")
         return 2
-    insecure = bool(args.insecure or cfg.get("insecure"))
-    if interactive and master.startswith("https://") and not args.insecure and not cfg.get("ca_file"):
-        insecure = ask("The master uses a self-signed certificate. Trust it? (y/n)", "y").lower().startswith("y")
+    fingerprint = str(getattr(args, "fingerprint", "") or cfg.get("fingerprint") or "").strip()
+    already_joined = bool(cfg.get("worker_id") and cfg.get("secret"))
+    insecure = bool((args.insecure or cfg.get("insecure")) and already_joined and not fingerprint)
+    if master.startswith("https://") and not fingerprint and not (args.ca_file or cfg.get("ca_file")) and interactive and not insecure:
+        typed = ask("Master certificate SHA-256 fingerprint (Cluster tab, blank for a publicly trusted certificate)", "").strip()
+        if typed:
+            fingerprint = typed
     name = args.name or (ask("Name for this worker", cfg.get("name") or socket.gethostname()) if interactive else cfg.get("name") or socket.gethostname())
     rpc_port = int(args.rpc_port or cfg.get("rpc_port") or DEFAULT_RPC_PORT)
     agent_port = int(args.agent_port or cfg.get("agent_port") or DEFAULT_AGENT_PORT)
     backend = (args.backend or cfg.get("backend") or default_backend()).lower()
     running_before = _worker_running_now(cfg)
     cfg.update({"master": master, "insecure": insecure, "name": name, "rpc_port": rpc_port, "agent_port": agent_port, "backend": backend})
+    if fingerprint:
+        cfg["fingerprint"] = fingerprint
+        cfg["insecure"] = False
     if args.ca_file:
         cfg["ca_file"] = args.ca_file
     host = args.host or cfg.get("host") or local_ip_towards(master)
@@ -3925,7 +4040,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rpc-port", type=int, default=0)
     parser.add_argument("--agent-port", type=int, default=0)
     parser.add_argument("--backend", default="", choices=["", "cpu", "vulkan", "cuda"])
-    parser.add_argument("--insecure", action="store_true", help="trust the master's self-signed HTTPS certificate")
+    parser.add_argument("--insecure", action="store_true", help="legacy: refused for HTTPS joins; use --fingerprint")
+    parser.add_argument("--fingerprint", default="", help="SHA-256 fingerprint of the master's TLS certificate")
     parser.add_argument("--ca-file", default="")
     parser.add_argument("--skip-llama", action="store_true", help="do not download llama.cpp")
     parser.add_argument("--autostart", action="store_true", help="setup: start the worker automatically at logon (scheduled task on Windows, systemd on Linux)")

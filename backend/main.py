@@ -112,6 +112,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 async def lifespan(_app: FastAPI):
     ensure_layout()
     cleanup_stale_uploads()
+    try:
+        from backend.licensing import store as licence_store
+
+        licence_store.ever_licensed()
+    except Exception:  # noqa: BLE001
+        pass
     await start_collector()
     restore_task = None
     try:
@@ -322,6 +328,11 @@ from backend.engines.router import router as engines_router
 app.include_router(backup_router)
 app.include_router(storage_router)
 app.include_router(setup_router)
+from backend.runner.strata import router as strata_router  # noqa: E402
+from backend.runner.qengine import router as qengine_router  # noqa: E402
+
+app.include_router(strata_router)
+app.include_router(qengine_router)
 app.include_router(engines_router)
 # v1.5.3a: dynamic model switching, SSL/TLS and custom presets.
 from backend.switching import router as switching_router
@@ -343,8 +354,19 @@ async def _invalid_inference_key(request, exc):
     return unauthorized_response()
 
 
+app.include_router(  # v1.8.1i: same OpenAI routes, skip before_chat plugins
+    unified_router,
+    prefix="/v1/raw",
+    generate_unique_id_function=lambda route: f"raw_{route.name}_{'_'.join(sorted(m.lower() for m in (route.methods or [])))}",
+)
 app.include_router(unified_router, prefix="/v1")
+from backend.agent_paths import AgentPathMiddleware, remember_reserved  # noqa: E402
+
+app.add_middleware(AgentPathMiddleware)
 app.include_router(dashboard_chat_router)
+from backend.chat_history import router as chat_history_router  # noqa: E402
+
+app.include_router(chat_history_router)
 
 # --- RUNNER WIRING (keep for real llama-server; emulator is an optional plugin) ---
 from backend.runner.manager import router as runner_router
@@ -382,11 +404,20 @@ app.include_router(basalt_router)
 from backend.token_usage import router as token_usage_router  # noqa: E402
 
 app.include_router(token_usage_router)
+from backend.kv_cache import router as kv_cache_router  # noqa: E402
+
+app.include_router(kv_cache_router)
+from backend.temp_history import router as temp_history_router  # noqa: E402
+
+app.include_router(temp_history_router)
 from backend.user_keys import router as user_keys_router  # noqa: E402
 from backend.runner.autotune import router as autotune_router  # noqa: E402
 
 app.include_router(user_keys_router)
 app.include_router(autotune_router)
+from backend.newsletter import router as newsletter_router  # noqa: E402
+
+app.include_router(newsletter_router)
 
 
 class SettingsUpdate(BaseModel):
@@ -403,6 +434,11 @@ class SettingsUpdate(BaseModel):
     radar_predownload_enabled: bool | None = None
     download_connections: int | None = None
     nonstream_timeout_seconds: int | None = None
+    preset_start_timeout_seconds: int | None = None
+    before_chat_timeout_seconds: int | None = None
+    strata_gpu_release_wait_seconds: int | None = None
+    trusted_proxies: str | None = None
+    primary_server_id: str | None = None
 
 
 @app.get("/api/license")
@@ -644,6 +680,33 @@ def plugins_guide(download: str = "") -> FileResponse:
     )
 
 
+_PLUGIN_DEV_GUIDE_NAME = "Anvil-LLM-Plugin-Developer-Guide.pdf"
+
+
+def _plugin_developer_guide() -> Path | None:
+    """docs/Anvil-LLM-Plugin-Developer-Guide.pdf, only when it sits directly in docs/."""
+    docs = (Path(__file__).resolve().parent.parent / "docs").resolve()
+    path = (docs / _PLUGIN_DEV_GUIDE_NAME).resolve()
+    if path.parent != docs or not path.is_file():
+        return None
+    return path
+
+
+@app.get("/plugin-developer-guide.pdf", include_in_schema=False)
+def plugin_developer_guide(download: str = "") -> FileResponse:
+    """Bundled plugin developer guide. Public, same as the Plugins Guide."""
+    path = _plugin_developer_guide()
+    if path is None:
+        raise HTTPException(status_code=404, detail="Plugin developer guide not found.")
+    save = download.strip().lower() in {"1", "true", "yes", "on"}
+    disposition = "attachment" if save else "inline"
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{_PLUGIN_DEV_GUIDE_NAME}"'},
+    )
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 @app.get("/favicon.svg", include_in_schema=False)
 def favicon() -> FileResponse:
@@ -663,6 +726,9 @@ def login_page(request: Request) -> Response:
 @app.get("/licenses")
 def licenses(request: Request) -> Response:
     return _html_page("licenses.html", request)
+
+
+remember_reserved(app)
 
 
 def run() -> None:

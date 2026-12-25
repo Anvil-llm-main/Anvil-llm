@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from backend.plugins import autoupdate, catalog, firewall, install, tools
+from backend.plugins import autoupdate, catalog, firewall, install, manifest as mf, tools
 from backend.plugins.manager import deps_dir, get_manager
 
 router = APIRouter(prefix="/api/plugin-manager", tags=["plugins"])
@@ -201,6 +201,16 @@ async def read_catalog(refresh: bool = Query(default=False)) -> dict:
         return await catalog.catalogue(force=refresh)
     except RuntimeError as exc:
         return {"repo": catalog.repo(), "plugins": [], "error": str(exc)}
+
+
+@router.get("/catalog/{plugin_id}/changes")
+async def read_plugin_changes(plugin_id: str) -> dict:
+    if not mf.ID_RE.match(plugin_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid plugin id.")
+    try:
+        return await catalog.plugin_changes(plugin_id)
+    except RuntimeError as exc:
+        return {"id": plugin_id, "available": False, "summary": "", "changes": [], "error": str(exc)}
 
 
 class RepoBody(BaseModel):

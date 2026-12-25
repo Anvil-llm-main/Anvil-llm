@@ -60,6 +60,12 @@ async def _sweep() -> None:
             _LAST[runtime.id] = now
             continue
         if now - seen >= minutes * 60:
+            try:
+                from backend.kv_cache import save_runtime
+
+                await save_runtime(runtime)
+            except Exception:  # noqa: BLE001
+                pass
             await stop_runtime(runtime.id, user=False)
             _mark_unloaded(runtime.id)
 

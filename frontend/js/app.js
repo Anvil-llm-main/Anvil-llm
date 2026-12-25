@@ -2,8 +2,9 @@ import { initMarketplace, refreshMarketplace } from "./marketplace.js";
 import { initLoraMarket } from "./lora_market.js";
 import { closeNotifications, initNotifications, pushNotification, refreshNotifications } from "./notifications.js";
 import { canCopyToLocal, initCopyLocal, openCopyLocalModal } from "./copy_local.js";
-import { handleUnauthorized, initAuth } from "./auth.js";
+import { closeUserMenu, handleUnauthorized, initAuth } from "./auth.js";
 import { applyOverview, checkAllUpdates, initStage3 } from "./stage3.js";
+import { openTelemetryHistory } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
@@ -218,6 +219,7 @@ function applyLicense(payload) {
     licence: payload.licence || null,
     badge: payload.badge || (payload.tier === "pro" ? "PRO" : "FREE"),
     notice: payload.notice || null,
+    ever_licensed: Boolean(payload.ever_licensed),
   };
   document.documentElement.dataset.tier = license.tier;
   const badge = document.getElementById("tier-badge");
@@ -382,7 +384,29 @@ function applySettings(payload) {
   refreshSupervisionUi();
 }
 
+async function refreshKvCacheUi() {
+  try {
+    const st = await api("/api/kv-cache");
+    setSwitch("toggle-kv-cache", Boolean(st.enabled));
+    const dir = document.getElementById("kv-cache-dir");
+    if (dir && document.activeElement !== dir) dir.value = st.dir || "";
+    const files = document.getElementById("kv-cache-max-files");
+    if (files && document.activeElement !== files) files.value = String(st.max_files || 32);
+    const mb = document.getElementById("kv-cache-max-mb");
+    if (mb && document.activeElement !== mb) mb.value = String(st.max_mb || 2048);
+    const idle = document.getElementById("kv-cache-idle");
+    if (idle && document.activeElement !== idle) idle.value = String(st.idle_seconds || 8);
+    const slotWait = document.getElementById("kv-cache-slot-wait");
+    if (slotWait && document.activeElement !== slotWait) slotWait.value = String(st.slot_wait_seconds || 120);
+    const space = document.getElementById("kv-cache-space");
+    if (space) space.textContent = `${Math.round((st.bytes || 0) / 1024)} KiB used. ${st.skipped || ""}`;
+  } catch {
+    /* settings card may load before sign-in */
+  }
+}
+
 function refreshSupervisionUi() {
+  refreshKvCacheUi();
   setSwitch("toggle-auto-restore", appSettings.auto_restore_enabled !== false);
   setSwitch("toggle-auto-restart", appSettings.auto_restart_enabled !== false);
   setSwitch("toggle-radar-predownload", appSettings.radar_predownload_enabled !== false);
@@ -391,6 +415,12 @@ function refreshSupervisionUi() {
   if (max) max.disabled = appSettings.auto_restart_enabled === false;
   const nonstream = document.getElementById("nonstream-timeout");
   if (nonstream && document.activeElement !== nonstream) nonstream.value = String(Number(appSettings.nonstream_timeout_seconds) || 600);
+  const presetTimeout = document.getElementById("preset-start-timeout");
+  if (presetTimeout && document.activeElement !== presetTimeout) presetTimeout.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
+  const beforeChatTimeout = document.getElementById("before-chat-timeout");
+  if (beforeChatTimeout && document.activeElement !== beforeChatTimeout) beforeChatTimeout.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+  const strataGpuWait = document.getElementById("strata-gpu-release-wait");
+  if (strataGpuWait && document.activeElement !== strataGpuWait) strataGpuWait.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
   const conns = document.getElementById("market-connections");
   if (conns && document.activeElement !== conns) {
     const value = String(Math.max(1, Math.min(16, Number(appSettings.download_connections) || 8)));
@@ -531,6 +561,36 @@ function renderLicencePanel() {
   }
   const hwid = document.getElementById("licence-hwid");
   if (hwid) hwid.textContent = lic.machine_code || "unavailable";
+  const transfers = document.getElementById("licence-transfers");
+  if (transfers) {
+    const label = lic.trial ? "" : (lic.transfers_label || "");
+    transfers.hidden = !label;
+    transfers.textContent = label;
+  }
+  const buy = document.getElementById("licence-buy");
+  const fullPro = isPro() && !lic.trial && lic.state === "active";
+  if (buy) {
+    const code = encodeURIComponent(lic.machine_code || "");
+    buy.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+    buy.hidden = fullPro;
+  }
+  const trial = document.getElementById("licence-trial");
+  const trialCode = encodeURIComponent(lic.machine_code || "");
+  if (trial) {
+    trial.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    trial.hidden = Boolean(license.ever_licensed);
+  }
+  document.querySelectorAll(".pro-trial-link").forEach((link) => {
+    link.href = `https://anvil-llm.com/#trial&hwid=${trialCode}`;
+    link.hidden = Boolean(license.ever_licensed);
+  });
+  document.querySelectorAll(".pro-trial-sep").forEach((sep) => {
+    sep.hidden = Boolean(license.ever_licensed);
+  });
+  document.querySelectorAll(".pro-buy-link").forEach((link) => {
+    const code = encodeURIComponent(lic.machine_code || "");
+    link.href = `https://anvil-llm.com/#buy&hwid=${code}`;
+  });
   document.getElementById("licence-remove")?.toggleAttribute("hidden", !lic.has_key);
   document.getElementById("licence-deregister")?.toggleAttribute("hidden", !lic.has_key);
   const dereg = document.getElementById("licence-dereg");
@@ -601,14 +661,69 @@ function bindLicencePanel() {
       showToast(error.message || "Could not remove the key.");
     }
   });
+  bindNewsletter();
   document.getElementById("licence-deregister")?.addEventListener("click", async () => {
-    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). You'll get a deregistration code to send to the seller for a new key. You can't use this key here again afterwards.")) return;
+    if (!window.confirm("Deregister this machine?\n\nThis removes your licence from this machine and drops it to Free (nothing is deleted). Paste the code on the transfer page. You can't use this key here again afterwards.")) return;
     try {
       const data = await api("/api/license/deregister", { method: "POST", body: JSON.stringify({ confirm: true }) });
       applyLicense(data);
-      showToast("Machine deregistered. Send the code to the seller.");
+      showToast("Machine deregistered. Paste the code on the transfer page.");
     } catch (error) {
       showToast(error.message || "Could not deregister.");
+    }
+  });
+}
+
+function newsletterBox() {
+  return document.getElementById("newsletter-box");
+}
+
+function setNewsletterStatus(text, kind) {
+  const el = document.getElementById("newsletter-status");
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || "";
+  el.dataset.kind = kind || "";
+}
+
+async function maybeShowNewsletter() {
+  try {
+    const data = await api("/api/newsletter");
+    const box = newsletterBox();
+    if (box) box.hidden = !data.show;
+  } catch {
+    /* offline dashboard: ignore */
+  }
+}
+
+function bindNewsletter() {
+  maybeShowNewsletter();
+  document.getElementById("newsletter-dismiss")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/dismiss", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = true;
+  });
+  document.getElementById("newsletter-reopen")?.addEventListener("click", async () => {
+    try {
+      await api("/api/newsletter/reopen", { method: "POST", body: "{}" });
+    } catch { /* ignore */ }
+    const box = newsletterBox();
+    if (box) box.hidden = false;
+    setNewsletterStatus("", "");
+  });
+  document.getElementById("newsletter-signup")?.addEventListener("click", async () => {
+    const email = (document.getElementById("newsletter-email")?.value || "").trim();
+    if (!email) {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
+      return;
+    }
+    try {
+      const data = await api("/api/newsletter/subscribe", { method: "POST", body: JSON.stringify({ email }) });
+      setNewsletterStatus(data.message || "Check your inbox and click the link to confirm.", "ok");
+    } catch {
+      setNewsletterStatus("That didn't go through. Please try again.", "error");
     }
   });
 }
@@ -786,7 +901,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.8.1";
+    const label = data?.version ? `v${data.version}` : "v1.9.3";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1679,6 +1794,19 @@ function renderLibraryTable() {
     pills.classList.add("library-pills");
     if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
     pills.append(makeLocationPill(model));
+    (model.engines || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = engineName;
+      pills.append(tag);
+    });
+    (model.engines_uncertain || []).forEach((engineName) => {
+      const tag = document.createElement("span");
+      tag.className = "pill";
+      tag.textContent = `${engineName}?`;
+      tag.title = (model.engine_notes || []).join(" ");
+      pills.append(tag);
+    });
     if (isDiffusionModel(model)) {
       const diffusionPill = document.createElement("span");
       diffusionPill.className = "pill diffusion-pill";
@@ -2271,6 +2399,17 @@ function defaultServer() {
     ngramLookup: false,
     ngramCacheDir: "",
     engine: "llama.cpp",
+    secondSlot: false,
+    secondSlotSize: 2048,
+    strataVision: "gpu",
+    strataKv: "int8",
+    strataLayerSplit: "",
+    strataVramReserve: 700,
+    strataVramReserveLater: 700,
+    strataSpec: "mtp",
+    qengineMaxSeqs: 4,
+    qengineKvBits: 8,
+    qengineSmallVram: "auto",
     chatTemplate: "builtin",
     chatTemplateThinking: "auto",
     cacheTypeK: false,
@@ -2429,7 +2568,16 @@ function normalizeServer(raw, index = 0) {
     overrideTensor: normalizeOverrideTensor(raw?.overrideTensor ?? raw?.override_tensor),
     ngramLookup: Boolean(raw?.ngramLookup ?? raw?.ngram_lookup),
     ngramCacheDir: String(raw?.ngramCacheDir ?? raw?.ngram_cache_dir ?? "").slice(0, 4096),
-    engine: String(raw?.engine ?? "") === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(String(raw?.engine ?? "")) ? String(raw.engine) : "llama.cpp",
+    strataVision: ["off", "cpu", "gpu"].includes(String(raw?.strataVision ?? raw?.strata_vision ?? "")) ? String(raw?.strataVision ?? raw?.strata_vision) : "gpu",
+    strataKv: String(raw?.strataKv ?? raw?.strata_kv ?? "int8"),
+    strataLayerSplit: String(raw?.strataLayerSplit ?? raw?.strata_layer_split ?? ""),
+    strataVramReserve: clampNumber(raw?.strataVramReserve ?? raw?.strata_vram_reserve_mib, 0, 65536, 700, true),
+    strataVramReserveLater: clampNumber(raw?.strataVramReserveLater ?? raw?.strata_vram_reserve_later_mib, 0, 65536, 700, true),
+    strataSpec: String(raw?.strataSpec ?? raw?.strata_spec ?? "mtp"),
+    qengineMaxSeqs: clampNumber(raw?.qengineMaxSeqs ?? raw?.qengine_max_seqs, 1, 64, 4, true),
+    qengineKvBits: clampNumber(raw?.qengineKvBits ?? raw?.qengine_kv_bits, 4, 8, 8, true),
+    qengineSmallVram: ["auto", "on", "off"].includes(String(raw?.qengineSmallVram ?? raw?.qengine_small_vram ?? "")) ? String(raw?.qengineSmallVram ?? raw?.qengine_small_vram) : "auto",
     chatTemplate: normalizeChatTemplate(raw?.chatTemplate ?? raw?.chat_template),
     cacheTypeK: Boolean(raw?.cacheTypeK ?? raw?.cache_type_k_q8),
     cacheTypeV: Boolean(raw?.cacheTypeV ?? raw?.cache_type_v_q8),
@@ -2441,6 +2589,8 @@ function normalizeServer(raw, index = 0) {
     llamaDevice: ["auto", "cpu", "gpu", "cuda"].includes(String(raw?.llamaDevice ?? raw?.llama_device ?? "auto")) ? String(raw?.llamaDevice ?? raw?.llama_device ?? "auto") : "auto",
     idleMinutes: clampNumber(raw?.idleMinutes ?? raw?.idle_minutes, 0, 10080, 0, true),
     followAutotune: (raw?.followAutotune ?? raw?.follow_autotune) !== false,
+    secondSlot: Boolean(raw?.secondSlot ?? raw?.second_slot),
+    secondSlotSize: clampSecondSlotSize(raw?.secondSlotSize ?? raw?.second_slot_size),
     chatTemplateThinking: normalizeTemplateThinking(raw?.chatTemplateThinking ?? raw?.chat_template_thinking),
     rpcWorkers: (Array.isArray(raw?.rpcWorkers ?? raw?.rpc_workers) ? (raw?.rpcWorkers ?? raw?.rpc_workers) : []).map(String).filter((id) => /^[A-Za-z0-9_.-]{1,40}$/.test(id)).slice(0, 32),
     rpcPolicy: (raw?.rpcPolicy ?? raw?.rpc_policy) === "fail" ? "fail" : "skip",
@@ -2818,6 +2968,11 @@ const PRESET_FIELD_MAP = {
   spec_draft_n_max: "specN", spec_draft_gpu_layers: "specLayers", cache_reuse: "cacheReuse",
   llama_device: "llamaDevice", idle_minutes: "idleMinutes", follow_autotune: "followAutotune",
   kind: "kind",
+  strata_vision: "strataVision", strata_kv: "strataKv", strata_layer_split: "strataLayerSplit",
+  strata_vram_reserve_mib: "strataVramReserve", strata_vram_reserve_later_mib: "strataVramReserveLater",
+  strata_spec: "strataSpec", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
+  qengine_small_vram: "qengineSmallVram",
+  second_slot: "secondSlot", second_slot_size: "secondSlotSize",
 };
 
 function presetFromServer(server) {
@@ -2853,6 +3008,15 @@ function presetFromServer(server) {
     chat_template: server.chatTemplate || "builtin",
     chat_template_thinking: server.chatTemplateThinking || "auto",
     engine: server.engine || "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -2863,6 +3027,8 @@ function presetFromServer(server) {
     llama_device: server.llamaDevice || "auto",
     idle_minutes: Number(server.idleMinutes) || 0,
     follow_autotune: server.followAutotune !== false,
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
     kind: serverKind(server),
   };
 }
@@ -2873,8 +3039,13 @@ function applyCustomPreset(server, preset, panel) {
     const field = PRESET_FIELD_MAP[key];
     if (!field) return;
     if (key === "model" && value) {
-      const match = libraryModels.find((model) => model.path === value || model.id === value);
-      server.model = match?.id || value;
+      const match = libraryModels.find((model) => model.path === value || model.id === value || model.name === value);
+      if (match) server.model = match.id;
+      return;
+    }
+    if (key === "model_name" && value && !preset.values?.model) {
+      const match = libraryModels.find((model) => model.name === value || model.id === value || model.path === value);
+      if (match) server.model = match.id;
       return;
     }
     server[field] = value;
@@ -2898,6 +3069,8 @@ function applyCustomPreset(server, preset, panel) {
   const thinkingBox = root.querySelector("#instance-thinking");
   if (thinkingBox && !thinkingBox.disabled) thinkingBox.checked = server.thinking !== false;
   thinkingBox?.dispatchEvent(new CustomEvent("anvil:thinking-sync", { bubbles: true }));
+  const modelSelect = root.querySelector("#instance-model");
+  if (modelSelect) fillModelSelect(modelSelect, server.model, undefined, { kind: serverKind(server) });
   root.querySelectorAll("[data-preset], [data-custom-preset]").forEach((chip) => {
     const active = chip.dataset.customPreset ? server.preset === `custom:${chip.dataset.customPreset}` : false;
     chip.classList.toggle("is-active", active);
@@ -2911,6 +3084,9 @@ function renderCustomPresetChips(panel, server) {
   if (!wrap) return;
   wrap.replaceChildren();
   customPresets.forEach((preset) => {
+    const presetEngine = String(preset.values?.engine || "llama.cpp");
+    const serverEngine = server.engine || "llama.cpp";
+    if (presetEngine !== serverEngine) return;
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "chip preset-chip preset-chip--custom";
@@ -3302,23 +3478,276 @@ function aggregateTelemetryGpus(gpus) {
   };
 }
 
-// v1.6.2j: compact temperature line under the Telemetry subtitle (host GPUs, CPU sensors, plugin sensors).
-function renderTelemetryTemps(snapshot) {
-  const line = document.getElementById("telemetry-temps");
-  if (!line) return;
-  const temps = (snapshot?.temps || []).filter((t) => t && t.label && t.temp_c != null && Number.isFinite(Number(t.temp_c)));
-  line.replaceChildren();
-  line.hidden = temps.length === 0;
+const TEMP_SENSOR_COLORS = ["#d97736", "#4c9be8", "#6bbf73", "#c76ad6", "#e0c15a", "#e07a7a", "#7ad0c8", "#b0a0e8"];
+let tempHistoryRangeHours = 72;
+let tempHistoryCache = null;
+const tempSensorColors = new Map();
+
+function tempColorFor(label) {
+  if (!tempSensorColors.has(label)) {
+    tempSensorColors.set(label, TEMP_SENSOR_COLORS[tempSensorColors.size % TEMP_SENSOR_COLORS.length]);
+  }
+  return tempSensorColors.get(label);
+}
+
+function tempReadings(snapshot) {
+  return (snapshot?.temps || []).filter((t) => t && t.label && t.temp_c != null && Number.isFinite(Number(t.temp_c)));
+}
+
+function paintTempSpans(target, temps, { units = true } = {}) {
+  target.replaceChildren();
   temps.forEach((t, i) => {
-    if (i) line.append(document.createTextNode(" · "));
+    if (i) target.append(document.createTextNode(" · "));
     const value = Number(t.temp_c);
     const warn = Number.isFinite(Number(t.warn_c)) && t.warn_c != null ? Number(t.warn_c) : 70;
     const crit = Number.isFinite(Number(t.crit_c)) && t.crit_c != null ? Number(t.crit_c) : 85;
     const span = document.createElement("span");
     span.className = `temp-value ${value >= crit ? "is-hot" : value >= warn ? "is-warm" : "is-ok"}`;
-    span.textContent = `${t.label} ${Math.round(value)}°C`;
-    line.append(span);
+    span.append(document.createTextNode(`${t.label} ${Math.round(value)}`));
+    if (units) {
+      const unit = document.createElement("span");
+      unit.className = "temp-unit";
+      unit.textContent = "°C";
+      span.append(unit);
+    } else {
+      span.append(document.createTextNode("°C"));
+    }
+    target.append(span);
   });
+}
+
+function fitTopbarTemps(pill, items, temps) {
+  paintTempSpans(items, temps);
+  pill.hidden = temps.length === 0;
+  if (pill.hidden) return;
+  const center = document.getElementById("topbar-center");
+  if (!center) return;
+  let keep = temps.length;
+  while (keep > 1 && (items.scrollWidth > items.clientWidth + 1 || pill.scrollWidth > center.clientWidth)) {
+    keep -= 1;
+    paintTempSpans(items, temps.slice(0, keep));
+  }
+  if (temps.length && pill.scrollWidth > center.clientWidth) {
+    pill.hidden = true;
+  }
+}
+
+// v1.6.2j: compact temperature line under the Telemetry subtitle (host GPUs, CPU sensors, plugin sensors).
+function renderTelemetryTemps(snapshot) {
+  const line = document.getElementById("telemetry-temps");
+  const temps = tempReadings(snapshot);
+  const desktop = window.matchMedia("(min-width: 769px)").matches;
+  const pill = document.getElementById("topbar-temps");
+  const items = document.getElementById("topbar-temps-items");
+  if (pill && items) {
+    fitTopbarTemps(pill, items, temps);
+    const worst = temps.reduce((acc, t) => {
+      const value = Number(t.temp_c);
+      const warn = Number.isFinite(Number(t.warn_c)) && t.warn_c != null ? Number(t.warn_c) : 70;
+      const crit = Number.isFinite(Number(t.crit_c)) && t.crit_c != null ? Number(t.crit_c) : 85;
+      if (value >= crit) return "is-hot";
+      if (value >= warn && acc !== "is-hot") return "is-warm";
+      return acc;
+    }, "is-active");
+    const dot = document.getElementById("topbar-temps-dot");
+    if (dot) dot.className = `telemetry-plugin-dot ${worst === "is-hot" ? "is-warn" : "is-active"}`;
+  }
+  if (!line) return;
+  const showCard = !desktop || Boolean(pill?.hidden);
+  line.replaceChildren();
+  line.hidden = !showCard || temps.length === 0;
+  if (!line.hidden) paintTempSpans(line, temps, { units: false });
+  const fans = (snapshot?.temps || []).map((t) => Number(t.fan_percent)).filter((n) => Number.isFinite(n));
+  if (!line.hidden && fans.length) {
+    line.append(document.createTextNode(` · Fan ${Math.round(fans.reduce((a, b) => a + b, 0) / fans.length)}%`));
+  }
+  line.onclick = () => openTempHistory();
+  line.onkeydown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openTempHistory();
+    }
+  };
+}
+
+function renderTopbarSpeeds(snapshot) {
+  const pill = document.getElementById("topbar-speed");
+  if (!pill) return;
+  const tp = snapshot?.throughput || {};
+  const liveTg = Number(tp.tokens_per_sec) || 0;
+  const livePp = Number(tp.prompt_tokens_per_sec) || 0;
+  const tg = liveTg > 0 ? liveTg : Number(tp.last_tokens_per_sec) || 0;
+  const pp = livePp > 0 ? livePp : Number(tp.last_prompt_tokens_per_sec) || 0;
+  const tgEl = document.getElementById("topbar-tg-val");
+  const ppEl = document.getElementById("topbar-pp-val");
+  if (tgEl) tgEl.textContent = formatTps(tg);
+  if (ppEl) ppEl.textContent = formatTps(pp);
+  const idle = liveTg <= 0 && livePp <= 0;
+  pill.classList.toggle("is-idle", idle);
+  const dot = document.getElementById("topbar-speed-dot");
+  if (dot) dot.className = `telemetry-plugin-dot ${idle ? "" : "is-active"}`;
+}
+
+async function openTempHistory() {
+  const modal = document.getElementById("temp-history-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  document.getElementById("temp-history-close")?.focus();
+  try {
+    const data = await api("/api/temps/history");
+    showTempHistorySettings(data);
+    drawTempHistory(data);
+  } catch (error) {
+    const note = document.getElementById("temp-history-note");
+    if (note) note.textContent = error.message || "Could not load temperature history.";
+  }
+}
+
+function showTempHistorySettings(data) {
+  const interval = document.getElementById("temp-history-interval");
+  const hours = document.getElementById("temp-history-hours");
+  const title = document.getElementById("temp-history-title");
+  if (interval && data.interval_s) interval.value = data.interval_s;
+  if (hours && data.hours) hours.value = data.hours;
+  if (title && data.hours) title.textContent = "Temperature History";
+}
+
+function drawTempHistory(data) {
+  tempHistoryCache = data;
+  const svg = document.getElementById("temp-history-chart");
+  const toggles = document.getElementById("temp-history-toggles");
+  if (!svg || !toggles) return;
+  const series = data.series || {};
+  const labels = Object.keys(series);
+  labels.forEach((label) => tempColorFor(label));
+  const sensors = labels.join("|");
+  if (toggles.dataset.sensors !== sensors) {
+    toggles.replaceChildren();
+    labels.forEach((label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-ghost btn-compact";
+      btn.dataset.sensor = label;
+      const swatch = document.createElement("span");
+      swatch.className = "temp-sensor-swatch";
+      swatch.style.background = tempColorFor(label);
+      btn.append(swatch, document.createTextNode(label));
+      btn.setAttribute("aria-pressed", "true");
+      btn.addEventListener("click", () => {
+        const on = btn.getAttribute("aria-pressed") === "true";
+        btn.setAttribute("aria-pressed", on ? "false" : "true");
+        btn.classList.toggle("is-off", on);
+        drawTempHistory(tempHistoryCache || data);
+      });
+      toggles.append(btn);
+    });
+    toggles.dataset.sensors = sensors;
+  }
+  const enabled = new Set([...toggles.querySelectorAll("button")].filter((btn) => btn.getAttribute("aria-pressed") === "true").map((btn) => btn.dataset.sensor));
+  const maxT = Date.now() / 1000;
+  const cutoff = maxT - tempHistoryRangeHours * 3600;
+  const width = 640;
+  const height = 240;
+  const pad = { l: 44, r: 12, t: 16, b: 28 };
+  const w = width - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+  const visible = [];
+  labels.forEach((label) => {
+    (series[label] || []).forEach((point) => {
+      if (Number(point.at) >= cutoff) visible.push(point);
+    });
+  });
+  const minT = cutoff;
+  const values = visible.map((p) => Number(p.temp_c)).filter((n) => Number.isFinite(n));
+  let yMin = values.length ? Math.min(...values) : 20;
+  let yMax = values.length ? Math.max(...values) : 80;
+  yMin = Math.max(0, Math.floor((yMin - 4) / 5) * 5);
+  yMax = Math.ceil((yMax + 4) / 5) * 5;
+  if (yMax - yMin < 10) yMax = yMin + 10;
+  const ns = "http://www.w3.org/2000/svg";
+  svg.replaceChildren();
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  for (let i = 0; i <= 4; i += 1) {
+    const y = pad.t + (h * i) / 4;
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", pad.l);
+    line.setAttribute("x2", width - pad.r);
+    line.setAttribute("y1", y);
+    line.setAttribute("y2", y);
+    line.setAttribute("class", "history-grid");
+    svg.append(line);
+    const label = document.createElementNS(ns, "text");
+    label.setAttribute("x", pad.l - 6);
+    label.setAttribute("y", y + 4);
+    label.setAttribute("text-anchor", "end");
+    label.setAttribute("class", "history-axis");
+    label.textContent = `${Math.round(yMax - ((yMax - yMin) * i) / 4)}°C`;
+    svg.append(label);
+  }
+  for (let i = 0; i <= 4; i += 1) {
+    const x = pad.l + (w * i) / 4;
+    const tick = document.createElementNS(ns, "text");
+    tick.setAttribute("x", x);
+    tick.setAttribute("y", height - 8);
+    tick.setAttribute("text-anchor", i === 0 ? "start" : i === 4 ? "end" : "middle");
+    tick.setAttribute("class", "history-axis");
+    const at = minT + ((maxT - minT) * i) / 4;
+    const stamp = new Date(at * 1000);
+    tick.textContent = tempHistoryRangeHours > 24
+      ? stamp.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })
+      : stamp.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+    svg.append(tick);
+  }
+  const gap = Number(data.gap_seconds) || 180;
+  const hoverPoints = [];
+  labels.forEach((label) => {
+    if (!enabled.has(label)) return;
+    const points = (series[label] || []).filter((p) => Number(p.at) >= cutoff);
+    if (!points.length) return;
+    const path = document.createElementNS(ns, "path");
+    let d = "";
+    let prev = 0;
+    points.forEach((point) => {
+      const x = pad.l + ((Number(point.at) - minT) / (maxT - minT)) * w;
+      const y = pad.t + h - ((Math.max(yMin, Math.min(yMax, Number(point.temp_c) || 0)) - yMin) / (yMax - yMin)) * h;
+      d += `${!d || Number(point.at) - prev > gap ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)} `;
+      prev = Number(point.at);
+      hoverPoints.push({ x, y, label, temp: Number(point.temp_c), at: Number(point.at) });
+    });
+    path.setAttribute("d", d.trim());
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", tempColorFor(label));
+    path.setAttribute("stroke-width", "2");
+    svg.append(path);
+  });
+  const cursor = document.createElementNS(ns, "line");
+  cursor.setAttribute("class", "history-cursor");
+  cursor.setAttribute("y1", pad.t);
+  cursor.setAttribute("y2", pad.t + h);
+  cursor.style.display = "none";
+  const readout = document.createElementNS(ns, "text");
+  readout.setAttribute("class", "history-readout");
+  readout.setAttribute("y", pad.t + 12);
+  svg.append(cursor, readout);
+  svg.onpointermove = (event) => {
+    if (!hoverPoints.length) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const x = ((event.clientX - rect.left) / rect.width) * width;
+    let best = hoverPoints[0];
+    hoverPoints.forEach((point) => {
+      if (Math.abs(point.x - x) < Math.abs(best.x - x)) best = point;
+    });
+    cursor.setAttribute("x1", best.x);
+    cursor.setAttribute("x2", best.x);
+    cursor.style.display = "";
+    readout.setAttribute("x", Math.min(width - pad.r - 4, Math.max(pad.l + 4, best.x + 6)));
+    readout.textContent = `${best.label} ${Math.round(best.temp)}°C · ${new Date(best.at * 1000).toLocaleTimeString()}`;
+  };
+  svg.onpointerleave = () => {
+    cursor.style.display = "none";
+    readout.textContent = "";
+  };
 }
 
 function esc(value) {
@@ -3683,6 +4112,7 @@ function applyTelemetrySnapshot(snapshot, { record = true } = {}) {
     kicker.textContent = bits.join(" · ");
   }
   renderTelemetryTemps(snapshot);
+  renderTopbarSpeeds(snapshot);
   renderPluginStats(snapshot);
   if (!available) {
     setGauge("gpu", 0, "0%", "No GPU", "No GPU detected", "GPU utilisation 0 percent, no GPU detected");
@@ -3978,7 +4408,11 @@ function seriesFromHistory(key) {
     if (key === "gpu") return snapshot.gpu_available ? Number(gpu.util_percent || 0) : 0;
     if (key === "vram") return snapshot.gpu_available ? Number(gpu.memory?.percent || 0) : 0;
     if (key === "tps") return Number(snapshot.throughput?.tokens_per_sec || 0);
-    if (key === "pp") return Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+    if (key === "pp") {
+      const live = Number(snapshot.throughput?.prompt_tokens_per_sec || 0);
+      const last = Number(snapshot.throughput?.last_prompt_tokens_per_sec || 0);
+      return live > 0 ? live : last;
+    }
     if (key === "net" || key === "net-rx" || key === "net-tx") {
       const rates = networkRates(snapshot);
       if (key === "net-rx") return rates.rx;
@@ -4366,7 +4800,7 @@ function downloadLogs() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "llm-dash-logs.txt";
+  link.download = "anvil-llm-logs.txt";
   document.body.append(link);
   link.click();
   link.remove();
@@ -4726,9 +5160,11 @@ function paintServerLiveStats(serverId, stats) {
       const pill = document.createElement("span");
       pill.className = `pill instance-slot-pill${slot.busy ? " is-busy" : ""}`;
       const number = Number.isInteger(slot.id) ? slot.id + 1 : index + 1;
-      pill.textContent = slotCount === 1
-        ? (slot.busy ? "Busy" : "Idle")
-        : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
+      pill.textContent = slot.second_slot
+        ? `Second slot · ${slot.busy ? "Busy" : "Idle"}`
+        : slotCount === 1
+          ? (slot.busy ? "Busy" : "Idle")
+          : `Slot ${number} · ${slot.busy ? "Busy" : "Idle"}`;
       slotsWrap.append(pill);
     });
     list.append(makeLiveStat("slots", slotCount === 1 ? "Slot" : "Slots", "", "", slotsWrap));
@@ -5066,7 +5502,7 @@ function renderInstances() {
       });
       banner.append(text, btn);
       block.append(banner);
-    } else if (!locked && status === "running" && runtime.status_text && String(runtime.status_text).startsWith("degraded:")) {
+    } else if (!locked && status === "running" && runtime.status_text && (String(runtime.status_text).startsWith("degraded:") || String(runtime.status_text).includes("one GPU"))) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text;
@@ -5161,6 +5597,41 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </select>
           <small class="hint" id="instance-kind-hint"></small>
         </label>
+        <div class="field-full llama-only" id="instance-engine-block">
+          <label class="field field-full">
+            <span>Inference engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models on a CPU or GPU. Strata runs supported MoE models and needs an NVIDIA GPU. QEngine runs its own checkpoints and needs an NVIDIA GPU with compute capability 8.6 or newer. Basalt runs .basalt packs and needs an NVIDIA Blackwell GPU." aria-label="About the inference engine" aria-expanded="false">?</button></span>
+            <select id="instance-engine" aria-label="Inference engine">
+              <option value="llama.cpp">llama.cpp (GGUF)</option>
+              <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
+              <option value="strata">Strata (MIT)</option>
+              <option value="qengine">QEngine (MIT, sm_86+)</option>
+            </select>
+            <small class="hint" id="instance-engine-hint"></small>
+          </label>
+          <div class="btn-row field-full" id="instance-basalt-row" hidden>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-uninstall" hidden>Uninstall</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-build" hidden>Build Strata for this machine</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-engine-cancel" hidden>Cancel</button>
+            <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
+          </div>
+          <pre class="moe-tune-log field-full" id="instance-engine-log" hidden></pre>
+          <div class="field-full" id="instance-strata-fields" hidden>
+            <label class="field"><span>VRAM reserve first GPU (MiB)</span><input type="number" id="instance-strata-vram" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>VRAM reserve later GPUs (MiB)</span><input type="number" id="instance-strata-vram-later" min="0" max="65536" value="700" /></label>
+            <label class="field"><span>Vision</span><select id="instance-strata-vision"><option value="off">Off</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select><small class="hint" id="instance-strata-vision-hint" hidden></small></label>
+            <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
+            <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
+            <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select><small class="hint" id="instance-strata-spec-hint">Some Strata packs need speculative decoding on. If a start fails with "needs --spec", turn this back on.</small></label>
+            <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
+            <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
+          </div>
+          <div class="field-full" id="instance-qengine-fields" hidden>
+            <label class="field"><span>Max sequences</span><input type="number" id="instance-qengine-seqs" min="1" max="64" value="4" /></label>
+            <label class="field"><span>KV bits</span><select id="instance-qengine-kv"><option value="8">8</option><option value="4">4</option></select></label>
+            <label class="field"><span>Small-VRAM mode</span><select id="instance-qengine-small"><option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option></select></label>
+          </div>
+        </div>
         <label class="field field-full">
           <span class="label-slot" data-label="model"></span>
           <div class="select-with-location">
@@ -5307,6 +5778,22 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           <span>Thinking / Reasoning</span>
         </label>
         <p class="hint thinking-hint">On allows thinking. Set a token budget below, or leave it unlimited. Off turns thinking off (Qwen 3, Gemma 4, R1-style). Applies on next start. Template thinking (Advanced → Chat template) tells the chat template whether to think. <button type="button" class="help-tip" data-tip="Off passes --reasoning-budget 0. On with a budget passes --reasoning-budget N. Unlimited omits the flag." aria-label="About Thinking / Reasoning" aria-expanded="false">?</button></p>
+        <div class="second-slot-block field-full" id="instance-second-slot-block">
+          <label class="check-field field-full">
+            <input type="checkbox" id="instance-second-slot" />
+            <span>Enable second slot</span>
+          </label>
+          <label class="field field-full field-slider">
+            <span class="slider-label">
+              <span>Second slot size</span>
+              <output id="second-slot-readout" for="instance-second-slot-size">2,048</output>
+            </span>
+            <input type="range" id="instance-second-slot-size" min="1024" max="6144" step="256" value="2048" aria-label="Second slot size" />
+          </label>
+          <p class="hint" id="instance-second-slot-split">30K for chats, 2K for second slot</p>
+          <p class="hint">A small reserved slot that plugins can use for quick replies. Normal chats never use it. Needs a server restart.</p>
+          <p class="hint ctx-warning" id="instance-second-slot-warning" role="status" hidden></p>
+        </div>
         <div class="thinking-budget field-full" id="thinking-budget" hidden>
           <div class="thinking-budget-head">
             <span class="thinking-budget-title">Thinking budget</span>
@@ -5433,20 +5920,8 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
           </div>
         </details>
         <details class="field-full ss-sub ss-sub-speed llama-only" id="instance-speed-section">
-          <summary>Engine &amp; speed</summary>
+          <summary>Speed</summary>
           <div class="ss-sub-body">
-            <label class="field field-full">
-              <span>Engine <button type="button" class="help-tip" data-tip="llama.cpp runs GGUF models. Basalt (github.com/jesdga95/basalt) runs .basalt packs on NVIDIA Blackwell GPUs only." aria-label="About the engine" aria-expanded="false">?</button></span>
-              <select id="instance-engine" aria-label="Engine">
-                <option value="llama.cpp">llama.cpp (GGUF)</option>
-                <option value="basalt">Basalt (NVIDIA Blackwell, .basalt models)</option>
-              </select>
-              <small class="hint" id="instance-engine-hint"></small>
-            </label>
-            <div class="btn-row field-full" id="instance-basalt-row" hidden>
-              <button type="button" class="btn btn-ghost btn-compact" id="instance-basalt-install">Install Basalt</button>
-              <small class="hint" id="instance-basalt-status" aria-live="polite"></small>
-            </div>
             <label class="field field-full">
               <span>Op offload <button type="button" class="help-tip" data-tip="Auto passes --no-op-offload when the model is split over cluster (RPC) workers and some weights stay on the CPU, which stops prompt processing from shipping weights over the network. On keeps the llama.cpp default; Off always passes --no-op-offload." aria-label="About op offload" aria-expanded="false">?</button></span>
               <select id="instance-op-offload" aria-label="Op offload">
@@ -5853,6 +6328,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
   });
 
   bindContextControls(panel, server, { creating });
+  bindSecondSlotControls(panel, server, { creating });
   bindMoeControls(panel, server, { creating });
   bindClusterControls(panel, server, {
     save: () => {
@@ -5898,6 +6374,25 @@ function contextLimitFor(model, server) {
 
 function formatTokens(value) {
   return Math.round(Number(value) || 0).toLocaleString("en-GB");
+}
+
+function clampSecondSlotSize(value) {
+  const n = Math.round(Number(value));
+  const raw = Number.isFinite(n) ? n : 2048;
+  const stepped = 1024 + Math.round((raw - 1024) / 256) * 256;
+  return Math.max(1024, Math.min(6144, stepped));
+}
+
+function formatSlotShare(value) {
+  const n = Math.round(Number(value) || 0);
+  return n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : formatTokens(n);
+}
+
+function secondSlotVisible(server) {
+  if (serverKind(server) !== "llama") return false;
+  if ((server.engine || "llama.cpp") !== "llama.cpp") return false;
+  const caps = capabilitiesForServer(server);
+  return !(caps.includes("Embedding") && !caps.includes("Chat"));
 }
 
 /* f16 KV cache estimate; falls back to a generic 160 KB/token when the header lacks it. */
@@ -6565,6 +7060,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     updateSlider(context);
     persistServers();
     sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
   });
   context?.addEventListener("input", () => {
     server.context = Number(context.value) || server.context;
@@ -6575,6 +7071,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
       warning.textContent = text;
     }
     if (parallelHint && Number(server.parallelSlots) > 1) sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
     if (kvLine) {
       const bytes = estimateKvBytes(modelRecordFor(server), server.context, server);
       kvLine.textContent = bytes ? `KV cache ≈ ${formatGb(bytes / (1024 ** 3))} VRAM at ${formatTokens(server.context)} tokens.` : "";
@@ -6602,6 +7099,7 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     parallel.value = String(server.parallelSlots);
     persistServers();
     sync();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
     restartNote();
   });
   scaling?.addEventListener("change", () => {
@@ -6650,6 +7148,65 @@ function bindContextControls(panel, server, { creating = false } = {}) {
     persistServers();
     restartNote();
   });
+}
+
+function bindSecondSlotControls(panel, server, { creating = false } = {}) {
+  const block = panel.querySelector("#instance-second-slot-block");
+  const box = panel.querySelector("#instance-second-slot");
+  const slider = panel.querySelector("#instance-second-slot-size");
+  const readout = panel.querySelector("#second-slot-readout");
+  const split = panel.querySelector("#instance-second-slot-split");
+  const warning = panel.querySelector("#instance-second-slot-warning");
+  if (!block || !box || !slider) return;
+
+  const restartNote = () => {
+    if (creating) return;
+    const status = runtimeFor(server.id).status;
+    if (status === "running" || status === "loading") showToast(`Restart ${server.name} to apply the second slot.`, "info", "", { notify: false });
+  };
+
+  const sync = () => {
+    server.secondSlotSize = clampSecondSlotSize(server.secondSlotSize);
+    const visible = secondSlotVisible(server);
+    block.hidden = !visible;
+    box.checked = Boolean(server.secondSlot);
+    slider.value = String(server.secondSlotSize);
+    slider.disabled = !server.secondSlot;
+    if (readout) readout.textContent = formatTokens(server.secondSlotSize);
+    const context = Number(server.context) || 0;
+    const chat = Math.max(0, context - server.secondSlotSize);
+    if (split) split.textContent = `${formatSlotShare(chat)} for chats, ${formatSlotShare(server.secondSlotSize)} for second slot`;
+    const tooSmall = Boolean(server.secondSlot) && context <= server.secondSlotSize;
+    const autoSlots = Boolean(server.secondSlot) && !(Number(server.parallelSlots) > 0);
+    if (warning) {
+      warning.hidden = !tooSmall && !autoSlots;
+      warning.textContent = tooSmall
+        ? `This context is too small for a ${formatTokens(server.secondSlotSize)}-token second slot. Raise Context Size or lower the second slot size.`
+        : autoSlots
+          ? "Parallel Slots is Auto, so with the second slot on this server uses 1 chat slot plus the second slot. Set Parallel Slots to 2 or more if you want more chat slots."
+          : "";
+    }
+  };
+
+  box.addEventListener("change", () => {
+    server.secondSlot = box.checked;
+    persistServers();
+    sync();
+    restartNote();
+  });
+  slider.addEventListener("input", () => {
+    server.secondSlotSize = clampSecondSlotSize(slider.value);
+    slider.value = String(server.secondSlotSize);
+    if (readout) readout.textContent = formatTokens(server.secondSlotSize);
+    sync();
+  });
+  slider.addEventListener("change", () => {
+    persistServers();
+    restartNote();
+  });
+  panel.addEventListener("anvil:second-slot-sync", sync);
+  panel.addEventListener("anvil:context-sync", sync);
+  sync();
 }
 
 function beginRename(serverId) {
@@ -7440,6 +7997,8 @@ function serverStartPayload(server) {
     failover: featureAllowed("failover") && Boolean(server.failover),
     fallback_server_id: featureAllowed("failover") && server.failover ? server.fallbackServerId || "" : "",
     parallel: clampNumber(server.parallelSlots, 0, 64, 0, true),
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
     rope_scaling: ["none", "linear", "yarn"].includes(server.ropeScaling) ? server.ropeScaling : "",
     rope_scale: clampNumber(server.ropeScale, 0, 64, 0),
     yarn_orig_ctx: clampNumber(server.yarnOrigCtx, 0, 1048576, 0, true),
@@ -7471,7 +8030,16 @@ function speedStartFields(server) {
     override_tensor: normalizeOverrideTensor(server.overrideTensor),
     ngram_lookup: Boolean(server.ngramLookup),
     ngram_cache_dir: String(server.ngramCacheDir || "").trim(),
-    engine: server.engine === "basalt" ? "basalt" : "llama.cpp",
+    engine: ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp",
+    strata_vision: server.strataVision || "gpu",
+    strata_kv: server.strataKv || "int8",
+    strata_layer_split: server.strataLayerSplit || "",
+    strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
+    strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
+    strata_spec: server.strataSpec || "mtp",
+    qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
+    qengine_kv_bits: Number(server.qengineKvBits) || 8,
+    qengine_small_vram: server.qengineSmallVram || "auto",
     cache_type_k_q8: Boolean(server.cacheTypeK),
     cache_type_v_q8: Boolean(server.cacheTypeV),
     spec_type: server.specType || "none",
@@ -7482,6 +8050,8 @@ function speedStartFields(server) {
     llama_device: server.llamaDevice || "auto",
     idle_minutes: clampNumber(server.idleMinutes, 0, 10080, 0, true),
     follow_autotune: server.followAutotune !== false,
+    second_slot: Boolean(server.secondSlot),
+    second_slot_size: clampSecondSlotSize(server.secondSlotSize),
   };
 }
 
@@ -7567,18 +8137,18 @@ function bindLaunchExtras(panel, server, { creating = false } = {}) {
 function bindSpeedControls(panel, server) {
   const box = panel.querySelector("#instance-speed-section");
   if (!box) return;
-  const engine = box.querySelector("#instance-engine");
-  const engineHint = box.querySelector("#instance-engine-hint");
-  const basaltRow = box.querySelector("#instance-basalt-row");
-  const basaltBtn = box.querySelector("#instance-basalt-install");
-  const basaltStatus = box.querySelector("#instance-basalt-status");
+  const engine = panel.querySelector("#instance-engine");
+  const engineHint = panel.querySelector("#instance-engine-hint");
+  const basaltRow = panel.querySelector("#instance-basalt-row");
+  const basaltBtn = panel.querySelector("#instance-basalt-install");
+  const basaltStatus = panel.querySelector("#instance-basalt-status");
   const op = box.querySelector("#instance-op-offload");
   const ot = box.querySelector("#instance-override-tensor");
   const ngram = box.querySelector("#instance-ngram");
   const ngramDir = box.querySelector("#instance-ngram-dir");
   const ngramDirField = box.querySelector("#instance-ngram-dir-field");
   const hint = box.querySelector("#instance-speed-hint");
-  engine.value = server.engine === "basalt" ? "basalt" : "llama.cpp";
+  engine.value = ["basalt", "strata", "qengine"].includes(server.engine) ? server.engine : "llama.cpp";
   op.value = ["auto", "on", "off"].includes(server.opOffload) ? server.opOffload : "auto";
   ot.value = server.overrideTensor || "";
   ngram.checked = Boolean(server.ngramLookup);
@@ -7586,11 +8156,77 @@ function bindSpeedControls(panel, server) {
   let basaltTimer = null;
   const showBasalt = async () => {
     clearTimeout(basaltTimer);
-    const isBasalt = engine.value === "basalt";
-    basaltRow.hidden = !isBasalt;
-    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = isBasalt; });
-    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only." : "";
-    if (!isBasalt) return;
+    const chosen = engine.value;
+    const isBasalt = chosen === "basalt";
+    const isStrata = chosen === "strata";
+    const isQengine = chosen === "qengine";
+    const extra = isBasalt || isStrata || isQengine;
+    basaltRow.hidden = !extra;
+    panel.querySelector("#instance-strata-fields").hidden = !isStrata;
+    panel.querySelector("#instance-qengine-fields").hidden = !isQengine;
+    box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
+    engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
+      : isStrata ? "Strata runs supported MoE families. Prepare the model before the first start."
+      : isQengine ? "QEngine needs compute capability 8.6 or newer and binds to loopback; Anvil enforces API keys."
+      : "";
+    if (!extra) return;
+    if (isStrata || isQengine) {
+      try {
+        const st = await api(`/api/engines/${chosen}/status`);
+        const job = st.job || {};
+        const engineName = chosen === "qengine" ? "QEngine" : "Strata";
+        if (chosen === "strata" && st.engine_choice === "build") {
+          basaltBtn.textContent = "Build Strata for this machine";
+          basaltBtn.dataset.build = "1";
+        } else {
+          basaltBtn.textContent = st.installed ? `Reinstall / update ${engineName}` : `Install ${engineName}`;
+          basaltBtn.dataset.build = "";
+        }
+        basaltBtn.disabled = job.state === "running" || st.engine_choice === "unsupported" || !(st.can_install ?? st.ok);
+        if (chosen === "strata" && st.engine_reason) engineHint.textContent = st.engine_reason;
+        const advancedVisible = chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build;
+        if (chosen === "strata" && (st.engine_choice === "build" || advancedVisible) && (st.missing_tools || []).length) {
+          engineHint.textContent = `${st.engine_reason || engineHint.textContent} Missing: ${st.missing_tools.join(", ")}.`.trim();
+        }
+        const advanced = panel.querySelector("#instance-strata-build");
+        if (advanced) advanced.hidden = !(chosen === "strata" && st.engine_choice === "prebuilt" && st.source_build);
+        const cancelBtn = panel.querySelector("#instance-engine-cancel");
+        if (cancelBtn) cancelBtn.hidden = !(chosen === "strata" && job.state === "running");
+        const uninstall = panel.querySelector("#instance-engine-uninstall");
+        if (uninstall) uninstall.hidden = !st.installed;
+        const cards = (st.gpus || []).map((g) => `${g.name} (sm_${Math.round(Number(g.compute_cap || 0) * 10)})`).join(", ");
+        if (isQengine && cards) engineHint.textContent = `QEngine needs compute capability 8.6 or newer. This host has ${cards}.`;
+        if (isStrata && cards) engineHint.textContent = `Strata runs supported MoE families on ${cards}. Prepare the model before the first start.`;
+        if (isStrata && !(st.gpus || []).length) engineHint.textContent = (st.problems || []).join(" ") || "No NVIDIA GPU was found.";
+        if (isStrata && st.prepare_again) engineHint.textContent = `${engineHint.textContent} ${st.prepare_again}`.trim();
+        if (isStrata && st.cuda_tools_note && (st.engine_choice === "build" || advancedVisible)) {
+          engineHint.textContent = `${engineHint.textContent} ${st.cuda_tools_note}`.trim();
+        }
+        const logEl = panel.querySelector("#instance-engine-log");
+        if (logEl) {
+          logEl.hidden = !(job.log || []).length;
+          logEl.textContent = (job.log || []).slice(-20).join("\n");
+        }
+        if (job.state === "running") {
+          basaltStatus.textContent = `${job.stage || "Installing"}… ${job.progress || 0}% · needs about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB`;
+          basaltTimer = setTimeout(showBasalt, 1500);
+        } else if (job.state === "error") {
+          basaltStatus.textContent = `Install failed: ${job.error || "unknown error"}`;
+        } else if (!st.ok) {
+          basaltStatus.textContent = (st.problems || []).join(" ");
+        } else {
+          basaltStatus.textContent = st.installed ? `${engineName} ${st.version || ""} installed. Licence: ${st.licence || ""}` : `This host can run ${engineName}. Licence: ${st.licence || ""}. Disk needed about ${Math.round((st.disk_needed_bytes || 0) / 1e6)} MB.`;
+        }
+        const visionHint = panel.querySelector("#instance-strata-vision-hint");
+        if (visionHint) {
+          visionHint.hidden = chosen !== "strata" || st.vision_available !== false;
+          visionHint.textContent = st.vision_available === false ? "This Strata install has no strata-vision, so Vision does nothing until that program is present." : "";
+        }
+      } catch (error) {
+        basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
+      }
+      return;
+    }
     try {
       const st = await api("/api/basalt/status");
       const job = st.job || {};
@@ -7610,19 +8246,94 @@ function bindSpeedControls(panel, server) {
       basaltStatus.textContent = error.message || "Could not read the Basalt status.";
     }
   };
+  panel.querySelector("#instance-engine-cancel")?.addEventListener("click", () => {
+    api("/api/engines/strata/cancel", { method: "POST" }).then(showBasalt).catch(() => {});
+  });
+  panel.querySelector("#instance-strata-build")?.addEventListener("click", async () => {
+    try {
+      await api("/api/engines/strata/install?source_build=true", { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not start the build.";
+    }
+  });
   basaltBtn.addEventListener("click", async () => {
     try {
-      await api("/api/basalt/install", { method: "POST" });
+      const chosen = engine.value;
+      if (chosen === "strata" || chosen === "qengine") {
+        const build = chosen === "strata" && (basaltBtn.dataset.build === "1" || basaltBtn.dataset.advanced === "1");
+        await api(`/api/engines/${chosen}/install${build ? "?source_build=true" : ""}`, { method: "POST" });
+      } else {
+        await api("/api/basalt/install", { method: "POST" });
+      }
       showBasalt();
     } catch (error) {
       basaltStatus.textContent = error.message || "Could not start the install.";
     }
   });
   engine.addEventListener("change", () => {
-    server.engine = engine.value === "basalt" ? "basalt" : "llama.cpp";
+    server.engine = ["basalt", "strata", "qengine"].includes(engine.value) ? engine.value : "llama.cpp";
     persistServers();
     showBasalt();
+    panel.dispatchEvent(new Event("anvil:second-slot-sync"));
+    renderCustomPresetChips(panel, server);
   });
+  panel.querySelector("#instance-engine-uninstall")?.addEventListener("click", async () => {
+    const chosen = engine.value;
+    if (chosen !== "strata" && chosen !== "qengine") return;
+    try {
+      let url = `/api/engines/${chosen}/uninstall`;
+      if (chosen === "strata") {
+        const packs = await api("/api/engines/strata/packs");
+        if (packs.bytes) {
+          const mb = (packs.bytes / (1024 * 1024)).toFixed(1);
+          if (window.confirm(`Prepared Strata model packs use ${mb} MiB in ${packs.path}. Delete those packs too? Cancel keeps the packs and removes only the engine.`)) {
+            url += "?delete_packs=true";
+          }
+        }
+      }
+      await api(url, { method: "POST" });
+      showBasalt();
+    } catch (error) {
+      basaltStatus.textContent = error.message || "Could not uninstall.";
+    }
+  });
+  panel.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
+    const status = panel.querySelector("#instance-strata-prepare-status");
+    try {
+      const plan = await api("/api/engines/strata/import-plan", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      const need = plan.disk_needed_bytes ? `${Math.round(plan.disk_needed_bytes / 1e9)} GB` : "about 26-27 GB for a Qwen4 GGUF";
+      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${plan.disk_free_bytes || "unknown"} bytes.\n${plan.launch_plan || plan.import_plan || ""}`;
+      if (status) status.textContent = text.slice(0, 800);
+      if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
+      await api("/api/engines/strata/prepare", { method: "POST", body: JSON.stringify({
+        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      }) });
+      if (status) status.textContent = "Prepare started. Watch the engine log.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Could not prepare the model.";
+    }
+  });
+  const bindEngineField = (selector, key, read) => {
+    const node = panel.querySelector(selector);
+    if (!node) return;
+    node.value = read();
+    node.addEventListener("change", () => {
+      server[key] = node.type === "number" ? Number(node.value) : node.value;
+      persistServers();
+    });
+  };
+  bindEngineField("#instance-strata-vram", "strataVramReserve", () => String(server.strataVramReserve ?? 700));
+  bindEngineField("#instance-strata-vram-later", "strataVramReserveLater", () => String(server.strataVramReserveLater ?? 700));
+  bindEngineField("#instance-strata-vision", "strataVision", () => server.strataVision || "gpu");
+  bindEngineField("#instance-strata-kv", "strataKv", () => server.strataKv || "int8");
+  bindEngineField("#instance-strata-split", "strataLayerSplit", () => server.strataLayerSplit || "");
+  bindEngineField("#instance-strata-spec", "strataSpec", () => server.strataSpec || "mtp");
+  bindEngineField("#instance-qengine-seqs", "qengineMaxSeqs", () => String(server.qengineMaxSeqs ?? 4));
+  bindEngineField("#instance-qengine-kv", "qengineKvBits", () => String(server.qengineKvBits ?? 8));
+  bindEngineField("#instance-qengine-small", "qengineSmallVram", () => server.qengineSmallVram || "auto");
   op.addEventListener("change", () => {
     server.opOffload = op.value;
     persistServers();
@@ -8767,11 +9478,28 @@ async function checkUpdates() {
     const tag = data.release?.tag;
     const anvil = data.anvil || {};
     const parts = [];
-    if (tag) parts.push(`llama.cpp ${tag}${data.llama_update?.update_available ? " (update available)" : ""}`);
+    if (tag) parts.push(`llama.cpp ${tag}${data.llama_update?.update_available ? " (update available)" : " (up to date)"}`);
     else if (data.llama_error) parts.push(`llama.cpp: ${data.llama_error}`);
+    else parts.push("llama.cpp: check failed");
     if (anvil.update_available) parts.push(`Anvil-LLM v${anvil.latest_version} available`);
-    else if (anvil.message) parts.push(anvil.message);
-    const found = Boolean(data.llama_update?.update_available || anvil.update_available);
+    else if (anvil.status === "error" || anvil.error) parts.push(`Anvil-LLM: ${anvil.message || anvil.error || "check failed"}`);
+    else if (anvil.latest_version) parts.push(`Anvil-LLM v${anvil.latest_version} (up to date)`);
+    else if (anvil.message) parts.push(`Anvil-LLM: ${anvil.message}`);
+    const radar = data.radar || {};
+    if (data.radar_error) parts.push(`GGUF-Radar: ${data.radar_error}`);
+    else if (radar.update_available) parts.push(`GGUF-Radar ${radar.latest?.version || radar.latest?.tag || ""} available`.trim());
+    else if (radar.latest || radar.installed) parts.push("GGUF-Radar (up to date)");
+    else parts.push("GGUF-Radar: not checked");
+    (data.engines || []).forEach((row) => {
+      if (!row) return;
+      if (row.error) parts.push(`${row.name}: ${row.error}`);
+      else if (!row.is_installed && !row.installed) parts.push(`${row.name}: Not installed`);
+      else if (row.update_available) parts.push(`${row.name} ${row.latest} available`);
+      else if (row.latest) parts.push(`${row.name} (up to date)`);
+      else parts.push(`${row.name}: not checked`);
+    });
+    if (data.engine_error) parts.push(`Engines: ${data.engine_error}`);
+    const found = Boolean(data.llama_update?.update_available || anvil.update_available || radar.update_available || (data.engines || []).some((row) => row?.update_available));
     showToast(found ? "Updates available." : "Checked for updates.", found ? "success" : "info", parts.join(" · "), { notify: found });
   } catch (error) {
     showToast(error.message || "Could not check for updates.", "error");
@@ -9276,6 +10004,43 @@ function init() {
     else paintIdleCharts();
   });
 
+  document.getElementById("toggle-kv-cache")?.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const on = document.getElementById("toggle-kv-cache")?.getAttribute("aria-checked") !== "true";
+    try {
+      await api("/api/kv-cache", { method: "POST", body: JSON.stringify({ enabled: on }) });
+      showToast(on ? "KV cache on. Restart llama.cpp servers to apply." : "KV cache off. Restart llama.cpp servers to apply.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not update the KV cache setting.", "error");
+    }
+  });
+  ["kv-cache-dir", "kv-cache-max-files", "kv-cache-max-mb", "kv-cache-idle", "kv-cache-slot-wait"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", async (event) => {
+      const body = {
+        dir: document.getElementById("kv-cache-dir")?.value || "",
+        max_files: Number(document.getElementById("kv-cache-max-files")?.value) || 32,
+        max_mb: Number(document.getElementById("kv-cache-max-mb")?.value) || 2048,
+        idle_seconds: Number(document.getElementById("kv-cache-idle")?.value) || 8,
+        slot_wait_seconds: Number(document.getElementById("kv-cache-slot-wait")?.value) || 120,
+      };
+      try {
+        await api("/api/kv-cache", { method: "POST", body: JSON.stringify(body) });
+        refreshKvCacheUi();
+      } catch (error) {
+        showToast(error.message || "Could not save KV cache settings.", "error");
+      }
+    });
+  });
+  document.getElementById("kv-cache-clear")?.addEventListener("click", async () => {
+    try {
+      await api("/api/kv-cache/clear", { method: "POST" });
+      showToast("KV cache cleared.");
+      refreshKvCacheUi();
+    } catch (error) {
+      showToast(error.message || "Could not clear the KV cache.", "error");
+    }
+  });
   document.getElementById("toggle-unified-router")?.addEventListener("click", (event) => {
     event.preventDefault();
     const want = !appSettings.unified_router_enabled;
@@ -9300,6 +10065,42 @@ function init() {
     const value = Math.max(1, Math.min(16, Math.round(Number(event.target.value) || 8)));
     saveSettings({ download_connections: value }, `Downloads use ${value} connection${value === 1 ? "" : "s"}.`).catch((error) => {
       showToast(error.message || "Could not update settings.", "error");
+    });
+  });
+  document.getElementById("before-chat-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 5 || value > 900) {
+      showToast("Plugin chat command limit must be between 5 and 900 seconds.", "error");
+      event.target.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+      return;
+    }
+    saveSettings({ before_chat_timeout_seconds: value }, "Plugin chat command limit set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.before_chat_timeout_seconds) || 45);
+    });
+  });
+  document.getElementById("strata-gpu-release-wait")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 5 || value > 120) {
+      showToast("Strata GPU release wait must be between 5 and 120 seconds.", "error");
+      event.target.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
+      return;
+    }
+    saveSettings({ strata_gpu_release_wait_seconds: value }, "Strata GPU release wait set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.strata_gpu_release_wait_seconds) || 30);
+    });
+  });
+  document.getElementById("preset-start-timeout")?.addEventListener("change", (event) => {
+    const value = Math.round(Number(event.target.value));
+    if (!Number.isFinite(value) || value < 30 || value > 3600) {
+      showToast("Preset start timeout must be between 30 and 3600 seconds.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
+      return;
+    }
+    saveSettings({ preset_start_timeout_seconds: value }, "Preset start timeout set to " + value + " s.").catch((error) => {
+      showToast(error.message || "Could not update settings.", "error");
+      event.target.value = String(Number(appSettings.preset_start_timeout_seconds) || 600);
     });
   });
   document.getElementById("nonstream-timeout")?.addEventListener("change", (event) => {
@@ -9378,6 +10179,7 @@ function init() {
     formatDataSize,
     getUploadJob: () => uploadJob,
     cancelUpload: cancelActiveUpload,
+    closeUserMenu,
   });
   initCopyLocal({
     api,
@@ -9466,6 +10268,39 @@ function loadDashboardData() {
     formatWatts,
   });
   initTokenUsage({ api, showToast });
+  document.getElementById("temp-history-save")?.addEventListener("click", async () => {
+    try {
+      showTempHistorySettings(await api("/api/temps/settings", { method: "POST", body: JSON.stringify({
+        interval_s: Number(document.getElementById("temp-history-interval")?.value),
+        hours: Number(document.getElementById("temp-history-hours")?.value),
+      }) }));
+      showToast("Temperature history settings saved.");
+    } catch (error) {
+      showToast(error.message || "Could not save temperature history settings.", "error");
+    }
+  });
+  document.getElementById("temp-history-close")?.addEventListener("click", () => {
+    const modal = document.getElementById("temp-history-modal");
+    if (modal) modal.hidden = true;
+  });
+  document.querySelector("[data-close-temp-history]")?.addEventListener("click", () => {
+    const modal = document.getElementById("temp-history-modal");
+    if (modal) modal.hidden = true;
+  });
+  document.querySelectorAll("#temp-history-range [data-hours]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      tempHistoryRangeHours = Number(btn.dataset.hours) || 72;
+      document.querySelectorAll("#temp-history-range [data-hours]").forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("is-active", active);
+        other.setAttribute("aria-checked", active ? "true" : "false");
+      });
+      if (tempHistoryCache) drawTempHistory(tempHistoryCache);
+    });
+  });
+  document.getElementById("topbar-temps")?.addEventListener("click", () => openTempHistory());
+  document.getElementById("topbar-tg")?.addEventListener("click", () => openTelemetryHistory("tg"));
+  document.getElementById("topbar-pp")?.addEventListener("click", () => openTelemetryHistory("pp"));
   initUsageCard({ api, showToast, isDashboardVisible: dashboardVisible });
   initStage4({
     api,

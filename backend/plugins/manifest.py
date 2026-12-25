@@ -44,7 +44,10 @@ class ManifestError(ValueError):
 def parse_version(text: str | None) -> tuple[int, ...]:
     """'1.6.0' -> (1, 6, 0); '1.5.10j' -> (1, 5, 10). Letters (hotfix suffixes) are ignored."""
     nums = re.findall(r"\d+", str(text or "").split("-")[0])
-    return tuple(int(n) for n in nums[:3]) or (0,)
+    parsed = [int(n) for n in nums[:3]]
+    while len(parsed) < 3:
+        parsed.append(0)
+    return tuple(parsed) if parsed else (0, 0, 0)
 
 
 def _safe_rel(value: Any, field: str) -> str:

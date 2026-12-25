@@ -123,6 +123,14 @@ def _worker_gpus() -> list[dict]:
 
 def take_snapshot() -> dict:
     gpu = read_gpus()
+    temps = collect_temps(gpu.get("gpus") or [])
+    try:
+        from backend.temp_history import maybe_sample
+
+        fans = [float(item["fan_percent"]) for item in temps if item.get("fan_percent") is not None]
+        maybe_sample(temps, fan_percent=(sum(fans) / len(fans) if fans else None))
+    except Exception:  # noqa: BLE001
+        pass
     snapshot = {
         "ts": time.time(),
         "host": read_host(),
@@ -134,7 +142,7 @@ def take_snapshot() -> dict:
         "throughput": throughput.snapshot(),
         "network": read_network(),
         "worker_gpus": _worker_gpus(),
-        "temps": collect_temps(gpu.get("gpus") or []),
+        "temps": temps,
         "plugin_stats": get_plugin_stats(),
     }
     # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
@@ -284,7 +292,13 @@ def publish_plugin_temps(plugin_id: str, entries: list[dict]) -> int:
             except (TypeError, ValueError):
                 return default
 
-        clean.append({"label": label, "temp_c": round(temp, 1), "warn_c": _num("warn_c", 70.0), "crit_c": _num("crit_c", 85.0)})
+        entry = {"label": label, "temp_c": round(temp, 1), "warn_c": _num("warn_c", 70.0), "crit_c": _num("crit_c", 85.0)}
+        if item.get("fan_percent") is not None:
+            try:
+                entry["fan_percent"] = max(0.0, min(100.0, float(item.get("fan_percent"))))
+            except (TypeError, ValueError):
+                pass
+        clean.append(entry)
     _plugin_temps[str(plugin_id)] = {"at": time.time(), "entries": clean[:32]}
     return len(clean)
 

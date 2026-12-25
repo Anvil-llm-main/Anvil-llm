@@ -589,6 +589,12 @@ async def switch_model(
         fire_webhooks("swap_start", event_base)
         append_log("INFO", "switching", label, f"dynamic swap: {previous or 'idle'} → {model['name']} (ctx {ctx}, {reason}{', client ' + client if client else ''})")
         evicted: list[str] = []
+        try:
+            from backend.plugins.hooks import request_release_vram
+
+            await request_release_vram(gpu_index=None, reason="vram_eviction")
+        except Exception:  # noqa: BLE001
+            pass
         for victim in memory["evict"]:
             await stop_runtime(victim, user=False)
             evicted.append(victim)
@@ -660,7 +666,14 @@ def request_overrides(body: dict[str, Any], headers: Any, remote: str = "") -> d
 
     extra = body.pop("anvil", None)
     extra = extra if isinstance(extra, dict) else {}
-    client, source = inflight.client_from_headers(headers, remote)
+    url_name = ""
+    try:
+        from backend.agent_paths import current_agent
+
+        url_name = current_agent()
+    except Exception:  # noqa: BLE001
+        url_name = ""
+    client, source = inflight.client_from_headers(headers, remote, url_name=url_name)
     try:
         agent = headers.get("user-agent") or ""
         explicit = headers.get("x-anvil-client") or ""

@@ -7,6 +7,7 @@ let toast = (msg) => console.log(msg); // eslint-disable-line no-console
 let state = { plugins: [], tool_settings: {}, catalogue: {}, licence_pro: false };
 const mounted = new Map(); // plugin id -> cleanup()
 let loaded = false;
+let catalogueItems = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,14 +44,14 @@ async function call(method, path, body, { raw = false, headers = {} } = {}) {
 }
 
 /* ------------------------------------------------------------------ modal */
-function modal({ title, html, okLabel = "OK", cancelLabel = "Cancel", danger = false }) {
+function modal({ title, html, okLabel = "OK", cancelLabel = "Cancel", danger = false, hideCancel = false }) {
   return new Promise((resolve) => {
     const back = document.createElement("div");
     back.className = "plugin-modal-backdrop";
     back.innerHTML = `<div class="plugin-modal card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <h2>${esc(title)}</h2><div class="plugin-modal-body">${html}</div>
       <div class="plugin-modal-actions">
-        <button type="button" class="btn btn-ghost" data-act="cancel">${esc(cancelLabel)}</button>
+        ${hideCancel ? "" : `<button type="button" class="btn btn-ghost" data-act="cancel">${esc(cancelLabel)}</button>`}
         <button type="button" class="btn ${danger ? "btn-danger" : "btn-accent"}" data-act="ok">${esc(okLabel)}</button>
       </div></div>`;
     const done = (value) => { back.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
@@ -95,6 +96,15 @@ function sigBadge(p) {
   if (p.signature === "signed") return `<span class="badge plugin-sig-ok" title="Signed by ${esc(p.signer || "")}">Signed</span>`;
   if (p.signature === "invalid") return '<span class="badge plugin-sig-bad">Signature FAILED</span>';
   return '<span class="badge plugin-sig-bad">Not approved</span>';
+}
+
+function betaBadge(isBeta, title) {
+  if (!isBeta) return "";
+  return `<span class="badge plugin-beta" title="${esc(title || "From the beta plugin catalogue")}">BETA</span>`;
+}
+
+function catalogueBetaEntry(pluginId) {
+  return (catalogueItems || []).find((c) => c.id === pluginId && c.beta) || null;
 }
 
 function tierBadge(p) {
@@ -258,9 +268,10 @@ function pluginCard(p) {
     <header class="plugin-head">
       <div class="plugin-title">
         <strong>${esc(p.name)}</strong> <span class="plugins-small">v${esc(p.version || "?")}</span>
-        ${stateBadge(p)} ${sigBadge(p)} ${tierBadge(p)}
+        ${stateBadge(p)} ${sigBadge(p)} ${tierBadge(p)} ${betaBadge(Boolean(catalogueBetaEntry(p.id)), catalogueBetaEntry(p.id)?.beta_only ? "This plugin is only on the beta catalogue" : "A beta catalogue build of this plugin")}
       </div>
-      <label class="plugin-switch"><span>${p.enabled ? "Enabled" : "Disabled"}</span><input type="checkbox" class="switch-input" role="switch" data-act="toggle" aria-label="${esc(p.name)} enabled" ${p.enabled ? "checked" : ""} ${p.error && !p.version ? "disabled" : ""}></label>
+      <label class="plugin-switch"><span>${p.enabled ? "Enabled" : "Disabled"}</span><input type="checkbox" class="switch-input" role="switch" data-act="toggle" aria-label="${esc(p.name)} enabled" ${p.enabled ? "checked" : ""} ${p.licence_locked || (p.error && !p.version) ? "disabled" : ""} title="${esc(p.licence_lock_reason || "")}"></label>
+      ${p.licence_locked ? `<p class="plugins-small">${esc(p.licence_lock_reason || "Needs a Pro licence")}</p>` : ""}
     </header>
     <p class="plugin-desc">${esc(p.description)}${p.author ? ` <span class="plugins-small">· ${esc(p.author)}</span>` : ""}</p>
     ${bigWarn}
@@ -332,6 +343,10 @@ function applyOverview(data) {
 
 /* ------------------------------------------------------------------ actions */
 async function toggle(p, enabled) {
+  if (p.licence_locked) {
+    toast(p.licence_lock_reason || "Needs a Pro licence", "warning");
+    return renderInstalled();
+  }
   if (enabled) {
     const ok = await modal({
       title: `Turn on ${p.name}?`,
@@ -555,6 +570,8 @@ async function uninstall(p) {
 }
 
 async function onInstalledClick(event) {
+  const notesBtn = event.target.closest("[data-plugin-changes]");
+  if (notesBtn) return showPluginChanges(notesBtn.dataset.pluginChanges);
   const upd = event.target.closest("[data-cat-install]");
   if (upd) return installFromCatalogue(upd.dataset.catInstall, upd);
   const btn = event.target.closest("[data-act]");
@@ -619,6 +636,15 @@ async function onInstalledClick(event) {
 }
 
 /* ------------------------------------------------------------------ catalogue */
+async function syncCatalogueFlags(force = false) {
+  try {
+    const data = await call("GET", `${BASE}/catalog${force ? "?refresh=true" : ""}`);
+    if (data?.error) return;
+    catalogueItems = data.plugins || [];
+    renderInstalled();
+  } catch { /* catalogue may be unreachable; installed cards still render */ }
+}
+
 async function loadCatalogue(force = false) {
   const wrap = $("plugins-catalogue");
   const list = $("plugins-catalogue-list");
@@ -636,7 +662,11 @@ async function loadCatalogue(force = false) {
     const items = data.plugins || [];
     catalogueItems = items;
     renderCatalogue();
+    if (data.beta && data.beta_error) {
+      list.insertAdjacentHTML("afterbegin", `<p class="plugins-small">Beta plugins could not be loaded (${esc(data.beta_error)}). Showing the stable catalogue.</p>`);
+    }
     updatesFromCatalogue(items);
+    renderInstalled();
   } catch (err) {
     list.innerHTML = `<p class="plugin-error">${esc(err.message)}</p>`;
   }
@@ -644,7 +674,6 @@ async function loadCatalogue(force = false) {
 
 /* v1.6.1: catalogue as a marketplace-style grid of small cards, 4 at first, then "Show more". */
 const GRID_FIRST = 4;
-let catalogueItems = [];
 let catalogueShowAll = false;
 
 function showMoreHtml(total, showAll, which) {
@@ -652,12 +681,40 @@ function showMoreHtml(total, showAll, which) {
   return `<div class="plugins-grid-more"><button type="button" class="btn btn-ghost" data-show-more="${which}">${showAll ? "Show less" : `Show more (${total - GRID_FIRST})`}</button></div>`;
 }
 
+function whatsNewLink(id) {
+  return `<button type="button" class="plugin-whats-new" data-plugin-changes="${esc(id)}" title="What's new">What's new</button>`;
+}
+
+function changelogHtml(notes) {
+  const summary = notes?.summary ? `<p>${esc(notes.summary)}</p>` : "";
+  const items = (notes?.changes || []).map((line) => `<li>${esc(line)}</li>`).join("");
+  const list = items ? `<ul class="plugin-changelog">${items}</ul>` : "";
+  if (!summary && !list) return "<p>No release notes are published for this version yet.</p>";
+  return `${summary}${list}`;
+}
+
+async function showPluginChanges(pluginId) {
+  let notes = (updateInfo.items || []).find((x) => x.id === pluginId)?.changelog
+    || catalogueItems.find((x) => x.id === pluginId)?.changelog
+    || {};
+  try {
+    notes = await call("GET", `${BASE}/catalog/${encodeURIComponent(pluginId)}/changes`);
+  } catch { /* keep catalogue notes if the lookup fails */ }
+  const version = notes?.version ? ` v${notes.version}` : "";
+  await modal({
+    title: `What's new${version}`,
+    html: changelogHtml(notes),
+    okLabel: "Close",
+    hideCancel: true,
+  });
+}
+
 function catalogueCard(c, hidden) {
   const perms = (c.permissions || []).map((x) => `<code title="${esc(x.label)}">${esc(x.id)}</code>`).join(" ") || "none";
   let action;
   if (c.installed_version) {
     action = c.update_available
-      ? `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}" data-label="Update">Update to v${esc(c.version)}</button>`
+      ? `${whatsNewLink(c.id)} <button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}" data-label="Update">Update to v${esc(c.version)}</button>`
       : '<button type="button" class="btn btn-ghost" disabled>Installed</button>';
   } else {
     action = `<button type="button" class="btn btn-accent" data-cat-install="${esc(c.id)}" data-label="Install"${c.compatible ? "" : " disabled title=\"Needs a newer Anvil-LLM\""}>Install</button>`;
@@ -666,10 +723,13 @@ function catalogueCard(c, hidden) {
     c.tier === "pro" && !state.licence_pro ? "Needs a Pro licence to run" : "",
     c.compatible ? "" : `Needs Anvil-LLM ${esc(c.anvil_min)}+`,
     c.installed_version && c.update_available ? `v${esc(c.installed_version)} installed` : "",
+    c.beta && c.beta_only ? "Only on the beta catalogue" : "",
+    c.beta && c.main_version ? `Stable catalogue has v${esc(c.main_version)}` : "",
   ].filter(Boolean).join(" · ");
-  return `<article class="market-card plugin-cat-card" data-cat="${esc(c.id)}"${hidden ? " hidden" : ""}>
+  const betaTitle = c.beta_only ? "This plugin is only on the beta catalogue" : "Beta catalogue build";
+  return `<article class="market-card plugin-cat-card${c.beta ? " is-beta" : ""}" data-cat="${esc(c.id)}"${hidden ? " hidden" : ""}>
       <header><h3>${esc(c.name)}</h3><span class="plugins-small">v${esc(c.version)}</span></header>
-      <div class="plugin-badges"><span class="badge plugin-sig-ok">Signed</span> <span class="badge plugin-tier-${esc(c.tier)}">${esc(c.tier.toUpperCase())}</span></div>
+      <div class="plugin-badges"><span class="badge plugin-sig-ok">Signed</span> <span class="badge plugin-tier-${esc(c.tier)}">${esc(c.tier.toUpperCase())}</span> ${betaBadge(c.beta, betaTitle)}</div>
       <p class="plugin-desc plugin-desc-clamp" title="${esc(c.description)}">${esc(c.description)}</p>
       <p class="plugins-small">Permissions: ${perms}</p>
       ${notes ? `<p class="plugins-small">${notes}</p>` : ""}
@@ -691,7 +751,7 @@ function renderCatalogue() {
 let updateInfo = { count: 0, items: [], auto_update: false, flagged: {} };
 
 function updatesFromCatalogue(items) {
-  const ups = items.filter((c) => c.update_available).map((c) => ({ id: c.id, name: c.name, version: c.version, installed_version: c.installed_version }));
+  const ups = items.filter((c) => c.update_available).map((c) => ({ id: c.id, name: c.name, version: c.version, installed_version: c.installed_version, beta: Boolean(c.beta), changelog: c.changelog || {} }));
   updateInfo = { ...updateInfo, items: ups.map((u) => ({ ...u, ...(updateInfo.items.find((x) => x.id === u.id) || {}), version: u.version })), count: ups.length };
   renderUpdates();
 }
@@ -700,7 +760,8 @@ function updateHintHtml(p) {
   const u = (updateInfo.items || []).find((x) => x.id === p.id);
   if (!u) return "";
   const reasons = (u.reasons || updateInfo.flagged?.[p.id] || []);
-  return `<p class="plugin-update-hint">Update available: v${esc(u.version)}${reasons.length ? ` · needs your OK (${esc(reasons.join("; "))})` : ""}
+  return `<p class="plugin-update-hint">${u.beta ? `${betaBadge(true)} ` : ""}Update available: v${esc(u.version)}${reasons.length ? ` · needs your OK (${esc(reasons.join("; "))})` : ""}
+    ${whatsNewLink(p.id)}
     <button type="button" class="btn btn-accent btn-compact" data-cat-install="${esc(p.id)}" data-label="Update">Update</button></p>`;
 }
 
@@ -729,8 +790,8 @@ function renderUpdates() {
   box.hidden = items.length === 0;
   list.innerHTML = items.map((u) => {
     const reasons = u.reasons?.length ? u.reasons : (updateInfo.flagged?.[u.id] || []);
-    return `<div class="plugin-update-row"><span><strong>${esc(u.name || u.id)}</strong> v${esc(u.installed_version || "?")} → v${esc(u.version)}${reasons.length ? `<br><span class="plugins-small plugin-update-review">Needs your OK: ${esc(reasons.join("; "))}</span>` : ""}</span>
-      <button type="button" class="btn btn-accent btn-compact" data-cat-install="${esc(u.id)}" data-label="Update">Update</button></div>`;
+    return `<div class="plugin-update-row"><span><strong>${esc(u.name || u.id)}</strong> ${u.beta ? `${betaBadge(true)} ` : ""}v${esc(u.installed_version || "?")} → v${esc(u.version)}${reasons.length ? `<br><span class="plugins-small plugin-update-review">Needs your OK: ${esc(reasons.join("; "))}</span>` : ""}</span>
+      <span class="plugin-update-actions">${whatsNewLink(u.id)}<button type="button" class="btn btn-accent btn-compact" data-cat-install="${esc(u.id)}" data-label="Update">Update</button></span></div>`;
   }).join("");
 }
 
@@ -854,6 +915,8 @@ export function initPlugins({ showToast } = {}) {
       renderCatalogue();
       return;
     }
+    const notesBtn = event.target.closest("[data-plugin-changes]");
+    if (notesBtn) { showPluginChanges(notesBtn.dataset.pluginChanges); return; }
     const btn = event.target.closest("[data-cat-install]");
     if (btn) installFromCatalogue(btn.dataset.catInstall, btn);
   });
@@ -876,6 +939,8 @@ export function initPlugins({ showToast } = {}) {
     try { await call("PUT", `${BASE}/tool-settings`, { allow_write: event.target.checked }); toast("Saved.", "success"); } catch (err) { toast(err.message, "error"); }
   });
   $("plugins-updates-list")?.addEventListener("click", (event) => {
+    const notesBtn = event.target.closest("[data-plugin-changes]");
+    if (notesBtn) { showPluginChanges(notesBtn.dataset.pluginChanges); return; }
     const btn = event.target.closest("[data-cat-install]");
     if (btn) installFromCatalogue(btn.dataset.catInstall, btn);
   });
@@ -891,12 +956,13 @@ export function initPlugins({ showToast } = {}) {
     }
   });
   window.addEventListener("anvil:settings-tab", (event) => {
-    if (event.detail?.tab === "plugins") { refresh(); loadUpdates(); }
+    if (event.detail?.tab === "plugins") { refresh(); loadUpdates(); syncCatalogueFlags(); }
   });
   if (!loaded) {
     loaded = true;
     refresh();
     loadUpdates();
+    syncCatalogueFlags();
   }
 }
 

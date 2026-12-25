@@ -108,6 +108,16 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
+    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_kv: str = Field(default="int8", max_length=12)
+    strata_layer_split: str = Field(default="", max_length=64)
+    strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
+    strata_vram_reserve_later_mib: int = Field(default=700, ge=0, le=65536)
+    strata_spec: str = Field(default="mtp", max_length=24)
+    qengine_max_seqs: int = Field(default=4, ge=1, le=64)
+    qengine_kv_bits: int = Field(default=8, ge=4, le=8)
+    qengine_small_vram: str = Field(default="auto", max_length=8)
+    qengine_metrics_port: int = Field(default=0, ge=0, le=65535)
     # v1.5.5: diffusion (stable-diffusion.cpp) servers live in the same Servers list.
     kind: str = Field(default="llama", max_length=12)
     sd_steps: int = Field(default=20, ge=1, le=150)
@@ -138,6 +148,9 @@ class ServerStartBody(BaseModel):
     llama_device: str = Field(default="auto", max_length=12)
     idle_minutes: int = Field(default=0, ge=0, le=10080)
     follow_autotune: bool = True
+    # v1.9.3: reserved second slot for plugin quick replies (llama.cpp chat servers).
+    second_slot: bool = False
+    second_slot_size: int = Field(default=2048, ge=1024, le=6144)
 
 
     @field_validator("op_offload")
@@ -162,9 +175,9 @@ class ServerStartBody(BaseModel):
         text = str(value or "llama.cpp").strip().lower()
         if text in {"", "llama", "llama.cpp", "llamacpp"}:
             return "llama.cpp"
-        if text == "basalt":
-            return "basalt"
-        raise ValueError("engine must be llama.cpp or basalt.")
+        if text in {"basalt", "strata", "qengine"}:
+            return text
+        raise ValueError("engine must be llama.cpp, basalt, strata or qengine.")
 
     @field_validator("flash_attn")
     @classmethod
@@ -206,6 +219,13 @@ class ServerStartBody(BaseModel):
         if number == -1 or 1 <= number <= 131072:
             return number
         raise ValueError("thinking_budget must be -1 (unlimited) or an integer from 1 to 131072.")
+
+    @field_validator("second_slot_size", mode="before")
+    @classmethod
+    def _check_second_slot_size(cls, value: Any) -> int:
+        from backend.second_slot import clamp_size
+
+        return clamp_size(value if value not in (None, "") else 2048)
 
     @field_validator("spec_type")
     @classmethod
@@ -683,6 +703,12 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     sid = runtime.id
     label = runtime.name or sid
     try:
+        from backend.kv_cache import clear_server
+
+        clear_server(sid)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from backend.cluster.master import cluster_handle_crash
 
         if cluster_handle_crash(runtime, runtime.error or f"llama-server exited unexpectedly (code {code})"):
@@ -837,10 +863,128 @@ def schedule_failover(runtime: ServerRuntime, reason: str) -> bool:
     return True
 
 
+_RESTORE_CAMEL = {
+    "modelName": "model_name",
+    "standbyModel": "standby_model",
+    "standbyModelName": "standby_model_name",
+    "gpuAssignment": "gpu_assignment",
+    "extraFlags": "extra_flags",
+    "powerLimitEnabled": "power_limit_enabled",
+    "powerLimit": "power_limit",
+    "detectedCapabilities": "detected_capabilities",
+    "enabledCapabilities": "enabled_capabilities",
+    "lanBind": "lan_bind",
+    "thinkingBudget": "thinking_budget",
+    "mainGpu": "main_gpu",
+    "tensorSplit": "tensor_split",
+    "fallbackServerId": "fallback_server_id",
+    "ubatchSize": "ubatch_size",
+    "parallelSlots": "parallel",
+    "ropeScaling": "rope_scaling",
+    "ropeScale": "rope_scale",
+    "yarnOrigCtx": "yarn_orig_ctx",
+    "ropeFreqBase": "rope_freq_base",
+    "cpuMoe": "cpu_moe",
+    "nCpuMoe": "n_cpu_moe",
+    "moeCacheMib": "moe_cache_mib",
+    "moeCacheCpuShare": "moe_cache_cpu_share",
+    "rpcWorkers": "rpc_workers",
+    "rpcPolicy": "rpc_policy",
+    "rpcAutoRejoin": "rpc_auto_rejoin",
+    "rpcWorkerOnly": "rpc_worker_only",
+    "flashAttn": "flash_attn",
+    "chatTemplate": "chat_template",
+    "chatTemplateThinking": "chat_template_thinking",
+    "opOffload": "op_offload",
+    "overrideTensor": "override_tensor",
+    "ngramLookup": "ngram_lookup",
+    "ngramCacheDir": "ngram_cache_dir",
+    "cacheTypeK": "cache_type_k_q8",
+    "cacheTypeV": "cache_type_v_q8",
+    "specType": "spec_type",
+    "specDraft": "spec_draft_model",
+    "specN": "spec_draft_n_max",
+    "specLayers": "spec_draft_gpu_layers",
+    "cacheReuse": "cache_reuse",
+    "llamaDevice": "llama_device",
+    "idleMinutes": "idle_minutes",
+    "followAutotune": "follow_autotune",
+    "secondSlot": "second_slot",
+    "secondSlotSize": "second_slot_size",
+}
+
+
+def _restore_payload(item: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild a start payload from the saved start settings, card, and columns."""
+    raw = dict(item.get("start_payload") or {})
+    card = item.get("card") if isinstance(item.get("card"), dict) else {}
+    payload: dict[str, Any] = {}
+    for source in (card, raw):
+        for key, value in source.items():
+            mapped = _RESTORE_CAMEL.get(str(key), str(key))
+            if mapped in ServerStartBody.model_fields and value is not None:
+                payload[mapped] = value
+    payload["id"] = item["id"]
+    if not str(payload.get("name") or "").strip():
+        payload["name"] = item.get("name") or item["id"]
+    if not payload.get("port"):
+        payload["port"] = item.get("port") or 1234
+    if not str(payload.get("model") or "").strip():
+        payload["model"] = item.get("model") or card.get("model") or ""
+    if not str(payload.get("model_name") or "").strip() and payload.get("model"):
+        payload["model_name"] = _model_label(str(payload["model"]))
+    if payload.get("thinking_budget") in (0, "0"):
+        payload["thinking_budget"] = -1
+    if "detected_capabilities" in payload and not isinstance(payload.get("detected_capabilities"), list):
+        payload.pop("detected_capabilities", None)
+    if "enabled_capabilities" in payload and not isinstance(payload.get("enabled_capabilities"), dict):
+        payload.pop("enabled_capabilities", None)
+    if "rpc_workers" in payload and not isinstance(payload.get("rpc_workers"), list):
+        payload.pop("rpc_workers", None)
+    return payload
+
+
+def _restore_body(item: dict[str, Any]) -> ServerStartBody:
+    payload = _restore_payload(item)
+    fields = {k: v for k, v in payload.items() if k in ServerStartBody.model_fields}
+    try:
+        return ServerStartBody(**fields)
+    except Exception:
+        core = {
+            key: fields[key]
+            for key in ("id", "name", "port", "model", "model_name", "kind", "extra_flags", "lan_bind")
+            if key in fields
+        }
+        return ServerStartBody(**core)
+
+
+async def _wait_restore_status(server_id: str, timeout: float | None = None) -> str:
+    if timeout is None:
+        from backend.runner.llama import start_timeout
+
+        timeout = start_timeout()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        runtime = get_runtime(server_id)
+        status = str(getattr(runtime, "status", "") or "")
+        if status in {"running", "error", "stopped"}:
+            return status
+        await asyncio.sleep(0.2)
+    runtime = get_runtime(server_id)
+    return str(getattr(runtime, "status", "") or "timeout")
+
+
 async def auto_restore_servers() -> list[str]:
     """Start every server whose desired_running flag survived a reboot/restart."""
     from backend import servers_store
     from backend.config import get_app_settings_light
+
+    try:
+        from backend.licensing.store import licence_status
+
+        licence_status()
+    except Exception:  # noqa: BLE001
+        pass
 
     handoff = take_restart_handoff()
     items = servers_store.desired_running()
@@ -854,30 +998,89 @@ async def auto_restore_servers() -> list[str]:
             return []
         append_log("INFO", "auto-restore", "all", f"restart hand-off: bringing back {len(items)} server(s) that were running before the restart")
     restored: list[str] = []
-    for item in items:
-        payload = dict(item["start_payload"])
-        payload["id"] = item["id"]
-        try:
-            body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
-        except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"saved settings are invalid: {exc}")
-            continue
-        try:
-            append_log("INFO", "auto-restore", item["name"] or item["id"], f"restoring {body.model_name or body.model} on port {body.port}")
-            await start_server(item["id"], body)
-            restored.append(item["id"])
-        except HTTPException as exc:
-            append_log("WARN", "auto-restore", item["name"] or item["id"], f"not restored: {exc.detail}")
-            if exc.status_code == 403:
-                # v1.6.0: refused by the Free tier -> bring it back automatically when Pro returns.
-                try:
-                    from backend.licensing.watch import note_suspended
+    skipped: list[str] = []
+    primary = ""
+    try:
+        from backend.config import get_setting
 
-                    note_suspended([item["id"]])
-                except Exception:  # noqa: BLE001
-                    pass
+        primary = (get_setting("primary_server_id", "") or "").strip()
+    except Exception:  # noqa: BLE001
+        primary = ""
+    if primary:
+        items = sorted(items, key=lambda item: 0 if item.get("id") == primary else 1)
+    append_log("INFO", "auto-restore", "all", f"found {len(items)} server(s) with desired_running")
+    try:
+        return await _restore_desired_servers(items, restored, skipped)
+    except Exception as exc:  # noqa: BLE001
+        append_log("ERROR", "auto-restore", "all", f"auto-restore crashed: {exc}")
+        return restored
+
+
+async def _restore_desired_servers(items: list[dict[str, Any]], restored: list[str], skipped: list[str]) -> list[str]:
+    for item in items:
+        label = item.get("name") or item["id"]
+        try:
+            body = _restore_body(item)
         except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", item["name"] or item["id"], f"not restored: {exc}")
+            append_log("ERROR", "auto-restore", label, f"saved settings are invalid: {exc}")
+            skipped.append(label)
+            continue
+        started = False
+        last_error = ""
+        for attempt in (1, 2):
+            try:
+                append_log(
+                    "INFO",
+                    "auto-restore",
+                    label,
+                    f"restoring {body.model_name or body.model} on port {body.port}"
+                    + ("" if attempt == 1 else " (retry)"),
+                )
+                await start_server(item["id"], body)
+                status = await _wait_restore_status(item["id"])
+                runtime = get_runtime(item["id"])
+                if status == "running" or (status not in {"error", "stopped"} and runtime is not None):
+                    restored.append(item["id"])
+                    started = True
+                    if status != "running":
+                        append_log("WARN", "auto-restore", label, f"start accepted; still {status} after wait")
+                    break
+                last_error = str(getattr(runtime, "error", "") or status or "did not reach running")
+                append_log("WARN", "auto-restore", label, f"not restored: {last_error}")
+            except HTTPException as exc:
+                last_error = str(exc.detail)
+                append_log("WARN", "auto-restore", label, f"not restored: {exc.detail}")
+                if exc.status_code == 403:
+                    # v1.6.0: refused by the Free tier -> bring it back automatically when Pro returns.
+                    try:
+                        from backend.licensing.watch import note_suspended
+
+                        note_suspended([item["id"]])
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if attempt == 1:
+                        await asyncio.sleep(1.0)
+                        try:
+                            from backend.licensing.store import licence_status
+
+                            licence_status()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        continue
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                append_log("ERROR", "auto-restore", label, f"not restored: {exc}")
+            if attempt == 1 and not started:
+                await asyncio.sleep(0.5)
+        if not started:
+            skipped.append(label)
+            if last_error:
+                append_log("ERROR", "auto-restore", label, f"giving up after retry: {last_error}")
+    if skipped:
+        append_log("WARN", "auto-restore", "all", f"restored {len(restored)}/{len(items)}; skipped: {', '.join(skipped)}")
+    else:
+        append_log("INFO", "auto-restore", "all", f"restored {len(restored)}/{len(items)} server(s)")
     return restored
 
 
@@ -1049,7 +1252,52 @@ def read_logs() -> dict:
     return {"logs": list_logs(), "count": len(list_logs())}
 
 
+def _saved_start_body(server_id: str) -> ServerStartBody | None:
+    from backend import servers_store
+
+    cfg = servers_store.get_config(server_id)
+    payload = dict((cfg or {}).get("start_payload") or {})
+    if not payload:
+        runtime = get_runtime(server_id)
+        payload = dict((runtime.config if runtime else {}) or {})
+    if not payload:
+        return None
+    payload["id"] = server_id
+    fields = {key: value for key, value in payload.items() if key in ServerStartBody.model_fields}
+    try:
+        return ServerStartBody(**fields)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.post("/api/servers/{server_id}/start")
+async def start_server_http(server_id: str, request: Request) -> dict:
+    raw = b""
+    try:
+        raw = await request.body()
+    except Exception:  # noqa: BLE001
+        raw = b""
+    text = raw.strip()
+    parsed: Any = None
+    if text:
+        try:
+            import json
+
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = text
+    if not text or parsed in ({}, None):
+        saved = _saved_start_body(server_id)
+        if saved is None:
+            raise _http_error(400, "This server has no saved start settings. Send the start settings in the request body.")
+        return await start_server(server_id, saved)
+    try:
+        body = ServerStartBody.model_validate_json(text)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(422, f"Start settings are not valid: {exc}") from exc
+    return await start_server(server_id, body)
+
+
 async def start_server(server_id: str, body: ServerStartBody) -> dict:
     sid = (body.id or server_id).strip()
     if not sid:
@@ -1077,6 +1325,13 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         return {"ok": True, "server": runtime.public()}
 
     runner = runner_for(runtime) if runtime.kind == "diffusion" else active_runner()
+    try:
+        from backend.plugins.hooks import request_release_vram
+
+        gpu_index = body.main_gpu if isinstance(getattr(body, "main_gpu", None), int) and body.main_gpu >= 0 else None
+        await request_release_vram(gpu_index=gpu_index, reason="server_start")
+    except Exception:  # noqa: BLE001
+        pass
     runtime.status = "loading"
     runtime.progress = 0
     runtime.error = ""
@@ -1131,6 +1386,12 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
             pass
     runner = runner_for(runtime)
     await runner.stop(runtime)
+    try:
+        from backend.kv_cache import clear_server
+
+        clear_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     runtime.status = "stopped"
     runtime.progress = 0
     runtime.status_text = "Stopped"
@@ -1155,6 +1416,14 @@ def _plugin_event(event: str, payload: dict[str, Any]) -> None:
 
 @router.post("/api/servers/{server_id}/stop")
 async def stop_server(server_id: str) -> dict:
+    runtime = get_runtime(server_id)
+    if runtime is not None:
+        try:
+            from backend.kv_cache import save_runtime
+
+            await save_runtime(runtime)
+        except Exception:  # noqa: BLE001
+            pass
     return await stop_runtime(server_id, user=True)
 
 
@@ -1270,6 +1539,12 @@ async def delete_server(server_id: str, configured: int | None = None) -> dict:
             total = len(_RUNTIMES)
     if total <= 1:
         raise _http_error(400, "You can't delete the last remaining server. Add another server first.")
+    try:
+        from backend.kv_cache import drop_server
+
+        drop_server(server_id)
+    except Exception:  # noqa: BLE001
+        pass
     _delete_persisted(server_id)
     if runtime is None:
         return {"ok": True, "removed": False, "id": server_id}
@@ -1496,6 +1771,12 @@ async def test_server(server_id: str) -> dict:
             append_log("WARN", "test", label, "server test: /health did not answer")
             raise _http_error(502, "Server did not answer its health check.")
         try:
+            try:
+                from backend.second_slot import pin_main
+
+                body = await pin_main(runtime, body)
+            except Exception:  # noqa: BLE001
+                pass
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(f"{base}/v1/chat/completions", json=body, headers=headers)
         except httpx.HTTPError as exc:
@@ -1528,7 +1809,7 @@ def proxy_models(server_id: str) -> dict:
 
 
 @router.post("/api/servers/{server_id}/v1/chat/completions")
-async def proxy_chat(server_id: str, request: Request) -> dict:
+async def proxy_chat(server_id: str, request: Request):
     runtime = get_runtime(server_id)
     if not runtime or runtime.status != "running":
         raise _http_error(409, "Server is not running.")
@@ -1541,7 +1822,20 @@ async def proxy_chat(server_id: str, request: Request) -> dict:
     if isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
-        body = {**body, "messages": await apply_before_chat(body["messages"])}
+        body = {**body, "messages": await apply_before_chat(body["messages"], runtime)}
+        from backend.plugins.hooks import take_direct_reply
+
+        reply = take_direct_reply()
+        if reply is not None:
+            from backend.runner.router import _direct_reply_response
+
+            return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
+    try:
+        from backend.second_slot import pin_main
+
+        body = await pin_main(runtime, body)
+    except Exception:  # noqa: BLE001
+        pass
     return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
 
 

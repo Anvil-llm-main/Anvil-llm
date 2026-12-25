@@ -31,7 +31,24 @@ DEFAULTS: dict[str, Any] = {
     "image_timeout_seconds": 5400,
     # When the image model name looks like a Pony model, add quality / negative score tags.
     "pony_quality_tags": True,
+    # v1.8.1b: separate built-in models. Empty img2img_model means "same as txt2img".
+    "txt2img_model": "",
+    "img2img_model": "",
+    # v1.8.1c: sd-cli GPU. "auto" = most free VRAM; else a GPU index such as "0" or "1".
+    "image_gpu": "auto",
+    # v1.8.1d: VAE placement. auto = CPU when free VRAM is below the cutoff; gpu / cpu force it.
+    "image_vae_mode": "auto",
+    "image_vae_cpu_threshold_gb": 3.0,
+    # v1.8.1g: per-mode size threshold that turns on CPU offload. "off" disables it.
+    "txt2img_cpu_offload_size": "off",
+    "img2img_cpu_offload_size": "off",
 }
+
+
+VAE_MODES = ("auto", "gpu", "cpu")
+VAE_THRESHOLD_GB_MIN = 0.0
+VAE_THRESHOLD_GB_MAX = 32.0
+CPU_OFFLOAD_SIZES = ("off", "768x768", "1024x1024", "1280x1280", "1536x1536", "2048x2048")
 
 
 def _key(name: str) -> str:
@@ -54,6 +71,16 @@ def _as_int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
+def _as_float(value: Any, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if number != number:  # NaN
+        return default
+    return max(low, min(high, number))
+
+
 def get_settings() -> dict[str, Any]:
     raw = {name: config.get_setting(_key(name), None) for name in DEFAULTS}
     mode = str(raw["prompt_mode"] or DEFAULTS["prompt_mode"]).lower()
@@ -69,7 +96,42 @@ def get_settings() -> dict[str, Any]:
         "generated_max_age_days": _as_int(raw["generated_max_age_days"], DEFAULTS["generated_max_age_days"], 0, MAX_AGE_DAYS),
         "image_timeout_seconds": _as_int(raw["image_timeout_seconds"], DEFAULTS["image_timeout_seconds"], 0, 7200),
         "pony_quality_tags": _as_bool(raw["pony_quality_tags"], DEFAULTS["pony_quality_tags"]),
+        "txt2img_model": str(raw["txt2img_model"] or "")[:4096],
+        "img2img_model": str(raw["img2img_model"] or "")[:4096],
+        "image_gpu": _as_image_gpu(raw["image_gpu"], DEFAULTS["image_gpu"]),
+        "image_vae_mode": _as_vae_mode(raw["image_vae_mode"], DEFAULTS["image_vae_mode"]),
+        "image_vae_cpu_threshold_gb": _as_float(
+            raw["image_vae_cpu_threshold_gb"],
+            DEFAULTS["image_vae_cpu_threshold_gb"],
+            VAE_THRESHOLD_GB_MIN,
+            VAE_THRESHOLD_GB_MAX,
+        ),
+        "txt2img_cpu_offload_size": _as_cpu_offload_size(
+            raw["txt2img_cpu_offload_size"], DEFAULTS["txt2img_cpu_offload_size"]
+        ),
+        "img2img_cpu_offload_size": _as_cpu_offload_size(
+            raw["img2img_cpu_offload_size"], DEFAULTS["img2img_cpu_offload_size"]
+        ),
     }
+
+
+def _as_vae_mode(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    return text if text in VAE_MODES else default
+
+
+def _as_cpu_offload_size(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    return text if text in CPU_OFFLOAD_SIZES else default
+
+
+def _as_image_gpu(value: Any, default: str) -> str:
+    text = str(value if value is not None else default).strip().lower()
+    if text in {"", "auto"}:
+        return "auto"
+    if text.isdigit():
+        return str(int(text))
+    return default
 
 
 def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
@@ -101,9 +163,59 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         if not 0 <= days <= MAX_AGE_DAYS:
             raise ValueError(f"generated_max_age_days must be between 0 (keep forever) and {MAX_AGE_DAYS}.")
         config.set_setting(_key("generated_max_age_days"), str(days))
+    for name in ("txt2img_model", "img2img_model"):
+        if patch.get(name) is not None:
+            value = str(patch[name] or "").strip()
+            if len(value) > 4096 or "\x00" in value:
+                raise ValueError(f"{name} is too long.")
+            config.set_setting(_key(name), value)
     if patch.get("image_timeout_seconds") is not None:
         seconds = _as_int(patch["image_timeout_seconds"], -1, -1, 7201)
         if not 0 <= seconds <= 7200:
             raise ValueError("image_timeout_seconds must be 0 (no limit) or up to 7200 (2 hours).")
         config.set_setting(_key("image_timeout_seconds"), str(seconds))
+    if patch.get("image_gpu") is not None:
+        value = str(patch["image_gpu"]).strip().lower()
+        if value in {"", "auto"}:
+            config.set_setting(_key("image_gpu"), "auto")
+        elif value.isdigit() and 0 <= int(value) <= 15:
+            index = int(value)
+            try:
+                from backend.media.images import list_image_gpus
+
+                known = [int(item["index"]) for item in list_image_gpus()]
+            except Exception:  # noqa: BLE001
+                known = []
+            if known and index not in known:
+                raise ValueError(f"GPU {index} was not found.")
+            config.set_setting(_key("image_gpu"), str(index))
+            try:
+                from backend.engines.image_device import KEY_GPU
+
+                config.set_setting(KEY_GPU, str(index))
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            raise ValueError('image_gpu must be "auto" or a GPU index.')
+    if patch.get("image_vae_mode") is not None:
+        mode = str(patch["image_vae_mode"]).strip().lower()
+        if mode not in VAE_MODES:
+            raise ValueError('image_vae_mode must be "auto", "gpu" or "cpu".')
+        config.set_setting(_key("image_vae_mode"), mode)
+    if patch.get("image_vae_cpu_threshold_gb") is not None:
+        try:
+            gb = float(patch["image_vae_cpu_threshold_gb"])
+        except (TypeError, ValueError):
+            raise ValueError("image_vae_cpu_threshold_gb must be a number of GB.") from None
+        if gb != gb or not VAE_THRESHOLD_GB_MIN <= gb <= VAE_THRESHOLD_GB_MAX:
+            raise ValueError(
+                f"image_vae_cpu_threshold_gb must be between {VAE_THRESHOLD_GB_MIN:g} and {VAE_THRESHOLD_GB_MAX:g}."
+            )
+        config.set_setting(_key("image_vae_cpu_threshold_gb"), str(gb))
+    for name in ("txt2img_cpu_offload_size", "img2img_cpu_offload_size"):
+        if patch.get(name) is not None:
+            value = _as_cpu_offload_size(patch[name], "")
+            if value not in CPU_OFFLOAD_SIZES:
+                raise ValueError(f"{name} must be off or one of: {', '.join(CPU_OFFLOAD_SIZES[1:])}.")
+            config.set_setting(_key(name), value)
     return get_settings()

@@ -2,6 +2,119 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.3
+- **Second slot:** llama.cpp chat servers can reserve one extra slot for plugin quick replies. Off by default. Size 1K to 6K, default 2K. Needs a restart. Plugins use `ctx.chat(..., second_slot=True)` and `await ctx.second_slot()`. Normal chats never use the reserved slot. If the build lacks `--kv-unified` / `--kv-unified-per-slot`, the server starts without it.
+
+## v1.9.2
+- **KV cache:** a chat that times out waiting for a free slot no longer clears slot ownership, so busy chats can still save. The waiter gets a clear timeout instead of running without a slot. Clear KV cache also removes orphaned Anvil cache files in the cache folder.
+- **Servers:** POST start with an empty body, including `{ }`, uses the saved start settings. Plugin stop saves the KV cache the same way as the Stop button. A plugin direct reply on `/api/servers/{id}/v1/chat/completions` streams when `stream` is true. The Chat tab notes shortened history after a model swap.
+- **Strata:** thinking budget is written as `reasoning_budget_tokens` when the engine is new enough. Stop, restart and start wait until the old Strata process tree, including child GPU processes, has left the GPU. The wait also covers a server known only from the saved record after Anvil itself restarted. The server card warns if a multi-GPU Strata server ends up on one GPU. The Vision option says when `strata-vision` is missing.
+- **Login:** per-address limits stay. One username can have 30 failed tries a minute across all addresses. One address still cannot reach that ceiling by itself. nginx on the same machine still works.
+- **Settings:** plugin chat command limit is adjustable (5 to 900 s, default 45) without a restart. Strata GPU release wait is adjustable (5 to 120 s, default 30).
+- **Updates:** Strata, QEngine and Basalt are always listed. Each engine has Check for updates. The result names every engine and GGUF-Radar, including failures. Those engines show Stable only. An installed engine with no version string shows Installed, version unknown.
+- **Cluster:** workers are llama.cpp only. QEngine refuses a start that still has workers selected.
+- **Dashboard:** System Memory gauge sits beside its graph. Temperature history matches the telemetry history window, and the time axis spans the chosen range ending now. Desktop top bar shows temperatures and tok/s / PP/s. Phone server cards stay inside the screen.
+- **Plugins:** the Plugin Developer Guide PDF is at `/plugin-developer-guide.pdf` and linked on the Plugins page.
+
+## v1.9.1b
+- **Strata context limit:** when a Strata server answers HTTP 400 because the chat is too long, Anvil rewords that error the way llama.cpp does (`exceeds the available context size`, type `exceed_context_size_error`) so clients such as OpenHands can shorten the chat. Other errors, and errors from llama.cpp, QEngine and Basalt, are unchanged.
+
+## v1.9.1a
+- **Strata live speeds:** the dashboard and server card read Strata's JSON `/metrics` `live` object, so prompt speed, reply speed, token totals and busy state update during a long prompt read. Cached prompt tokens are not counted as read. An idle Strata server stays idle. Older Strata builds without `/metrics/prometheus` fail quietly. llama.cpp and QEngine are unchanged.
+
+## v1.9
+- **User Manual:** the bundled manual is updated to v1.9 (`docs/Anvil-LLM-User-Manual-v1.9.pdf`, served at `/manual.pdf`).
+- **Strata CUDA tools:** a Strata build uses a CUDA compiler of 12.1 or newer, or 13.0 and newer on driver 580. If none is installed, Anvil downloads NVIDIA's build tools into its own folder and the built engine loads those libraries from there. Ubuntu's CUDA 12.0 package is not used. On an sm_120 card, CUDA 13.2 builds below 13.2.86 are skipped. Checksums and unpacking run off the dashboard's event loop.
+- **Strata build fixes:** an update on a build host installs the new tag, cancel stops the compile, and a ready-made engine is not blocked by a card change. The build compiles only the `strata` target, and a failed build reports the first real compiler error. A new install waits until a cancelled build has finished stopping.
+- **Strata build:** a CPU without AVX2 gets a local engine build instead of the ready-made engine. Start errors name the engine and the last useful log line. The Chat tab reports the real slot count, temperature history averages every fan reading, and a never-licensed install can open the 7 day trial.
+- **Chat context:** before_chat receives the answering server and the tokens one chat can use. The Chat tab explains a context overflow in plain text, leaves that failed message out of later turns, and notes when older messages were shortened.
+- **Inference engine:** the engine selector and its install, Strata and QEngine controls sit at the top of the server form, under Server type. The old section is now called Speed.
+- **Strata prepared configs:** a q4-lite `run.json` is kept when its trunk and second shard belong to the model Anvil starts. A config that names a different model is still rejected, even if that file is missing.
+- **Review fixes (busy slots):** a chat waits for a llama.cpp slot Anvil has assigned instead of letting the server pick one. The wait limit is `kv_cache_slot_wait_seconds` (default 120). Strata and QEngine install routes are registered before the generic engine installer. A prepared Strata config in that model's folder is accepted when its paths do not name a different model. Settings shows `preset_start_timeout_seconds`, and applying a preset returns the final server status.
+- **Engine updates:** the Updates page lists each installed Strata, QEngine or Basalt engine with its version, latest release, notes, Update and a Rollback button (for example **Rollback Strata**). Check for Updates looks up only installed engines. An update installs into a new version folder and keeps the previous version. A server using that engine blocks the update with 409. Scheduled engine updates are off by default.
+- **Review fixes (slot ownership):** a KV cache save uses only the slot that session owns now. Stopping or restarting the model server clears live slot ownership, and older cache files are not restored. Applying a preset waits until the server is running or reports the start error. An older Strata prepared config is reused only when its own model path matches.
+- **Review fixes:** chat history no longer truncates JSON and uses a revision so two tabs cannot silently overwrite each other. KV cache files stay in an `anvil-kv` subfolder, one slot per session, and save after idle. The primary server setting is saved. Strata skips `--vram-reserve-later-mib` on q4-lite and keys prepared configs by full model path. Applying a preset restarts a running server.
+- **Session key:** one helper builds a stable key from `X-Anvil-Session`, then body `user`, then a hash of the system prompt and first user message. Keys are hashed and separated by the signed-in user.
+- **KV cache across restarts:** off by default, llama.cpp only. Settings cover on/off, folder, file and size limits, and idle save. Chats are stored on disk. Vision and sliding-window models are skipped. A failed restore falls back to a normal prompt read. Changing the setting needs a server restart.
+- **route_model:** plugins can choose a model before routing. Timeouts and errors leave the request unchanged. `/v1/raw` and `X-Anvil-Skip-Plugins` skip it.
+- **Plugin hooks:** `ctx.servers.list_presets()`, `ctx.servers.apply_preset()`, `ctx.status.generation()`, and `before_chat` may return `{"reply": "..."}`.
+- **Chat history:** built-in Chat history is stored per signed-in user and can be included in selective backup.
+- **Temperatures:** the dashboard temperature line opens a 72-hour graph. Gaps stay blank. Plugin fan percent is optional.
+- **Prompt sparkline:** the prompt-processing chart uses the last real prompt speed when the live rate is idle.
+- **Usage per app:** `/v1/<name>/...` and `/v1/raw/<name>/...` label a client. The name does not change access. Token usage has a Per client table.
+- **Auto-restore:** the primary server starts first, and restore waits for the llama-server start timeout.
+- **Login rate limit (review):** client IP is taken from the trusted end of `X-Forwarded-For`. `X-Real-IP` is used only when there is no forward chain. Bundled nginx appends with `$proxy_add_x_forwarded_for`.
+- **Strata launch (review):** install the control package, Prepare model with Strata's own launch plan, then serve the run config Strata wrote. Vision, MTP and drafting follow that config. The API key stays in `STRATA_API_KEY`.
+- **Engine processes (review):** restart re-attaches or stops Strata, QEngine and Basalt by engine, not only `llama-server`. Strata and QEngine pin GPUs in their own settings, not with `CUDA_VISIBLE_DEVICES`.
+- **Worker join (review):** the certificate is pinned on the request connection. Windows PowerShell 5.1 can download again; hashes are still checked. With no fingerprint, normal certificate verification is used. Already-joined workers keep working.
+- **Newsletter (review):** Sign up or No thanks hides the box for good. Settings still reopens it.
+- **Transfer page:** the link is `https://anvil-llm.com/transfer/`. After Deregister this machine, paste the code on that page.
+- **Engines:** each server and preset can use llama.cpp, Basalt, Strata or QEngine. Engine choice is free. Install happens only when asked. Strata is MIT; QEngine is MIT.
+- **Licence end:** when a trial or Pro licence ends (including while Anvil is running), Pro plugins stay installed with their settings, their enable switch is greyed out with a short reason, the primary server keeps running, and every other running server stops without deleting settings. A valid key makes them available again.
+- **Transfers left:** licence keys can carry a transfer count in the existing `flags` field (bit 1 present, bits 4–7 count 0–15). Settings → General → Licence shows the count, or “Up to 15 transfers a year” for older keys. Trial keys show nothing about transfers.
+- **Licence links:** Settings → General → Licence has a Transfer licence link (`https://anvil-llm.com/transfer`) and a Buy now link beside the machine code (`https://anvil-llm.com/#buy&hwid=<machine code>`), hidden while a full Pro licence is active.
+- **Pro prompt:** Free users see a short in-app prompt at Pro features, with the Buy link and “Try the Pro features now for 7 days.” Trials still start from a key pasted in Settings → General → Licence.
+- **Free Extra flags:** on Free, `--tensor-split`, `-ts`, `--split-mode`, `-sm`, `--main-gpu` and `-mg` in Extra flags are ignored and logged. Pro and trial are unchanged.
+- **Newsletter:** an optional box appears once after a fresh install or update (`Get Anvil news by email`). Sign up sends only the email address. Settings can reopen the box.
+- **Login rate limit:** `X-Forwarded-For` is trusted only from loopback or configured trusted proxies, and sign-in is also limited per username.
+- **Worker join:** the Cluster join command checks the installer hash and the master certificate fingerprint instead of a bare `curl -k`.
+- **Diffusion servers:** saved step and CFG settings are no longer replaced by model defaults.
+- **Pre-download scan:** a GGUF-Radar scan error blocks the download until the user confirms.
+- **Worker agent:** split-GGUF checks stay inside the standalone agent and no longer import the `backend` package.
+- **Basalt install:** tar extraction uses `filter="data"`.
+- **Install guide:** `INSTALL.md` uses `https://get.anvil-llm.com/install.sh`.
+- **Cluster join tokens:** tokens expire (lifetime is a Cluster setting, default 168 hours) and can still be rotated.
+- **Marketplace memory fit:** GPU memory falls back to `read_gpus()` (pynvml, nvidia-smi, AMD/Intel sysfs). Failures are logged. A CPU-backend PC is not judged against a small integrated GPU.
+
+## v1.8.1j
+- **`/v1/raw` routing:** mount `/v1/raw` before `/v1` so authenticated `/v1/raw/models` and `/v1/raw/chat/completions` reach the real handlers instead of the `/v1` catch-all 404.
+
+## v1.8.1i
+- **Raw OpenAI bypass:** `/v1/raw/...` mirrors the unified `/v1` routes (including `/v1/raw/chat/completions`, `/v1/raw/models`, `/v1/raw/completions`, and `/v1/raw/embeddings`) so clients such as OpenHands or Cline can set Base URL to `http://<anvil>:8080/v1/raw`. Auth, API keys, model routing, and telemetry stay the same; `before_chat` plugin hooks (for example Context Compactor) are skipped so the prompt reaches the model unchanged. Standard `/v1/...` is unchanged. Optional `X-Anvil-Skip-Plugins: *` (or `all`) skips every `before_chat` hook on `/v1/chat/completions`; a comma-separated list of plugin IDs skips only those plugins.
+
+## v1.8.1h
+- **Selective Backup & Restore:** Backup & Restore checkboxes (all on by default) choose Backend/General settings, Image/Media settings, Server configs, Custom presets, Model folders & storage mounts, Marketplace sources, and Per-client switching defaults. Existing full backup files still restore every category they contain. Secrets stay excluded.
+- **GPU plugin unload:** plugins may implement `release_vram(gpu_index=None, reason=...)` (sync or async). Anvil calls it before image generation, during VRAM eviction, and when starting or switching an LLM server, so GPU-backed plugins can free the card immediately. Missing or failing hooks are ignored.
+- **Plugin What's new:** available plugin updates show a What's new link that opens the latest version's summary and change list from the catalogue `changelog` field or the plugin's `changes.json`. Plugins without notes still update as before.
+- **Branding:** remaining user-facing `llm-dash` labels now say Anvil-LLM. Install paths, `llm_dash.db`, `llm-dash.service`, package names, and environment variables are unchanged.
+
+## v1.8.1g
+- **Auto-restore:** every server with `desired_running` is restored on boot/restart. Saved payloads are rebuilt from the card when needed, starts are retried, and skips are logged.
+- **Marketplace VRAM:** the fit badge sums VRAM across all detected GPUs, so multi-GPU hosts are not scored against a single card.
+- **Custom presets:** applying a saved preset also selects its model in the Model dropdown when that model is installed.
+- **Image prompt rewrite:** the rewrite call turns thinking off (`enable_thinking: false`, `reasoning_budget: 0`) so the chat model writes the prompt directly.
+- **CPU offload size:** txt2img Options and img2img Options each have a CPU-offload size threshold (default Off). At or above that pixel area, generation passes `--offload-to-cpu` and the CPU VAE flags.
+- **Mobile UI:** the Marketplace Show NSFW switch stays a compact 40×22 control, and Generate / txt2img Options / img2img Options line up on narrow screens.
+- **Installer:** on NVIDIA hosts, `install.sh` best-effort installs `nvidia-cuda-toolkit` (`nvcc`) unless it is already present.
+
+## v1.8.1f
+- **Beta plugin catalogue:** a beta Anvil (Beta update channel, a `beta` git checkout, or a letter-suffixed beta build) also reads `index.json` from the `beta` branch of `Benny254565/anvil_llm_plugins` and merges those plugins into Browse plugins. Beta entries show a **BETA** badge. A plugin that exists only on `beta` is listed as beta-only; if the same id is on both branches, the newer or different beta build is offered and labelled BETA, otherwise the stable build stays. Install and update download from the branch that supplied the entry, with the same sha256 / size / `plugin.sig` checks as main. If the beta index is missing or unreachable, main plugins still load. Stable Anvil never fetches or shows beta plugins.
+
+## v1.8.1e
+- **Account menu:** tapping the top-bar user icon opens the account popover on phones as well as desktop. The menu is placed on `document.body` so the single-row mobile top bar (`overflow: hidden`) no longer clips it. It closes on outside click, Escape, or when Notifications opens.
+
+## v1.8.1d
+- **Low-VRAM VAE cutoff:** the free-VRAM threshold that moves the VAE to CPU defaults to **3 GiB** (was 8 GiB), so a card with about 5–6 GB free can run the FLUX.2 VAE on the GPU with `--vae-tiling`.
+- **VAE settings:** Image Engine settings include **VAE device** (`auto` / `gpu` / `cpu`, saved as `image_vae_mode`) and **Low-VRAM VAE cutoff (GB)** (`image_vae_cpu_threshold_gb`, default `3`, range 0–32). Auto uses the CPU VAE only when free VRAM is below the cutoff.
+- **CPU-VAE retry:** if `sd-cli` fails with a VAE or CUDA out-of-memory error and the CPU-VAE flag was not already set, Anvil logs a warning and retries that run once with `--vae-on-cpu` (or `--backend vae=cpu`).
+
+## v1.8.1c
+- **Image Generation GPU:** `sd-cli` now sets `CUDA_VISIBLE_DEVICES` to one GPU. **Auto (most free VRAM)** is the default, so a dual-GPU host with an LLM on GPU 0 uses the free card instead of failing VAE weight preparation. Image Engine settings include a GPU dropdown (Auto plus each detected card). The choice is saved as `image_gpu` in `/api/media/settings`.
+- **Low-VRAM VAE:** when the chosen GPU has under 8 GiB free, `sd-cli` is launched with `--vae-on-cpu` (or `--backend vae=cpu` on builds that only list the newer flag) so VAE encode/decode does not OOM during weight preparation.
+
+## v1.8.1b
+- **Image Generation:** **txt2img Options** and **img2img Options** are separate popups with independently saved settings. Generate uses the txt2img set when no source picture is attached, and the img2img set when one is attached.
+- **img2img:** Match source aspect ratio fits the long side to at most 1024 px, so a full-resolution phone photo does not launch SDXL at 1536×2048.
+- **Image errors:** a failed `sd-cli` run returns HTTP 500 with the real error detail. If a proxy still replaces that with an HTML page, the Image Generation box shows a short message instead of the raw HTML. Failures are also written to the Anvil log.
+- **Models:** txt2img Options and img2img Options each have a Model selector. img2img can stay on **Same as txt2img**. A source picture switches generation to the img2img model unless the API request names a model.
+- **img2img size:** if Match source aspect ratio is off and no size is chosen, generation uses 768×768 instead of the raw source photo size.
+- **FLUX.2 Klein / FLUX.1 Kontext:** Klein models pair with a FLUX.2 VAE and Qwen3 4B or 8B. Klein and Kontext edits use `sd-cli -r` for the source picture.
+
+## v1.8.1a
+- **img2img:** prompt enhancement never rewrites an edit instruction. `/v1/images/edits`, `/v1/images/generations` with a source picture, and the dashboard img2img flow send the user's prompt unchanged. Default strength is `0.45`. With no `size`, the output keeps the source picture's aspect ratio. Edit responses include `revised_prompt` and `strength` when they apply.
+- **Image Generation:** the test box keeps the prompt, optional source picture, **Generate**, and a single **Options** button. Options opens a centered modal for size, steps, CFG, seed, sampler, negative prompt, CLIP skip, txt2img prompt mode, and img2img strength / match-aspect controls.
+- **Chat:** conversations use a compact dropdown with **New Chat**, **Rename**, and **Delete**. Rename saves on Enter or blur and cancels on Escape. Custom titles stay with the chat in this browser.
+
 ## v1.8.1
 - **Release:** clean `v1.8.1` roll-up of `v1.8.0a`–`v1.8.0n`. Highlights: built-in **Chat** tab, GGUF-Radar scans `.gguf` files only, cluster **Worker only**, per-server thinking budget, User Manual and Plugins Guide PDFs, plugin telemetry stats, and live Usage / Avg telemetry.
 - **Library / Settings:** the GGUF-Radar action is labelled **GGUF-Radar Scan**, with a tooltip that it security-scans `.gguf` files and does not refresh folders.
@@ -243,7 +356,7 @@ All notable changes to Anvil-LLM are documented here.
 - Marketplace: LoRA files on Hugging Face get an **Add to LoRAs** button, which downloads them into the LoRA folder. LoRA folders are no longer listed as models in the Library.
 - Image sizes: new 4K (3840×2160, 2160×3840) and social media presets: square 1080, portrait 4:5, Story/Reel 9:16, 16:9 landscape and link preview 1.91:1. They are labelled with the platforms they suit. Sizes that aren't a multiple of 64 are generated at the nearest multiple of 64 with the same shape (for example 1080×1080 generates at 1088×1088). Image servers accept widths and heights up to 3840.
 - Settings → Engines: the **Multi-Modal Engines** layout was tidied. Cards no longer stretch to match their neighbours. Image Generation spans the full width, with settings on the left and the tester on the right on wide screens. The Timeout help sits under the Timeout field, and spacing is tighter. On phones it is one column.
-- Server settings (LDP-88): new **Engine & speed** section in Advanced.
+- Server settings (LDP-88): new **Speed** section in Advanced.
   - **Op offload**: Auto, On or Off. Auto passes `--no-op-offload` when a model is split over cluster (RPC) workers and some weights stay on the CPU (fewer layers offloaded than the model has, experts kept in RAM, or a tensor override to CPU). This stops prompt processing from sending weights over the network. On keeps the llama.cpp default, and Off always passes the flag.
   - **Tensor overrides** (`-ot` / `--override-tensor`, for example `exps=CPU`).
   - Each flag is passed only when the installed llama-server lists it in `--help`, and a flag already in Extra flags always wins. `--n-cpu-moe` was already in the MoE options.

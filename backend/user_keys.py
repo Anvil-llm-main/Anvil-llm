@@ -125,6 +125,13 @@ def match(presented: str) -> dict[str, Any] | None:
     return _row(row)
 
 
+def label_for(key_id: str) -> str:
+    with connect() as conn:
+        _ensure(conn)
+        row = conn.execute("SELECT label FROM user_api_keys WHERE id = ?", (str(key_id),)).fetchone()
+    return str(row["label"]) if row and row["label"] else ""
+
+
 def check_limits(row: dict[str, Any]) -> str | None:
     if row.get("disabled"):
         return "This API key is disabled."

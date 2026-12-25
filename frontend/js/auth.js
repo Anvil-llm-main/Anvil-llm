@@ -312,6 +312,37 @@ async function onRegenerateKey(event) {
   }
 }
 
+/* v1.8.1e: the mobile top bar clips overflow, so the account menu is moved to
+   document.body and positioned like the notifications popover. */
+function mountUserPopover() {
+  const pop = $("user-popover");
+  if (pop && pop.parentElement !== document.body) {
+    document.body.append(pop);
+  }
+}
+
+function isMobileUserMenu() {
+  return window.matchMedia("(max-width: 768px)").matches;
+}
+
+function positionUserPopover() {
+  const btn = $("user-btn");
+  const pop = $("user-popover");
+  if (!btn || !pop || pop.hidden) return;
+  mountUserPopover();
+  const rect = btn.getBoundingClientRect();
+  const topbar = document.querySelector(".topbar");
+  const topAnchor = isMobileUserMenu()
+    ? (topbar?.getBoundingClientRect().bottom ?? rect.bottom)
+    : rect.bottom;
+  const width = Math.min(Math.max(pop.offsetWidth || 220, 220), window.innerWidth - 16);
+  let left = Math.round(rect.right - width);
+  if (left < 8) left = 8;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+  pop.style.setProperty("--user-top", `${Math.round(topAnchor + 8)}px`);
+  pop.style.setProperty("--user-left", `${left}px`);
+}
+
 function closeUserMenu() {
   const pop = $("user-popover");
   const btn = $("user-btn");
@@ -319,14 +350,22 @@ function closeUserMenu() {
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
 
-function toggleUserMenu() {
+function openUserMenu() {
   const pop = $("user-popover");
   const btn = $("user-btn");
   if (!pop || !btn) return;
-  const open = pop.hidden;
-  pop.hidden = !open;
-  btn.setAttribute("aria-expanded", open ? "true" : "false");
-  if (open) hooks.closeNotifications?.();
+  mountUserPopover();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  hooks.closeNotifications?.();
+  positionUserPopover();
+}
+
+function toggleUserMenu() {
+  const pop = $("user-popover");
+  if (!pop) return;
+  if (pop.hidden) openUserMenu();
+  else closeUserMenu();
 }
 
 function bindCloser(selector, closer) {
@@ -353,6 +392,32 @@ async function loadSessionLength() {
   }
 }
 
+async function loadTrustedProxies() {
+  const input = $("trusted-proxies");
+  if (!input) return;
+  try {
+    const settings = await api("/api/settings");
+    if (document.activeElement !== input) input.value = String(settings.trusted_proxies || "");
+  } catch {
+    /* keep empty default */
+  }
+}
+
+async function onTrustedProxiesChange(event) {
+  const input = event.currentTarget;
+  try {
+    const settings = await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({ trusted_proxies: input.value }),
+    });
+    input.value = String(settings.trusted_proxies || "");
+    hooks.showToast?.("Trusted proxies saved.");
+  } catch (error) {
+    hooks.showToast?.(error.message || "Could not save trusted proxies.", "error");
+    loadTrustedProxies();
+  }
+}
+
 async function onSessionLengthChange(event) {
   const select = event.currentTarget;
   const value = select.value;
@@ -373,8 +438,11 @@ async function onSessionLengthChange(event) {
 function bindAuth() {
   if (bound) return;
   bound = true;
+  mountUserPopover();
   $("session-length")?.addEventListener("change", onSessionLengthChange);
   loadSessionLength();
+  $("trusted-proxies")?.addEventListener("change", onTrustedProxiesChange);
+  loadTrustedProxies();
   $("auth-login-form")?.addEventListener("submit", onLogin);
   $("auth-setup-form")?.addEventListener("submit", onSetup);
   $("auth-password-form")?.addEventListener("submit", onChangePassword);
@@ -411,8 +479,18 @@ function bindAuth() {
   bindCloser("[data-close-recovery]", () => closeModal("recovery-modal"));
   bindCloser("[data-close-account]", closeAccountModal);
   document.addEventListener("click", (event) => {
-    const wrap = $("user-wrap");
-    if (wrap && !wrap.contains(event.target)) closeUserMenu();
+    const pop = $("user-popover");
+    if (!pop || pop.hidden) return;
+    if (event.target.closest("#user-wrap, #user-popover, #user-btn")) return;
+    closeUserMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const pop = $("user-popover");
+    if (pop && !pop.hidden) closeUserMenu();
+  });
+  window.addEventListener("resize", () => {
+    if (!$("user-popover")?.hidden) positionUserPopover();
   });
 }
 

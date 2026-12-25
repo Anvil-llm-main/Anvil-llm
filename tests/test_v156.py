@@ -411,7 +411,7 @@ def test_diffusion_test_blocks_on_missing_components_and_shows_stderr(monkeypatc
             failing.chmod(0o755)
             registry.set_config("image", {"binary": str(failing)})
             res = client.post("/api/servers/srv-q/test")
-            assert res.status_code == 502 and "tensor qwen_image.vae missing" in res.json()["detail"]
+            assert res.status_code == 500 and "tensor qwen_image.vae missing" in res.json()["detail"]
         finally:
             with manager._LOCK:
                 manager._RUNTIMES.pop("srv-q", None)

@@ -11,26 +11,45 @@ from backend.media import settings as media_settings
 RENDER_MODES = ("original", "enhanced", "advanced")
 
 
+def has_source_image(body: dict[str, Any] | None) -> bool:
+    """True when the request is img2img / edit (init image, data URL, or raw bytes)."""
+    if not isinstance(body, dict):
+        return False
+    return bool(body.get("_init_image_bytes") or body.get("init_image") or body.get("image"))
+
+
 async def generate(
     body: dict[str, Any], *, prompt_mode: str = "original", source: str = "test", save: bool | None = None
 ) -> dict[str, Any]:
     """Render images for ``body``.
 
     * ``original`` — the prompt is sent unchanged (default; API callers are unaffected).
-    * ``enhanced`` — the loaded chat model rewrites the prompt first.
+    * ``enhanced`` — the loaded chat model rewrites the prompt first (txt2img only).
     * ``advanced`` — the caller already reviewed/edited an enhanced prompt, so it is sent as is
       (``original_prompt`` in the body is kept for the record).
+
+    img2img / edits always keep the user's prompt: the chat model never sees the source
+    picture, so a rewrite would invent a new scene instead of editing the photo.
     """
     from backend.engines.runners import generate_images
     from backend.media import enhance
     from backend.media.prompts import apply_negative_prompt
 
     body = apply_negative_prompt(dict(body))
+    cfg = media_settings.get_settings()
+    if not str(body.get("model") or "").strip():
+        if has_source_image(body):
+            chosen = str(cfg.get("img2img_model") or "").strip() or str(cfg.get("txt2img_model") or "").strip()
+        else:
+            chosen = str(cfg.get("txt2img_model") or "").strip()
+        if chosen:
+            body["model"] = chosen
     mode = str(prompt_mode or "original").strip().lower()
     if mode not in RENDER_MODES:
         mode = "original"
-    cfg = media_settings.get_settings()
     if not cfg["enhance_enabled"]:
+        mode = "original"
+    if has_source_image(body):
         mode = "original"
     prompt = str(body.get("prompt") or "").strip()
     original = str(body.get("original_prompt") or prompt).strip()

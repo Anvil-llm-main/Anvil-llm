@@ -21,6 +21,9 @@ from threading import RLock
 from typing import Any
 
 JOIN_TOKEN_KEY = "cluster_join_token"
+JOIN_TOKEN_EXPIRES_KEY = "cluster_join_token_expires"
+JOIN_TOKEN_TTL_KEY = "cluster_join_token_ttl_hours"
+DEFAULT_JOIN_TOKEN_TTL_HOURS = 168  # 7 days; Cluster tab can change this
 DEFAULT_RPC_PORT = 50052
 DEFAULT_AGENT_PORT = 50070
 NAME_RE = re.compile(r"[^A-Za-z0-9 _.\-]")
@@ -141,6 +144,38 @@ def reset_cache() -> None:
 # ---------------------------------------------------------------------------------------
 # join token
 # ---------------------------------------------------------------------------------------
+def join_token_ttl_hours() -> int:
+    from backend.config import get_setting
+
+    try:
+        hours = int(float(get_setting(JOIN_TOKEN_TTL_KEY, str(DEFAULT_JOIN_TOKEN_TTL_HOURS)) or DEFAULT_JOIN_TOKEN_TTL_HOURS))
+    except (TypeError, ValueError):
+        hours = DEFAULT_JOIN_TOKEN_TTL_HOURS
+    return max(1, min(hours, 24 * 365))
+
+
+def set_join_token_ttl_hours(hours: int) -> int:
+    from backend.config import set_setting
+
+    value = max(1, min(int(hours), 24 * 365))
+    set_setting(JOIN_TOKEN_TTL_KEY, str(value))
+    return value
+
+
+def join_token_expires_at() -> int:
+    from backend.config import get_setting, set_setting
+
+    raw = (get_setting(JOIN_TOKEN_EXPIRES_KEY, "") or "").strip()
+    try:
+        expires = int(raw)
+    except (TypeError, ValueError):
+        expires = 0
+    if expires <= 0 and (get_setting(JOIN_TOKEN_KEY, "") or "").strip():
+        expires = int(time.time()) + join_token_ttl_hours() * 3600
+        set_setting(JOIN_TOKEN_EXPIRES_KEY, str(expires))
+    return expires
+
+
 def join_token() -> str:
     from backend.config import get_setting, set_setting
 
@@ -148,6 +183,9 @@ def join_token() -> str:
     if not token:
         token = "anvj_" + secrets.token_urlsafe(24)
         set_setting(JOIN_TOKEN_KEY, token)
+        set_setting(JOIN_TOKEN_EXPIRES_KEY, str(int(time.time()) + join_token_ttl_hours() * 3600))
+    else:
+        join_token_expires_at()
     return token
 
 
@@ -156,11 +194,21 @@ def rotate_join_token() -> str:
 
     token = "anvj_" + secrets.token_urlsafe(24)
     set_setting(JOIN_TOKEN_KEY, token)
+    set_setting(JOIN_TOKEN_EXPIRES_KEY, str(int(time.time()) + join_token_ttl_hours() * 3600))
     return token
+
+
+def join_token_expired(now: float | None = None) -> bool:
+    expires = join_token_expires_at()
+    if expires <= 0:
+        return False
+    return (time.time() if now is None else now) > expires
 
 
 def check_join_token(candidate: str) -> bool:
     expected = join_token()
+    if join_token_expired():
+        return False
     return bool(candidate) and hmac.compare_digest(str(candidate).strip().encode(), expected.encode())
 
 

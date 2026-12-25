@@ -2,7 +2,7 @@
    the built-in image model picker with missing-companion downloads, img2img, Piper voice
    uploads and Settings → Generated Content. No inline scripts (CSP: script-src 'self'). */
 
-import { activeLoras, initLoras, loraClipSkip } from "./loras.js";
+import { activeLoras, initLoras } from "./loras.js";
 
 let ctx = {
   api: async () => null,
@@ -20,6 +20,12 @@ let initImage = null; // data URL of the img2img source picture
 
 const $ = (id) => document.getElementById(id);
 const CHUNK = 8 * 1024 * 1024;
+const OPTIONS_STORE = "anvil-image-options";
+const OPTION_DEFAULTS = {
+  txt2img: { model: "", size: "512x512", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, promptMode: "original", cpuOffloadSize: "off" },
+  img2img: { model: "", size: "", steps: "20", cfg: "7", seed: "", sampler: "", clipSkip: "", negative: "", pony: true, strength: "0.45", matchAspect: true, cpuOffloadSize: "off" },
+};
+let imageOptions = loadImageOptions();
 const MODE_HINTS = {
   original: "Original sends your prompt exactly as typed.",
   enhanced: "Enhanced: the loaded chat model expands your idea into a detailed Stable Diffusion prompt, then generates.",
@@ -44,6 +50,14 @@ function setText(id, text, kind = "") {
   node.dataset.kind = kind;
 }
 
+function cleanImageError(message) {
+  const text = String(message || "");
+  if (/<!DOCTYPE html>|<html[\s>]/i.test(text)) {
+    return "Image generation failed. The server returned an error page instead of the image engine message.";
+  }
+  return text || "Image generation failed.";
+}
+
 export function formatBytes(bytes) {
   const value = Number(bytes) || 0;
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -55,10 +69,133 @@ export function formatBytes(bytes) {
 /* ------------------------------------------------------------------------------------------ */
 /* Prompt modes                                                                                */
 /* ------------------------------------------------------------------------------------------ */
+function loadImageOptions() {
+  try {
+    if (typeof localStorage === "undefined") return { txt2img: { ...OPTION_DEFAULTS.txt2img }, img2img: { ...OPTION_DEFAULTS.img2img } };
+    const raw = JSON.parse(localStorage.getItem(OPTIONS_STORE) || "null");
+    return {
+      txt2img: { ...OPTION_DEFAULTS.txt2img, ...(raw?.txt2img || {}) },
+      img2img: { ...OPTION_DEFAULTS.img2img, ...(raw?.img2img || {}) },
+    };
+  } catch {
+    return { txt2img: { ...OPTION_DEFAULTS.txt2img }, img2img: { ...OPTION_DEFAULTS.img2img } };
+  }
+}
+
+function saveImageOptions() {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(OPTIONS_STORE, JSON.stringify(imageOptions));
+  } catch { /* private mode */ }
+}
+
+function optionIds(kind) {
+  return {
+    model: `${kind}-model`,
+    size: `${kind}-size`,
+    steps: `${kind}-steps`,
+    cfg: `${kind}-cfg`,
+    cfgReadout: `${kind}-cfg-readout`,
+    seed: `${kind}-seed`,
+    sampler: `${kind}-sampler`,
+    clipSkip: `${kind}-clip-skip`,
+    negative: `${kind}-negative`,
+    pony: `${kind}-pony-tags`,
+    arch: `${kind}-arch-defaults`,
+    cpuOffloadSize: `${kind}-cpu-offload-size`,
+  };
+}
+
+function readOptionsFromForm(kind) {
+  const ids = optionIds(kind);
+  const next = {
+    model: $(ids.model)?.value || "",
+    size: $(ids.size)?.value ?? OPTION_DEFAULTS[kind].size,
+    steps: $(ids.steps)?.value || OPTION_DEFAULTS[kind].steps,
+    cfg: $(ids.cfg)?.value || OPTION_DEFAULTS[kind].cfg,
+    seed: $(ids.seed)?.value || "",
+    sampler: $(ids.sampler)?.value || "",
+    clipSkip: $(ids.clipSkip)?.value || "",
+    negative: $(ids.negative)?.value || "",
+    pony: $(ids.pony)?.checked !== false,
+    cpuOffloadSize: $(ids.cpuOffloadSize)?.value || "off",
+  };
+  if (kind === "txt2img") {
+    next.promptMode = document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
+  } else {
+    next.strength = $("img2img-strength")?.value || "0.45";
+    next.matchAspect = $("img2img-match-aspect")?.checked !== false;
+    if (next.matchAspect) next.size = "";
+  }
+  return next;
+}
+
+function writeOptionsToForm(kind) {
+  const ids = optionIds(kind);
+  const opts = imageOptions[kind] || OPTION_DEFAULTS[kind];
+  if ($(ids.model) && [...($(ids.model).options || [])].some((opt) => opt.value === String(opts.model ?? ""))) $(ids.model).value = String(opts.model ?? "");
+  if ($(ids.size) && [...($(ids.size).options || [])].some((opt) => opt.value === String(opts.size ?? ""))) $(ids.size).value = String(opts.size ?? "");
+  if ($(ids.steps)) $(ids.steps).value = String(opts.steps || "20");
+  if ($(ids.cfg)) $(ids.cfg).value = String(opts.cfg || "7");
+  if ($(ids.seed)) $(ids.seed).value = opts.seed || "";
+  if ($(ids.sampler)) $(ids.sampler).value = opts.sampler || "";
+  if ($(ids.clipSkip)) $(ids.clipSkip).value = opts.clipSkip || "";
+  if ($(ids.negative)) $(ids.negative).value = opts.negative || "";
+  if ($(ids.pony)) $(ids.pony).checked = opts.pony !== false;
+  if ($(ids.cpuOffloadSize) && [...($(ids.cpuOffloadSize).options || [])].some((opt) => opt.value === String(opts.cpuOffloadSize || "off"))) {
+    $(ids.cpuOffloadSize).value = String(opts.cpuOffloadSize || "off");
+  }
+  syncCfgReadout($(ids.cfg), ids.cfgReadout);
+  if (kind === "txt2img") {
+    const radio = document.querySelector(`input[name="image-prompt-mode"][value="${opts.promptMode || "original"}"]`);
+    if (radio) radio.checked = true;
+  } else {
+    if ($("img2img-strength")) $("img2img-strength").value = String(opts.strength || "0.45");
+    setText("img2img-strength-readout", Number($("img2img-strength")?.value || 0.45).toFixed(2));
+    if ($("img2img-match-aspect")) $("img2img-match-aspect").checked = opts.matchAspect !== false;
+    applyImg2imgSizeUi();
+  }
+}
+
+function persistOptions(kind) {
+  imageOptions[kind] = { ...imageOptions[kind], ...readOptionsFromForm(kind) };
+  saveImageOptions();
+}
+
+async function saveOptionModel(kind) {
+  persistOptions(kind);
+  const patch = kind === "txt2img"
+    ? { txt2img_model: imageOptions.txt2img.model || "" }
+    : { img2img_model: imageOptions.img2img.model || "" };
+  await saveMediaSettings(patch);
+}
+
+function activeOptionKind() {
+  return initImage ? "img2img" : "txt2img";
+}
+
 export function currentPromptMode() {
+  if (initImage) return "original";
   const enabled = $("image-enhance-enabled")?.checked !== false;
-  const picked = document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
+  const picked = imageOptions.txt2img?.promptMode || document.querySelector('input[name="image-prompt-mode"]:checked')?.value || "original";
   return enabled ? picked : "original";
+}
+
+function applyImg2imgSizeUi() {
+  const size = $("img2img-size");
+  const match = $("img2img-match-aspect")?.checked !== false;
+  if (!size) return;
+  size.disabled = match;
+  if (match) size.value = "";
+}
+
+function applyPonyVisibility() {
+  const model = selectedModel() || imageModels.models.find((item) => item.current && !item.video) || null;
+  const name = `${model?.name || ""} ${model?.architecture || ""} ${model?.path || ""}`;
+  const pony = /pony/i.test(name);
+  ["txt2img-pony-wrap", "img2img-pony-wrap"].forEach((id) => {
+    const wrap = $(id);
+    if (wrap) wrap.hidden = !pony && Boolean(model);
+  });
 }
 
 function applyPromptModeUi() {
@@ -68,11 +205,13 @@ function applyPromptModeUi() {
   });
   const mode = currentPromptMode();
   const advanced = $("image-advanced-box");
-  if (advanced) advanced.hidden = mode !== "advanced";
+  if (advanced) advanced.hidden = Boolean(initImage) || mode !== "advanced";
   const hint = enabled ? MODE_HINTS[mode] : "Prompt enhancement is off — every prompt (test box and API) is sent unchanged.";
   setText("image-prompt-mode-hint", hint);
   const api = $("image-api-prompt-mode");
   if (api) api.disabled = !enabled;
+  applyImg2imgSizeUi();
+  applyPonyVisibility();
 }
 
 function applyMediaSettings(data) {
@@ -80,43 +219,89 @@ function applyMediaSettings(data) {
   if (!mediaSettings) return;
   const enabled = $("image-enhance-enabled");
   if (enabled) enabled.checked = Boolean(mediaSettings.enhance_enabled);
-  const pony = $("image-pony-tags");
-  if (pony) pony.checked = mediaSettings.pony_quality_tags !== false;
-  const radio = document.querySelector(`input[name="image-prompt-mode"][value="${mediaSettings.prompt_mode}"]`);
-  if (radio) radio.checked = true;
+  if (typeof localStorage === "undefined" || !localStorage.getItem(OPTIONS_STORE)) {
+    imageOptions.txt2img.promptMode = mediaSettings.prompt_mode || "original";
+    imageOptions.txt2img.pony = mediaSettings.pony_quality_tags !== false;
+    imageOptions.img2img.pony = mediaSettings.pony_quality_tags !== false;
+    saveImageOptions();
+  }
   const api = $("image-api-prompt-mode");
   if (api) api.value = mediaSettings.api_prompt_mode || "original";
+  if ("txt2img_model" in mediaSettings) imageOptions.txt2img.model = mediaSettings.txt2img_model || "";
+  if ("img2img_model" in mediaSettings) imageOptions.img2img.model = mediaSettings.img2img_model || "";
+  if ("txt2img_cpu_offload_size" in mediaSettings) imageOptions.txt2img.cpuOffloadSize = mediaSettings.txt2img_cpu_offload_size || "off";
+  if ("img2img_cpu_offload_size" in mediaSettings) imageOptions.img2img.cpuOffloadSize = mediaSettings.img2img_cpu_offload_size || "off";
   const maxMb = $("generated-max-mb");
   if (maxMb && document.activeElement !== maxMb) maxMb.value = String(mediaSettings.generated_max_mb ?? 15360);
   const maxAge = $("generated-max-age");
   if (maxAge && document.activeElement !== maxAge) maxAge.value = String(mediaSettings.generated_max_age_days ?? 30);
   const timeout = $("image-timeout");
   if (timeout && document.activeElement !== timeout) timeout.value = String(mediaSettings.image_timeout_seconds ?? 5400);
+  fillImageGpuSelect(mediaSettings);
+  const vaeMode = $("image-vae-mode");
+  if (vaeMode && document.activeElement !== vaeMode) vaeMode.value = mediaSettings.image_vae_mode || "auto";
+  const vaeCutoff = $("image-vae-cpu-threshold");
+  if (vaeCutoff && document.activeElement !== vaeCutoff) {
+    vaeCutoff.value = String(mediaSettings.image_vae_cpu_threshold_gb ?? 3);
+  }
   if ($("generated-save")) $("generated-save").checked = Boolean(mediaSettings.save_generated);
   if ($("generated-save-api")) $("generated-save-api").checked = Boolean(mediaSettings.save_api_generated);
   applySizePresets(mediaSettings.image_sizes);
+  writeOptionsToForm("txt2img");
+  writeOptionsToForm("img2img");
   applyPromptModeUi();
 }
 
-function applySizePresets(payload) {
-  const select = $("image-test-size");
-  const sizes = payload?.sizes;
+function fillSizeSelect(select, sizes, { keepBlank = false } = {}) {
   if (!select || !Array.isArray(sizes) || !sizes.length) return;
   const current = select.value;
-  const blank = select.querySelector('option[value=""]');
-  const keep = blank ? blank.cloneNode(true) : Object.assign(document.createElement("option"), { value: "", textContent: "Same as source picture" });
-  select.replaceChildren(keep);
+  select.replaceChildren();
+  if (keepBlank) {
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "Same as source picture";
+    select.append(blank);
+  }
   for (const item of sizes) {
     const id = item.id || `${item.width}x${item.height}`;
     const opt = document.createElement("option");
     opt.value = id;
-    const base = item.group ? item.label || id : id; // v1.6.1: 4K / social presets show their label
+    const base = item.group ? item.label || id : id;
     opt.textContent = item.note ? `${base} (${item.note})` : base;
     select.append(opt);
   }
-  const preferred = current || "512x512";
+  const preferred = current === "" && keepBlank ? "" : (current || "512x512");
   if ([...select.options].some((opt) => opt.value === preferred)) select.value = preferred;
   else if ([...select.options].some((opt) => opt.value === "512x512")) select.value = "512x512";
+}
+
+function fillImageGpuSelect(settings) {
+  const select = $("image-gpu");
+  if (!select) return;
+  const gpus = Array.isArray(settings?.image_gpus) ? settings.image_gpus : [];
+  const wanted = String(settings?.image_gpu || "auto");
+  if (document.activeElement === select) return;
+  select.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = "Auto (most free VRAM)";
+  select.append(auto);
+  for (const gpu of gpus) {
+    const opt = document.createElement("option");
+    opt.value = String(gpu.index);
+    opt.textContent = gpu.label || `GPU ${gpu.index}`;
+    select.append(opt);
+  }
+  if ([...select.options].some((opt) => opt.value === wanted)) select.value = wanted;
+  else select.value = "auto";
+}
+
+function applySizePresets(payload) {
+  const sizes = payload?.sizes;
+  fillSizeSelect($("txt2img-size"), sizes);
+  fillSizeSelect($("img2img-size"), sizes, { keepBlank: true });
+  writeOptionsToForm("txt2img");
+  writeOptionsToForm("img2img");
 }
 
 async function loadMediaSettings() {
@@ -163,20 +348,30 @@ async function rewritePrompt() {
 }
 
 /** Body for /api/engines/image/test from the test box (exported for tests). */
-export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength, cfg }) {
-  const body = { prompt, size, prompt_mode: mode };
+export function buildImageRequest({ mode, prompt, enhanced, size, steps, init, strength, cfg, seed, sampler, negative }) {
+  const img2img = Boolean(init);
+  const body = { prompt, size, prompt_mode: img2img ? "original" : mode };
   const stepNum = Number(steps);
   if (Number.isFinite(stepNum) && stepNum > 0) body.steps = stepNum;
   const cfgNum = Number(cfg);
   if (cfg !== undefined && cfg !== null && String(cfg).trim() !== "" && Number.isFinite(cfgNum)) body.cfg_scale = cfgNum;
-  if (mode === "advanced") {
+  if (!img2img && mode === "advanced") {
     body.prompt = (enhanced || "").trim() || prompt;
     body.original_prompt = prompt;
   }
-  if (init) {
+  if (img2img) {
     body.init_image = init;
     body.strength = Number(strength);
+    body.prompt_mode = "original";
   }
+  if (seed !== undefined && seed !== null && String(seed).trim() !== "") {
+    const seedNum = Number(seed);
+    if (Number.isFinite(seedNum)) body.seed = seedNum;
+  }
+  const samplerName = String(sampler || "").trim();
+  if (samplerName) body.sampler = samplerName;
+  const negativePrompt = String(negative || "").trim();
+  if (negativePrompt) body.negative_prompt = negativePrompt;
   if (!body.size) delete body.size;
   return body;
 }
@@ -198,8 +393,10 @@ function showImageResult(data) {
   ].filter(Boolean);
   setText("image-test-result", bits.join(" · ") || "Image ready.", "ok");
   if (data.hint) {
-    const hint = $("image-arch-defaults");
-    if (hint) { hint.hidden = false; hint.textContent = data.hint; }
+    ["txt2img-arch-defaults", "img2img-arch-defaults"].forEach((id) => {
+      const hint = $(id);
+      if (hint) { hint.hidden = false; hint.textContent = data.hint; }
+    });
   }
   if (data.notice) toast(data.notice, "error"); // v1.5.9: saved image model was a video model
   const used = $("image-used-prompt");
@@ -231,7 +428,7 @@ async function pollImageJob(jobId, prompt) {
         return true;
       }
       if (job.status === "error") {
-        setText("image-test-result", job.error || "Image generation failed.", "error");
+        setText("image-test-result", cleanImageError(job.error || "Image generation failed."), "error");
         return false;
       }
       setText("image-test-result", `Still generating… ${elapsed}s (the tab will show the picture when it's ready)`);
@@ -268,25 +465,36 @@ async function generateImage() {
     setText("image-test-result", "Type a prompt first.", "error");
     return;
   }
-  if (mode === "advanced" && !($("image-enhanced-prompt")?.value || "").trim()) {
+  if (!initImage && mode === "advanced" && !($("image-enhanced-prompt")?.value || "").trim()) {
     const rewritten = await rewritePrompt();
     if (!rewritten) return;
     setText("image-test-result", "Here's the rewritten prompt — edit it if you like, then press Generate again.", "ok");
     return;
   }
   if (btn) btn.disabled = true;
-  const size = $("image-test-size")?.value || (initImage ? "" : "512x512");
+  persistOptions(activeOptionKind());
+  const opts = imageOptions[activeOptionKind()];
+  let size = initImage && opts.matchAspect !== false ? "" : (opts.size || (initImage ? "" : "512x512"));
+  if (initImage && opts.matchAspect === false && !size) size = "768x768";
   setText("image-test-result", mode === "enhanced" ? "Rewriting the prompt, then generating… (this can take a while on CPU)" : "Generating… (this can take a while on CPU)");
   const started = Date.now();
   try {
     const body = buildImageRequest({
-      mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: $("image-test-steps")?.value,
-      init: initImage, strength: $("img2img-strength")?.value, cfg: $("image-test-cfg")?.value,
+      mode, prompt, enhanced: $("image-enhanced-prompt")?.value, size, steps: opts.steps,
+      init: initImage, strength: opts.strength, cfg: opts.cfg,
+      seed: opts.seed, sampler: opts.sampler, negative: opts.negative,
     });
+    body.pony_quality_tags = opts.pony !== false;
+    if (initImage) body.match_source_aspect = opts.matchAspect !== false;
+    const chosenModel = initImage
+      ? (imageOptions.img2img.model || imageOptions.txt2img.model || "")
+      : (imageOptions.txt2img.model || "");
+    if (chosenModel) body.model = chosenModel;
+    body.cpu_offload_size = opts.cpuOffloadSize || "off";
     // v1.6.1 (LDP-107): active LoRAs (sent as a list; the server adds the <lora:…> tags) and CLIP skip.
     const loras = activeLoras();
     if (loras.length) body.loras = loras;
-    const clipSkip = loraClipSkip();
+    const clipSkip = Number(opts.clipSkip || 0);
     if (clipSkip) body.clip_skip = clipSkip;
     const data = await ctx.api("/api/engines/image/test", { method: "POST", body: JSON.stringify(body) });
     showImageResult(data);
@@ -295,7 +503,7 @@ async function generateImage() {
     if (jobId || /timed out/i.test(error.message || "")) {
       if (jobId) await pollImageJob(jobId, prompt);
       else {
-        setText("image-test-result", `${error.message || "Timed out."} Watching Generated content in case the picture still finishes…`, "error");
+        setText("image-test-result", `${cleanImageError(error.message || "Timed out.")} Watching Generated content in case the picture still finishes…`, "error");
         const cap = Date.now() + 3 * 60 * 60 * 1000;
         let found = false;
         while (Date.now() < cap) {
@@ -308,10 +516,10 @@ async function generateImage() {
             break;
           }
         }
-        if (!found) setText("image-test-result", error.message || "Image generation failed.", "error");
+        if (!found) setText("image-test-result", cleanImageError(error.message || "Image generation failed."), "error");
       }
     } else {
-      setText("image-test-result", error.message || "Image generation failed.", "error");
+      setText("image-test-result", cleanImageError(error.message || "Image generation failed."), "error");
     }
   } finally {
     if (btn) btn.disabled = false;
@@ -343,9 +551,10 @@ async function pickInitImage() {
     preview.src = initImage;
     preview.hidden = false;
   }
-  const size = $("image-test-size");
-  if (size) size.value = "";
-  setText("image-test-result", `Source picture: ${file.name} — Generate makes a new image from it.`, "ok");
+  const clear = $("img2img-clear");
+  if (clear) clear.hidden = false;
+  applyPromptModeUi();
+  setText("image-test-result", `Source picture: ${file.name} — Generate edits this picture.`, "ok");
 }
 
 function clearInitImage() {
@@ -357,8 +566,39 @@ function clearInitImage() {
     preview.hidden = true;
     preview.removeAttribute("src");
   }
-  const size = $("image-test-size");
-  if (size && !size.value) size.value = "512x512";
+  const clear = $("img2img-clear");
+  if (clear) clear.hidden = true;
+  applyPromptModeUi();
+}
+
+function setStrength(value) {
+  const slider = $("img2img-strength");
+  if (!slider) return;
+  slider.value = String(value);
+  setText("img2img-strength-readout", Number(slider.value).toFixed(2));
+  persistOptions("img2img");
+}
+
+function openImageOptions(kind) {
+  const modal = $(`${kind}-options-modal`);
+  if (!modal) return;
+  writeOptionsToForm(kind);
+  applyPromptModeUi();
+  applyArchitectureHints();
+  modal.hidden = false;
+  modal.querySelector("select, input, textarea, button")?.focus();
+}
+
+function closeImageOptions(kind) {
+  persistOptions(kind);
+  const modal = $(`${kind}-options-modal`);
+  if (modal) modal.hidden = true;
+  $(`${kind}-options-btn`)?.focus();
+}
+
+function closeOpenImageOptions() {
+  if (!$("txt2img-options-modal")?.hidden) closeImageOptions("txt2img");
+  if (!$("img2img-options-modal")?.hidden) closeImageOptions("img2img");
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -375,6 +615,30 @@ export function modelOptionLabel(model) {
   const missing = model.missing?.length ? ` — needs ${model.missing.join(", ")}` : "";
   const arch = model.architecture && model.architecture !== "Unknown" ? ` · ${model.architecture}` : "";
   return `${model.current ? "● " : ""}${model.name} (${model.size_human || "?"})${arch}${missing}`;
+}
+
+function renderOptionModelSelects() {
+  const models = (imageModels.models || []).filter((item) => item.selectable !== false && !item.video);
+  const fill = (select, blank) => {
+    if (!select) return;
+    const keep = select.value;
+    select.replaceChildren();
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = blank;
+    select.append(empty);
+    for (const model of models) {
+      const option = document.createElement("option");
+      option.value = model.path;
+      option.textContent = modelOptionLabel(model);
+      select.append(option);
+    }
+    if ([...select.options].some((opt) => opt.value === keep)) select.value = keep;
+  };
+  fill($("txt2img-model"), "Current image model");
+  fill($("img2img-model"), "Same as txt2img");
+  writeOptionsToForm("txt2img");
+  writeOptionsToForm("img2img");
 }
 
 function renderModelSelect() {
@@ -407,30 +671,31 @@ function applyArchitectureHints() {
   // v1.5.9h: show Flux/SD3/… recommended CFG and steps, and prefill if the user hasn't changed them.
   const model = selectedModel() || imageModels.models.find((item) => item.current && !item.video) || null;
   const defaults = model?.generation_defaults || null;
-  const hint = $("image-arch-defaults");
-  if (hint) {
-    hint.hidden = !defaults?.hint;
-    hint.textContent = defaults?.hint || "";
-  }
-  const steps = $("image-test-steps");
-  if (steps && defaults?.steps) {
-    const current = Number(steps.value);
-    const prev = Number(steps.dataset.suggested || 20);
-    if (!current || current === prev) steps.value = String(defaults.steps);
-    steps.dataset.suggested = String(defaults.steps);
-  }
-  const cfg = $("image-test-cfg");
-  if (cfg && defaults && defaults.cfg_scale != null) {
-    const prev = cfg.dataset.suggested;
-    // The slider always has a value (stock 7). Treat the starting value as untouched
-    // until the user moves it, same as the old empty "auto" field.
-    const untouched = prev === undefined
-      ? (!String(cfg.value).trim() || cfg.value === "7")
-      : cfg.value === prev;
-    if (untouched) cfg.value = String(defaults.cfg_scale);
-    cfg.dataset.suggested = String(defaults.cfg_scale);
-    syncCfgReadout(cfg);
-  }
+  ["txt2img", "img2img"].forEach((kind) => {
+    const hint = $(`${kind}-arch-defaults`);
+    if (hint) {
+      hint.hidden = !defaults?.hint;
+      hint.textContent = defaults?.hint || "";
+    }
+    const steps = $(`${kind}-steps`);
+    if (steps && defaults?.steps) {
+      const current = Number(steps.value);
+      const prev = Number(steps.dataset.suggested || 20);
+      if (!current || current === prev) steps.value = String(defaults.steps);
+      steps.dataset.suggested = String(defaults.steps);
+    }
+    const cfg = $(`${kind}-cfg`);
+    if (cfg && defaults && defaults.cfg_scale != null) {
+      const prev = cfg.dataset.suggested;
+      const untouched = prev === undefined
+        ? (!String(cfg.value).trim() || cfg.value === "7")
+        : cfg.value === prev;
+      if (untouched) cfg.value = String(defaults.cfg_scale);
+      cfg.dataset.suggested = String(defaults.cfg_scale);
+      syncCfgReadout(cfg, `${kind}-cfg-readout`);
+    }
+  });
+  applyPonyVisibility();
 }
 
 function formatCfg(value) {
@@ -439,8 +704,8 @@ function formatCfg(value) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-function syncCfgReadout(cfg) {
-  setText("image-test-cfg-readout", formatCfg((cfg || $("image-test-cfg"))?.value));
+function syncCfgReadout(cfg, readoutId = "txt2img-cfg-readout") {
+  setText(readoutId, formatCfg(cfg?.value));
 }
 
 function renderRequirements() {
@@ -692,6 +957,7 @@ async function loadImageModels() {
     }
     imageModels = (await ctx.api("/api/media/image-models")) || imageModels;
     renderModelSelect();
+    renderOptionModelSelects();
     const served = imageModels.served_by;
     if (imageModels.notice) {
       // v1.5.9: the saved image model is a video model — say what is used instead.
@@ -954,6 +1220,7 @@ async function purgeNow() {
 /* ------------------------------------------------------------------------------------------ */
 function bind() {
   document.querySelectorAll('input[name="image-prompt-mode"]').forEach((radio) => radio.addEventListener("change", () => {
+    persistOptions("txt2img");
     applyPromptModeUi();
     saveMediaSettings({ prompt_mode: radio.value });
   }));
@@ -961,8 +1228,18 @@ function bind() {
     applyPromptModeUi();
     saveMediaSettings({ enhance_enabled: event.target.checked }, event.target.checked ? "Prompt enhancement on." : "Prompt enhancement off — prompts are sent unchanged.");
   });
-  $("image-pony-tags")?.addEventListener("change", (event) => {
-    saveMediaSettings({ pony_quality_tags: event.target.checked }, event.target.checked ? "Pony quality tags will be added automatically." : "Pony quality tags will not be added automatically.");
+  ["txt2img", "img2img"].forEach((kind) => {
+    const modal = $(`${kind}-options-modal`);
+    modal?.querySelectorAll("input, select, textarea").forEach((field) => {
+      field.addEventListener("change", () => persistOptions(kind));
+      field.addEventListener("input", () => persistOptions(kind));
+    });
+    $(`${kind}-cfg`)?.addEventListener("input", (event) => syncCfgReadout(event.target, `${kind}-cfg-readout`));
+    $(`${kind}-model`)?.addEventListener("change", () => saveOptionModel(kind));
+    $(`${kind}-cpu-offload-size`)?.addEventListener("change", () => {
+      persistOptions(kind);
+      saveMediaSettings({ [`${kind}_cpu_offload_size`]: imageOptions[kind].cpuOffloadSize || "off" });
+    });
   });
   $("image-api-prompt-mode")?.addEventListener("change", (event) => saveMediaSettings({ api_prompt_mode: event.target.value }, "API prompt mode saved."));
   $("image-timeout")?.addEventListener("change", (event) => {
@@ -971,12 +1248,47 @@ function bind() {
     event.target.value = String(seconds);
     saveMediaSettings({ image_timeout_seconds: seconds }, seconds ? `Image timeout set to ${seconds}s.` : "Image timeout: wait as long as it takes.");
   });
+  $("image-gpu")?.addEventListener("change", (event) => {
+    const value = String(event.target.value || "auto");
+    saveMediaSettings({ image_gpu: value }, value === "auto" ? "Image GPU: Auto (most free VRAM)." : `Image GPU: GPU ${value}.`);
+  });
+  $("image-vae-mode")?.addEventListener("change", (event) => {
+    const value = String(event.target.value || "auto");
+    const labels = { auto: "Auto", gpu: "GPU", cpu: "CPU" };
+    saveMediaSettings({ image_vae_mode: value }, `VAE device: ${labels[value] || value}.`);
+  });
+  $("image-vae-cpu-threshold")?.addEventListener("change", (event) => {
+    const raw = Number(event.target.value);
+    const gb = Number.isFinite(raw) ? Math.max(0, Math.min(32, Math.round(raw * 2) / 2)) : 3;
+    event.target.value = String(gb);
+    saveMediaSettings({ image_vae_cpu_threshold_gb: gb }, `Low-VRAM VAE cutoff set to ${gb} GB.`);
+  });
   $("image-enhance-btn")?.addEventListener("click", () => rewritePrompt());
   $("image-test-btn")?.addEventListener("click", () => generateImage());
+  $("txt2img-options-btn")?.addEventListener("click", () => openImageOptions("txt2img"));
+  $("img2img-options-btn")?.addEventListener("click", () => openImageOptions("img2img"));
+  $("txt2img-options-modal")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-txt2img-options]")) closeImageOptions("txt2img");
+  });
+  $("img2img-options-modal")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-img2img-options]")) closeImageOptions("img2img");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeOpenImageOptions();
+  });
   $("img2img-file")?.addEventListener("change", () => pickInitImage().catch((error) => setText("image-test-result", error.message, "error")));
   $("img2img-clear")?.addEventListener("click", () => clearInitImage());
-  $("img2img-strength")?.addEventListener("input", (event) => setText("img2img-strength-readout", Number(event.target.value).toFixed(2)));
-  $("image-test-cfg")?.addEventListener("input", (event) => syncCfgReadout(event.target));
+  $("img2img-strength")?.addEventListener("input", (event) => {
+    setText("img2img-strength-readout", Number(event.target.value).toFixed(2));
+    persistOptions("img2img");
+  });
+  $("img2img-match-aspect")?.addEventListener("change", () => {
+    applyImg2imgSizeUi();
+    persistOptions("img2img");
+  });
+  document.querySelectorAll("[data-strength-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => setStrength(btn.dataset.strengthPreset));
+  });
   $("image-model-select")?.addEventListener("change", () => { renderRequirements(); applyArchitectureHints(); });
   $("image-model-use")?.addEventListener("click", () => useModel($("image-model-select")?.value));
   $("image-model-refresh")?.addEventListener("click", () => loadImageModels());
@@ -994,6 +1306,8 @@ export function initMedia(nextCtx) {
     bound = true;
     bind();
   }
+  writeOptionsToForm("txt2img");
+  writeOptionsToForm("img2img");
   loadMediaSettings();
   loadImageModels();
   loadGenerated();

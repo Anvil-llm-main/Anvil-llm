@@ -147,6 +147,8 @@ class DownloadStart(BaseModel):
     source: str = "huggingface"
     # GGUF-Radar: a MALICIOUS pre-download verdict blocks the download unless the user overrides.
     override_malicious: bool = False
+    # Pre-download scan error: fail closed unless the user explicitly confirms.
+    override_scan_error: bool = False
     # v1.5.5: parallel range connections for this download (None = Settings value, default 8).
     connections: int | None = Field(default=None, ge=MIN_CONNECTIONS, le=MAX_CONNECTIONS)
 
@@ -1225,6 +1227,17 @@ async def _start_download(body: DownloadStart, rel_path: str, folder: Path, key:
                     "radar": radar,
                 },
             )
+        if verdict == "ERROR" and not body.override_scan_error:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "radar_scan_error",
+                    "message": f"GGUF-Radar could not scan {basename}. Download blocked until you confirm.",
+                    "radar": radar,
+                },
+            )
+        if verdict == "ERROR" and body.override_scan_error:
+            append_log("WARN", "gguf-radar", "all", f"pre-download check ERROR for {repo_id}/{rel_path} — user confirmed, downloading anyway")
     specs: list[dict[str, Any]] = []
     if parsed:
         specs = await _split_download_specs(body, rel_path, folder, repo_id)

@@ -96,12 +96,19 @@ async def chat(plugin_id: str, body: dict[str, Any]):
     stream = bool(body.get("stream"))
     try:
         runtime = await _resolve_chat_runtime(plugin_id, body)
+        want_second = bool(body.pop("_anvil_second_slot", False))
+        from backend.second_slot import bind_request, reset_request
+
+        token = bind_request(want_second)
         req = inflight.begin("/v1/chat/completions", model=str(body.get("model") or runtime.model_name or ""), runtime=runtime,
-                             client=f"plugin:{plugin_id}", source="plugin", stream=stream)
-        if runtime.emulated:
-            result = await v1._serve_emulated(runtime, "chat", body, stream, req)
-        else:
-            result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
+                             client=f"plugin:{plugin_id}", source="plugin", stream=stream, second_slot=want_second)
+        try:
+            if runtime.emulated:
+                result = await v1._serve_emulated(runtime, "chat", body, stream, req)
+            else:
+                result = await v1._proxy(runtime, "/chat/completions", body, stream=stream, req=req)
+        finally:
+            reset_request(token)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
     if not stream:
@@ -110,6 +117,21 @@ async def chat(plugin_id: str, body: dict[str, Any]):
         return json.loads(bytes(result.body).decode("utf-8"))
     source = getattr(result, "body_iterator", result)
     return _sse_dicts(source)
+
+
+async def second_slot(plugin_id: str, model: str = "default") -> dict[str, Any]:
+    from backend.second_slot import public_status
+
+    body: dict[str, Any] = {}
+    if model and model != "default":
+        body["model"] = str(model)
+    try:
+        runtime = await _resolve_chat_runtime(plugin_id, body)
+    except HTTPException:
+        return public_status(None)
+    except Exception:  # noqa: BLE001
+        return public_status(None)
+    return public_status(runtime)
 
 
 async def embed(plugin_id: str, texts: list[str], model: str | None) -> list[list[float]]:
@@ -179,19 +201,33 @@ async def models() -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
     loaded_paths: dict[str, Any] = {}
-    for rt in running_servers():
+    answering = None
+    try:
+        from backend.plugins.hooks import answering_server
+
+        answering = answering_server()
+    except Exception:  # noqa: BLE001
+        answering = None
+    servers = list(running_servers())
+    if answering and answering.get("server_id"):
+        servers.sort(key=lambda rt: 0 if str(rt.id) == str(answering.get("server_id")) else 1)
+    for rt in servers:
         if rt.status != "running":
             continue
         mid = rt.model_name or Path(str(rt.model or "")).name or rt.id
         loaded_paths[str(rt.model or "")] = rt
-        if mid in seen:
+        answering_this = bool(answering and str(rt.id) == str(answering.get("server_id")))
+        if mid in seen and not answering_this:
             continue
         seen.add(mid)
         caps = {str(c).lower() for c in (rt.detected_capabilities or [])}
+        context = int(answering.get("context") or 0) if answering_this else int(getattr(rt, "context", 0) or 0)
         out.append({
             "id": mid, "name": mid, "type": "embedding" if "embedding" in caps else "llm", "loaded": True,
-            "server_id": rt.id, "size_bytes": 0, "context": int(getattr(rt, "context", 0) or 0),
+            "server_id": rt.id, "size_bytes": 0, "context": context or int(getattr(rt, "context", 0) or 0),
         })
+    if answering and answering.get("server_id"):
+        out.sort(key=lambda item: 0 if str(item.get("server_id")) == str(answering.get("server_id")) else 1)
     library = await asyncio.to_thread(_library)
     for item in library:
         if item.get("is_projector"):
@@ -426,12 +462,74 @@ async def server_start(server_id: str) -> dict:
 
 
 async def server_stop(server_id: str) -> dict:
-    from backend.runner.manager import stop_runtime
+    from backend.runner.manager import stop_server
 
     try:
-        return await stop_runtime(server_id, user=True)
+        return await stop_server(server_id)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
+
+
+async def server_apply_preset(server_id: str, preset: str) -> dict:
+    from backend.presets import BUILTIN, list_presets
+    from backend.runner.manager import ServerStartBody, start_server
+
+    values: dict = {}
+    name = str(preset or "").strip()
+    if name in BUILTIN:
+        builtin = {
+            "coding": {"temperature": 0.2, "context": 16384},
+            "creative": {"temperature": 0.85, "context": 8192},
+            "low-vram": {"temperature": 0.7, "context": 4096},
+        }
+        values = dict(builtin[name])
+    else:
+        match = next((item for item in list_presets() if str(item.get("id")) == name or item.get("name") == name), None)
+        if not match:
+            raise PluginCallError("Preset not found.", 404)
+        values = dict(match.get("values") or {})
+    body = _saved_start_body(server_id)
+    payload = body.model_dump()
+    for key, value in values.items():
+        if key in ServerStartBody.model_fields:
+            payload[key] = value
+    from backend.runner.manager import get_runtime, stop_server
+
+    runtime = get_runtime(server_id)
+    try:
+        if runtime is not None and runtime.status in {"running", "loading"}:
+            await stop_server(server_id)
+        result = await start_server(server_id, ServerStartBody(**payload))
+    except HTTPException as exc:
+        raise PluginCallError(_detail(exc), exc.status_code) from None
+    if isinstance(result, dict) and result.get("already"):
+        raise PluginCallError("Preset was saved but the running server was not restarted.", 500)
+    timeout = _preset_timeout()
+    deadline = time.monotonic() + timeout
+    started = get_runtime(server_id)
+    while started is not None and started.status == "loading" and time.monotonic() < deadline:
+        await asyncio.sleep(0.2)
+        started = get_runtime(server_id)
+    if started is None or started.status != "running":
+        detail = ""
+        if started is not None:
+            detail = str(getattr(started, "error", "") or getattr(started, "status_text", "") or started.status)
+        raise PluginCallError(detail or "Preset start failed. The server is not running.", 500)
+    if isinstance(result, dict):
+        result = dict(result)
+        result["server"] = started.public()
+        result["status"] = started.status
+    return result
+
+
+def _preset_timeout() -> float:
+    from backend.config import get_setting
+
+    try:
+        value = float(get_setting("preset_start_timeout_seconds", "600") or 600)
+    except (TypeError, ValueError):
+        value = 600.0
+    return max(30.0, min(3600.0, value))
 
 
 async def server_switch(server_id: str, model: str) -> dict:

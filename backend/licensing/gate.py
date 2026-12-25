@@ -80,6 +80,7 @@ def license_payload() -> dict:
         "badge": _badge(tier, status),
         # v1.6.0: expiry warning / "licence ended" banner text (None when nothing to say).
         "notice": notice,
+        "ever_licensed": store.ever_licensed(),
     }
 
 

@@ -92,6 +92,12 @@ class ServerRuntime:
     rpc_worker_only: bool = False
     # v1.5.10e: live load stage / upload progress while status is "loading" (see runner/loadprogress.py).
     load: dict | None = None
+    # v1.9.3: reserved second slot, set at llama.cpp launch.
+    second_slot_active: bool = False
+    second_slot_id: int = -1
+    second_slot_tokens: int = 0
+    second_slot_main: int = 1
+    second_slot_note: str = ""
 
     def public(self) -> dict[str, Any]:
         return {

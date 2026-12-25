@@ -34,6 +34,7 @@ LOGIN_SETTING = "login_required"
 ROUTER_SETTING = "unified_router_enabled"
 LOGIN_WINDOW = 60.0
 LOGIN_MAX_ATTEMPTS = 5
+LOGIN_USERNAME_MAX_ATTEMPTS = 30
 
 AUTH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -71,6 +72,7 @@ PUBLIC_API_PATHS = {
     # Bundled user manual and plugins guide. Public so first-run setup can download them before sign-in.
     "/manual.pdf",
     "/plugins-guide.pdf",
+    "/plugin-developer-guide.pdf",
 }
 
 PUBLIC_PAGE_PATHS = {"/login"}
@@ -407,24 +409,62 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/")
 
 
-def _client_key(request: Request, username: str = "") -> str:
-    forwarded = request.headers.get("x-forwarded-for") or ""
-    ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else "local")
-    return f"{ip}:{username.strip().lower()}"
+def _client_ip(request: Request) -> str:
+    from backend.client_ip import client_ip_from_request
+
+    return client_ip_from_request(request)
+
+
+def _rate_keys(request: Request, username: str = "") -> list[str]:
+    """Limit by client address, and by that address plus username.
+
+    Bundled nginx still supplies the real client address through X-Forwarded-For.
+    """
+    ip = _client_ip(request)
+    user = username.strip().lower()
+    keys = [f"ip:{ip}"]
+    if user:
+        keys.append(f"{ip}:{user}")
+    return keys
+
+
+def _username_rate_key(username: str = "") -> str:
+    user = username.strip().lower()
+    return f"user:{user}" if user else ""
+
+
+def _prune_attempts(key: str, now: float) -> list[float]:
+    return [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
 
 
 def check_login_rate(request: Request, username: str = "") -> None:
-    key = _client_key(request, username)
     now = time.time()
-    stamps = [item for item in _LOGIN_ATTEMPTS.get(key, []) if now - item < LOGIN_WINDOW]
-    if len(stamps) >= LOGIN_MAX_ATTEMPTS:
-        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
-    stamps.append(now)
-    _LOGIN_ATTEMPTS[key] = stamps
+    keys = _rate_keys(request, username)
+    user_key = _username_rate_key(username)
+    for key in keys:
+        stamps = _prune_attempts(key, now)
+        if len(stamps) >= LOGIN_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
+    if user_key:
+        stamps = _prune_attempts(user_key, now)
+        if len(stamps) >= LOGIN_USERNAME_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.")
+    for key in keys:
+        stamps = _prune_attempts(key, now)
+        stamps.append(now)
+        _LOGIN_ATTEMPTS[key] = stamps
+    if user_key:
+        stamps = _prune_attempts(user_key, now)
+        stamps.append(now)
+        _LOGIN_ATTEMPTS[user_key] = stamps
 
 
 def clear_login_rate(request: Request, username: str = "") -> None:
-    _LOGIN_ATTEMPTS.pop(_client_key(request, username), None)
+    for key in _rate_keys(request, username):
+        _LOGIN_ATTEMPTS.pop(key, None)
+    user_key = _username_rate_key(username)
+    if user_key:
+        _LOGIN_ATTEMPTS.pop(user_key, None)
 
 
 def is_public_path(path: str) -> bool:
@@ -457,7 +497,7 @@ def is_html_redirect_path(path: str) -> bool:
         return True
     if path.startswith("/api/") or path.startswith("/ws/") or path.startswith("/js/") or path.startswith("/css/") or path.startswith("/v1"):
         return False
-    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS or path in {"/manual.pdf", "/plugins-guide.pdf"}:
+    if path.startswith("/favicon") or path in PUBLIC_PAGE_PATHS or path in {"/manual.pdf", "/plugins-guide.pdf", "/plugin-developer-guide.pdf"}:
         return False
     return True
 

@@ -652,6 +652,15 @@ function renderCluster() {
   }
   const tokenBox = document.getElementById("cluster-token");
   if (tokenBox) tokenBox.value = revealedToken || lastState.join_token_masked || "";
+  const expiry = document.getElementById("cluster-token-expiry");
+  if (expiry) {
+    const at = Number(lastState.join_token_expires_at || 0);
+    expiry.textContent = at ? `Join token expires ${new Date(at * 1000).toLocaleString()}.` : "";
+  }
+  const ttl = document.getElementById("cluster-token-ttl");
+  if (ttl && document.activeElement !== ttl) ttl.value = String(lastState.join_token_ttl_hours || 168);
+  const fp = document.getElementById("cluster-tls-fingerprint");
+  if (fp) fp.textContent = lastState.tls_fingerprint ? `Certificate fingerprint: ${lastState.tls_fingerprint}` : "";
   const build = document.getElementById("cluster-build");
   if (build) build.textContent = lastState.llama_build ? `llama.cpp ${lastState.llama_build}` : "llama.cpp core not installed";
   const body = document.getElementById("cluster-workers-body");
@@ -840,6 +849,17 @@ function bind() {
   document.getElementById("cluster-workers-body")?.addEventListener("click", onAction);
   document.getElementById("cluster-token-reveal")?.addEventListener("click", revealToken);
   document.getElementById("cluster-token-rotate")?.addEventListener("click", rotateToken);
+  document.getElementById("cluster-token-ttl")?.addEventListener("change", async (event) => {
+    const hours = Number(event.target.value);
+    if (!Number.isFinite(hours)) return;
+    try {
+      await ctx.api("/api/cluster/token/ttl", { method: "POST", body: JSON.stringify({ hours }) });
+      ctx.showToast("Join token lifetime saved. Make a new token to apply it.", "success");
+      loadCluster({ quiet: true });
+    } catch (error) {
+      ctx.showToast(error.message, "error");
+    }
+  });
   document.getElementById("cluster-token-copy")?.addEventListener("click", async () => {
     if (!revealedToken) await revealToken();
     copyField("cluster-token");
@@ -903,7 +923,7 @@ export function clusterFieldset() {
             <input type="checkbox" id="instance-rpc-auto-rejoin" />
             <span>Auto-rejoin workers when idle</span>
           </label>
-          <small class="hint field-full" id="instance-cluster-hint">Layers are spread over this machine and the ticked workers with llama.cpp RPC. <button type="button" class="help-tip" data-tip="Passes --rpc with the ticked workers' addresses." aria-label="About Cluster workers" aria-expanded="false">?</button> If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
+          <small class="hint field-full" id="instance-cluster-hint">Workers only work with llama.cpp servers. Strata, QEngine and Basalt can't use them yet. Layers are spread over this machine and the ticked workers with llama.cpp RPC. <button type="button" class="help-tip" data-tip="Passes --rpc with the ticked workers' addresses." aria-label="About Cluster workers" aria-expanded="false">?</button> If a worker drops out while running, the server restarts without it (or stops, if set to "Don't start"). The worker stays ticked. When it comes back, use the server-row button — or tick Auto-rejoin to restart once there are no active requests. Applies on next start.</small>
         </fieldset>`;
 }
 

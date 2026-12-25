@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from backend.system import list_gpus
 
 HF_API_DEFAULT = "https://huggingface.co/api"
 HF_SITE = "https://huggingface.co"
+log = logging.getLogger("anvil.marketplace")
 
 
 def hf_api_base() -> str:
@@ -232,22 +234,27 @@ def host_memory_budget() -> dict[str, Any]:
     info = list_gpus()
     vram_bytes = 0
     source = info.get("source") or ""
+    backend = str(info.get("detected_backend") or "")
     for gpu in info.get("gpus") or []:
         mb = int(gpu.get("memory_mb") or 0)
         if mb > 0:
-            vram_bytes = max(vram_bytes, mb * 1024 * 1024)
-    if vram_bytes <= 0:
+            vram_bytes += mb * 1024 * 1024
+    # CPU-backend hosts (including a small integrated GPU) stay on the RAM budget.
+    if vram_bytes <= 0 and backend != "cpu":
         try:
-            from backend.telemetry.gpu import read_nvidia_gpus
+            from backend.telemetry.gpu import read_gpus
 
-            for gpu in read_nvidia_gpus() or []:
+            fallback = read_gpus() or {}
+            for gpu in fallback.get("gpus") or []:
                 mb = int((gpu.get("memory") or {}).get("total_mb") or gpu.get("memory_mb") or 0)
                 if mb > 0:
-                    vram_bytes = max(vram_bytes, mb * 1024 * 1024)
-        except Exception:
-            pass
+                    vram_bytes += mb * 1024 * 1024
+            if vram_bytes > 0:
+                source = fallback.get("source") or source or "telemetry"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("GPU memory fallback failed: %s", exc)
     ram_bytes = int(psutil.virtual_memory().total)
-    has_gpu = source != "fallback" and vram_bytes > 0
+    has_gpu = vram_bytes > 0
     return {
         "has_gpu": has_gpu,
         "vram_bytes": vram_bytes,

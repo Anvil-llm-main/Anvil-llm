@@ -7,6 +7,7 @@ import base64
 import contextvars
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +25,7 @@ from fastapi import HTTPException
 
 from backend.engines import registry
 
+log = logging.getLogger("anvil.image")
 IMAGE_TIMEOUT = 5400.0  # default wait; the media setting image_timeout_seconds overrides this
 IMAGE_TIMEOUT_MAX = 7200.0  # 2 hours
 AUDIO_TIMEOUT = 300.0
@@ -474,9 +476,9 @@ async def generate_images(
     if job.get("status") == "error":
         if job.get("_exc") is not None:
             raise job["_exc"]
-        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+        raise HTTPException(status_code=500, detail=job.get("error") or "Image generation failed.")
     if "_result" not in job:
-        raise HTTPException(status_code=502, detail=job.get("error") or "Image generation failed.")
+        raise HTTPException(status_code=500, detail=job.get("error") or "Image generation failed.")
     return job["_result"]
 
 
@@ -487,8 +489,23 @@ async def _generate_images_impl(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt is required.")
     from backend.engines.image_device import run_env, select_binary
+    from backend.media.images import (
+        cpu_vae_already,
+        cpu_vae_flag_args,
+        low_vram_vae_args,
+        resolve_image_gpu,
+        vae_oom_failure,
+    )
 
     binary = select_binary()
+    gpu_choice = resolve_image_gpu()
+    try:
+        from backend.plugins.hooks import request_release_vram
+
+        gpu_index = gpu_choice.get("index") if isinstance(gpu_choice, dict) else None
+        await request_release_vram(gpu_index=gpu_index if isinstance(gpu_index, int) else None, reason="image_generation")
+    except Exception:  # noqa: BLE001
+        pass
     image_env = run_env()
     from backend.models.diffusion import is_video_model, video_rejection
 
@@ -498,6 +515,11 @@ async def _generate_images_impl(
         raise HTTPException(status_code=400, detail=video_rejection(requested))
     notice = ""
     server = server_override if server_override is not None else resolve_image_server(body.get("model"))
+    requested_model = str(body.get("model") or "").strip()
+    if server is not None and requested_model:
+        names = {server.id, server.name, server.model_name, server.model, Path(str(server.model or "")).name, Path(str(server.model or "")).stem}
+        if requested_model not in {name for name in names if name}:
+            server = None  # configured txt2img / img2img model is not the running image server
     if server is not None:
         from backend.runner import diffusion
 
@@ -509,6 +531,10 @@ async def _generate_images_impl(
         _, ignored = diffusion.plan_model_args(str(server.model), diffusion.settings(server))
         notice = diffusion.companion_notice(str(server.model), ignored)
         extra = diffusion.extra_args(server)
+        if re.search(r"flux[-_.]?2[-_.]?klein", model.name, re.I):
+            for flag in ("--offload-to-cpu", "--vae-tiling", "--diffusion-fa"):
+                if flag not in extra:
+                    extra.append(flag)
         if not model.is_file():
             raise HTTPException(status_code=503, detail=f"{server.name or 'Diffusion server'}: model file not found ({model}).")
     else:
@@ -516,11 +542,20 @@ async def _generate_images_impl(
         defaults = dict(_LEGACY_IMAGE_DEFAULTS)
         model = registry.find_model("image")
         model_argv = []
+        chosen = str(body.get("model") or "").strip()
+        if chosen and Path(chosen).is_file():
+            model = Path(chosen)
         if model:
             # v1.5.7: the built-in engine can carry companions too (Qwen-Image / FLUX split weights).
             from backend.runner import diffusion
 
             sd_cfg = registry.image_sd_config()
+            configured = str(registry.get_config("image").get("model") or "")
+            if str(model) != configured:
+                from backend.models.diffusion import sd_config_for
+                from backend.models.scanner import scan_all_models
+
+                sd_cfg = sd_config_for(str(model), scan_all_models())
             if is_video_model(str(model)):
                 # v1.5.9: a video model saved as the image model (picked before this check existed):
                 # fall back to the best image model in the library, and say so.
@@ -557,8 +592,36 @@ async def _generate_images_impl(
                     },
                 )
         extra = _extra("image")
+        if model and re.search(r"flux[-_.]?2[-_.]?klein", model.name, re.I):
+            for flag in ("--offload-to-cpu", "--vae-tiling", "--diffusion-fa"):
+                if flag not in extra:
+                    extra.append(flag)
     if not binary or not model:
         raise _not_ready("image")
+    # v1.8.1c: pin sd-cli to the chosen GPU. v1.8.1d: VAE mode / cutoff come from Image Engine settings.
+    gpu_index = gpu_choice.get("index")
+    gpu_free = gpu_choice.get("free_mib")
+    if image_env.get("CUDA_VISIBLE_DEVICES"):
+        free_text = f"{gpu_free} MiB free" if gpu_free is not None else "free VRAM unknown"
+        gpu_note = f"sd-cli GPU {gpu_index} ({free_text}), CUDA_VISIBLE_DEVICES={image_env['CUDA_VISIBLE_DEVICES']}"
+        log.info("%s", gpu_note)
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("INFO", "image", "image", gpu_note)
+        except Exception:  # noqa: BLE001
+            pass
+    vae_args = low_vram_vae_args(binary, extra, gpu_free if isinstance(gpu_free, int) else None)
+    if vae_args:
+        extra = [*extra, *vae_args]
+        vae_note = f"VAE on CPU for GPU {gpu_index}: passing {' '.join(vae_args)}"
+        log.info("%s", vae_note)
+        try:
+            from backend.runner.manager import append_log
+
+            append_log("INFO", "image", "image", vae_note)
+        except Exception:  # noqa: BLE001
+            pass
     # v1.5.9u: Pony quality tags, applied once the resolved model name is known,
     # after any prompt rewrite, so Telegram / WebUI / OpenBot / the API all get them.
     try:
@@ -571,6 +634,8 @@ async def _generate_images_impl(
             or str(body.get("model") or "")
         )
         enabled = bool(media_settings.get_settings().get("pony_quality_tags", True))
+        if "pony_quality_tags" in body and body.get("pony_quality_tags") is not None:
+            enabled = bool(body.get("pony_quality_tags"))
         body = apply_pony_quality_tags(dict(body), model_name, enabled=enabled)
         prompt = str(body.get("prompt") or "").strip()
         if not prompt:
@@ -609,13 +674,45 @@ async def _generate_images_impl(
     if body.get("width") and body.get("height"):
         width, height = parse_size(f"{body['width']}x{body['height']}")
     elif init_bytes and not body.get("size"):
-        dims = media_images.dimensions(init_bytes)
-        if dims:
-            width, height = media_images.fit_size(*dims)
+        if body.get("match_source_aspect") is False:
+            width, height = 768, 768
+        else:
+            dims = media_images.dimensions(init_bytes)
+            if dims:
+                width, height = media_images.fit_size(*dims)
+    # v1.8.1g: optional per-mode size threshold turns on CPU offload for large images.
+    try:
+        from backend.media import settings as media_settings
+
+        kind = "img2img" if init_bytes else "txt2img"
+        threshold = body.get("cpu_offload_size")
+        if threshold in (None, ""):
+            threshold = media_settings.get_settings().get(f"{kind}_cpu_offload_size") or "off"
+        if media_images.size_meets_cpu_offload(width, height, threshold):
+            if "--offload-to-cpu" not in extra:
+                extra = [*extra, "--offload-to-cpu"]
+            vae_cpu = cpu_vae_flag_args(binary, extra, fallback_unknown=True)
+            if vae_cpu:
+                extra = [*extra, *vae_cpu]
+            offload_note = (
+                f"{kind} {width}x{height} meets CPU-offload threshold {threshold}: "
+                f"passing --offload-to-cpu{' ' + ' '.join(vae_cpu) if vae_cpu else ''}"
+            )
+            log.info("%s", offload_note)
+            try:
+                from backend.runner.manager import append_log
+
+                append_log("INFO", "image", "image", offload_note)
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        pass
     from backend.models.diffusion import STOCK_CFG, STOCK_STEPS, generation_defaults
 
     # v1.5.9h: architecture-aware cfg / sampler / steps when the caller did not set them
     # (or only sent the stock CFG 7 / 20 steps that the old test box always injected).
+    # A running diffusion server keeps its saved steps / CFG; model defaults fill gaps only
+    # on the legacy engine path (no diffusion server).
     profile = generation_defaults(str(model))
     body = dict(body)
     raw_cfg = body.get("cfg_scale")
@@ -629,13 +726,16 @@ async def _generate_images_impl(
         looks_stock_steps = raw_steps not in (None, "") and int(raw_steps) == STOCK_STEPS
     except (TypeError, ValueError):
         looks_stock_steps = False
-    if raw_cfg in (None, "") or (looks_stock_cfg and profile["cfg_scale"] != STOCK_CFG):
-        body.pop("cfg_scale", None)
-        defaults = {**defaults, "sd_cfg_scale": profile["cfg_scale"]}
-    if raw_steps in (None, "") or (looks_stock_steps and profile["steps"] != STOCK_STEPS):
-        body.pop("steps", None)
-        defaults = {**defaults, "sd_steps": profile["steps"]}
-    if not raw_sampler and profile["sampler"]:
+    if server is None:
+        if raw_cfg in (None, "") or (looks_stock_cfg and profile["cfg_scale"] != STOCK_CFG):
+            body.pop("cfg_scale", None)
+            defaults = {**defaults, "sd_cfg_scale": profile["cfg_scale"]}
+        if raw_steps in (None, "") or (looks_stock_steps and profile["steps"] != STOCK_STEPS):
+            body.pop("steps", None)
+            defaults = {**defaults, "sd_steps": profile["steps"]}
+        if not raw_sampler and profile["sampler"]:
+            defaults = {**defaults, "sd_sampler": profile["sampler"]}
+    elif not raw_sampler and not str(defaults.get("sd_sampler") or "").strip() and profile["sampler"]:
         defaults = {**defaults, "sd_sampler": profile["sampler"]}
     try:
         steps = max(1, min(150, int(body.get("steps") or defaults["sd_steps"])))
@@ -701,9 +801,35 @@ async def _generate_images_impl(
                 argv.extend(lora_argv)
                 argv.extend(extra)
                 code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
+                if (code != 0 or not out.is_file()) and not cpu_vae_already(argv):
+                    fail_text = f"{_tail(err, error_chars)}\n{_tail(std_out, error_chars)}"
+                    retry_args = cpu_vae_flag_args(binary, argv, fallback_unknown=True) if vae_oom_failure(fail_text) else []
+                    if retry_args:
+                        retry_note = (
+                            f"sd-cli VAE/OOM failure; retrying once with {' '.join(retry_args)}"
+                        )
+                        log.warning("%s: %s", retry_note, fail_text.strip() or f"exit {code}")
+                        try:
+                            from backend.runner.manager import append_log
+
+                            append_log("WARN", "image", "image", retry_note)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        if out.is_file():
+                            out.unlink(missing_ok=True)
+                        argv = [*argv, *retry_args]
+                        extra = [*extra, *retry_args]
+                        code, std_out, err = await _run(argv, timeout=timeout, cwd=tmp, env=image_env)
                 if code != 0 or not out.is_file():
                     detail = _tail(err, error_chars) or _tail(std_out, error_chars) or f"exit {code}"
-                    raise HTTPException(status_code=502, detail=f"stable-diffusion.cpp failed: {detail}")
+                    log.error("sd-cli failed (exit %s): %s", code, detail)
+                    try:
+                        from backend.runner.manager import append_log
+
+                        append_log("ERROR", "image", "image", f"sd-cli failed (exit {code}): {detail}")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise HTTPException(status_code=500, detail=f"stable-diffusion.cpp failed: {detail}")
                 images.append(base64.b64encode(out.read_bytes()).decode("ascii"))
     fmt = str(body.get("response_format") or "b64_json")
     data = [{"b64_json": item, "revised_prompt": prompt} for item in images]
@@ -718,11 +844,12 @@ async def _generate_images_impl(
         "steps": steps,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
         "seed": seed,
-        "mode": ("edit" if init_flag == "--ref-image" else "img2img") if init_bytes else "txt2img",
+        "mode": ("edit" if init_flag in {"--ref-image", "-r"} else "img2img") if init_bytes else "txt2img",
         "cfg_scale": cfg,
         "sampler": sampler,
         "applied_defaults": {k: profile[k] for k in ("architecture", "cfg_scale", "sampler", "steps", "hint")},
         "hint": profile.get("hint") or "",
+        **({"gpu": gpu_index, "gpu_free_mib": gpu_free} if gpu_index is not None else {}),
     }
     if strength is not None and init_flag == "--init-img":
         result["strength"] = strength

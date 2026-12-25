@@ -210,6 +210,13 @@ class _Status:
         self._ctx._need("servers.read")
         return await asyncio.to_thread(bridge.workers_status)
 
+    async def generation(self) -> dict:
+        """Last generation stats. No prompt or reply text. Needs ``status``."""
+        self._ctx._need("status")
+        from backend import throughput
+
+        return throughput.last_generation()
+
     def publish_temps(self, entries: list[dict]) -> int:
         """v1.6.2j: show temperatures on the dashboard Telemetry card.
 
@@ -248,6 +255,18 @@ class _Servers:
     async def switch_model(self, server_id: str, model: str) -> dict:
         self._ctx._need("servers.control")
         return await bridge.server_switch(str(server_id), str(model))
+
+    async def list_presets(self) -> dict:
+        """``{"builtin": [...], "presets": [...]}``. Needs ``servers.read``."""
+        self._ctx._need("servers.read")
+        from backend.presets import BUILTIN, list_presets
+
+        return {"builtin": list(BUILTIN), "presets": list_presets()}
+
+    async def apply_preset(self, server_id: str, preset: str) -> dict:
+        """Apply a saved or built-in preset through the dashboard start path. Needs ``servers.control``."""
+        self._ctx._need("servers.control")
+        return await bridge.server_apply_preset(str(server_id), str(preset))
 
 
 class _Storage:
@@ -342,7 +361,7 @@ class PluginContext:
     # -------------------------------------------------------------- models
     async def chat(self, messages: list[dict] | None = None, model: str = "default", max_tokens: int | None = 512,
                    temperature: float | None = 0.7, stream: bool = False, tools: list | None = None,
-                   response_format: dict | None = None, **kwargs: Any):
+                   response_format: dict | None = None, second_slot: bool = False, **kwargs: Any):
         self._need("chat")
         unknown = set(kwargs) - _CHAT_EXTRA
         if unknown:
@@ -359,7 +378,19 @@ class PluginContext:
         if response_format is not None:
             body["response_format"] = response_format
         body.update({k: v for k, v in kwargs.items() if v is not None})
+        if second_slot:
+            body["_anvil_second_slot"] = True
         return await bridge.chat(self.id, body)
+
+    async def second_slot(self, model: str = "default") -> dict:
+        """Whether the server this chat would use has a working second slot.
+
+        Needs ``chat``. Returns ``{"available": bool, "size": int, "server_id": str, "reason": str}``.
+        ``available`` is False and ``reason`` is ``"no second slot"`` when the feature is off,
+        the engine is not llama.cpp, or the build lacks the flags. Never raises for those cases.
+        """
+        self._need("chat")
+        return await bridge.second_slot(self.id, model)
 
     async def embed(self, texts: list[str] | str, model: str = "default") -> list[list[float]]:
         self._need("embeddings")

@@ -27,6 +27,8 @@ param(
     [string]$Master = "",
     [string]$Token = "",
     [switch]$Insecure,
+    [string]$Fingerprint = "",
+    [string]$AgentSha256 = "",
     [string]$Name = "",
     [int]$RpcPort = 50052,
     [int]$AgentPort = 50070,
@@ -220,6 +222,12 @@ function Get-AgentFromMaster([string]$MasterUrl) {
     if (-not (Test-Path $AgentPath) -or ((Get-Item $AgentPath).Length -lt 100)) {
         throw "The master did not return anvil_worker.py. Check the address and that Cluster Control is available."
     }
+    if ($script:AgentSha256) {
+        $got = (Get-FileHash -Algorithm SHA256 $AgentPath).Hash
+        if ($got -ne $script:AgentSha256.ToUpperInvariant()) {
+            throw "anvil_worker.py hash mismatch. Refusing to continue."
+        }
+    }
     $self = $PSCommandPath
     if ($self) {
         $srcDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $self)).TrimEnd('\')
@@ -280,7 +288,7 @@ function Get-AgentArgs([string]$Subcommand) {
     $argsList = @($AgentPath, $Subcommand)
     if ($script:Master) { $argsList += @("--master", $script:Master) }
     if ($script:Token) { $argsList += @("--token", $script:Token) }
-    if ($script:Insecure) { $argsList += "--insecure" }
+    if ($script:Fingerprint) { $argsList += @("--fingerprint", $script:Fingerprint) }
     if ($script:Name) { $argsList += @("--name", $script:Name) }
     if ($RpcPort -and $RpcPort -ne $DefaultRpcPort) { $argsList += @("--rpc-port", "$RpcPort") }
     if ($AgentPort -and $AgentPort -ne $DefaultAgentPort) { $argsList += @("--agent-port", "$AgentPort") }
@@ -366,9 +374,18 @@ function Install-Worker([string]$Python) {
         $script:Master = ConvertTo-MasterUrl $script:Master
     }
     if (-not $script:Master) { throw "A master address is needed." }
-    if ($script:Master.StartsWith("https://") -and -not $script:Insecure) {
-        $trust = Ask "The master often uses a self-signed certificate. Trust it? (y/n)" "y"
-        if ($trust -match "^y") { $script:Insecure = [switch]$true }
+    if ($script:Master.StartsWith("https://") -and -not $script:Fingerprint) {
+        $script:Fingerprint = Ask "Master certificate SHA-256 fingerprint (from the Cluster tab, blank if the certificate is publicly trusted)" ""
+    }
+    if ($script:Master.StartsWith("https://") -and $script:Fingerprint) {
+        $uri = [Uri]$script:Master
+        $tcp = New-Object System.Net.Sockets.TcpClient($uri.Host, $(if ($uri.Port -gt 0) { $uri.Port } else { 443 }))
+        $ssl = New-Object System.Net.Security.SslStream($tcp.GetStream(), $false, { $true })
+        $ssl.AuthenticateAsClient($uri.Host)
+        $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($ssl.RemoteCertificate.GetRawCertData())).Replace("-", "")
+        $ssl.Close(); $tcp.Close()
+        $want = ($script:Fingerprint -replace "[:\s]", "").ToUpperInvariant()
+        if ($hash -ne $want) { throw "Master certificate fingerprint did not match. Refusing to continue." }
     }
     if (-not $script:Token) {
         $script:Token = Ask "Join token (from the Cluster tab on the master)"
@@ -467,6 +484,9 @@ try {
 Write-Info "Anvil-LLM Windows worker"
 Write-Info "Install folder: $InstallDir"
 if ($Master) { $script:Master = ConvertTo-MasterUrl $Master }
+if ($Token) { $script:Token = $Token }
+if ($Fingerprint) { $script:Fingerprint = $Fingerprint }
+if ($AgentSha256) { $script:AgentSha256 = $AgentSha256 }
 
 $python = Get-AnvilPython
 Write-Info "Using Python: $python"
