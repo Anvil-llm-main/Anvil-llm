@@ -173,7 +173,7 @@ a {
   gap: 8px;
   min-width: 0;
   overflow: hidden;
-  padding: 0 10px;
+  padding: 4px 10px;
 }
 
 .topbar-pill {
@@ -200,7 +200,7 @@ a {
 }
 .topbar-speed-val { color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
 .topbar-speed.is-idle .topbar-speed-val { color: var(--text-muted); font-weight: 500; }
-.topbar-speed-btn:hover,
+.topbar-speed-btn:hover { filter: brightness(1.2); }
 .topbar-speed-btn:focus-visible,
 .topbar-pill:focus-visible {
   outline: var(--focus-outline);
