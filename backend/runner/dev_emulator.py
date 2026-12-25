@@ -395,6 +395,9 @@ def apply_telemetry_overlay(snapshot: dict[str, Any]) -> dict[str, Any]:
     snapshot["gpu_available"] = True
     snapshot["emulated"] = True
     snapshot["gpu_source"] = "emulated"
+    gpu_temp = (snapshot.get("gpu") or {}).get("temperature_c")
+    if gpu_temp is not None and not snapshot.get("temps"):
+        snapshot["temps"] = [{"label": "GPU0", "temp_c": gpu_temp, "warn_c": 70.0, "crit_c": 80.0, "source": "host"}]
     return snapshot
 
 

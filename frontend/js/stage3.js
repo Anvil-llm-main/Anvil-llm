@@ -107,7 +107,7 @@ function renderEngineUpdates(rows) {
   });
   box.querySelectorAll("[data-engine-notes]").forEach((btn) => btn.addEventListener("click", () => openReleaseNotes(btn.dataset.engineNotes)));
   box.querySelectorAll("[data-engine-check]").forEach((btn) => btn.addEventListener("click", () => checkEngineUpdate(btn.dataset.engineCheck)));
-  box.querySelectorAll("[data-engine-install]").forEach((btn) => btn.addEventListener("click", () => installEngine(btn.dataset.engineInstall)));
+  box.querySelectorAll("[data-engine-install]").forEach((btn) => btn.addEventListener("click", () => installListedEngine(btn.dataset.engineInstall)));
   box.querySelectorAll("[data-engine-apply]").forEach((btn) => btn.addEventListener("click", () => applyEngineUpdate(btn.dataset.engineApply)));
   box.querySelectorAll("[data-engine-rollback]").forEach((btn) => btn.addEventListener("click", () => rollbackEngine(btn.dataset.engineRollback)));
   if (rows.some((row) => (row.job || {}).state === "running")) {
@@ -124,7 +124,7 @@ async function checkEngineUpdate(name) {
   }
 }
 
-async function installEngine(name) {
+async function installListedEngine(name) {
   try {
     const path = name === "basalt" ? "/api/basalt/install" : `/api/engines/${name}/install`;
     const row = (overview?.engines || []).find((item) => item.id === name) || {};
