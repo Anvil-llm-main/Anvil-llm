@@ -547,14 +547,66 @@ def _gpus_for(runtime: Any) -> list[int]:
     return out or [0]
 
 
+def resolve_model_path(model: str) -> Path | None:
+    """Turn what the UI sends into the model's real file.
+
+    Accepts an absolute path, a path relative to a configured models folder
+    (for example ``ornith-ai/Model.gguf``), or a Library model id. Returns the
+    resolved path when the file or folder exists, otherwise None.
+    """
+    text = str(model or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    if not text:
+        return None
+    raw = Path(text).expanduser()
+    candidates: list[Path] = []
+    if raw.is_absolute():
+        candidates.append(raw)
+    else:
+        candidates.append(Path.cwd() / raw)
+        try:
+            from backend.config import default_models_dir, get_folders
+
+            candidates.append(Path(default_models_dir()) / raw)
+            for folder in get_folders():
+                candidates.append(Path(str(folder.get("path") or "")).expanduser() / raw)
+        except Exception:  # noqa: BLE001
+            pass
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return candidate.resolve()
+        except OSError:
+            continue
+    if "/" not in text and "\\" not in text and not raw.suffix:
+        try:
+            from backend.models.scanner import scan_all_models
+
+            for item in scan_all_models():
+                if str(item.get("id") or "") == text:
+                    found = Path(str(item.get("path") or ""))
+                    if found.exists():
+                        return found.resolve()
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _resolved_model_text(model: str) -> str:
+    found = resolve_model_path(model)
+    if found is not None:
+        return str(found)
+    try:
+        return str(Path(model).expanduser().resolve())
+    except OSError:
+        return str(model)
+
+
 def _model_key(model: str) -> str:
     import hashlib
 
-    resolved = str(Path(model).expanduser())
-    try:
-        resolved = str(Path(model).expanduser().resolve())
-    except OSError:
-        pass
+    resolved = _resolved_model_text(model)
     return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:24]
 
 
@@ -567,10 +619,7 @@ def prepared_config(runtime: Any) -> Path | None:
     marker = folder / "run.json"
     meta = folder / "model.txt"
     model = str(getattr(runtime, "model", "") or "")
-    try:
-        wanted = str(Path(model).expanduser().resolve())
-    except OSError:
-        wanted = model
+    wanted = _resolved_model_text(model)
     if marker.is_file() and meta.is_file() and meta.read_text(encoding="utf-8").strip() == wanted:
         return marker
     if marker.is_file() and not meta.is_file() and not _config_names_other_model(marker, wanted):
@@ -842,14 +891,65 @@ def _launch_flags(runtime_or_body: dict[str, Any], model: str) -> list[str]:
     return flags
 
 
+def _plan_json(text: str) -> dict[str, Any]:
+    start = text.find("{")
+    if start < 0:
+        return {}
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _plan_architecture(data: dict[str, Any]) -> str:
+    plan = data.get("plan") if isinstance(data.get("plan"), dict) else {}
+    meta = plan.get("metadata") if isinstance(plan.get("metadata"), dict) else {}
+    return str(meta.get("architecture") or "").strip()
+
+
+def _plan_problem(data: dict[str, Any], text: str) -> str:
+    """Short reason from a Strata plan that says the model cannot be used."""
+    plan = data.get("plan") if isinstance(data.get("plan"), dict) else {}
+    reasons: list[str] = []
+    for item in plan.get("plain_issues") or []:
+        if str(item).strip():
+            reasons.append(str(item).strip())
+    error = data.get("error")
+    if not reasons and isinstance(error, dict) and error.get("message"):
+        reasons.append(str(error["message"]).strip())
+    if not reasons:
+        for item in plan.get("messages") or []:
+            if str(item).strip():
+                reasons.append(str(item).strip())
+    if not reasons:
+        lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("{")]
+        if lines:
+            reasons.append(lines[-1])
+    seen: list[str] = []
+    for reason in reasons:
+        if reason not in seen:
+            seen.append(reason)
+    return "; ".join(seen[:3])[:400]
+
+
+def _plan_unsupported(data: dict[str, Any]) -> bool:
+    plan = data.get("plan") if isinstance(data.get("plan"), dict) else {}
+    blob = json.dumps(data).lower()
+    issues = " ".join(str(item) for item in (plan.get("issues") or [])).lower()
+    return "unsupported_architecture" in issues or "not supported by the strata engine" in blob
+
+
 async def plan_model(model: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     binary = find_binary()
-    path = Path(model)
     if not binary:
         return {"ok": False, "detail": "Strata is not installed."}
-    if not path.exists():
-        return {"ok": False, "detail": "Model path does not exist."}
-    target = str(path.resolve())
+    if not str(model or "").strip():
+        return {"ok": False, "detail": "Choose a model first."}
+    path = resolve_model_path(model)
+    if path is None:
+        return {"ok": False, "detail": f"Model path does not exist: {model}"}
+    target = str(path)
     settings = settings or {}
     import_proc = await asyncio.create_subprocess_exec(
         str(binary), "models", "import", target, "--plan", "--output", "json",
@@ -863,16 +963,40 @@ async def plan_model(model: str, settings: dict[str, Any] | None = None) -> dict
     launch_out, _ = await launch_proc.communicate()
     import_text = (import_out or b"").decode("utf-8", "replace")
     launch_text = (launch_out or b"").decode("utf-8", "replace")
+    import_data = _plan_json(import_text)
+    launch_data = _plan_json(launch_text)
     disk = _disk_from_plan(launch_text) or _disk_from_plan(import_text)
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "path": target,
         "import_plan": import_text[-6000:],
         "launch_plan": launch_text[-6000:],
         "disk_needed_bytes": disk,
         "disk_free_bytes": host.disk_free_bytes(data_dir()),
-        "note": "Qwen4 GGUF preparation writes a trunk view and a pack. UD-Q4_K_M needs about 26 GB extra; UD-Q4_K_XL about 27 GB. The original GGUF stays in place.",
+        "note": "Strata preparation may write a trunk view and a pack for this model. The original GGUF stays in place.",
     }
+    architecture = _plan_architecture(import_data)
+    if architecture:
+        result["architecture"] = architecture
+    failed = [data for data in (import_data, launch_data) if data and data.get("ok") is False]
+    if failed:
+        unsupported = any(_plan_unsupported(data) for data in failed)
+        source = import_data if import_data.get("ok") is False else launch_data
+        reason = _plan_problem(source, import_text if source is import_data else launch_text)
+        if not reason and source is not launch_data:
+            reason = _plan_problem(launch_data, launch_text)
+        if unsupported:
+            detail = "Model not supported by Strata"
+            if architecture:
+                detail += f" (GGUF architecture: {architecture})"
+            if reason:
+                detail += f": {reason}"
+        else:
+            detail = f"Strata cannot prepare this model: {reason}" if reason else "Strata cannot prepare this model."
+        result.update(ok=False, detail=detail, unsupported=unsupported)
+    elif not import_data and not launch_data:
+        result.update(ok=False, detail="Strata did not return a plan for this model.")
+    return result
 
 
 def _disk_from_plan(text: str) -> int:
@@ -880,15 +1004,20 @@ def _disk_from_plan(text: str) -> int:
         data = json.loads(text[text.find("{"):] if "{" in text else text)
     except ValueError:
         return 0
-    blob = json.dumps(data)
     for key in ("disk_bytes", "needed_bytes", "download_bytes"):
         if isinstance(data, dict) and data.get(key):
             try:
                 return int(data[key])
             except (TypeError, ValueError):
                 pass
-    if "26" in blob and "GB" in blob:
-        return 27_000_000_000
+    download = data.get("plan", {}).get("download") if isinstance(data, dict) and isinstance(data.get("plan"), dict) else None
+    if isinstance(download, dict):
+        try:
+            gb = float(download.get("gb") or 0)
+        except (TypeError, ValueError):
+            gb = 0.0
+        if gb > 0:
+            return int(gb * 1_000_000_000)
     return 0
 
 
@@ -914,12 +1043,18 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         binary = find_binary()
         if not binary:
             raise RuntimeError("Strata is not installed.")
+        found = resolve_model_path(model)
+        if found is None:
+            raise RuntimeError(f"Model path does not exist: {model}")
+        model = str(found)
         plan = await plan_model(model, settings)
+        if plan.get("ok") is False:
+            raise RuntimeError(str(plan.get("detail") or "Strata cannot prepare this model."))
         install.log_line(_PREPARE, plan.get("note") or "")
-        needed = int(plan.get("disk_needed_bytes") or 27_000_000_000)
+        needed = int(plan.get("disk_needed_bytes") or 0)
         install.require_space(data_dir(), needed, _PREPARE)
         data_dir().mkdir(parents=True, exist_ok=True)
-        cmd = [str(binary), "launch", *_launch_flags(settings, str(Path(model).resolve()))]
+        cmd = [str(binary), "launch", *_launch_flags(settings, model)]
         install.log_line(_PREPARE, " ".join(cmd))
         await install.run_logged(cmd, _PREPARE)
         # launch --no-tui starts a background server; stop it so Anvil owns serving.
@@ -930,7 +1065,7 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         dest = prepared_dir(model)
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copy2(written, dest / "run.json")
-        resolved = str(Path(model).expanduser().resolve())
+        resolved = _resolved_model_text(model)
         (dest / "model.txt").write_text(resolved, encoding="utf-8")
         cfg = json.loads((dest / "run.json").read_text(encoding="utf-8"))
         if not cfg.get("exe"):
@@ -1288,7 +1423,7 @@ def import_shared(body: dict) -> dict:
     dest = prepared_dir(model)
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest / "run.json")
-    (dest / "model.txt").write_text(str(Path(model).expanduser().resolve()), encoding="utf-8")
+    (dest / "model.txt").write_text(_resolved_model_text(model), encoding="utf-8")
     return {"ok": True, "prepared": str(dest / "run.json")}
 
 
@@ -1303,8 +1438,10 @@ async def prepare(body: dict) -> dict:
     if _PREPARE.get("state") == "running" or _JOB.get("state") == "running":
         raise HTTPException(status_code=409, detail="A Strata install or prepare is already running.")
     model = str(body.get("model") or "")
-    if not model or not Path(model).exists():
+    resolved = resolve_model_path(model)
+    if resolved is None:
         raise HTTPException(status_code=400, detail="Choose a model file or folder that exists.")
+    model = str(resolved)
     _PREPARE.update(state="running", stage="Starting prepare", progress=0, error="", log=[], started_at=time.time())
     _PREPARE_TASK = asyncio.create_task(_prepare(model, body))
     return install.public_job(_PREPARE)

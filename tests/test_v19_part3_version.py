@@ -16,7 +16,7 @@ from backend.updater.anvil import parse_version as updater_version  # noqa: E402
 
 class VersionTests(unittest.TestCase):
     def test_19_is_newer_than_181j_and_equal_to_190(self):
-        self.assertEqual(__version__, "1.9.3")
+        self.assertEqual(__version__, "1.9.4")
         self.assertGreater(updater_version("1.9.3"), updater_version("1.9.1c"))
         self.assertGreater(updater_version("1.9.1b"), updater_version("1.9.1a"))
         self.assertGreater(updater_version("1.9.1a"), updater_version("1.9"))

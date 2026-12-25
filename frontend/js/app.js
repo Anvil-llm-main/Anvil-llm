@@ -901,7 +901,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.9.3";
+    const label = data?.version ? `v${data.version}` : "v1.9.4";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -8300,18 +8300,49 @@ function bindSpeedControls(panel, server) {
   });
   panel.querySelector("#instance-strata-prepare")?.addEventListener("click", async () => {
     const status = panel.querySelector("#instance-strata-prepare-status");
+    const gb = (bytes) => {
+      const n = Number(bytes);
+      return Number.isFinite(n) && n > 0 ? `${(n / 1e9).toFixed(1)} GB` : "";
+    };
+    const watchPrepare = async () => {
+      for (let i = 0; i < 400; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        let st;
+        try {
+          st = await api("/api/engines/strata/status");
+        } catch {
+          continue;
+        }
+        const job = st?.prepare || {};
+        if (!status || !status.isConnected) return;
+        if (job.state === "running") {
+          status.textContent = `${job.stage || "Preparing model"}…`;
+          continue;
+        }
+        if (job.state === "error") status.textContent = `Prepare failed: ${job.error || "unknown error"}`;
+        else if (job.state === "done") status.textContent = "Model prepared. You can start the server.";
+        return;
+      }
+    };
     try {
-      const plan = await api("/api/engines/strata/import-plan", { method: "POST", body: JSON.stringify({
-        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
-      }) });
-      const need = plan.disk_needed_bytes ? `${Math.round(plan.disk_needed_bytes / 1e9)} GB` : "about 26-27 GB for a Qwen4 GGUF";
-      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${plan.disk_free_bytes || "unknown"} bytes.\n${plan.launch_plan || plan.import_plan || ""}`;
+      const picked = server.model || panel.querySelector("#instance-model")?.value || "";
+      const model = modelPathFor(picked) || picked;
+      const body = JSON.stringify({
+        model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
+      });
+      const plan = await api("/api/engines/strata/import-plan", { method: "POST", body });
+      if (plan.ok === false) {
+        if (status) status.textContent = plan.detail || "Could not prepare this model.";
+        return;
+      }
+      const need = gb(plan.disk_needed_bytes) || "not reported by Strata";
+      const free = gb(plan.disk_free_bytes) || "unknown";
+      const text = `${plan.note || ""}\nDisk needed: ${need}. Free: ${free}.\n${plan.launch_plan || plan.import_plan || ""}`;
       if (status) status.textContent = text.slice(0, 800);
       if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
-      await api("/api/engines/strata/prepare", { method: "POST", body: JSON.stringify({
-        model: server.model, context: server.context, strata_vision: server.strataVision, strata_kv: server.strataKv, strata_spec: server.strataSpec,
-      }) });
-      if (status) status.textContent = "Prepare started. Watch the engine log.";
+      await api("/api/engines/strata/prepare", { method: "POST", body });
+      if (status) status.textContent = "Prepare started.";
+      watchPrepare();
     } catch (error) {
       if (status) status.textContent = error.message || "Could not prepare the model.";
     }
