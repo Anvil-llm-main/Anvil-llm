@@ -19,6 +19,91 @@ from fastapi import HTTPException
 
 from backend.runner.base import Runner, ServerRuntime
 
+# llama.cpp server-context.cpp / server-task.cpp: HTTP 400 exceed_context_size_error.
+_STRATA_PROMPT_TOKENS = re.compile(r"prompt \((\d+) tokens\)", re.IGNORECASE)
+_STRATA_CTX_HYPHEN = re.compile(r"(\d+)-token context", re.IGNORECASE)
+_STRATA_CTX_PAREN = re.compile(r"context \((\d+)\)", re.IGNORECASE)
+
+
+def _runtime_engine(runtime: Any) -> str:
+    return str((getattr(runtime, "config", None) or {}).get("engine") or "llama.cpp").strip().lower()
+
+
+def _upstream_error_text(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text.startswith("{"):
+        return text
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(data, dict):
+        return text
+    err = data.get("error")
+    if isinstance(err, dict) and err.get("message"):
+        return str(err.get("message"))
+    if data.get("message"):
+        return str(data.get("message"))
+    if isinstance(data.get("detail"), str):
+        return data["detail"]
+    return text
+
+
+def _strata_context_limit(text: str) -> bool:
+    lower = text.lower()
+    return "exceeds the context window" in lower
+
+
+def _strata_token_counts(text: str) -> tuple[int | None, int | None]:
+    prompt = None
+    ctx = None
+    match = _STRATA_PROMPT_TOKENS.search(text)
+    if match:
+        prompt = int(match.group(1))
+    match = _STRATA_CTX_HYPHEN.search(text) or _STRATA_CTX_PAREN.search(text)
+    if match:
+        ctx = int(match.group(1))
+    return prompt, ctx
+
+
+def llama_cpp_context_error(original: str) -> dict[str, Any]:
+    """llama.cpp JSON body for a context-limit 400, with Strata's original text kept at the end."""
+    prompt, ctx = _strata_token_counts(original)
+    if prompt is not None and ctx is not None:
+        message = f"request ({prompt} tokens) exceeds the available context size ({ctx} tokens), try increasing it"
+    elif prompt is not None:
+        message = f"request ({prompt} tokens) exceeds the available context size, try increasing it"
+    elif ctx is not None:
+        message = f"request exceeds the available context size ({ctx} tokens), try increasing it"
+    else:
+        message = "the request exceeds the available context size, try increasing it"
+    if original:
+        message = f"{message}. {original}"
+    error: dict[str, Any] = {
+        "code": 400,
+        "message": message,
+        "type": "exceed_context_size_error",
+    }
+    if prompt is not None:
+        error["n_prompt_tokens"] = prompt
+    if ctx is not None:
+        error["n_ctx"] = ctx
+    return {"error": error}
+
+
+def forwarded_upstream_detail(runtime: Any, status_code: int, raw: str, fallback: str = "") -> str:
+    """Pass upstream errors through, except a Strata context-limit 400 which is reworded for llama.cpp clients."""
+    text = str(raw or "")
+    if int(status_code) == 400 and _runtime_engine(runtime) == "strata":
+        original = _upstream_error_text(text)
+        if _strata_context_limit(original) or _strata_context_limit(text):
+            return json.dumps(llama_cpp_context_error(original or text))
+    clipped = text[:500]
+    if clipped:
+        return clipped
+    return fallback
+
+
 DEFAULT_START_TIMEOUT = 600.0
 MIN_START_TIMEOUT = 60.0
 MAX_START_TIMEOUT = 3600.0
@@ -1467,7 +1552,10 @@ class LlamaServerRunner(Runner):
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"Could not reach llama-server: {exc}") from exc
         if response.status_code >= 400:
-            raise HTTPException(status_code=response.status_code, detail=response.text[:500])
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=forwarded_upstream_detail(runtime, response.status_code, response.text),
+            )
         data = response.json()
         from backend import throughput
 
