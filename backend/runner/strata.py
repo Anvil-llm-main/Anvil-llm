@@ -978,6 +978,11 @@ async def plan_model(model: str, settings: dict[str, Any] | None = None) -> dict
     architecture = _plan_architecture(import_data)
     if architecture:
         result["architecture"] = architecture
+    launch_plan = launch_data.get("plan") if isinstance(launch_data.get("plan"), dict) else {}
+    launch_model = launch_plan.get("model") if isinstance(launch_plan.get("model"), dict) else {}
+    family = str(launch_model.get("family") or launch_plan.get("family") or "").strip()
+    if family:
+        result["family"] = family
     failed = [data for data in (import_data, launch_data) if data and data.get("ok") is False]
     if failed:
         unsupported = any(_plan_unsupported(data) for data in failed)
@@ -1024,20 +1029,69 @@ def _disk_from_plan(text: str) -> int:
     return 0
 
 
-def _find_written_config() -> Path | None:
-    roots = [data_dir(), root()]
+def _strata_user_dirs() -> list[Path]:
+    """Where Strata keeps per-user run configs: setup's install folder and launch's own folder."""
+    home = Path.home()
+    if os.name == "nt":
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        return [local / "Strata" / "install", local / "Strata" / "launch"]
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state")
+    return [data_home / "strata" / "install", state_home / "strata" / "launch"]
+
+
+def _find_written_config(model: str = "", since: float | None = None) -> Path | None:
+    """Newest Strata run config for this model.
+
+    Strata v0.2.42 writes setup configs to ~/.local/share/strata/install/strata-<model>.json
+    and launch configs to ~/.local/state/strata/launch/<name>.json, so both are searched
+    beside Anvil's own Strata folders. With a model, only configs that name it are used,
+    and with `since`, only configs written or updated during this prepare.
+    """
     found: list[Path] = []
-    for folder in roots:
-        if not folder.is_dir():
+    for folder in (data_dir(), root()):
+        if folder.is_dir():
+            found.extend(folder.rglob("strata-*.json"))
+    for folder in _strata_user_dirs():
+        if folder.is_dir():
+            found.extend(folder.glob("*.json"))
+    wanted = _resolved_model_text(model) if model else ""
+    candidates: list[Path] = []
+    for path in dict.fromkeys(found):
+        if not path.is_file() or path.name.endswith(".bak") or path.name.endswith(".shared-settings.json"):
             continue
-        found.extend(
-            p for p in folder.rglob("strata-*.json")
-            if p.is_file() and not p.name.endswith(".bak") and not p.name.endswith(".shared-settings.json")
-        )
-    if not found:
+        try:
+            if since is not None and path.stat().st_mtime < since:
+                continue
+        except OSError:
+            continue
+        if wanted and not _config_matches_model(path, wanted):
+            continue
+        candidates.append(path)
+    if not candidates:
         return None
-    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return found[0]
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
+
+
+def _free_prepare_port() -> int:
+    """A free local port for `strata launch` during prepare, never 8080 (Anvil's own port)."""
+    import socket
+
+    avoid = {8080}
+    try:
+        from backend.runner.manager import running_servers
+
+        avoid.update(int(item.port) for item in running_servers(include_diffusion=True) if getattr(item, "port", None))
+    except Exception:  # noqa: BLE001
+        pass
+    for _ in range(20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+        if port not in avoid:
+            return port
+    raise RuntimeError("Could not find a free port for Strata prepare.")
 
 
 async def _prepare(model: str, settings: dict[str, Any]) -> None:
@@ -1059,12 +1113,31 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         needed = int(plan.get("disk_needed_bytes") or 0)
         install.require_space(data_dir(), needed, _PREPARE)
         data_dir().mkdir(parents=True, exist_ok=True)
-        cmd = [str(binary), "launch", *_launch_flags(settings, model)]
+        # Strata v0.2.42 has no prepare-only mode: launch writes the pack and run config,
+        # then starts serving on --port (default 8080, which Anvil itself uses).
+        # Use a free port so that start does not fail with "Port 8080 is already in use".
+        port = _free_prepare_port()
+        started = time.time() - 2
+        cmd = [str(binary), "launch", *_launch_flags(settings, model), "--port", str(port)]
         install.log_line(_PREPARE, " ".join(cmd))
-        await install.run_logged(cmd, _PREPARE)
+        launch_error: Exception | None = None
+        try:
+            await install.run_logged(cmd, _PREPARE, keep_prefixes=("strata:",))
+        except Exception as exc:  # noqa: BLE001
+            launch_error = exc
         # launch --no-tui starts a background server; stop it so Anvil owns serving.
-        await install.run_logged([str(binary), "launch", "--stop", "--data-dir", str(data_dir())], _PREPARE)
-        written = _find_written_config()
+        try:
+            await install.run_logged([str(binary), "launch", "--stop", "--data-dir", str(data_dir())], _PREPARE, keep_prefixes=("strata:",))
+        except Exception as exc:  # noqa: BLE001
+            install.log_line(_PREPARE, f"Could not stop the Strata launch server: {exc}")
+        # If the start failed after Strata wrote this model's run config, the model is prepared.
+        written = _find_written_config(model, since=started if launch_error else None)
+        if launch_error and not written:
+            raise launch_error
+        if launch_error:
+            install.log_line(_PREPARE, f"Strata reported: {launch_error}. Its run config for this model was written, so prepare continues.")
+        if not written:
+            written = _find_written_config(model)
         if not written:
             raise RuntimeError("Strata finished but wrote no run config.")
         dest = prepared_dir(model)

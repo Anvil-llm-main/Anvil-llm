@@ -2,6 +2,12 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v1.9.5
+- **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.
+- **Strata Prepare model:** prepare now also finds the run config in Strata's own folders (`~/.local/share/strata/install/`, or `XDG_DATA_HOME`, and `~/.local/state/strata/launch/`), and only uses a config that belongs to the selected model.
+- **Strata Prepare model:** when prepare fails, the status shows Strata's own `strata: ...` error line instead of only "failed with code 6".
+- **Strata Prepare model:** the Prepare model confirmation is a short plain summary (note, model, family and architecture, disk needed, free space, and any warning) instead of Strata's raw plan JSON.
+
 ## v1.9.4
 - **Strata Prepare model:** Prepare model now finds the selected model when the server card sends a Library model id or a path relative to the models folder, so models such as Ornith-1.5-35B no longer fail with "Model path does not exist." A plan that fails shows Strata's real reason instead of the "about 26-27 GB for a Qwen4 GGUF" text, and a model Strata cannot use says "Model not supported by Strata" with its GGUF architecture. Free disk space is shown in GB, and the prepare status shows progress and any prepare error.
 - **Strata Prepare model:** a Strata plan problem that is not an unsupported architecture, such as "this is not a model size Strata knows" on a custom Qwen4 quant, is shown as a warning. You can still confirm, and prepare goes ahead.

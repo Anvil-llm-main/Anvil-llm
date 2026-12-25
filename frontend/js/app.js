@@ -901,7 +901,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.9.4";
+    const label = data?.version ? `v${data.version}` : "v1.9.5";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -8337,10 +8337,16 @@ function bindSpeedControls(panel, server) {
       }
       const need = gb(plan.disk_needed_bytes) || "not reported by Strata";
       const free = gb(plan.disk_free_bytes) || "unknown";
-      const warning = plan.warning ? `Warning: ${plan.warning}\n` : "";
-      const text = `${warning}${plan.note || ""}\nDisk needed: ${need}. Free: ${free}.\n${plan.launch_plan || plan.import_plan || ""}`;
-      if (status) status.textContent = text.slice(0, 800);
-      if (!window.confirm(`Prepare this model with Strata?\n\n${text.slice(0, 600)}`)) return;
+      const fileName = String(plan.path || model || "").split(/[\\/]/).pop();
+      const about = [fileName, plan.family ? `family ${plan.family}` : "", plan.architecture ? `architecture ${plan.architecture}` : ""].filter(Boolean).join(", ");
+      const lines = [];
+      if (plan.warning) lines.push(`Warning: ${plan.warning}`);
+      if (plan.note) lines.push(plan.note);
+      if (about) lines.push(`Model: ${about}`);
+      lines.push(`Disk needed: ${need}. Free: ${free}.`);
+      const text = lines.join("\n");
+      if (status) status.textContent = text;
+      if (!window.confirm(`Prepare this model with Strata?\n\n${text}`)) return;
       await api("/api/engines/strata/prepare", { method: "POST", body });
       if (status) status.textContent = "Prepare started.";
       watchPrepare();

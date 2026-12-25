@@ -118,7 +118,8 @@ async def _kill_group(proc: asyncio.subprocess.Process) -> None:
         return
 
 
-async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = None, env: dict[str, str] | None = None, *,
+                    keep_prefixes: tuple[str, ...] = ()) -> None:
     import re
 
     log_line(job, " ".join(cmd))
@@ -130,6 +131,7 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
     assert proc.stdout is not None
     useful = ""
     fallback = ""
+    kept = ""
     try:
         while True:
             line = await proc.stdout.readline()
@@ -144,6 +146,8 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
                 useful = _error_line(text)
             if not fallback:
                 fallback = _make_failure_line(text)
+            if keep_prefixes and text.strip().lower().startswith(tuple(p.lower() for p in keep_prefixes)):
+                kept = text.strip()[:300]
         code = await proc.wait()
     except asyncio.CancelledError:
         await _kill_group(proc)
@@ -152,7 +156,7 @@ async def run_logged(cmd: list[str], job: dict[str, Any], cwd: Path | None = Non
         await _kill_group(proc)
         raise
     if code:
-        raise RuntimeError(useful or fallback or f"{cmd[0]} failed with code {code}")
+        raise RuntimeError(useful or kept or fallback or f"{cmd[0]} failed with code {code}")
 
 
 def _progress_line(text: str) -> bool:
