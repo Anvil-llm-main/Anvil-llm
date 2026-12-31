@@ -2,6 +2,82 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v2.0
+
+Anvil v2.0. This release includes the beta builds 2.0.1a, 2.0.1b, 2.0.1c, 2.0.1d, and 2.0.1e. The version on main is 2.0.
+
+### Version
+
+The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1e beta fixes
+
+- **Chat time:** `POST /api/servers/{server_id}/v1/chat/completions` adds the same current local time line as `/v1/chat/completions`. The global switch, `anvil_time_context`, `anvil_timezone`, and an existing `Current local time:` line are honoured, and the line is added only on chat-capable servers.
+
+### 2.0.1d beta fixes
+
+- **Chat time:** every chat completion on a chat server gets a line such as `Current local time: Thursday 31 December 2026, 19:19 (Area/City).` The line is added on the server, so the dashboard Chat tab, `/v1/chat/completions`, and plugin `ctx.chat` all receive it. It is prepended to the existing system message, or a system message is added when there is none. Embedding, rerank, image, and TTS servers are left alone. Settings → General has an on/off switch, default on, and an IANA time zone. The default zone is this server's zone, or UTC. The browser zone is offered as a suggestion. A request can skip the line with `anvil_time_context: false` and can pass `anvil_timezone`. Plugins use `ctx.chat(..., time_context=False, timezone=...)`. If the messages already contain `Current local time:`, Anvil does not add a second line.
+- **q4-lite VRAM reserve:** Strata status reports the geometry of the active binary, or of the server being edited. It does not pick the first installed build name. A q4-lite server keeps the per-GPU reserve fields disabled when both the default and q4-lite builds are installed.
+- **Server card layout:** at 1280px and wider each card is one row. Name and port stay fully visible, the model pill takes the free space after the name, up to 260px, and the card stays inside the panel, and only the capabilities a server has are shown, packed together. Every card shows CLEAN, WARNING, MALICIOUS, ERROR, or NOT SCANNED in the same column, and badges, status pills, and actions line up across cards. On a running card, Rename and Delete sit in the settings drawer. Between 900px and 1280px the card uses two rows, with the actions on the second row. The drag handle is a full-height strip on the left of the card row. The Stats button is gone. Clicking the card bar still shows or hides live stats, and that open state is remembered. Enter or Space on the bar still opens settings. The model pill shows the model name or GGUF filename, and stays hidden when the only value is a hash or id.
+
+### 2.0.1c beta fixes
+
+- **Chat model list:** the Chat tab's Model dropdown refreshes when a server starts, stops, or swaps, and on the status poll. The current selection stays if that chat model is still loaded. Otherwise the dropdown falls back to `default`. Embedding, rerank, image, and TTS servers are left out, including bge-m3. `/v1/models` is unchanged for API clients. The Chat tab uses `/api/chat/models`, which lists chat servers only.
+- **Server settings Model section:** opening an existing server's settings shows the Model section again, including Server type, the inference engine, and the model picker. Engine-specific fields no longer hide the whole Model fieldset.
+- **Server card headers:** the name column takes the free width, and a long name truncates only when the space runs out. The full name is on the tooltip. Stopped servers show the configured model filename. Capability icons sit in one compact row of 26px slots. Strata cards keep a greyed KV icon and a blank CLEAN slot so Rename stays aligned. Stats is a small button before the chevron. After Test, the result pill keeps its text instead of shrinking to a tick.
+- **Model swap target:** a request for a model that is not loaded starts the stopped server configured for that model. A chat model is not swapped into an embedding, rerank, image, TTS, or CPU-only server unless that server is configured for the same model. A server another client is using is left alone. If no suitable server exists, the request gets a clear error.
+- **Strata tensor parallel:** Tensor parallel stays visible on a Strata server, with Off, Auto, and 2. It is shown even when this Strata build does not list `--tp`.
+- **q4-lite VRAM reserve:** on q4-lite, the per-GPU reserve fields are disabled and the note says q4-lite takes one reserve.
+
+### 2.0.1b beta fixes
+
+- **Server card drag strip:** the grip is a slim strip inside the card, flush on the left edge, and it runs the full height of the header and any open stats or settings. Dragging, touch, and arrow keys reorder servers again.
+- **Live stats:** the Prompt, Generate, Reply, Context, and Slots panel is hidden until the card header or Stats is clicked. The open state is remembered per server.
+- **Server card columns:** name, model, capability icons, CLEAN badge, KV icon, and Rename use the same columns on every card. A missing capability keeps an empty slot.
+- **Server settings:** Advanced and the other disclosures stay open across status polls. Focus, scroll position, and half-typed fields are kept. The live stats toggle stays as it was left.
+- **Memory fit:** the estimate uses the KV cache type, leaves the projector out of VRAM when it stays on the CPU, and counts a draft model only when it is on the GPU. Tensor-split headroom is shared across GPUs. A payload that has loaded before uses the measured per-GPU VRAM. If the cards together have room but the split estimate does not, Anvil warns and tries the load, then uses the normal eviction path if the load fails. The refusal names the real free and needed memory on each GPU.
+- **Strata tensor parallel:** each Strata server has Tensor parallel: Off, Auto, or 2. The default is Off (`--tp 1`, or `STRATA_TP=1` when the engine does not list `--tp`). The flag is passed only when the engine help lists `--tp`. Strata v0.2.48 can fail to start with tensor parallel on two matched GPUs ([issue 12824](https://github.com/Niko1221/Strata/issues/12824)).
+- **Strata update:** after an update Anvil runs a short startup check. If that check fails and the previous version is still on disk, the previous version stays active. If a Strata server fails to start after an update, the card offers Roll back Strata to the previous version. `POST /api/engines/strata/rollback` does the same.
+- **Strata Vision:** Anvil puts the bundled CUDA libraries on the library path and next to `strata-vision`. Vision is reported as available only after `strata-vision --version` runs.
+- **Strata VRAM reserve:** q4-lite takes one reserve. The per-card fields are disabled, and Anvil passes the largest saved value and shows that value.
+- **Active Requests:** embedding requests, including the embeddings test, leave the list when they finish, fail, or the client disconnects. Entries older than 15 minutes are removed.
+
+### 2.0.1a beta fixes
+
+- **Plugins tab:** tab buttons line up with the Plugins badge.
+- **Strata on AVX-only CPUs:** before a source build, Anvil patches `dot_avx2.cpp` when the MXFP4 lookup table is a load-time global, so the AVX2 initialiser does not run before CPU dispatch. The original file is kept as a backup. A file without that pattern is left alone. A failed update still leaves the previous Strata version installed.
+- **Default chat model:** an empty, `default`, or `auto` chat request uses a running chat server, in saved server order. Embedding, rerank, image, and TTS servers are skipped. If none is running, the reply is "No chat model is running".
+- **Auto-restore:** a saved llama.cpp device of `test` becomes the matching `test-*` build when that build exists, otherwise the normal build. If saved start settings still fail validation, Anvil keeps them, logs the error, and shows it on the server card. It does not replace them with defaults.
+- **Prepared Strata models:** the Models list shows the size of the files the prepared config points to, not only the small descriptor folder.
+- **Strata VRAM reserve:** the first GPU reserve and the later-GPU reserve are passed to the engine. q4-lite hides the later-GPU field. Per-card fields the engine cannot honour are disabled with an explanation.
+- **Memory fit:** a GPU model is checked against free VRAM, including tensor split when it is set. System RAM is not counted as free VRAM. CPU and embedding servers are not evicted.
+- **Paused downloads:** progress uses the bytes actually written, including after an Anvil restart.
+- **Dynamic switch:** a model switch keeps the server's saved capability toggles.
+- **KV cache label:** servers the cache skips, such as vision projector servers, show skipped instead of ready. The status is a capability-row icon before Rename, with a tooltip. The separate KV text pill is removed.
+- **Finished downloads:** a dismissed finished download leaves the list.
+- **Embedding servers:** batch size is at least the context and the ubatch setting, unless extra flags already set the batch size.
+- **Server card drag handle:** the reorder grip is a full-height strip on the left of the card, with a gap before the status dot. The collapsed card stays one row on desktop. Rename stays inline, and a long server name truncates with an ellipsis.
+
+- **Strata think tags:** when Anvil installs, updates, builds or rolls back Strata, it applies a tested think-tag parser fix to Strata's `serve/frontend.py` if that file matches the known v0.2.42 original. The original is kept as a backup. A file that is already patched is left alone. Any other version is skipped with a warning and the install still finishes.
+- **Strata Prepare model:** Prepare ignores Strata `*.choices.json` settings files and only copies a written config that has an `exe` path, so `run.json` is not overwritten by the choices file.
+- **Dynamic switching:** LRU / VRAM eviction leaves CPU-only servers (0 GPU layers, or device none/CPU) and embedding servers running.
+- **Stopped servers:** a server Anvil stops for eviction or idle unload is marked not desired-running, so an Anvil restart does not launch it again. A stop in progress is not treated as a crash.
+- **Test llama.cpp builds:** server settings can pick an extra `llama-server` found under `llama-core/test-*` when that binary exists. The mmproj vram-swap build adds `--mmproj-vram-swap` when a projector is set, and `--no-mmproj-offload` when it is not already present. Saved extra flags stay as they are. llama.cpp core updates leave those test folders in place.
+- **Licence on reload:** server cards wait until the licence has loaded before showing PRO · Locked.
+- **Updates:** each engine's last-check line names the engine. What's Changed notes strip HTML to plain text.
+- **Strata Vision:** a source build also compiles `strata-vision`, including on CPUs without AVX2. Vision is a tick box, off by default, and writes the helper and mmproj into the run config. The setting says when Vision cannot be used and why. It uses extra VRAM and applies after a restart.
+- **Strata prepared models:** the Models list shows each prepared pack and its disk size. Delete asks for confirmation and refuses while a running Strata server uses that pack.
+- **Strata VRAM reserve:** each GPU can have its own reserve. Until that is changed, the existing first-GPU and later-GPU values stay as they are. q4-lite hides the later-GPU reserve.
+- **Engine options:** server settings hide controls the chosen engine does not use. Saved values stay when switching engine and back.
+- **KV cache:** each llama.cpp server card shows ready, saving, saved or loaded when KV cache files are on, with the last action time and size on hover.
+- **Active Requests:** the header shows busy slots and client requests side by side.
+- **Server order:** drag a server by its handle, or move it with the arrow keys. Touch drag is supported. The order is saved. A server whose settings are open does not move. The Primary server stays the same server.
+- **Downloads:** Pause keeps the partial file. Resume continues with HTTP Range. If the server cannot resume, Anvil says so and starts again. A paused download is still listed after an Anvil restart.
+- **Worker setup:** setup stops an older worker that is still running, then starts the new one. If port 50070 or 50052 is held by something else, setup says so.
+- **Removed worker:** when the master removes a worker, the agent stops rpc-server and the status page says "Removed, run setup again."
+- **Docs:** `docs/TESTER_GUIDE.md`, `docs/Anvil_Technical_doc.md`, and `docs/plugin_spec.md`.
+- **Plugin tabs:** a plugin with `ui.page` gets a top-bar tab after Chat while it is installed, enabled, and running. The tab uses `ui.page_label`, or the plugin name, and the same mount contract as the settings panel.
+
 ## v1.9.5
 - **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.
 - **Strata Prepare model:** prepare now also finds the run config in Strata's own folders (`~/.local/share/strata/install/`, or `XDG_DATA_HOME`, and `~/.local/state/strata/launch/`), and only uses a config that belongs to the selected model.

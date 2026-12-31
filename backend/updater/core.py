@@ -74,6 +74,36 @@ def host_update_platform(backend: str | None = None) -> dict[str, str]:
     return detect_host_platform(backend or resolve_gpu_backend())
 
 
+def list_test_llama_builds() -> list[dict[str, str]]:
+    """Extra llama-server binaries under ``llama-core/test-*``, labelled by folder name."""
+    root = core_root()
+    found: list[dict[str, str]] = []
+    if not root.is_dir():
+        return found
+    for folder in sorted(root.glob("test-*")):
+        if not folder.is_dir():
+            continue
+        binary = folder / "llama-server"
+        if not binary.is_file():
+            binary = next((path for path in folder.rglob("llama-server") if path.is_file()), None)
+        if binary is None or not os.access(binary, os.X_OK):
+            continue
+        label = "Test llama (mmproj vram-swap)" if folder.name == "test-mmproj-vram-swap" else f"Test llama ({folder.name})"
+        found.append({"id": folder.name, "label": label, "path": str(binary)})
+    return found
+
+
+def find_test_llama_server(choice: str) -> Path | None:
+    wanted = str(choice or "").strip().lower()
+    if not wanted.startswith("test-"):
+        return None
+    for item in list_test_llama_builds():
+        if item["id"] == wanted:
+            path = Path(item["path"])
+            return path if path.is_file() and os.access(path, os.X_OK) else None
+    return None
+
+
 def find_llama_server(prefer: str | None = None) -> Path | None:
     """Locate llama-server. ``prefer`` is ``cpu``, ``gpu`` or ``auto``.
 
@@ -754,6 +784,7 @@ async def updates_stage(body: StageBody | None = None) -> dict:
             shutil.rmtree(paths["previous"], ignore_errors=True)
         paths["current"].replace(paths["previous"])
     unpacked.replace(paths["current"])
+    # Extra test llama.cpp folders (llama-core/test-*) sit beside current/ and are left in place.
     # v1.6.2j: CUDA builds need the separate cudart runtime archive next to llama-server.
     try:
         await finish_cuda_install(

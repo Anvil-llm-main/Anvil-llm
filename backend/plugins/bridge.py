@@ -84,6 +84,9 @@ async def _resolve_chat_runtime(plugin_id: str, body: dict[str, Any]):
     else:
         runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
         runtime = runtime or v1.resolve_runtime(model)
+    needle = str(model or "").strip().lower()
+    if (not needle or needle in {"default", "auto"}) and runtime is not None and not v1._chat_capable(runtime):
+        runtime = v1.resolve_runtime(model)
     switching.touch(runtime.id)
     return runtime
 
@@ -135,15 +138,19 @@ async def second_slot(plugin_id: str, model: str = "default") -> dict[str, Any]:
 
 
 async def embed(plugin_id: str, texts: list[str], model: str | None) -> list[list[float]]:
+    from backend import inflight
     from backend.engines.runners import create_embeddings
 
     body: dict[str, Any] = {"input": list(texts)}
     if model and model != "default":
         body["model"] = model
+    req = inflight.begin("/v1/embeddings", model=str(model or ""), client=f"plugin:{plugin_id}", source="plugin")
     try:
         data = await create_embeddings(body)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
+    finally:
+        inflight.finish(req)
     rows = sorted(data.get("data") or [], key=lambda item: int(item.get("index") or 0))
     return [list(item.get("embedding") or []) for item in rows]
 

@@ -55,6 +55,7 @@ DEFAULT_PIECE_BYTES = 32 * 1024 * 1024
 PIECE_RETRIES = 6
 RESUME_MAX_AGE = 7 * 24 * 60 * 60
 ACTIVE_STATUSES = {"starting", "downloading", "finalising"}
+PAUSED_STATUSES = {"paused"}
 # v1.5.9a: shown once every byte is in, while the file is flushed, checked and moved into place
 # (a 4 GB file used to sit at "Downloading · 4.36 GB / 4.36 GB · 72 KB/s" for this step).
 FINISHING_MESSAGE = "Finishing… (verifying and moving into place)"
@@ -269,7 +270,11 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
 
 def list_downloads() -> dict[str, Any]:
     with _LOCK:
-        jobs = [_public_job(job) for job in _JOBS.values()]
+        jobs = [
+            _public_job(job)
+            for job in _JOBS.values()
+            if not (job.get("acknowledged") and job.get("status") in {"completed", "error", "canceled"})
+        ]
     jobs.sort(key=lambda item: item["started_at"], reverse=True)
     return {"downloads": jobs, "count": len(jobs)}
 
@@ -603,9 +608,12 @@ async def _download_single(
         fields["downloaded_bytes"] = int(base_bytes)
     _set_job(download_id, **fields)
     progress = _Progress(download_id, int(base_bytes))
-    pos = 0
+    pos = int(base_bytes or 0)
     attempts = 0
-    with open(part, "wb") as handle:
+    mode = "r+b" if pos and part.is_file() else "wb"
+    with open(part, mode) as handle:
+        if pos:
+            handle.seek(pos)
         while True:
             headers = {"Accept-Encoding": "identity"}
             if pos and ranges:
@@ -873,7 +881,12 @@ async def _run_single_download(download_id: str) -> None:
         # One attempt. v1.6.2b: ``proxy`` is set only when the automatic proxy fallback retries.
         nonlocal keep_part
         keep_part = False
-        _set_job(download_id, downloaded_bytes=0, resumed_bytes=0)
+        resume_at = int(job.get("downloaded_bytes") or 0) if job.get("resume") else 0
+        if resume_at and part.is_file():
+            resume_at = min(resume_at, part.stat().st_size)
+        else:
+            resume_at = 0
+        _set_job(download_id, downloaded_bytes=resume_at, resumed_bytes=resume_at, resume=False)
         headers = {"User-Agent": USER_AGENT}
         timeout = httpx.Timeout(connect=30.0, read=120.0, write=60.0, pool=None)
         connections = _clamp_connections(job.get("requested_connections") or download_connections())
@@ -904,7 +917,16 @@ async def _run_single_download(download_id: str) -> None:
                     keep_part = True  # finished pieces are recorded; a retry resumes them
                     raise
             else:
-                await _download_single(download_id, client, url, probe, part, cancel)
+                if resume_at and not probe.get("ranges"):
+                    _set_job(
+                        download_id,
+                        message="This server does not support resume (HTTP Range). The download restarted from the beginning.",
+                        downloaded_bytes=0,
+                        resumed_bytes=0,
+                    )
+                    resume_at = 0
+                    part.unlink(missing_ok=True)
+                await _download_single(download_id, client, url, probe, part, cancel, base_bytes=resume_at)
 
     try:
         part.parent.mkdir(parents=True, exist_ok=True)
@@ -944,8 +966,14 @@ async def _run_single_download(download_id: str) -> None:
             except Exception:
                 pass
     except asyncio.CancelledError:
-        _cleanup_part(part)
-        _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
+        paused = bool((_JOBS.get(download_id) or {}).get("pause"))
+        if paused:
+            size = int((_JOBS.get(download_id) or {}).get("downloaded_bytes") or 0)
+            _set_job(download_id, status="paused", message="Paused", speed_bps=0, downloaded_bytes=size, error="")
+            _persist_paused()
+        else:
+            _cleanup_part(part)
+            _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
     except HTTPException as exc:
         _cleanup_part(part)
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
@@ -1387,6 +1415,104 @@ def acknowledge_download(download_id: str) -> dict[str, Any]:
         return {"ok": True, "download": _public_job(job)}
 
 
+def _paused_store() -> Path:
+    from backend.config import DATA_DIR
+
+    return Path(DATA_DIR) / "downloads-paused.json"
+
+
+def _persist_paused() -> None:
+    rows = []
+    with _LOCK:
+        for job in _JOBS.values():
+            if job.get("status") != "paused":
+                continue
+            rows.append({
+                "id": job.get("id"),
+                "repo_id": job.get("repo_id"),
+                "filename": job.get("filename"),
+                "basename": job.get("basename"),
+                "target_folder": job.get("target_folder"),
+                "dest_path": job.get("dest_path"),
+                "part_path": job.get("part_path"),
+                "url": job.get("url"),
+                "downloaded_bytes": job.get("downloaded_bytes"),
+                "total_bytes": job.get("total_bytes"),
+                "source": job.get("source"),
+                "format": job.get("format"),
+                "key": list(job.get("key") or ()),
+            })
+    try:
+        _paused_store().write_text(json.dumps(rows), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def restore_paused_downloads() -> None:
+    path = _paused_store()
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(rows, list):
+        return
+    with _LOCK:
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            _JOBS[str(row["id"])] = {
+                **row,
+                "key": tuple(row.get("key") or ()),
+                "status": "paused",
+                "downloaded_bytes": int(row.get("downloaded_bytes") or 0),
+                "speed_bps": 0,
+                "error": "",
+                "message": "Paused",
+                "cancel": asyncio.Event(),
+                "resume": True,
+                "acknowledged": False,
+            }
+
+
+async def pause_download(download_id: str) -> dict[str, Any]:
+    with _LOCK:
+        job = _JOBS.get(download_id)
+        if not job:
+            raise _http_error(404, "Download was not found.")
+        if job.get("status") not in ACTIVE_STATUSES:
+            raise _http_error(409, "That download is not running.")
+        job["pause"] = True
+        job["cancel"].set()
+    task = _TASKS.get(download_id)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+    size = int((_JOBS.get(download_id) or {}).get("downloaded_bytes") or 0)
+    _set_job(download_id, status="paused", message="Paused", speed_bps=0, downloaded_bytes=size, error="")
+    _persist_paused()
+    return {"ok": True, "download": get_download(download_id)}
+
+
+async def resume_download(download_id: str) -> dict[str, Any]:
+    with _LOCK:
+        job = _JOBS.get(download_id)
+        if not job:
+            raise _http_error(404, "Download was not found.")
+        if job.get("status") != "paused":
+            raise _http_error(409, "That download is not paused.")
+        job["cancel"] = asyncio.Event()
+        job["pause"] = False
+        job["resume"] = True
+        job["status"] = "downloading"
+        job["message"] = ""
+    _TASKS[download_id] = asyncio.create_task(_run_download(download_id))
+    _persist_paused()
+    return {"ok": True, "download": get_download(download_id)}
+
+
 async def cancel_download(download_id: str) -> dict[str, Any]:
     with _LOCK:
         job = _JOBS.get(download_id)
@@ -1401,7 +1527,7 @@ async def cancel_download(download_id: str) -> dict[str, Any]:
             await task
         except (asyncio.CancelledError, Exception):
             pass
-    if current.get("status") in {"downloading", "finalising"}:
+    if current.get("status") in {"downloading", "finalising", "paused"}:
         if current.get("part_path"):
             _cleanup_part(Path(current["part_path"]))
         updated = _set_job(download_id, status="canceled", error="Download canceled.", speed_bps=0)
@@ -1414,6 +1540,10 @@ async def shutdown_downloads() -> None:
     ids = list(_TASKS.keys())
     for download_id in ids:
         try:
-            await cancel_download(download_id)
+            await pause_download(download_id)
         except Exception:
-            pass
+            try:
+                await cancel_download(download_id)
+            except Exception:
+                pass
+    _persist_paused()

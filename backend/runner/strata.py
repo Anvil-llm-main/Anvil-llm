@@ -34,11 +34,15 @@ _PREPARE_TASK: asyncio.Task | None = None
 DEFAULTS = {
     "strata_vram_reserve_mib": 700,
     "strata_vram_reserve_later_mib": 700,
-    "strata_vision": "gpu",
+    "strata_vision": "off",
     "strata_kv": "int8",
     "strata_layer_split": "",
     "strata_spec": "mtp",
+    "strata_tp": "1",
 }
+_HELP_CACHE: dict[str, str] = {}
+_VISION_PROBE: dict[str, Any] = {"key": "", "ok": False, "reason": ""}
+TP_ISSUE = "https://github.com/Niko1221/Strata/issues/12824"
 
 
 def root() -> Path:
@@ -64,12 +68,131 @@ def find_vision_binary() -> Path | None:
     names = []
     if binary:
         names.append(binary.parent / "strata-vision")
+        try:
+            resolved = binary.resolve()
+            names.append(resolved.parent / "strata-vision")
+        except OSError:
+            pass
     names.append(root() / "bin" / "strata-vision")
+    version = installed_version()
+    if version:
+        built = root() / "versions" / version / "built"
+        if built.is_dir():
+            names.extend(sorted(built.glob("*/strata-vision")))
     for path in names:
         if path.is_file() and os.access(path, os.X_OK):
             return path
     found = host.which("strata-vision")
     return found
+
+
+def cuda_lib_dirs() -> list[str]:
+    """Bundled CUDA library folders Anvil downloaded for Strata builds."""
+    found: list[str] = []
+    base = root()
+    if not base.is_dir():
+        return found
+    for folder in sorted(base.glob("cuda-*")):
+        if folder.is_dir():
+            found.extend(strata_cuda.lib_dirs(folder))
+    return found
+
+
+def vision_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(base or os.environ)
+    libs = cuda_lib_dirs()
+    if libs:
+        current = env.get("LD_LIBRARY_PATH") or ""
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(libs + ([current] if current else []))
+    return env
+
+
+def ensure_vision_libs(helper: Path | None) -> None:
+    """Put the CUDA libraries the helper needs next to it when its rpath only covers that folder."""
+    if helper is None or not helper.is_file():
+        return
+    dest = helper.resolve().parent
+    names = ("libcublas.so", "libcublasLt.so", "libcudart.so", "libnvrtc.so")
+    for libdir in cuda_lib_dirs():
+        folder = Path(libdir)
+        if not folder.is_dir():
+            continue
+        for child in folder.iterdir():
+            if not child.is_file() and not child.is_symlink():
+                continue
+            if not any(child.name == name or child.name.startswith(name) for name in names):
+                continue
+            target = dest / child.name
+            if target.exists() or target.is_symlink():
+                continue
+            try:
+                target.symlink_to(child.resolve())
+            except OSError:
+                try:
+                    shutil.copy2(child, target)
+                except OSError:
+                    continue
+
+
+def _vision_probe(helper: Path) -> tuple[bool, str]:
+    import subprocess
+
+    ensure_vision_libs(helper)
+    try:
+        stamp = f"{helper.resolve()}:{helper.stat().st_mtime}:{','.join(cuda_lib_dirs())}"
+    except OSError:
+        stamp = str(helper)
+    if _VISION_PROBE.get("key") == stamp:
+        return bool(_VISION_PROBE.get("ok")), str(_VISION_PROBE.get("reason") or "")
+    env = vision_env()
+    ok = False
+    reason = "strata-vision did not start."
+    for args in ([str(helper), "--version"], [str(helper), "--help"]):
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=8, check=False, env=env)
+        except (OSError, subprocess.SubprocessError) as exc:
+            reason = f"strata-vision could not run: {exc}"
+            continue
+        text = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        if proc.returncode == 0 or "strata" in text.lower() or "usage" in text.lower():
+            ok = True
+            reason = ""
+            break
+        if "cannot open shared object file" in text or "libcublas" in text:
+            reason = "strata-vision cannot load the bundled CUDA libraries (libcublas). Anvil will set the library path and retry."
+        elif text:
+            reason = text.splitlines()[-1][:240]
+    _VISION_PROBE.update(key=stamp, ok=ok, reason=reason)
+    return ok, reason
+
+
+def vision_status() -> dict[str, Any]:
+    """Whether Strata vision can run, and why not."""
+    helper = find_vision_binary()
+    if helper:
+        ok, reason = _vision_probe(helper)
+        if ok:
+            return {"available": True, "path": str(helper), "reason": ""}
+        return {"available": False, "path": str(helper), "reason": reason or "strata-vision did not start."}
+    floor = cpu_floor()
+    if floor != "avx2" and needs_built_engine():
+        built = any((root() / "versions").glob("*/built/*/strata")) if (root() / "versions").is_dir() else False
+        if built:
+            return {
+                "available": False,
+                "path": "",
+                "reason": "This CPU has no AVX2, and the Strata vision helper has not been built for this machine yet. Build Strata for this machine.",
+            }
+        return {
+            "available": False,
+            "path": "",
+            "reason": "This CPU has no AVX2, so the ready-made Strata vision helper cannot run. Build Strata for this machine to compile the helper.",
+        }
+    return {
+        "available": False,
+        "path": "",
+        "reason": "This Strata install has no strata-vision helper, so Vision cannot read images.",
+    }
 
 
 def installed_version() -> str:
@@ -337,13 +460,107 @@ def cmake_args(isa_floor: str, archs: list[str], geometry: str) -> list[str]:
 
 def geometry_of(exe: str) -> str:
     text = str(exe or "").strip().lower()
-    if text == "component:strata-q4-lite" or any(token in text for token in ("q4-lite", "q4_lite", "q4lite")):
+    # Match the engine name, not a parent folder. A path can contain q4_lite
+    # in an unrelated directory and must not change the geometry.
+    name = Path(text).name if ("/" in text or "\\" in text) else text
+    parent = Path(text).parent.name if ("/" in text or "\\" in text) else ""
+    label = f"{parent}/{name}" if parent else name
+    if text == "component:strata-q4-lite" or any(token in label for token in ("q4-lite", "q4_lite", "q4lite")):
         return "q4_lite"
     if text in {"component:strata-engine", "component:engine", "component:strata"}:
         return "default"
     if text.startswith("component:"):
         return ""
     return "default"
+
+
+def geometry_of_binary(exe: str) -> str:
+    """Geometry of a resolved Strata binary, including versions/.../built/<geometry>/strata."""
+    text = str(exe or "").strip()
+    if not text:
+        return ""
+    resolved = text
+    if not text.startswith("component:"):
+        try:
+            resolved = str(Path(text).expanduser().resolve())
+        except OSError:
+            resolved = text
+    parts = Path(resolved).parts
+    if "built" in parts:
+        index = parts.index("built")
+        if index + 1 < len(parts) and parts[index + 1] and not parts[index + 1].startswith("."):
+            return parts[index + 1]
+    return geometry_of(resolved)
+
+
+def active_geometry() -> str:
+    """Geometry of the installed Strata binary, not the first built folder name."""
+    binary = find_binary()
+    if binary:
+        geometry = geometry_of_binary(str(binary))
+        if geometry:
+            return geometry
+    built = [name for name in _built_geometries() if name]
+    if len(built) == 1:
+        return built[0]
+    return _geometry_to_build()
+
+
+def _server_model(server_id: str) -> str:
+    if not server_id:
+        return ""
+    try:
+        from backend.runner.manager import get_runtime
+
+        runtime = get_runtime(server_id)
+        if runtime and getattr(runtime, "model", ""):
+            return str(runtime.model)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from backend import servers_store
+
+        saved = servers_store.get_config(server_id) or {}
+        card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+        payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+        return str(payload.get("model") or card.get("model") or saved.get("model") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def geometry_for_server(server_id: str = "", model: str = "") -> str:
+    """Geometry this server will run, from its profile or prepared Strata config."""
+    if server_id:
+        profile = root() / "profiles" / f"{server_id}.json"
+        if profile.is_file():
+            try:
+                saved = json.loads(profile.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                saved = {}
+            exe = str(saved.get("exe") or saved.get("anvil_original_exe") or "")
+            geometry = geometry_of_binary(exe) if exe else ""
+            if geometry:
+                return geometry
+    model = str(model or _server_model(server_id) or "")
+    if model:
+        class _Model:
+            pass
+
+        runtime = _Model()
+        runtime.model = model
+        marker = prepared_config(runtime)
+        if marker and marker.is_file():
+            try:
+                exe = str(json.loads(marker.read_text(encoding="utf-8")).get("exe") or "")
+            except (OSError, ValueError):
+                exe = ""
+            geometry = geometry_of_binary(exe) if exe else ""
+            if geometry:
+                built = built_engine(geometry)
+                if built:
+                    return geometry_of_binary(str(built)) or geometry
+                return geometry
+    return active_geometry()
 
 
 def built_engine(geometry: str, tag: str = "") -> Path | None:
@@ -381,7 +598,7 @@ def _built_geometries() -> list[str]:
     return found or [_geometry_to_build()]
 
 
-def requirements() -> dict[str, Any]:
+def requirements(server_id: str = "", model: str = "") -> dict[str, Any]:
     problems: list[str] = []
     arch = host.linux_asset_arch()
     gpus = host.nvidia_gpus()
@@ -416,6 +633,8 @@ def requirements() -> dict[str, Any]:
         reason = ""
     can_build = host.system() == "Linux" and bool(gpus) and floor != "unsupported" and not tools
     binary = find_binary()
+    geometry = geometry_for_server(server_id, model) if (server_id or model) else active_geometry()
+    geometry = geometry or "q4_lite"
     disk_needed = 400_000_000 if choice != "build" else 4_000_000_000
     cuda_note = ""
     if can_build and _cuda_download_needed(gpus):
@@ -431,7 +650,8 @@ def requirements() -> dict[str, Any]:
         "repo": f"https://github.com/{REPO}",
         "installed": bool(binary),
         "version": installed_version(),
-        "vision_available": bool(find_vision_binary()),
+        "vision_available": bool(vision_status().get("available")),
+        "vision": vision_status(),
         "gpus": gpus,
         "cpu_features": sorted(host.cpu_features())[:24],
         "cuda_flavour": ("cuda13" if host.driver_major(gpus) >= 580 else "cuda12") if gpus else "",
@@ -449,8 +669,17 @@ def requirements() -> dict[str, Any]:
         "prepare": install.public_job(_PREPARE),
         "defaults": DEFAULTS,
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
-                   "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec"],
+                   "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec", "strata_tp"],
         "packs": pack_usage(),
+        "geometry": geometry,
+        "geometries": _built_geometries(),
+        "q4_lite": "q4" in str(geometry),
+        "vram_reserve_per_gpu": False,
+        "vram_reserve_note": _vram_reserve_note(geometry),
+        "tp_supported": tp_flag_supported(),
+        "tp_issue": TP_ISSUE,
+        "rollback_available": _previous_on_disk(),
+        "start_failed_after_update": (root() / "JUST_UPDATED").is_file(),
         "prepare_again": (
             "Prepare needs running again after this Strata update."
             if (root() / "PREPARE_AGAIN").is_file()
@@ -700,6 +929,14 @@ def _config_names_other_model(path: Path, wanted: str) -> bool:
     return False
 
 
+def _config_has_exe(path: Path) -> bool:
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(cfg, dict) and str(cfg.get("exe") or "").strip())
+
+
 def _config_matches_model(path: Path, wanted: str) -> bool:
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -730,6 +967,185 @@ def _set_arg(args: list[Any], flag: str, value: str | None) -> None:
         args.extend([flag, value])
 
 
+def _reserve_by_gpu(user: dict[str, Any]) -> dict[str, int]:
+    raw = user.get("strata_vram_reserve_by_gpu") or user.get("strataVramReserveByGpu") or {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        try:
+            idx = str(int(key))
+            mib = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= mib <= 65536:
+            out[idx] = mib
+    return out
+
+
+def _vision_section(cfg: dict[str, Any], runtime: Any, vision: str) -> dict[str, Any] | None:
+    helper = find_vision_binary()
+    if helper is None:
+        return None
+    previous = cfg.get("vision") if isinstance(cfg.get("vision"), dict) else {}
+    mmproj = str(previous.get("mmproj") or "").strip()
+    model = str(getattr(runtime, "model", "") or previous.get("model") or "")
+    if not mmproj or not Path(mmproj).is_file():
+        try:
+            from backend.models.gguf_info import find_mmproj
+
+            found = find_mmproj(model) if model else None
+            mmproj = str(found) if found else ""
+        except Exception:  # noqa: BLE001
+            mmproj = ""
+    if not mmproj or not Path(mmproj).is_file():
+        return None
+    gpu = vision != "cpu"
+    section = {
+        "exe": str(helper),
+        "mmproj": mmproj,
+        "model": model,
+        "gpu": gpu,
+        "device": "gpu" if gpu else "cpu",
+    }
+    if previous.get("max_tokens"):
+        section["max_tokens"] = previous.get("max_tokens")
+    return section
+
+
+def _previous_on_disk() -> bool:
+    previous = ""
+    try:
+        previous = (root() / "PREVIOUS").read_text(encoding="utf-8").strip()
+    except OSError:
+        previous = ""
+    return bool(previous) and (root() / "versions" / previous).is_dir()
+
+
+def _help_text(binary: Path) -> str:
+    import subprocess
+
+    try:
+        stamp = f"{binary.resolve()}:{binary.stat().st_mtime}"
+    except OSError:
+        return ""
+    cached = _HELP_CACHE.get(stamp)
+    if cached is not None:
+        return cached
+    text = ""
+    for args in ([str(binary), "--help"], [str(binary), "serve", "--help"]):
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=8, check=False, env=vision_env())
+        except (OSError, subprocess.SubprocessError):
+            continue
+        text += "\n" + (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if "--tp" in text:
+            break
+    _HELP_CACHE[stamp] = text
+    return text
+
+
+def tp_flag_supported(exe: str = "") -> bool:
+    candidates: list[Path] = []
+    if exe:
+        path = Path(exe)
+        if path.is_file():
+            candidates.append(path)
+    binary = find_binary()
+    if binary:
+        candidates.append(binary)
+    version = installed_version()
+    if version:
+        folder = root() / "versions" / version
+        if folder.is_dir():
+            candidates.extend(sorted(folder.rglob("strata"))[:8])
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        if re.search(r"(^|[\s,])--tp([\s=,]|$)", _help_text(path)):
+            return True
+    return False
+
+
+def _tp_choice(user: dict[str, Any]) -> str:
+    text = str(user.get("strata_tp") or DEFAULTS["strata_tp"]).strip().lower()
+    if text in {"off", "0", "1"}:
+        return "1"
+    if text in {"auto", "2"}:
+        return text
+    return "1"
+
+
+def _engine_exe(runtime: Any) -> str:
+    try:
+        source = prepared_config(runtime)
+        if source and source.is_file():
+            return str(json.loads(source.read_text(encoding="utf-8")).get("exe") or "")
+    except (OSError, ValueError, TypeError):
+        return ""
+    return ""
+
+
+def _apply_tp(args: list[Any], cfg: dict[str, Any], user: dict[str, Any]) -> None:
+    choice = _tp_choice(user)
+    cfg["strata_tp"] = choice
+    exe = str(cfg.get("anvil_original_exe") or cfg.get("exe") or "")
+    if not tp_flag_supported(exe):
+        while "--tp" in args:
+            idx = args.index("--tp")
+            del args[idx]
+            if idx < len(args) and not str(args[idx]).startswith("-"):
+                del args[idx]
+        return
+    _set_arg(args, "--tp", choice)
+
+
+def _q4_reserve(reserve: int, later: int, by_gpu: dict[str, int], gpus: list[int]) -> int:
+    values = [int(reserve), int(later)]
+    for gpu in gpus:
+        if str(gpu) in by_gpu:
+            values.append(int(by_gpu[str(gpu)]))
+    values.extend(int(value) for value in by_gpu.values())
+    return max(values) if values else int(reserve)
+
+
+def _vram_reserve_note(geometry: str = "") -> str:
+    geometry = geometry or active_geometry() or "q4_lite"
+    if "q4" in str(geometry):
+        return (
+            "q4-lite takes one VRAM reserve for every GPU. Per-card fields are not passed to this engine. "
+            "Anvil uses the largest saved reserve."
+        )
+    return "Strata takes one reserve for the first GPU and one for later GPUs. A separate value for every card is saved, and the first and later values are passed to the engine."
+
+
+def note_start_failure(error: str) -> str:
+    """If a start fails after an update and the previous version is still on disk, say so."""
+    if not (root() / "JUST_UPDATED").is_file() or not _previous_on_disk():
+        return error
+    previous = (root() / "PREVIOUS").read_text(encoding="utf-8").strip()
+    hint = f" Roll back Strata to {previous}."
+    if hint.strip() in error:
+        return error
+    return (error or "Strata failed to start.") + hint
+
+
+def clear_update_marker() -> None:
+    marker = root() / "JUST_UPDATED"
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        return
+
+
 def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
     """Copy Strata's run config and apply only the user's Anvil settings."""
     cfg = json.loads(json.dumps(base))
@@ -744,12 +1160,29 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
         _set_arg(args, "--kv", kv)
     reserve = _int_setting(user, "strata_vram_reserve_mib", DEFAULTS["strata_vram_reserve_mib"])
     later = _int_setting(user, "strata_vram_reserve_later_mib", DEFAULTS["strata_vram_reserve_later_mib"])
+    by_gpu = _reserve_by_gpu(user)
+    gpus = _gpus_for(runtime)
+    if by_gpu:
+        first = str(gpus[0]) if gpus else "0"
+        reserve = int(by_gpu.get(first, reserve))
+        later_vals = [int(by_gpu[str(gpu)]) for gpu in gpus[1:] if str(gpu) in by_gpu]
+        if later_vals:
+            later = later_vals[0]
+        cfg["vram_reserve_by_gpu"] = {str(gpu): int(by_gpu.get(str(gpu), reserve if gpu == gpus[0] else later)) for gpu in gpus}
     _set_arg(args, "--vram-reserve-mib", str(reserve))
     exe = str(cfg.get("anvil_original_exe") or cfg.get("exe") or "").lower()
-    if "q4-lite" in exe or "q4_lite" in exe:
+    q4 = "q4-lite" in exe or "q4_lite" in exe
+    if q4:
         _set_arg(args, "--vram-reserve-later-mib", None)
+        applied = _q4_reserve(reserve, later, by_gpu, gpus)
+        _set_arg(args, "--vram-reserve-mib", str(applied))
+        cfg["vram_reserve_applied_mib"] = applied
+        if by_gpu and gpus:
+            # q4-lite takes one reserve. Pass the largest saved card value and record every card.
+            cfg["vram_reserve_by_gpu"] = {str(gpu): int(by_gpu.get(str(gpu), applied)) for gpu in gpus}
     else:
         _set_arg(args, "--vram-reserve-later-mib", str(later))
+    _apply_tp(args, cfg, user)
     cfg["gpu"] = _gpus_for(runtime)
     cfg["parallel"] = int(user.get("parallel") or getattr(runtime, "parallel", 1) or 1)
     cfg["model_name"] = getattr(runtime, "model_name", "") or cfg.get("model_name") or Path(str(runtime.model)).stem
@@ -767,17 +1200,21 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
             _set_arg(args, "--spec", "2")
     elif spec == "mtp":
         cfg["mtp"] = True
-    vision = str(user.get("strata_vision") or DEFAULTS["strata_vision"])
-    if vision == "off":
+    vision = str(user.get("strata_vision") or DEFAULTS["strata_vision"]).strip().lower()
+    if vision in {"", "off", "no", "none", "false", "0"}:
         cfg.pop("vision", None)
         while "--vision" in args:
             args.remove("--vision")
-    elif isinstance(cfg.get("vision"), dict):
-        cfg["vision"]["gpu"] = vision == "gpu"
-        if vision == "cpu":
-            cfg["vision"]["device"] = "cpu"
-        elif vision == "gpu":
-            cfg["vision"]["device"] = "gpu"
+    else:
+        section = _vision_section(cfg, runtime, vision)
+        if section:
+            cfg["vision"] = section
+            if "--vision" not in args:
+                args.append("--vision")
+        else:
+            cfg.pop("vision", None)
+            while "--vision" in args:
+                args.remove("--vision")
     thinking_on = bool(getattr(runtime, "thinking", user.get("thinking", True)))
     flags = getattr(runtime, "enabled_capabilities", None) or user.get("enabled_capabilities") or {}
     if isinstance(flags, dict) and flags.get("Thinking") is False:
@@ -851,6 +1288,19 @@ def env_for(binary: Path, base: dict[str, str], runtime: Any | None = None) -> d
             env.pop("STRATA_API_KEY", None)
     env["PATH"] = str(binary.parent) + os.pathsep + env.get("PATH", "")
     env["STRATA_DATA_DIR"] = str(data_dir())
+    libs = cuda_lib_dirs()
+    if libs:
+        current = env.get("LD_LIBRARY_PATH") or ""
+        env["LD_LIBRARY_PATH"] = os.pathsep.join([str(binary.parent)] + libs + ([current] if current else []))
+    helper = find_vision_binary()
+    if helper:
+        ensure_vision_libs(helper)
+    if runtime is not None and not tp_flag_supported(_engine_exe(runtime)):
+        choice = _tp_choice(_cfg(runtime))
+        if choice == "1":
+            env["STRATA_TP"] = "1"
+        elif choice == "2":
+            env["STRATA_TP"] = "2"
     return env
 
 
@@ -869,7 +1319,9 @@ def metrics_url(runtime: Any) -> str:
 
 
 def _launch_flags(runtime_or_body: dict[str, Any], model: str) -> list[str]:
-    vision = str(runtime_or_body.get("strata_vision") or runtime_or_body.get("vision") or DEFAULTS["strata_vision"])
+    vision = str(runtime_or_body.get("strata_vision") or runtime_or_body.get("vision") or DEFAULTS["strata_vision"]).strip().lower()
+    if vision in {"", "no", "none", "false", "0"}:
+        vision = "off"
     spec = str(runtime_or_body.get("strata_spec") or runtime_or_body.get("spec") or DEFAULTS["strata_spec"])
     kv = str(runtime_or_body.get("strata_kv") or runtime_or_body.get("kv") or DEFAULTS["strata_kv"])
     context = int(runtime_or_body.get("context") or 0)
@@ -1058,12 +1510,19 @@ def _find_written_config(model: str = "", since: float | None = None) -> Path | 
     wanted = _resolved_model_text(model) if model else ""
     candidates: list[Path] = []
     for path in dict.fromkeys(found):
-        if not path.is_file() or path.name.endswith(".bak") or path.name.endswith(".shared-settings.json"):
+        if (
+            not path.is_file()
+            or path.name.endswith(".bak")
+            or path.name.endswith(".shared-settings.json")
+            or path.name.endswith(".choices.json")
+        ):
             continue
         try:
             if since is not None and path.stat().st_mtime < since:
                 continue
         except OSError:
+            continue
+        if not _config_has_exe(path):
             continue
         if wanted and not _config_matches_model(path, wanted):
             continue
@@ -1224,6 +1683,16 @@ async def _install(source_build: bool = False, latest: bool = False) -> None:
         if staging is not None:
             _activate_version(tag, staging)
             staging = None
+        _apply_think_patch()
+        try:
+            _self_test_installed()
+        except Exception as exc:  # noqa: BLE001
+            if _previous_on_disk():
+                previous = rollback_version()
+                raise RuntimeError(
+                    f"The new Strata version failed its startup check ({exc}). Strata was rolled back to {previous}."
+                ) from exc
+            raise
         _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
     except asyncio.CancelledError:
         if staging is not None:
@@ -1266,6 +1735,7 @@ async def _stage_prebuilt() -> tuple[str, Path]:
     await asyncio.to_thread(install.extract_archive, tmp, staging)
     tmp.unlink(missing_ok=True)
     _verify_binary(staging)
+    _apply_think_patch(staging)
     return tag, staging
 
 
@@ -1299,6 +1769,12 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
         src.parent.mkdir(parents=True, exist_ok=True)
         _JOB.update(stage="Downloading source")
         await install.run_logged(["git", "clone", "--depth", "1", "--branch", tag, f"https://github.com/{REPO}.git", str(src)], _JOB)
+    try:
+        from backend.runner.strata_avx_patch import apply_to_tree
+
+        apply_to_tree(src, lambda text: install.log_line(_JOB, text))
+    except Exception as exc:  # noqa: BLE001
+        install.log_line(_JOB, f"Strata AVX2 lookup patch skipped: {exc}")
     engine = src / "engine"
     build = root() / "build" / f"{tag}-{geometry}"
     install.wipe(build)
@@ -1325,6 +1801,7 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     jobs = str(build_jobs())
     _JOB.update(stage="Compiling", progress=10)
     await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs, "--target", "strata"], _JOB, env=env)
+    vision_bin = await _build_vision(tag, floor, archs, nvcc, env, jobs)
     binary = build / "strata"
     if not binary.is_file():
         binary = next((p for p in build.rglob("strata") if p.is_file() and os.access(p, os.X_OK)), None)
@@ -1340,6 +1817,10 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     target = staging_dest / "strata"
     shutil.copy2(binary, target)
     os.chmod(target, 0o755)
+    if vision_bin and vision_bin.is_file():
+        vision_target = staging_dest / "strata-vision"
+        shutil.copy2(vision_bin, vision_target)
+        os.chmod(vision_target, 0o755)
     await _probe_engine(target)
     record = {
         "tag": tag,
@@ -1358,6 +1839,165 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
     return dest / "strata"
 
 
+async def _build_vision(tag: str, floor: str, archs: list[str], nvcc: Path, env: dict[str, str], jobs: str) -> Path | None:
+    """Build strata-vision from the Strata source tree. A failure is logged; the engine build still finishes."""
+    src = root() / "src" / tag / "terminal" / "tools" / "vision"
+    if not (src / "CMakeLists.txt").is_file():
+        install.log_line(_JOB, "Strata source has no vision helper project; Vision stays unavailable until that helper is present.")
+        return None
+    build = root() / "build" / f"{tag}-vision"
+    install.wipe(build)
+    build.mkdir(parents=True, exist_ok=True)
+    args = ["-DCMAKE_BUILD_TYPE=Release", "-DSTRATA_VISION_CUDA=ON", f"-DCMAKE_CUDA_ARCHITECTURES={';'.join(archs)}", f"-DCMAKE_CUDA_COMPILER={nvcc}"]
+    if floor and floor != "avx2":
+        args.extend(["-DSTRATA_PORTABLE=OFF", f"-DSTRATA_ISA_FLOOR={floor if floor in {'none', 'avx'} else 'none'}"])
+    _JOB.update(stage="Building vision helper")
+    try:
+        await install.run_logged(["cmake", "-S", str(src), "-B", str(build), *args], _JOB, env=env)
+        await install.run_logged(["nice", "-n", "10", "cmake", "--build", str(build), "--parallel", jobs, "--target", "strata-vision"], _JOB, env=env)
+    except Exception as exc:  # noqa: BLE001
+        install.log_line(_JOB, f"Strata vision helper build failed: {exc}")
+        return None
+    binary = build / "bin" / "strata-vision"
+    if not binary.is_file():
+        binary = next((p for p in build.rglob("strata-vision") if p.is_file() and os.access(p, os.X_OK)), None)
+    if not binary:
+        install.log_line(_JOB, "Strata vision helper build finished but strata-vision was not found.")
+        return None
+    install.log_line(_JOB, f"Built Strata vision helper at {binary}")
+    return binary
+
+
+def list_prepared() -> list[dict[str, Any]]:
+    folder = root() / "prepared"
+    items: list[dict[str, Any]] = []
+    if not folder.is_dir():
+        return items
+    for child in sorted(folder.iterdir()):
+        if not child.is_dir():
+            continue
+        marker = child / "run.json"
+        if not marker.is_file():
+            continue
+        model = ""
+        meta = child / "model.txt"
+        if meta.is_file():
+            try:
+                model = meta.read_text(encoding="utf-8").strip()
+            except OSError:
+                model = ""
+        total = _prepared_bytes(child)
+        name = Path(model).name if model else child.name
+        items.append({
+            "id": f"strata-prepared:{child.name}",
+            "key": child.name,
+            "name": f"{name} (Strata prepared)",
+            "model": model,
+            "path": str(child),
+            "bytes": total,
+            "size_human": _human_bytes(total),
+            "prepared": True,
+        })
+    return items
+
+
+def _prepared_bytes(folder: Path) -> int:
+    """Descriptor folder plus every existing file or directory the run config points at."""
+    seen: set[str] = set()
+    total = 0
+
+    def add(path: Path) -> None:
+        nonlocal total
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:
+            return
+        key = str(resolved)
+        if key in seen or not resolved.exists():
+            return
+        seen.add(key)
+        if resolved.is_file():
+            try:
+                total += resolved.stat().st_size
+            except OSError:
+                return
+            return
+        if resolved.is_dir():
+            for child in resolved.rglob("*"):
+                if child.is_file():
+                    add(child)
+
+    add(folder)
+    marker = folder / "run.json"
+    try:
+        cfg = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return total
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str) and ("/" in value or value.endswith((".gguf", ".bin", ".safetensors"))):
+            add(Path(value))
+
+    walk(cfg)
+    meta = folder / "model.txt"
+    if meta.is_file():
+        try:
+            add(Path(meta.read_text(encoding="utf-8").strip()))
+        except OSError:
+            pass
+    return total
+
+
+def _human_bytes(n: int) -> str:
+    value = float(max(0, int(n)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{n} B"
+
+
+def prepared_in_use(key: str) -> str:
+    from backend.runner.manager import running_servers
+
+    folder = root() / "prepared" / key
+    model = ""
+    meta = folder / "model.txt"
+    if meta.is_file():
+        try:
+            model = meta.read_text(encoding="utf-8").strip()
+        except OSError:
+            model = ""
+    for runtime in running_servers():
+        if str((runtime.config or {}).get("engine") or "") != "strata":
+            continue
+        current = _resolved_model_text(str(runtime.model or ""))
+        if model and current == model:
+            return runtime.name or runtime.id
+        if prepared_dir(str(runtime.model or "")).name == key:
+            return runtime.name or runtime.id
+    return ""
+
+
+def delete_prepared(key: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[A-Fa-f0-9]{8,64}", str(key or "")):
+        raise HTTPException(status_code=400, detail="Unknown prepared model.")
+    folder = root() / "prepared" / key
+    if not folder.is_dir():
+        raise HTTPException(status_code=404, detail="That prepared Strata model was not found.")
+    busy = prepared_in_use(key)
+    if busy:
+        raise HTTPException(status_code=409, detail=f"{busy} is using this prepared model. Stop that server first.")
+    install.wipe(folder)
+    return {"ok": True, "removed": key}
+
+
 async def _probe_engine(binary: Path) -> None:
     probe = await asyncio.create_subprocess_exec(str(binary), "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
@@ -1368,6 +2008,16 @@ async def _probe_engine(binary: Path) -> None:
         raise RuntimeError("The built Strata engine did not answer --version within 30 seconds.")
     if probe.returncode != 0:
         raise RuntimeError("The built Strata engine did not start on this CPU.")
+
+
+def _apply_think_patch(base: Path | None = None) -> None:
+    """Patch Strata's think-tag parser when the installed file is a known original. Never fails install."""
+    try:
+        from backend.runner.strata_think_patch import apply_to_tree
+
+        apply_to_tree(base or root(), lambda text: install.log_line(_JOB, text))
+    except Exception as exc:  # noqa: BLE001
+        install.log_line(_JOB, f"Strata think-tag patch skipped: {exc}")
 
 
 def _verify_binary(version_dir: Path) -> Path:
@@ -1387,6 +2037,14 @@ def _link_binaries(version_dir: Path) -> None:
     if target.exists() or target.is_symlink():
         target.unlink()
     target.symlink_to(found.resolve())
+    vision = version_dir / "bin" / "strata-vision"
+    if not vision.is_file():
+        vision = next((p for p in version_dir.rglob("strata-vision") if p.is_file() and os.access(p, os.X_OK)), None)
+    link = bindir / "strata-vision"
+    if link.exists() or link.is_symlink():
+        link.unlink()
+    if vision and vision.is_file():
+        link.symlink_to(vision.resolve())
 
 
 def _activate_version(tag: str, staging: Path) -> None:
@@ -1401,7 +2059,10 @@ def _activate_version(tag: str, staging: Path) -> None:
         previous = current
         write_marker(root() / "PREVIOUS", previous)
     write_marker(root() / "VERSION", tag)
+    if current and current != tag:
+        write_marker(root() / "JUST_UPDATED", current)
     keep_current_and_previous(root() / "versions", tag, previous)
+    _apply_think_patch(final)
     sources = root() / "src"
     if sources.is_dir():
         for child in list(sources.iterdir()):
@@ -1409,6 +2070,22 @@ def _activate_version(tag: str, staging: Path) -> None:
                 install.wipe(child)
     if (root() / "prepared").is_dir() and any((root() / "prepared").iterdir()):
         write_marker(root() / "PREPARE_AGAIN", "1")
+
+
+def _self_test_installed() -> None:
+    import subprocess
+
+    binary = find_binary()
+    if binary is None:
+        raise RuntimeError("Strata is not installed.")
+    proc = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=30, check=False, env=vision_env())
+    if proc.returncode != 0:
+        detail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "strata --version failed")
+    helper = find_vision_binary()
+    if helper:
+        ensure_vision_libs(helper)
+        _vision_probe(helper)
 
 
 def rollback_version() -> str:
@@ -1423,12 +2100,14 @@ def rollback_version() -> str:
     write_marker(root() / "VERSION", previous)
     if current:
         write_marker(root() / "PREVIOUS", current)
+    _apply_think_patch(folder)
+    clear_update_marker()
     return previous
 
 
 @router.get("/status")
-def status() -> dict:
-    return requirements()
+def status(server_id: str = "", model: str = "") -> dict:
+    return requirements(server_id=server_id, model=model)
 
 
 @router.post("/install")
@@ -1454,6 +2133,18 @@ async def cancel_install() -> dict:
     return install.public_job(_JOB)
 
 
+@router.post("/rollback")
+def rollback_engine() -> dict:
+    busy = _engine_busy("strata")
+    if busy:
+        raise HTTPException(status_code=409, detail=busy)
+    try:
+        version = rollback_version()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True, "version": version, **requirements()}
+
+
 @router.post("/uninstall")
 def uninstall(delete_packs: bool = False) -> dict:
     busy = _engine_busy("strata")
@@ -1475,13 +2166,29 @@ def packs() -> dict:
     return pack_usage()
 
 
+@router.get("/prepared")
+def prepared_models() -> dict:
+    return {"models": list_prepared()}
+
+
+@router.delete("/prepared/{key}")
+def remove_prepared(key: str) -> dict:
+    return delete_prepared(key)
+
+
 def shared_configs() -> list[dict[str, str]]:
     folder = Path.home() / ".local" / "share" / "strata"
     if not folder.is_dir():
         return []
     out = []
     for path in folder.rglob("strata-*.json"):
-        if path.is_file() and not path.name.endswith(".bak") and not path.name.endswith(".shared-settings.json"):
+        if (
+            path.is_file()
+            and not path.name.endswith(".bak")
+            and not path.name.endswith(".shared-settings.json")
+            and not path.name.endswith(".choices.json")
+            and _config_has_exe(path)
+        ):
             out.append({"path": str(path), "name": path.name})
     return out[:40]
 

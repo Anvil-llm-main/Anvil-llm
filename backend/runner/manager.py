@@ -108,12 +108,14 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
-    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_vision: str = Field(default="off", max_length=8)
+    strata_vram_reserve_by_gpu: dict[str, int] = Field(default_factory=dict)
     strata_kv: str = Field(default="int8", max_length=12)
     strata_layer_split: str = Field(default="", max_length=64)
     strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
     strata_vram_reserve_later_mib: int = Field(default=700, ge=0, le=65536)
     strata_spec: str = Field(default="mtp", max_length=24)
+    strata_tp: str = Field(default="1", max_length=8)
     qengine_max_seqs: int = Field(default=4, ge=1, le=64)
     qengine_kv_bits: int = Field(default=8, ge=4, le=8)
     qengine_small_vram: str = Field(default="auto", max_length=8)
@@ -145,7 +147,7 @@ class ServerStartBody(BaseModel):
     spec_draft_n_max: int = Field(default=3, ge=0, le=16)
     spec_draft_gpu_layers: int = Field(default=0, ge=0, le=999)
     cache_reuse: int = Field(default=0, ge=0, le=1_048_576)
-    llama_device: str = Field(default="auto", max_length=12)
+    llama_device: str = Field(default="auto", max_length=80)
     idle_minutes: int = Field(default=0, ge=0, le=10080)
     follow_autotune: bool = True
     # v1.9.3: reserved second slot for plugin quick replies (llama.cpp chat servers).
@@ -236,13 +238,25 @@ class ServerStartBody(BaseModel):
             raise ValueError("spec_type is not a supported speculative decoding type.")
         return text
 
+    @field_validator("strata_tp")
+    @classmethod
+    def _check_strata_tp(cls, value: str) -> str:
+        text = str(value or "1").strip().lower()
+        if text in {"off", "0", "1"}:
+            return "1"
+        if text in {"auto", "2"}:
+            return text
+        raise ValueError("strata_tp must be 1 (off), auto, or 2.")
+
     @field_validator("llama_device")
     @classmethod
     def _check_llama_device(cls, value: str) -> str:
         text = str(value or "auto").strip().lower()
-        if text not in {"auto", "cpu", "gpu", "cuda", "vulkan", "rocm"}:
-            raise ValueError("llama_device must be auto, cpu or gpu.")
-        return text
+        if text in {"auto", "cpu", "gpu", "cuda", "vulkan", "rocm"}:
+            return text
+        if text.startswith("test-") and all(ch.isalnum() or ch in "._-" for ch in text) and 6 <= len(text) <= 80:
+            return text
+        raise ValueError("llama_device must be auto, cpu, gpu, or a test-* llama.cpp build.")
 
     @field_validator("kind")
     @classmethod
@@ -702,6 +716,8 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     """Called by a runner when its process exits without the user stopping it."""
     sid = runtime.id
     label = runtime.name or sid
+    if runtime.status in {"stopped", "stopping", "unloaded"}:
+        return
     try:
         from backend.kv_cache import clear_server
 
@@ -941,7 +957,27 @@ def _restore_payload(item: dict[str, Any]) -> dict[str, Any]:
         payload.pop("enabled_capabilities", None)
     if "rpc_workers" in payload and not isinstance(payload.get("rpc_workers"), list):
         payload.pop("rpc_workers", None)
+    payload["llama_device"] = _migrate_llama_device(payload.get("llama_device"))
     return payload
+
+
+def _migrate_llama_device(value: Any) -> str:
+    """Pre-2.0 saved ``test`` as the test llama.cpp build. Map it to the matching test-* folder."""
+    text = str(value or "auto").strip().lower()
+    if text != "test":
+        return text or "auto"
+    try:
+        from backend.updater.core import list_test_llama_builds
+
+        builds = list_test_llama_builds()
+    except Exception:  # noqa: BLE001
+        builds = []
+    for item in builds:
+        if item.get("id") == "test-mmproj-vram-swap":
+            return "test-mmproj-vram-swap"
+    if len(builds) == 1:
+        return str(builds[0].get("id") or "auto")
+    return "auto"
 
 
 def _restore_body(item: dict[str, Any]) -> ServerStartBody:
@@ -949,13 +985,8 @@ def _restore_body(item: dict[str, Any]) -> ServerStartBody:
     fields = {k: v for k, v in payload.items() if k in ServerStartBody.model_fields}
     try:
         return ServerStartBody(**fields)
-    except Exception:
-        core = {
-            key: fields[key]
-            for key in ("id", "name", "port", "model", "model_name", "kind", "extra_flags", "lan_bind")
-            if key in fields
-        }
-        return ServerStartBody(**core)
+    except Exception as exc:
+        raise ValueError(str(exc)) from exc
 
 
 async def _wait_restore_status(server_id: str, timeout: float | None = None) -> str:
@@ -1022,7 +1053,16 @@ async def _restore_desired_servers(items: list[dict[str, Any]], restored: list[s
         try:
             body = _restore_body(item)
         except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", label, f"saved settings are invalid: {exc}")
+            message = f"Saved start settings were not restored: {exc}"
+            append_log("ERROR", "auto-restore", label, message)
+            runtime = get_runtime(item["id"])
+            if runtime is None:
+                runtime = ServerRuntime(id=item["id"], name=label)
+                with _LOCK:
+                    _RUNTIMES[item["id"]] = runtime
+            runtime.status = "error"
+            runtime.error = message
+            runtime.status_text = message
             skipped.append(label)
             continue
         started = False
@@ -1213,7 +1253,14 @@ def read_server_defaults() -> dict:
     from backend.runner.llama import cpu_safe_defaults, find_binary
 
     binary = find_binary()
-    return {**cpu_safe_defaults(), "llama_server_installed": bool(binary), "llama_server_path": str(binary) if binary else None}
+    from backend.updater.core import list_test_llama_builds
+
+    return {
+        **cpu_safe_defaults(),
+        "llama_server_installed": bool(binary),
+        "llama_server_path": str(binary) if binary else None,
+        "llama_test_builds": list_test_llama_builds(),
+    }
 
 
 @router.get("/api/servers/next-port")
@@ -1345,12 +1392,26 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         try:
             await runner.start(runtime)
             _mark_healthy_start(sid)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import clear_update_marker
+
+                    clear_update_marker()
+                except Exception:  # noqa: BLE001
+                    pass
             _plugin_event("server_started", {"server_id": sid, "model": runtime.model_name or runtime.model, "port": runtime.port})
             _plugin_event("model_loaded", {"server_id": sid, "model": runtime.model_name or runtime.model})
         except HTTPException as exc:
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc.detail)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import note_start_failure
+
+                    runtime.error = note_start_failure(runtime.error)
+                except Exception:  # noqa: BLE001
+                    pass
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
             _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
@@ -1359,6 +1420,13 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import note_start_failure
+
+                    runtime.error = note_start_failure(runtime.error)
+                except Exception:  # noqa: BLE001
+                    pass
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
             _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
@@ -1371,11 +1439,16 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     return {"ok": True, "server": runtime.public()}
 
 
-async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
-    """Stop a runtime. ``user=True`` records that the user wants it stopped (no auto-restore)."""
+async def stop_runtime(server_id: str, *, user: bool = True, persist: bool | None = None) -> dict:
+    """Stop a runtime. ``user=True`` records that the user wants it stopped (no auto-restore).
+
+    ``persist=True`` also clears desired_running for a system stop (eviction, idle unload).
+    Service shutdown, licence suspend, restart and core updates keep desired_running.
+    """
     runtime = get_runtime(server_id)
     if not runtime:
         raise _http_error(404, "Server was not found.")
+    runtime.status = "stopping"
     _cancel_restart(server_id)
     task = _TASKS.pop(server_id, None)
     if task:
@@ -1396,7 +1469,7 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
     runtime.progress = 0
     runtime.status_text = "Stopped"
     runtime.endpoint = ""
-    if user:
+    if user or persist:
         _persist_stop(server_id)
         _reset_restarts(server_id)
     append_log("INFO", runner.name, runtime.name or server_id, "stopped")
@@ -1830,6 +1903,9 @@ async def proxy_chat(server_id: str, request: Request):
             from backend.runner.router import _direct_reply_response
 
             return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     try:
         from backend.second_slot import pin_main
 

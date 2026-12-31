@@ -47,9 +47,25 @@ function closeModal(id) {
 /* ------------------------------------------------------------------------------------------ */
 /* Release notes modal                                                                        */
 /* ------------------------------------------------------------------------------------------ */
+function notesPlainText(text) {
+  let value = String(text || "");
+  value = value.replace(/<\s*br\s*\/?\s*>/gi, "\n");
+  value = value.replace(/<\s*\/\s*(p|div|h[1-6]|tr|table|section|article|header|footer|blockquote)\s*>/gi, "\n");
+  value = value.replace(/<\s*li\b[^>]*>/gi, "\n- ");
+  value = value.replace(/<\s*\/\s*li\s*>/gi, "\n");
+  value = value.replace(/<\s*a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\s*\/\s*a\s*>/gi, (_, href, label) => {
+    const name = String(label || "").replace(/<[^>]+>/g, "").trim();
+    return name && name !== href ? `${name} (${href})` : href;
+  });
+  value = value.replace(/<\s*img\b[^>]*alt\s*=\s*["']([^"']*)["'][^>]*>/gi, "$1");
+  value = value.replace(/<[^>]+>/g, "");
+  value = value.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'");
+  return value.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function renderNotes(container, text) {
   container.replaceChildren();
-  const lines = String(text || "").split(/\r?\n/);
+  const lines = notesPlainText(text).split(/\r?\n/);
   let list = null;
   lines.forEach((raw) => {
     const line = raw.trim();
@@ -80,7 +96,7 @@ function renderEngineUpdates(rows) {
     const section = document.createElement("section");
     section.className = "settings-subsection radar-update";
     const job = row.job || {};
-    const checked = row.checked_at ? ` · checked ${row.checked_at}` : "";
+    const checked = row.checked_at ? ` · ${row.name || row.id || "engine"} checked ${row.checked_at}` : "";
     const installed = row.is_installed === true || (row.is_installed !== false && Boolean(row.installed));
     const latest = row.error ? row.error : (row.latest ? `${row.latest}${row.update_available ? "" : " · up to date"}` : "Not checked yet");
     const why = (!installed && (row.problems || []).length) ? ` ${(row.problems || []).join(" ")}` : (!row.can_update && installed ? ` ${(row.problems || []).join(" ")}` : "");

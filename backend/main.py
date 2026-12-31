@@ -113,6 +113,18 @@ async def lifespan(_app: FastAPI):
     ensure_layout()
     cleanup_stale_uploads()
     try:
+        from backend.marketplace.downloads import restore_paused_downloads
+
+        restore_paused_downloads()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from backend.runner.strata_think_patch import apply_installed
+
+        apply_installed()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from backend.licensing import store as licence_store
 
         licence_store.ever_licensed()
@@ -439,6 +451,8 @@ class SettingsUpdate(BaseModel):
     strata_gpu_release_wait_seconds: int | None = None
     trusted_proxies: str | None = None
     primary_server_id: str | None = None
+    chat_time_context_enabled: bool | None = None
+    chat_timezone: str | None = None
 
 
 @app.get("/api/license")

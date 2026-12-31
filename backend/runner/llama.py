@@ -152,9 +152,13 @@ def _find(prefer: str | None) -> Path | None:
 
 
 def binary_for(runtime: ServerRuntime) -> Path | None:
-    """GPU build, CPU build, or whichever the server asked for (auto = GPU if present)."""
+    """GPU build, CPU build, a llama-core/test-* binary, or whichever the server asked for."""
     cfg = runtime.config or {}
     choice = str(cfg.get("llama_device") or "auto").strip().lower()
+    if choice.startswith("test-"):
+        from backend.updater.core import find_test_llama_server
+
+        return find_test_llama_server(choice)
     if choice in {"cpu"}:
         return _find("cpu") or _find("gpu") or _find(None)
     if choice in {"gpu", "cuda", "vulkan", "rocm"}:
@@ -372,6 +376,20 @@ def runtime_capabilities(runtime: ServerRuntime) -> set[str]:
         return set()
 
 
+def _test_llama_mmproj_args(runtime: ServerRuntime, projector: Path | None, command: list[str]) -> list[str]:
+    """Launch-only flags for a selected test llama.cpp build. Saved extra flags stay unchanged."""
+    choice = str((runtime.config or {}).get("llama_device") or "").strip().lower()
+    if not choice.startswith("test-"):
+        return []
+    present = set(command) | _user_flags(runtime.extra_flags)
+    extra: list[str] = []
+    if projector and "--mmproj-vram-swap" not in present:
+        extra.append("--mmproj-vram-swap")
+    if "--no-mmproj-offload" not in present:
+        extra.append("--no-mmproj-offload")
+    return extra
+
+
 def embedding_mode(runtime: ServerRuntime) -> bool:
     """v1.5.2: embedding models (nomic-embed, bge, ...) are launched with --embedding."""
     caps = runtime_capabilities(runtime)
@@ -414,6 +432,7 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
     runtime.mmproj_path = str(projector) if projector else ""
     if projector:
         command.extend(["--mmproj", str(projector)])
+    command.extend(_test_llama_mmproj_args(runtime, projector, command))
     command.extend(reasoning_budget_args(runtime))
     if embedding_mode(runtime) and not (_user_flags(runtime.extra_flags) & _EMBEDDING_FLAGS):
         command.append("--embedding")
@@ -426,6 +445,7 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         runtime.extra_flags = strip_extra(runtime.extra_flags)
     command.extend(context_args(runtime))
     command.extend(ubatch_args(runtime))
+    command.extend(embedding_batch_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
     # v1.6.1: --no-op-offload (auto for partial offload over RPC), -ot and n-gram lookup.
@@ -611,6 +631,20 @@ def context_args(runtime: ServerRuntime) -> list[str]:
 
 
 _UBATCH_FLAGS = {"-ub", "--ubatch-size"}
+
+
+def embedding_batch_args(runtime: ServerRuntime) -> list[str]:
+    """Embedding inputs fail when batch is smaller than ubatch or the context. Use those settings."""
+    if not embedding_mode(runtime):
+        return []
+    if _user_flags(runtime.extra_flags) & {"-b", "--batch-size"}:
+        return []
+    context = max(0, int(runtime.context or 0))
+    ubatch = _num_arg((runtime.config or {}).get("ubatch_size"), int, low=0, high=65536) or 0
+    batch = max(context, int(ubatch or 0))
+    if batch <= 0:
+        return []
+    return ["-b", str(batch)]
 
 
 def ubatch_args(runtime: ServerRuntime) -> list[str]:
@@ -1056,6 +1090,12 @@ class LlamaServerRunner(Runner):
                 pass
         binary = binary_for(runtime)
         if not binary:
+            choice = str((runtime.config or {}).get("llama_device") or "auto").strip().lower()
+            if choice.startswith("test-"):
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"The selected test llama.cpp build ({choice}) is not installed.",
+                )
             raise HTTPException(
                 status_code=503,
                 detail="llama-server is not installed. Install the llama.cpp core from Settings → Updates & Core Sync, or switch Inference Mode to Emulated.",

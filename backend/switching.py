@@ -287,16 +287,210 @@ def find_library_model(name: str, *, rescan: bool = True) -> dict[str, Any] | No
     return None
 
 
-def estimate_bytes(model: dict[str, Any], ctx_size: int) -> int:
+_CACHE_VALUE_BYTES = {
+    "f32": 4.0, "fp32": 4.0,
+    "f16": 2.0, "fp16": 2.0, "bf16": 2.0,
+    "q8_0": 1.0, "q8_1": 1.0, "q8_k": 1.0, "int8": 1.0,
+    "q5_0": 0.625, "q5_1": 0.625, "q5_k": 0.625,
+    "q4_0": 0.5, "q4_1": 0.5, "q4_k": 0.5, "iq4_nl": 0.5, "iq4_xs": 0.5, "q4": 0.5,
+}
+_MEASURED_VRAM = config.DATA_DIR / "switch_measured_vram.json"
+
+
+def _flag_tokens(flags: str) -> list[str]:
+    return str(flags or "").replace("=", " ").split()
+
+
+def _flag_value(flags: str, names: tuple[str, ...]) -> str:
+    tokens = _flag_tokens(flags)
+    lowered = {name.lower() for name in names}
+    for index, token in enumerate(tokens):
+        if token.lower() in lowered and index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+            return tokens[index + 1].strip().lower()
+    return ""
+
+
+def cache_value_bytes(payload: dict[str, Any] | None, which: str) -> float:
+    """Bytes per KV value. f16 is 2, q8_0 is 1, q4 is 0.5."""
+    payload = payload or {}
+    flags = str(payload.get("extra_flags") or "")
+    names = ("-ctk", "--cache-type-k", "--cache-type-k-") if which == "k" else ("-ctv", "--cache-type-v")
+    named = _flag_value(flags, names)
+    if named in _CACHE_VALUE_BYTES:
+        return _CACHE_VALUE_BYTES[named]
+    if which == "k" and payload.get("cache_type_k_q8"):
+        return 1.0
+    if which == "v" and payload.get("cache_type_v_q8"):
+        return 1.0
+    return 2.0
+
+
+def _file_bytes(path: str) -> int:
+    try:
+        return max(0, int(Path(path).stat().st_size))
+    except OSError:
+        return 0
+
+
+def _projector_path(model: dict[str, Any], payload: dict[str, Any]) -> str:
+    choice = str(payload.get("mmproj") or "auto").strip()
+    if choice.lower() in {"none", "off", "false", "cpu"}:
+        return ""
+    if choice and choice.lower() not in {"auto", ""}:
+        return choice
+    return str(model.get("mmproj") or "")
+
+
+def _projector_on_gpu(payload: dict[str, Any]) -> bool:
+    flags = str(payload.get("extra_flags") or "").lower()
+    if "--no-mmproj-offload" in flags or "--no-mmproj" in flags:
+        return False
+    choice = str(payload.get("mmproj") or "auto").strip().lower()
+    if choice in {"none", "off", "false", "cpu"}:
+        return False
+    try:
+        layers = int(payload.get("layers") if payload.get("layers") is not None else 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(payload.get("llama_device") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"}:
+        return False
+    return True
+
+
+def _draft_bytes(payload: dict[str, Any]) -> int:
+    path = str(payload.get("spec_draft_model") or "").strip()
+    if not path:
+        return 0
+    try:
+        layers = int(payload.get("spec_draft_gpu_layers") or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    if layers <= 0:
+        return 0
+    return _file_bytes(path)
+
+
+def estimate_bytes(model: dict[str, Any], ctx_size: int, payload: dict[str, Any] | None = None) -> int:
     size = int(model.get("size_bytes") or 0)
     if not size:
+        size = _file_bytes(str(model.get("path") or ""))
+    payload = payload or {}
+    if payload and _projector_on_gpu(payload):
+        projector = _projector_path(model, payload)
+        if projector:
+            size += _file_bytes(projector)
+    if payload:
+        size += _draft_bytes(payload)
+    k_bytes = cache_value_bytes(payload, "k") if payload else 2.0
+    v_bytes = cache_value_bytes(payload, "v") if payload else 2.0
+    per_token = 0
+    meta = model.get("context_meta") if isinstance(model.get("context_meta"), dict) else {}
+    if meta and (k_bytes != 2.0 or v_bytes != 2.0):
         try:
-            size = Path(model.get("path") or "").stat().st_size
-        except OSError:
-            size = 0
-    # v1.5.5: use the model's real f16 KV-cache size per token when its GGUF header has it.
-    per_token = int(model.get("kv_bytes_per_token") or 0) or KV_BYTES_PER_TOKEN
+            from backend.models.gguf_info import kv_bytes_per_token
+
+            per_token = kv_bytes_per_token(meta, k_bytes=k_bytes, v_bytes=v_bytes)
+        except Exception:  # noqa: BLE001
+            per_token = 0
+    if not per_token:
+        base = int(model.get("kv_bytes_per_token") or 0) or KV_BYTES_PER_TOKEN
+        # The stored figure is f16. Scale it by the cache types actually in use.
+        per_token = int(base * ((k_bytes + v_bytes) / 4.0))
     return int(size * MODEL_OVERHEAD) + int(max(0, ctx_size) * per_token)
+
+
+def _measured_key(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any]) -> str:
+    parts = [
+        server_id,
+        str(model.get("path") or model.get("id") or ""),
+        str(ctx),
+        str(payload.get("layers") or ""),
+        str(payload.get("tensor_split") or ""),
+        str(payload.get("extra_flags") or ""),
+        str(payload.get("mmproj") or ""),
+        str(bool(payload.get("cache_type_k_q8"))),
+        str(bool(payload.get("cache_type_v_q8"))),
+        str(payload.get("spec_draft_model") or ""),
+        str(payload.get("spec_draft_gpu_layers") or 0),
+    ]
+    return "|".join(parts)
+
+
+def _load_measured() -> dict[str, Any]:
+    try:
+        data = json.loads(_MEASURED_VRAM.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def measured_vram(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    row = _load_measured().get(_measured_key(server_id, model, ctx, payload))
+    if not isinstance(row, dict):
+        return None
+    gpus = row.get("gpus") if isinstance(row.get("gpus"), dict) else {}
+    cleaned = {}
+    for key, value in gpus.items():
+        try:
+            cleaned[str(int(key))] = max(0, int(value))
+        except (TypeError, ValueError):
+            continue
+    if not cleaned:
+        return None
+    return {"gpus": cleaned, "total": sum(cleaned.values())}
+
+
+def gpu_used_bytes() -> dict[int, int]:
+    used: dict[int, int] = {}
+    try:
+        from backend.telemetry.collector import get_snapshot
+
+        snap = get_snapshot("all") or {}
+        if snap.get("emulated"):
+            return used
+        for position, gpu in enumerate(snap.get("gpus") or []):
+            mem = gpu.get("memory") or {}
+            index = int(gpu.get("index") if gpu.get("index") is not None else position)
+            used[index] = max(0, int(mem.get("used_mb") or 0)) * 1024 * 1024
+    except Exception:  # noqa: BLE001
+        return used
+    return used
+
+
+def record_measured_vram(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any], before: dict[int, int], after: dict[int, int]) -> None:
+    gpus = {}
+    for index, now in after.items():
+        delta = max(0, int(now) - int(before.get(index, 0)))
+        if delta > 0:
+            gpus[str(index)] = delta
+    if not gpus:
+        return
+    data = _load_measured()
+    data[_measured_key(server_id, model, ctx, payload)] = {"gpus": gpus, "total": sum(gpus.values()), "at": time.time()}
+    try:
+        _MEASURED_VRAM.parent.mkdir(parents=True, exist_ok=True)
+        _MEASURED_VRAM.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        return
+
+
+def gpu_free_bytes() -> dict[int, int]:
+    """Free VRAM in bytes, keyed by GPU index."""
+    free: dict[int, int] = {}
+    try:
+        from backend.telemetry.collector import get_snapshot
+
+        snap = get_snapshot("all") or {}
+        if snap.get("emulated"):
+            return free
+        for position, gpu in enumerate(snap.get("gpus") or []):
+            mem = gpu.get("memory") or {}
+            index = int(gpu.get("index") if gpu.get("index") is not None else position)
+            free[index] = max(0, int(mem.get("total_mb") or 0) - int(mem.get("used_mb") or 0)) * 1024 * 1024
+    except Exception:  # noqa: BLE001
+        return free
+    return free
 
 
 def available_memory_bytes() -> int:
@@ -417,20 +611,146 @@ def lru_order(runtimes: list) -> list:
     return sorted(runtimes, key=lambda item: _LAST_USED.get(item.id, 0.0))
 
 
-def pick_instance(server_id: str = "") -> str:
-    """Instance to load a new model on: explicit id, else the least-recently-used idle running one."""
-    from backend import inflight, servers_store
-    from backend.runner.manager import running_servers
+def _skip_vram_evict(runtime) -> bool:
+    """CPU-only and embedding servers stay up when a GPU model swap needs memory."""
+    cfg = getattr(runtime, "config", None) or {}
+    try:
+        layers = int(getattr(runtime, "layers", None) if getattr(runtime, "layers", None) is not None else cfg.get("layers") or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(cfg.get("llama_device") or getattr(runtime, "llama_device", "") or "auto").strip().lower()
+    assignment = str(getattr(runtime, "gpu_assignment", None) or cfg.get("gpu_assignment") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"} or assignment in {"cpu", "none"}:
+        return True
+    try:
+        from backend.runner.llama import embedding_mode
 
-    if server_id:
-        return server_id
+        if embedding_mode(runtime):
+            return True
+    except Exception:  # noqa: BLE001
+        caps = {str(item) for item in (getattr(runtime, "detected_capabilities", None) or [])}
+        enabled = getattr(runtime, "enabled_capabilities", None) or {}
+        if "Embedding" in caps and "Chat" not in caps and enabled.get("Embedding", True) is not False:
+            return True
+    return False
+
+
+def _config_model(server_id: str) -> str:
+    from backend import servers_store
+    from backend.runner.manager import get_runtime
+
+    runtime = get_runtime(server_id)
+    if runtime and runtime.model:
+        return str(runtime.model)
+    saved = servers_store.get_config(server_id) or {}
+    card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+    payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+    return str(payload.get("model") or card.get("model") or saved.get("model") or "")
+
+
+def _config_matches_model(server_id: str, model: dict[str, Any]) -> bool:
+    configured = _config_model(server_id)
+    if not configured:
+        return False
+    path = str(model.get("path") or "")
+    names = {str(model.get("name") or ""), str(model.get("id") or ""), Path(path).name, Path(path).stem}
+    try:
+        if path and Path(configured).resolve() == Path(path).resolve():
+            return True
+    except OSError:
+        pass
+    return configured in names or Path(configured).name in names or Path(configured).stem in names
+
+
+def _runtime_for_config(server_id: str):
+    from backend.runner.manager import ServerRuntime, get_runtime
+
+    runtime = get_runtime(server_id)
+    if runtime is not None:
+        return runtime
+    from backend import servers_store
+
+    saved = servers_store.get_config(server_id) or {}
+    card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+    payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+    runtime = ServerRuntime(id=server_id)
+    runtime.model = str(payload.get("model") or card.get("model") or "")
+    runtime.extra_flags = str(payload.get("extra_flags") or card.get("extraFlags") or card.get("extra_flags") or "")
+    runtime.kind = str(payload.get("kind") or card.get("kind") or "llama")
+    try:
+        runtime.layers = int(payload.get("layers") if payload.get("layers") is not None else card.get("layers") or 0)
+    except (TypeError, ValueError):
+        runtime.layers = 0
+    runtime.config = dict(payload or card)
+    runtime.detected_capabilities = list(payload.get("detected_capabilities") or card.get("detectedCapabilities") or [])
+    runtime.enabled_capabilities = dict(payload.get("enabled_capabilities") or card.get("enabledCapabilities") or {})
+    return runtime
+
+
+def _swap_target_ok(server_id: str, model: dict[str, Any]) -> bool:
+    """A chat swap may use this server only when it is a chat server, or it is configured for this model."""
+    if _config_matches_model(server_id, model):
+        return True
+    runtime = _runtime_for_config(server_id)
+    from backend.runner.router import _chat_capable
+
+    if not _chat_capable(runtime):
+        return False
+    if _skip_vram_evict(runtime):
+        return False
+    return True
+
+
+def pick_instance(server_id: str = "", model: dict[str, Any] | None = None) -> str:
+    """Pick the server that should load ``model``.
+
+    A stopped server configured with that model is preferred. A chat model is never swapped
+    into an embedding, rerank, image, TTS, or CPU-only server unless that server is configured
+    for the same model. A server another client is using is not taken.
+    """
+    from backend import inflight, servers_store
+    from backend.runner.manager import get_runtime, running_servers
+
     busy = inflight.busy_instances()
+    if server_id:
+        if model is not None and not _swap_target_ok(server_id, model):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Server {server_id} cannot load {model.get('name') or 'that model'}. It is not a chat server for that model.",
+            )
+        if server_id in busy:
+            raise HTTPException(status_code=409, detail=f"Server {server_id} is busy with another request.")
+        return server_id
+
+    if model is not None:
+        for item in servers_store.list_configs():
+            sid = str(item.get("id") or "")
+            if not sid or not _config_matches_model(sid, model):
+                continue
+            runtime = get_runtime(sid)
+            if runtime and runtime.status in {"running", "loading"} and _model_matches(runtime, model):
+                return sid
+            if sid in busy or is_swapping(sid):
+                raise HTTPException(status_code=409, detail=f"The server configured for {model.get('name')} is busy.")
+            return sid
+
     running = [item for item in running_servers() if item.status == "running"]
     idle = [item for item in running if item.id not in busy and not is_swapping(item.id)]
+    if model is not None:
+        idle = [item for item in idle if _swap_target_ok(item.id, model)]
     if idle:
         return lru_order(idle)[0].id
-    if running:
+    if running and model is None:
         raise HTTPException(status_code=409, detail="Every running instance is busy; retry in a moment or pass server_id.")
+    if model is not None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"No suitable server can load {model.get('name') or 'that model'}. "
+                "Start the server configured for it, or free a chat server. "
+                "Embedding, rerank, image, TTS, and CPU-only servers are not used for a chat model swap."
+            ),
+        )
     configs = servers_store.list_configs()
     if configs:
         return configs[0]["id"]
@@ -465,24 +785,142 @@ def _base_payload(server_id: str) -> dict[str, Any]:
     return payload
 
 
-def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dict[str, Any]) -> dict[str, Any]:
+def _gpu_offloaded(server_id: str, runtime) -> bool:
+    cfg = getattr(runtime, "config", None) or {}
+    if not cfg:
+        try:
+            from backend import servers_store
+
+            saved = servers_store.get_config(server_id) or {}
+            cfg = dict(saved.get("start_payload") or {})
+        except Exception:  # noqa: BLE001
+            cfg = {}
+    try:
+        layers = int(cfg.get("layers") if cfg.get("layers") is not None else getattr(runtime, "layers", 0) or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(cfg.get("llama_device") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"}:
+        return False
+    if runtime is not None and _skip_vram_evict(runtime) and layers <= 0:
+        return False
+    return bool(gpu_free_bytes())
+
+
+def _split_parts(server_id: str, runtime, payload: dict[str, Any] | None = None) -> list[float]:
+    cfg = dict(payload or {}) or (getattr(runtime, "config", None) or {})
+    if not cfg:
+        try:
+            from backend import servers_store
+
+            saved = servers_store.get_config(server_id) or {}
+            cfg = dict(saved.get("start_payload") or {})
+        except Exception:  # noqa: BLE001
+            cfg = {}
+    raw = str(cfg.get("tensor_split") or "").strip()
+    if not raw:
+        return []
+    parts = []
+    for item in raw.split(","):
+        try:
+            parts.append(max(0.0, float(item)))
+        except ValueError:
+            return []
+    return parts
+
+
+def _tensor_split_report(
+    server_id: str,
+    runtime,
+    need: int,
+    headroom: int,
+    free: dict[int, int],
+    reclaim: int,
+    payload: dict[str, Any] | None = None,
+    measured: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    parts = _split_parts(server_id, runtime, payload)
+    rows = []
+    if not free:
+        return {"fits": True, "rows": rows}
+    indexes = list(free)
+    measured_gpus = (measured or {}).get("gpus") if measured else None
+    if measured_gpus:
+        for index in indexes:
+            want = int(measured_gpus.get(str(index), 0))
+            have = int(free.get(index, 0)) + (reclaim if index == indexes[0] else 0)
+            rows.append({"gpu": index, "need": want, "free": have})
+        fits = all(row["need"] <= row["free"] for row in rows if row["need"] > 0)
+        return {"fits": fits, "rows": rows, "measured": True}
+    if not parts:
+        return {"fits": True, "rows": rows}
+    total = sum(parts) or 1.0
+    fits = True
+    budget = need + headroom
+    for offset, share in enumerate(parts):
+        if offset >= len(indexes):
+            break
+        index = indexes[offset]
+        want = int(budget * (share / total))
+        have = int(free.get(index, 0))
+        if offset == 0:
+            have += reclaim
+        rows.append({"gpu": index, "need": want, "free": have})
+        if want > have:
+            fits = False
+    return {"fits": fits, "rows": rows, "measured": False}
+
+
+def _tensor_split_fits(server_id: str, runtime, need: int, headroom: int, free: dict[int, int], reclaim: int) -> bool:
+    return bool(_tensor_split_report(server_id, runtime, need, headroom, free, reclaim).get("fits"))
+
+
+def _gpu_lines(rows: list[dict[str, Any]]) -> str:
+    bits = []
+    for row in rows:
+        bits.append(
+            f"GPU {row['gpu']} needs ~{row['need'] / 1024**3:.1f} GB and has ~{row['free'] / 1024**3:.1f} GB free"
+        )
+    return "; ".join(bits)
+
+
+def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dict[str, Any], payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Returns {need, have, evicted}; evicts idle LRU instances or raises 507."""
     from backend import inflight
     from backend.runner.manager import get_runtime, running_servers
 
-    need = estimate_bytes(model, ctx)
+    payload = payload or {}
+    if not payload:
+        try:
+            payload = _base_payload(server_id)
+        except HTTPException:
+            payload = {}
+    need = estimate_bytes(model, ctx, payload)
+    measured = measured_vram(server_id, model, ctx, payload) if payload else None
+    if measured and measured.get("total"):
+        need = int(measured["total"])
     headroom = int(settings["memory_headroom_mb"]) * 1024 * 1024
     current = get_runtime(server_id)
     reclaim = _runtime_bytes(current) if current and current.status in {"running", "loading"} and not current.emulated else 0
-    have = available_memory_bytes() + reclaim
-    result = {"need": need, "have": have, "evict": []}
-    if not settings["memory_check"] or need + headroom <= have:
+    gpu_model = _gpu_offloaded(server_id, current)
+    split = {"fits": True, "rows": []}
+    if gpu_model:
+        free = gpu_free_bytes()
+        have = sum(free.values()) + (reclaim if current and not _skip_vram_evict(current) else 0)
+        split = _tensor_split_report(server_id, current, need, headroom, free, reclaim, payload, measured)
+    else:
+        have = available_memory_bytes() + reclaim
+    result = {"need": need, "have": have, "evict": [], "gpus": split.get("rows") or [], "try_anyway": False, "measured": bool(measured)}
+    total_fits = need + headroom <= have
+    split_fits = bool(split.get("fits"))
+    if not settings["memory_check"] or (total_fits and split_fits):
         return result
-    if settings["lru_evict"]:
+    if settings["lru_evict"] and not total_fits:
         busy = inflight.busy_instances()
         candidates = [
             item for item in running_servers()
             if item.id != server_id and item.id not in busy and item.status == "running" and not is_swapping(item.id)
+            and not _skip_vram_evict(item)
         ]
         for item in lru_order(candidates):
             if need + headroom <= have:
@@ -493,16 +931,32 @@ def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dic
             result["evict"].append(item.id)
             have += freed
         result["have"] = have
-        if need + headroom <= have:
-            return result
-    raise HTTPException(
-        status_code=507,
-        detail=(
-            f"Not enough memory to load {model.get('name')}: needs ~{need / 1024**3:.1f} GB "
-            f"(+{headroom / 1024**3:.1f} GB headroom) but only ~{have / 1024**3:.1f} GB is free"
-            + (" after evicting idle instances." if settings["lru_evict"] else ". Enable LRU eviction or free memory.")
-        ),
+        total_fits = need + headroom <= have
+        if gpu_model:
+            split = _tensor_split_report(server_id, current, need, headroom, gpu_free_bytes(), reclaim + sum(
+                _runtime_bytes(get_runtime(item_id)) for item_id in result["evict"]
+            ), payload, measured)
+            result["gpus"] = split.get("rows") or []
+            split_fits = bool(split.get("fits"))
+    if total_fits and split_fits:
+        return result
+    if total_fits and not split_fits:
+        # The cards together have room. The per-GPU estimate can be wrong, so warn and try the load.
+        result["try_anyway"] = True
+        result["warning"] = (
+            f"Memory estimate for {model.get('name')} does not fit the tensor split, but "
+            f"~{have / 1024**3:.1f} GB is free in total. Trying the load. "
+            + _gpu_lines(result["gpus"])
+        )
+        return result
+    detail = (
+        f"Not enough memory to load {model.get('name')}: needs ~{need / 1024**3:.1f} GB "
+        f"(+{headroom / 1024**3:.1f} GB headroom) but only ~{have / 1024**3:.1f} GB is free"
     )
+    if result["gpus"]:
+        detail += ". " + _gpu_lines(result["gpus"])
+    detail += " after evicting idle instances." if settings["lru_evict"] else ". Enable LRU eviction or free memory."
+    raise HTTPException(status_code=507, detail=detail)
 
 
 async def _evict_for_limit(server_id: str, settings: dict[str, Any]) -> list[str]:
@@ -519,8 +973,9 @@ async def _evict_for_limit(server_id: str, settings: dict[str, Any]) -> list[str
         return []
     busy = inflight.busy_instances()
     evicted = []
-    for item in lru_order([r for r in running if r.id not in busy and not is_swapping(r.id)])[:over]:
-        await stop_runtime(item.id, user=False)
+    victims = [r for r in running if r.id not in busy and not is_swapping(r.id) and not _skip_vram_evict(r)]
+    for item in lru_order(victims)[:over]:
+        await stop_runtime(item.id, user=False, persist=True)
         evicted.append(item.id)
     return evicted
 
@@ -562,7 +1017,7 @@ async def switch_model(
             if runtime.status == "running" and _model_matches(runtime, model) and (ctx_size is None or int(runtime.context) == int(ctx_size)):
                 touch(runtime.id)
                 return {"ok": True, "swapped": False, "server": runtime.public(), "model": model["name"]}
-    sid = pick_instance(server_id)
+    sid = pick_instance(server_id, model)
     started = time.monotonic()
     async with lock_for(sid):
         runtime = get_runtime(sid)
@@ -579,12 +1034,14 @@ async def switch_model(
         label = payload.get("name") or sid
         event_base = {"server_id": sid, "server": label, "model": model["name"], "previous_model": previous, "ctx_size": ctx, "reason": reason, "client": client}
         try:
-            memory = _check_memory(sid, model, ctx, settings)
+            memory = _check_memory(sid, model, ctx, settings, payload)
         except HTTPException as exc:
             record_event("swap_failed", **event_base, error=str(exc.detail))
             fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
             append_log("WARN", "switching", label, f"swap to {model['name']} refused: {exc.detail}")
             raise
+        if memory.get("warning"):
+            append_log("WARN", "switching", label, str(memory["warning"]))
         record_event("swap_start", **event_base)
         fire_webhooks("swap_start", event_base)
         append_log("INFO", "switching", label, f"dynamic swap: {previous or 'idle'} → {model['name']} (ctx {ctx}, {reason}{', client ' + client if client else ''})")
@@ -596,22 +1053,29 @@ async def switch_model(
         except Exception:  # noqa: BLE001
             pass
         for victim in memory["evict"]:
-            await stop_runtime(victim, user=False)
+            await stop_runtime(victim, user=False, persist=True)
             evicted.append(victim)
             append_log("INFO", "switching", victim, "evicted (least recently used) to free memory for a model swap")
         evicted += await _evict_for_limit(sid, settings)
         detected, enabled = _capabilities_for_model(model["path"])
+        saved_enabled = payload.get("enabled_capabilities") if isinstance(payload.get("enabled_capabilities"), dict) else {}
+        if saved_enabled:
+            enabled = dict(enabled)
+            for key, value in saved_enabled.items():
+                if key in enabled:
+                    enabled[key] = bool(value)
         payload.update(
             model=model["path"],
             model_name=model["name"],
             context=ctx,
             detected_capabilities=detected,
             enabled_capabilities=enabled,
-            mmproj="auto",
+            mmproj=payload.get("mmproj") or "auto",
         )
         if gpu_layers is not None:
             payload["layers"] = int(gpu_layers)
         body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+        before_vram = gpu_used_bytes()
         try:
             if runtime and runtime.status in {"running", "loading"}:
                 await stop_runtime(sid, user=False)
@@ -622,17 +1086,49 @@ async def switch_model(
             runtime = get_runtime(sid)
             if not runtime or runtime.status != "running":
                 raise HTTPException(status_code=502, detail=(runtime.error if runtime else "") or "The model did not start.")
+        except HTTPException as exc:
+            if memory.get("try_anyway") and settings["lru_evict"]:
+                append_log("WARN", "switching", label, f"load failed after the memory warning ({exc.detail}); evicting idle instances and trying again")
+                busy_ids = set()
+                try:
+                    from backend import inflight
+
+                    busy_ids = inflight.busy_instances()
+                except Exception:  # noqa: BLE001
+                    busy_ids = set()
+                victims = [
+                    item for item in running_servers()
+                    if item.id != sid and item.id not in busy_ids and item.status == "running" and not is_swapping(item.id)
+                    and not _skip_vram_evict(item)
+                ]
+                for item in lru_order(victims):
+                    await stop_runtime(item.id, user=False, persist=True)
+                    evicted.append(item.id)
+                try:
+                    await start_server(sid, body)
+                    task = _TASKS.get(sid)
+                    if task is not None:
+                        await asyncio.wait_for(asyncio.shield(task), timeout=settings["timeout_seconds"])
+                    runtime = get_runtime(sid)
+                    if not runtime or runtime.status != "running":
+                        raise HTTPException(status_code=502, detail=(runtime.error if runtime else "") or "The model did not start.")
+                except HTTPException as retry_exc:
+                    record_event("swap_failed", **event_base, error=str(retry_exc.detail))
+                    fire_webhooks("swap_failed", {**event_base, "error": str(retry_exc.detail)})
+                    append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {retry_exc.detail}")
+                    raise
+            else:
+                record_event("swap_failed", **event_base, error=str(exc.detail))
+                fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
+                append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {exc.detail}")
+                raise
         except asyncio.TimeoutError:
             error = f"Model load timed out after {settings['timeout_seconds']} s."
             record_event("swap_failed", **event_base, error=error)
             fire_webhooks("swap_failed", {**event_base, "error": error})
             append_log("ERROR", "switching", label, error)
             raise HTTPException(status_code=504, detail=error) from None
-        except HTTPException as exc:
-            record_event("swap_failed", **event_base, error=str(exc.detail))
-            fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
-            append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {exc.detail}")
-            raise
+        record_measured_vram(sid, model, ctx, payload, before_vram, gpu_used_bytes())
         _sync_card(sid, model, ctx)
         touch(sid)
         took = round(time.monotonic() - started, 2)

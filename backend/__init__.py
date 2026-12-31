@@ -1,3 +1,5 @@
 """Anvil-LLM — local inference control panel."""
 
-__version__ = "1.9.5"
+# Released builds use 2.0. Beta builds use a letter suffix such as 2.0.1e.
+# Also update the HTML fallbacks listed in CHANGELOG.md under "Version".
+__version__ = "2.0"

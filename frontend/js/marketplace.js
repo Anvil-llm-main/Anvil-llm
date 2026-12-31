@@ -1029,11 +1029,12 @@ function upsertDownload(job) {
 }
 
 function activeDownloads() {
-  return marketState.downloads.filter((item) => item.status === "downloading" || item.status === "finalising");
+  return marketState.downloads.filter((item) => item.status === "downloading" || item.status === "finalising" || item.status === "paused");
 }
 
 function downloadStatsText(job) {
   const total = job.total_bytes ? formatBytes(job.total_bytes) : "unknown size";
+  if (job.status === "paused") return `Paused · ${formatBytes(job.downloaded_bytes)} / ${job.total_bytes ? formatBytes(job.total_bytes) : "size unknown"}`;
   if (job.status === "finalising") return `${job.message || "Finishing… (verifying and moving into place)"} · ${total}`; // v1.5.9a
   const speed = job.status === "downloading" ? ` · ${formatSpeed(job.avg_bps || job.speed_bps)}${formatEta(job.eta_seconds)}` : "";
   const conns = job.status === "downloading" && Number(job.connections) > 1 ? ` · ${job.connections} connections` : "";
@@ -1053,6 +1054,14 @@ function buildDownloadRow(job) {
   stats.className = "market-download-stats";
   const radarSlot = document.createElement("span");
   radarSlot.className = "market-download-radar";
+  const pause = document.createElement("button");
+  pause.type = "button";
+  pause.className = "btn btn-ghost btn-compact market-download-pause";
+  pause.textContent = "Pause";
+  pause.addEventListener("click", (event) => {
+    event.preventDefault();
+    toggleDownloadPause(row.dataset.jobId, pause);
+  });
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "btn btn-ghost btn-compact market-download-cancel";
@@ -1067,7 +1076,7 @@ function buildDownloadRow(job) {
       cancel.textContent = "Cancel";
     });
   });
-  meta.append(title, stats, radarSlot, cancel);
+  meta.append(title, stats, radarSlot, pause, cancel);
   const track = document.createElement("div");
   track.className = "progress-track";
   const bar = document.createElement("div");
@@ -1102,10 +1111,16 @@ function updateDownloadRow(row, job) {
     track.setAttribute("aria-valuemax", "100");
     track.setAttribute("aria-valuenow", String(Math.round(percent)));
   }
+  const pauseBtn = row.querySelector(".market-download-pause");
+  if (pauseBtn) {
+    const paused = job.status === "paused";
+    pauseBtn.hidden = !paused && job.status !== "downloading" && job.status !== "starting";
+    pauseBtn.textContent = paused ? "Resume" : "Pause";
+  }
   const hint = row.querySelector(".market-download-error");
   if (hint) {
-    hint.hidden = !job.error;
-    hint.textContent = job.error || "";
+    hint.hidden = !job.error && job.status !== "paused" && !job.message;
+    hint.textContent = job.error || (job.status === "paused" ? "Paused" : (job.message || ""));
   }
 }
 
@@ -1131,6 +1146,19 @@ function renderDownloads() {
     updateDownloadRow(row, job);
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
+}
+
+async function toggleDownloadPause(id, button) {
+  const job = marketState.downloads.find((item) => item.id === id);
+  const resume = job?.status === "paused";
+  try {
+    const result = await api(`/api/marketplace/downloads/${encodeURIComponent(id)}/${resume ? "resume" : "pause"}`, { method: "POST" });
+    if (result?.download) upsertDownload(result.download);
+    renderDownloads();
+    emitDownloadsChange();
+  } catch (error) {
+    hooks.showToast?.(error.message || "Could not change that download.", "error");
+  }
 }
 
 async function cancelDownload(id) {

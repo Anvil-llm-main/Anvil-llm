@@ -361,7 +361,8 @@ class PluginContext:
     # -------------------------------------------------------------- models
     async def chat(self, messages: list[dict] | None = None, model: str = "default", max_tokens: int | None = 512,
                    temperature: float | None = 0.7, stream: bool = False, tools: list | None = None,
-                   response_format: dict | None = None, second_slot: bool = False, **kwargs: Any):
+                   response_format: dict | None = None, second_slot: bool = False,
+                   time_context: bool | None = None, timezone: str | None = None, **kwargs: Any):
         self._need("chat")
         unknown = set(kwargs) - _CHAT_EXTRA
         if unknown:
@@ -380,6 +381,10 @@ class PluginContext:
         body.update({k: v for k, v in kwargs.items() if v is not None})
         if second_slot:
             body["_anvil_second_slot"] = True
+        if time_context is not None:
+            body["anvil_time_context"] = bool(time_context)
+        if timezone:
+            body["anvil_timezone"] = str(timezone)
         return await bridge.chat(self.id, body)
 
     async def second_slot(self, model: str = "default") -> dict:

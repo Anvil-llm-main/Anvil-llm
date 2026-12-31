@@ -1,6 +1,6 @@
 # Plugin tool API (v1.6.2m)
 
-`plugin_spec.md` is not in this repository. This note is the core contract the
+The wider plugin notes are in `docs/plugin_spec.md`. This note is the core contract the
 `programmatic_tools` plugin needs. It extends plugin spec section 5.7.
 
 ## `await ctx.tools()`
@@ -46,6 +46,8 @@ Both emit `tools_changed` with that name in `changed`.
 ## `await ctx.chat(..., second_slot=False)`
 
 Needs `chat`. `second_slot=True` asks Anvil to run this chat on the reserved second slot of the answering llama.cpp server. If that server has no working second slot (feature off, another engine, or a build without the flags), the chat runs as a normal chat and does not raise. A prompt that leaves no room in the second slot fails with error type `second_slot_prompt_too_large`. If another plugin is already using the second slot, this call waits.
+
+`time_context=False` skips the current-local-time line for this call. `timezone="Area/City"` sets the IANA zone used for that line. The same controls on `/v1/chat/completions` and the dashboard chat route are the request fields `anvil_time_context` and `anvil_timezone`. If the messages already contain a `Current local time:` line, Anvil does not add another.
 
 ## `await ctx.second_slot(model="default")`
 

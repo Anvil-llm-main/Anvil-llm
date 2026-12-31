@@ -96,15 +96,56 @@ def _remote_instances() -> list:
 WILDCARD_MODELS = frozenset({"default", "auto"})  # v1.6.2f
 
 
+def _chat_capable(runtime) -> bool:
+    """Chat default must not land on embedding, rerank, image, or TTS servers."""
+    if str(getattr(runtime, "kind", "llama") or "llama") == "diffusion":
+        return False
+    flags = str(getattr(runtime, "extra_flags", "") or "").lower()
+    if any(flag in flags for flag in ("--embedding", "--embeddings", "--rerank", "--reranking")):
+        return False
+    try:
+        from backend.runner.llama import embedding_mode, runtime_capabilities
+
+        if embedding_mode(runtime):
+            return False
+        caps = {str(item) for item in runtime_capabilities(runtime)}
+    except Exception:  # noqa: BLE001
+        caps = {str(item) for item in (getattr(runtime, "detected_capabilities", None) or [])}
+    blocked = {"Embedding", "Rerank", "Image", "TTS", "Speech"}
+    if caps and "Chat" not in caps and caps & blocked:
+        return False
+    enabled = getattr(runtime, "enabled_capabilities", None) or {}
+    if enabled.get("Chat") is False and "Chat" in caps:
+        return False
+    return True
+
+
+def _saved_order(items: list) -> list:
+    try:
+        from backend import servers_store
+
+        order = {row["id"]: int(row.get("position") or 0) for row in servers_store.list_configs()}
+    except Exception:  # noqa: BLE001
+        order = {}
+    return sorted(items, key=lambda item: (order.get(getattr(item, "id", ""), 10**6), str(getattr(item, "id", ""))))
+
+
 def resolve_runtime(model: str | None = None):
     """Local instances first; then OpenAI endpoints hosted on cluster workers."""
     active = _active_instances()
     needle = str(model or "").strip()
     # v1.6.2f: "default" / "auto" mean "whatever is loaded", like an empty model name.
+    wildcard = (not needle) or needle.lower() in WILDCARD_MODELS
     if needle.lower() in WILDCARD_MODELS:
         needle = ""
-    if active and not needle:
-        return active[0]
+    if wildcard:
+        chat = [item for item in _saved_order(active) if item.status == "running" and _chat_capable(item)]
+        if chat:
+            return chat[0]
+        remote_chat = [item for item in _remote_instances() if getattr(item, "status", "running") == "running" and _chat_capable(item)]
+        if remote_chat:
+            return remote_chat[0]
+        raise HTTPException(status_code=503, detail="No chat model is running")
     for item in active:
         if needle in _model_ids(item):
             return item
@@ -264,6 +305,9 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     try:
         from backend.second_slot import prepare_request
 
@@ -462,6 +506,24 @@ def list_unified_models() -> dict:
     return {"object": "list", "data": data}
 
 
+def list_chat_models() -> dict:
+    """Dashboard Chat picker: running chat servers only. /v1/models stays the full list."""
+    payload = list_unified_models()
+    known: dict[str, Any] = {}
+    for item in list(_active_instances()) + list(_remote_instances()):
+        known[str(getattr(item, "id", "") or "")] = item
+        entry_id = str(_model_entry(item).get("id") or "")
+        if entry_id:
+            known.setdefault(entry_id, item)
+    data = []
+    for entry in payload.get("data") or []:
+        runtime = known.get(str(entry.get("instance_id") or "")) or known.get(str(entry.get("id") or ""))
+        if runtime is not None and not _chat_capable(runtime):
+            continue
+        data.append(entry)
+    return {"object": "list", "data": data}
+
+
 def _remote(request: Request) -> str:
     return request.client.host if request.client else ""
 
@@ -521,6 +583,9 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     inflight.attach(req, runtime)
     try:
         if kind == "chat":
@@ -826,8 +891,13 @@ async def unified_embeddings(request: Request):
     if switching.needs_swap(body.get("model"), overrides):
         await switching.switch_model(str(body.get("model")), server_id=overrides["server_id"], ctx_size=overrides["ctx_size"], reason="/v1/embeddings", client=overrides["client"])
     req = inflight.begin("/v1/embeddings", model=str(body.get("model") or ""), client=overrides["client"], source=overrides["source"])
+    data: dict[str, Any] = {}
     try:
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="The client disconnected.")
         data = await create_embeddings(body)
+        usage = data.get("usage") if isinstance(data, dict) else {}
+        inflight.set_tokens(req, int((usage or {}).get("prompt_tokens") or (usage or {}).get("total_tokens") or 0))
     finally:
         inflight.finish(req)
     append_log("INFO", "v1-router", "embeddings", f"Routed /v1/embeddings ({len(data.get('data') or [])} input(s))")
@@ -981,7 +1051,7 @@ dashboard_chat_router = APIRouter(tags=["dashboard-chat"])
 def dashboard_chat_models() -> dict:
     token = _dashboard_chat.set(True)
     try:
-        return list_unified_models()
+        return list_chat_models()
     finally:
         _dashboard_chat.reset(token)
 

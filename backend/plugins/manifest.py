@@ -167,6 +167,13 @@ def validate(data: Any, *, folder_name: str | None = None) -> dict:
         panel_label = " ".join(ui["panel_label"].split())[:PANEL_LABEL_MAX].strip()
         if panel_label:
             clean_ui["panel_label"] = panel_label
+    # v2.0: ui.page_label names the plugin's top-bar tab (default: the plugin name).
+    if ui.get("page_label") is not None:
+        if not isinstance(ui["page_label"], str):
+            raise ManifestError("ui.page_label must be text")
+        page_label = " ".join(ui["page_label"].split())[:PANEL_LABEL_MAX].strip()
+        if page_label:
+            clean_ui["page_label"] = page_label
     out = {
         "id": pid,
         "name": str(data["name"])[:80],
