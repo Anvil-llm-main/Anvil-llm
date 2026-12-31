@@ -47,7 +47,35 @@ function normalizeMessage(raw) {
     stopped: Boolean(raw.stopped),
     shortened: Boolean(raw.shortened),
     overflow: Boolean(raw.overflow),
+    images: normalizeImages(raw.images),
   };
+}
+
+function normalizeImages(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  raw.forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const proxy = String(item.proxy_url || "");
+    const source = String(item.source_url || "");
+    if (!proxy.startsWith("/") || proxy.startsWith("//")) return;
+    out.push({
+      title: typeof item.title === "string" ? item.title : "",
+      proxy_url: proxy,
+      source_url: /^https?:\/\//i.test(source) ? source : "",
+    });
+  });
+  return out;
+}
+
+function imagesFromMetadata(payload) {
+  const meta = payload?.anvil_metadata;
+  if (!meta || typeof meta !== "object") return [];
+  const images = [];
+  Object.values(meta).forEach((entry) => {
+    if (entry && Array.isArray(entry.images)) images.push(...entry.images);
+  });
+  return normalizeImages(images);
 }
 
 function normalizeConversation(raw) {
@@ -108,6 +136,7 @@ function saveStore() {
         stopped: Boolean(msg.stopped),
         shortened: Boolean(msg.shortened),
         overflow: Boolean(msg.overflow),
+        images: normalizeImages(msg.images),
       })),
     })),
   };
@@ -302,6 +331,9 @@ function paintMessage(el, msg) {
   if (msg.role === "assistant") body.innerHTML = renderMarkdown(msg.content || "");
   else body.textContent = msg.content || "";
   el.append(body);
+  if (msg.role === "assistant" && Array.isArray(msg.images) && msg.images.length) {
+    el.append(paintImageGallery(msg.images));
+  }
   if (msg.error) {
     const err = document.createElement("p");
     err.className = "chat-error";
@@ -497,7 +529,36 @@ function statsFrom(payload, startedAt, pieces) {
   return { tps, prompt, completion, promptKnown, completionKnown: completionKnown || pieces > 0 };
 }
 
+function paintImageGallery(images) {
+  const gallery = document.createElement("div");
+  gallery.className = "chat-image-gallery";
+  images.forEach((item) => {
+    const link = document.createElement("a");
+    link.href = item.source_url || item.proxy_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const img = document.createElement("img");
+    img.src = item.proxy_url;
+    img.loading = "lazy";
+    img.alt = item.title || "";
+    img.addEventListener("error", () => {
+      const fallback = document.createElement("a");
+      fallback.className = "chat-image-missing";
+      fallback.href = item.source_url || item.proxy_url;
+      fallback.target = "_blank";
+      fallback.rel = "noopener noreferrer";
+      fallback.textContent = "image unavailable";
+      link.replaceWith(fallback);
+    });
+    link.append(img);
+    gallery.append(link);
+  });
+  return gallery;
+}
+
 function takeDelta(payload, msg) {
+  const images = imagesFromMetadata(payload);
+  if (images.length) msg.images = images;
   const choice = (payload?.choices || [])[0] || {};
   const delta = choice.delta && typeof choice.delta === "object" ? choice.delta : {};
   const message = choice.message && typeof choice.message === "object" ? choice.message : {};
@@ -702,7 +763,7 @@ async function sendMessage() {
       const failed = [...convo.messages].reverse().find((item) => item.role === "user" && item !== reply);
       if (failed && (reply.error || "").includes("This chat needs")) failed.overflow = true;
     }
-    if (!reply.content && !reply.reasoning && !reply.error) reply.error = "The model returned an empty reply.";
+    if (!reply.content && !reply.reasoning && !reply.error && !(reply.images || []).length) reply.error = "The model returned an empty reply.";
   } catch (error) {
     if (error?.name === "AbortError") {
       reply.stopped = true;
