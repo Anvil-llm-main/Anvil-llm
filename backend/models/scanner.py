@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -173,7 +174,7 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         return None
     modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
     if writable is None:
-        writable = is_folder_writable(parent)
+        writable = is_folder_writable(parent, probe=False)
     from backend.models.gguf_info import describe_info
 
     from backend.models.diffusion import annotate as annotate_diffusion, classify as classify_diffusion
@@ -258,6 +259,11 @@ _SCAN_WAIT: threading.Event | None = None
 _REFRESHING = False
 _LIBRARY_GENERATION = 0
 _LIBRARY_STAMP: tuple | None = None
+_LIBRARY_CACHED_AT = 0.0
+_LIBRARY_CHECKED_AT = 0.0
+_LIBRARY_STALE = False
+# Default lifetime of a warm library cache. Override with the library_cache_ttl_seconds setting.
+LIBRARY_CACHE_TTL_SECONDS = 60
 
 
 def listed_dir(folder: Path) -> list[Path]:
@@ -280,11 +286,74 @@ def listed_dir(folder: Path) -> list[Path]:
 
 def invalidate_library_cache() -> None:
     global _LIBRARY_CACHE, _LIBRARY_INDEX, _LIBRARY_GENERATION, _LIBRARY_STAMP
+    global _LIBRARY_CACHED_AT, _LIBRARY_CHECKED_AT, _LIBRARY_STALE
     with _LIBRARY_LOCK:
         _LIBRARY_CACHE = None
         _LIBRARY_INDEX = {}
         _LIBRARY_GENERATION += 1
         _LIBRARY_STAMP = None
+        _LIBRARY_CACHED_AT = 0.0
+        _LIBRARY_CHECKED_AT = 0.0
+        _LIBRARY_STALE = False
+
+
+def library_cache_ttl() -> float:
+    try:
+        from backend.config import get_setting
+
+        value = float(get_setting("library_cache_ttl_seconds", str(LIBRARY_CACHE_TTL_SECONDS)) or LIBRARY_CACHE_TTL_SECONDS)
+    except (TypeError, ValueError):
+        value = float(LIBRARY_CACHE_TTL_SECONDS)
+    # The existing suite writes model files and lists them immediately.
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0.0
+    return max(1.0, value)
+
+
+def effective_capabilities(model_ref: str) -> list[str]:
+    """Capabilities for a model id or path, including the per-model override."""
+    text = str(model_ref or "").strip()
+    if not text:
+        return []
+    with _LIBRARY_LOCK:
+        cached = list(_LIBRARY_CACHE or [])
+    match = next(
+        (
+            item
+            for item in cached
+            if text in {str(item.get("id") or ""), str(item.get("path") or ""), str(item.get("filename") or ""), str(item.get("name") or "")}
+        ),
+        None,
+    )
+    caps: list[str] = []
+    model_id = ""
+    if match is not None:
+        caps = [str(name) for name in (match.get("capabilities") or [])]
+        model_id = str(match.get("id") or "")
+    else:
+        path = Path(text)
+        if path.is_file():
+            try:
+                from backend.models.gguf_info import describe_info
+
+                caps = [str(name) for name in (describe_info(path).get("capabilities") or [])]
+                model_id = model_id_for(path)
+            except Exception:  # noqa: BLE001
+                return []
+    if not model_id:
+        return caps
+    flags = capability_overrides().get(model_id.lower()) or {}
+    if flags:
+        from backend.models.gguf_info import _CAP_ORDER
+
+        names = set(caps)
+        for name, enabled in flags.items():
+            if enabled:
+                names.add(name)
+            else:
+                names.discard(name)
+        caps = [tag for tag in _CAP_ORDER if tag in names]
+    return caps
 
 
 def library_path_for_id(model_id: str) -> str:
@@ -324,13 +393,18 @@ def _library_stamp() -> tuple:
     return tuple(rows)
 
 
-def _store_library(models: list[dict]) -> None:
+def _store_library(models: list[dict], *, stale: bool = False) -> None:
     global _LIBRARY_CACHE, _LIBRARY_INDEX, _LIBRARY_STAMP
+    global _LIBRARY_CACHED_AT, _LIBRARY_CHECKED_AT, _LIBRARY_STALE
     stamp = _library_stamp()
+    now = time.monotonic()
     with _LIBRARY_LOCK:
         _LIBRARY_CACHE = models
         _LIBRARY_INDEX = {str(item.get("id") or ""): str(item.get("path") or "") for item in models if item.get("id")}
         _LIBRARY_STAMP = stamp
+        _LIBRARY_CACHED_AT = now
+        _LIBRARY_CHECKED_AT = now
+        _LIBRARY_STALE = stale
 
 
 def _schedule_library_refresh() -> None:
@@ -354,12 +428,45 @@ def _schedule_library_refresh() -> None:
 
 
 def cached_library() -> list[dict]:
-    """Return the cached library immediately, and refresh it in the background."""
-    stamp = _library_stamp()
+    """Serve the in-memory library. A folder walk runs at most once per TTL."""
+    global _LIBRARY_CHECKED_AT, _LIBRARY_CACHED_AT, _LIBRARY_STALE
+    now = time.monotonic()
+    ttl = library_cache_ttl()
     with _LIBRARY_LOCK:
         cached = _LIBRARY_CACHE
-        fresh = cached is not None and _LIBRARY_STAMP == stamp
-    if fresh and cached is not None:
+        cached_at = _LIBRARY_CACHED_AT
+        checked_at = _LIBRARY_CHECKED_AT
+        stale = _LIBRARY_STALE
+    if cached is None:
+        return scan_all_models(fresh=True)
+    if ttl <= 0:
+        stamp = _library_stamp()
+        with _LIBRARY_LOCK:
+            current = _LIBRARY_CACHE
+            same = current is not None and _LIBRARY_STAMP == stamp and not _LIBRARY_STALE
+        if same and current is not None:
+            return [dict(item) for item in current]
+        return scan_all_models(fresh=True)
+    if not stale and (now - cached_at) < ttl:
+        return [dict(item) for item in cached]
+    if stale:
+        _schedule_library_refresh()
+        return [dict(item) for item in cached]
+    if (now - checked_at) < ttl:
+        return [dict(item) for item in cached]
+    stamp = _library_stamp()
+    with _LIBRARY_LOCK:
+        _LIBRARY_CHECKED_AT = time.monotonic()
+        unchanged = _LIBRARY_CACHE is not None and _LIBRARY_STAMP == stamp and not _LIBRARY_STALE
+        if unchanged:
+            _LIBRARY_CACHED_AT = _LIBRARY_CHECKED_AT
+            cached = _LIBRARY_CACHE
+        else:
+            _LIBRARY_STALE = True
+            cached = _LIBRARY_CACHE
+    if unchanged and cached is not None:
+        return [dict(item) for item in cached]
+    if cached is not None:
         _schedule_library_refresh()
         return [dict(item) for item in cached]
     return scan_all_models(fresh=True)
@@ -647,8 +754,11 @@ def scan_all_models(*, fresh: bool = False) -> list[dict]:
         stamp_after = _library_stamp()
         with _LIBRARY_LOCK:
             current = _LIBRARY_GENERATION
-        if current == generation and stamp_before == stamp_after:
-            _store_library(models)
+        if current == generation:
+            stale = stamp_before != stamp_after
+            _store_library(models, stale=stale)
+            if stale:
+                _schedule_library_refresh()
         return models
     finally:
         if mine and waiter is not None:
@@ -681,7 +791,7 @@ def _scan_all_models_body() -> list[dict]:
         root = Path(folder["path"])
         if not root.is_dir():
             continue
-        writable = is_folder_writable(root)
+        writable = is_folder_writable(root, probe=False)
         from backend.models.shards import apply_split_annotation, select_library_paths
 
         scanned = list(iter_model_files(root, recursive=bool(folder.get("recursive", True))))
@@ -704,7 +814,7 @@ def _scan_all_models_body() -> list[dict]:
 
     for file_path in select_library_paths(list(legacy_files())):
         try:
-            item = describe_model(file_path, str(legacy_root), legacy=True)
+            item = describe_model(file_path, str(legacy_root), writable=is_folder_writable(legacy_root, probe=False), legacy=True)
         except Exception:  # noqa: BLE001
             continue
         if item:

@@ -4,11 +4,15 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1g. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1h. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1h beta fixes
+
+- **Library cache:** a finished scan is kept even if a folder timestamp changes during the scan. Scans no longer write probe files. Warm library, image-model, and diffusion-component requests are served from memory for the `library_cache_ttl_seconds` setting (default 60). A folder check runs at most once per TTL, and a stale cache refreshes once in the background. Server capability lists use the same Code detection and the per-model Code override as the library.
 
 ### 2.0.1g beta fixes
 

@@ -436,7 +436,19 @@ def list_logs() -> list[dict[str, Any]]:
 
 def list_runtimes() -> list[dict[str, Any]]:
     with _LOCK:
-        return [item.public() for item in _RUNTIMES.values()]
+        rows = [item.public() for item in _RUNTIMES.values()]
+    try:
+        from backend.models.scanner import effective_capabilities
+    except Exception:  # noqa: BLE001
+        return rows
+    for row in rows:
+        try:
+            caps = effective_capabilities(str(row.get("model") or ""))
+        except Exception:  # noqa: BLE001
+            continue
+        if caps:
+            row["detected_capabilities"] = caps
+    return rows
 
 
 def get_runtime(server_id: str) -> ServerRuntime | None:
@@ -1657,6 +1669,12 @@ def _capabilities_for_model(path: str) -> tuple[list[str], dict[str, bool]]:
         if candidate.is_file():
             info = describe_info(candidate)
             caps = list(info.get("capabilities") or [])
+            try:
+                from backend.models.scanner import effective_capabilities
+
+                caps = effective_capabilities(str(candidate)) or caps
+            except Exception:  # noqa: BLE001
+                pass
             return caps, normalize_enabled_capabilities(caps)
     except Exception:
         pass

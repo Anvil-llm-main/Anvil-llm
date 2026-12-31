@@ -1017,7 +1017,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1g";
+    const label = data?.version ? `v${data.version}` : "v2.0.1h";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1468,7 +1468,10 @@ function modelRecordFor(server) {
 function capabilitiesForServer(server) {
   // The Thinking icon only appears for models whose metadata advertises Thinking; its state
   // follows the drawer's Thinking / Reasoning checkbox (see enabledCapabilitiesFor).
-  return capabilityList(modelRecordFor(server));
+  const model = modelRecordFor(server);
+  if (model) return capabilityList(model);
+  const runtime = server?.id ? runtimeFor(server.id) : null;
+  return capabilityList({ capabilities: runtime?.detected_capabilities || server?.detectedCapabilities || [] });
 }
 
 function modelSupportsThinking(server) {
