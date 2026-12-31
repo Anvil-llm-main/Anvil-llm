@@ -4,11 +4,15 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1d. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1e. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1e beta fixes
+
+- **Chat time:** `POST /api/servers/{server_id}/v1/chat/completions` adds the same current local time line as `/v1/chat/completions`. The global switch, `anvil_time_context`, `anvil_timezone`, and an existing `Current local time:` line are honoured, and the line is added only on chat-capable servers.
 
 ### 2.0.1d beta fixes
 

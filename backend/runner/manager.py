@@ -1903,6 +1903,9 @@ async def proxy_chat(server_id: str, request: Request):
             from backend.runner.router import _direct_reply_response
 
             return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     try:
         from backend.second_slot import pin_main
 
