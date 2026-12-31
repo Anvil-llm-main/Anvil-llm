@@ -6092,7 +6092,7 @@ function renderInstances() {
         actions.append(makeDeleteServerButton(server));
       }
     }
-    row.append(identity, modelCol, iconCol, badgeCol, testCol, statusCol, actions);
+    row.append(handle, identity, modelCol, iconCol, badgeCol, testCol, statusCol, actions);
 
     const block = document.createElement("div");
     block.className = "instance-block";
@@ -6122,7 +6122,6 @@ function renderInstances() {
       handle.disabled = true;
       handle.draggable = false;
     }
-    block.append(handle);
     block.append(body);
     body.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
