@@ -1093,6 +1093,7 @@ async def plugin_inference_route(plugin_id: str, path: str, request: Request):
     if handler is None:
         raise HTTPException(status_code=404, detail="That plugin route is not available.")
     owner = request_user(request)
+    request.state.owner_scope = owner
     offered = {
         "owner_scope": owner,
         "query": dict(request.query_params),

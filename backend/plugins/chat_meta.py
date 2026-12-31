@@ -7,6 +7,7 @@ import contextvars
 import inspect
 import json
 import logging
+import uuid
 from typing import Any
 
 log = logging.getLogger("anvil.plugins")
@@ -24,6 +25,8 @@ class ChatRequestState:
         self.metadata: dict[str, Any] = {}
         self.conversation_id: str | None = None
         self.conversation_key = ""
+        self.request_id = ""
+        self.owner_scope = ""
         self.tools: list[Any] = []
         self.usage: dict[str, Any] | None = None
         self.stream = False
@@ -43,7 +46,14 @@ def begin_chat_request(request: Any, body: dict[str, Any] | None, *, stream: boo
     body = body if isinstance(body, dict) else {}
     state = ChatRequestState()
     state.conversation_id = conversation_id_from(getattr(request, "headers", None), body)
-    state.conversation_key = session_key(headers=getattr(request, "headers", None), body=body, user=request_user(request))
+    state.owner_scope = request_user(request)
+    state.conversation_key = session_key(headers=getattr(request, "headers", None), body=body, user=state.owner_scope)
+    state.request_id = uuid.uuid4().hex
+    try:
+        request.state.anvil_chat = state
+        request.state.owner_scope = state.owner_scope
+    except Exception:  # noqa: BLE001
+        pass
     tools = body.get("tools")
     state.tools = list(tools) if isinstance(tools, list) else []
     state.stream = bool(stream)
@@ -118,6 +128,8 @@ async def apply_after_chat(runtime: Any = None) -> None:
     payload = {
         "conversation_id": state.conversation_id,
         "conversation_key": state.conversation_key,
+        "request_id": state.request_id,
+        "owner_scope": state.owner_scope,
         "model": state.model,
         "server_id": state.server_id,
         "context": state.context,

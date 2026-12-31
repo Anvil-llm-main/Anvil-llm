@@ -70,7 +70,7 @@ async def per_chat_context(runtime: Any) -> tuple[int, int]:
     if slots < 1:
         slots = 1
     if getattr(runtime, "emulated", False) or getattr(runtime, "status", "") != "running":
-        return configured, slots
+        return (configured // slots if configured else 0), slots
     cache_key = (str(getattr(runtime, "id", "")), f"{getattr(runtime, 'port', '')}:{getattr(runtime, 'model', '')}:{configured}:{slots}")
     cached = _props_cache.get(cache_key)
     if cached:
@@ -117,7 +117,7 @@ async def per_chat_context(runtime: Any) -> tuple[int, int]:
                 return per // main, main
     except Exception:  # noqa: BLE001
         pass
-    return configured, slots
+    return (configured // slots if configured else 0), slots
 
 
 def take_direct_reply() -> str | None:
@@ -334,6 +334,8 @@ async def apply_before_chat(messages: list | None, runtime: Any = None) -> list:
                 if chat_state is not None:
                     payload["conversation_id"] = chat_state.conversation_id
                     payload["conversation_key"] = chat_state.conversation_key
+                    payload["request_id"] = chat_state.request_id
+                    payload["owner_scope"] = chat_state.owner_scope
                     payload["tools"] = list(chat_state.tools)
                 result = handler(payload)
                 if inspect.isawaitable(result):

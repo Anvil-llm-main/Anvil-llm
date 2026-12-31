@@ -13,6 +13,7 @@ def test_response_metadata_json_and_sse():
     state = chat_meta.ChatRequestState()
     token = chat_meta._state.set(state)
     try:
+        chat_meta.set_response_metadata("compactor", {"used": 1})
         chat_meta.set_response_metadata("compactor", {"used": 12, "limit": 100})
 
         async def run():
