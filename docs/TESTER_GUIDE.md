@@ -2,6 +2,12 @@
 
 Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
 
+## v2.0.1e beta fixes
+
+These retests roll up into v2.0. The beta build shows 2.0.1e.
+
+1. **Per-server chat time.** Start a chat server and send `POST /api/servers/{id}/v1/chat/completions` with a question about the current time. Expected: the model can answer with the local time. The same request with `anvil_time_context: false` skips the line. An embedding server is unchanged.
+
 ## v2.0.1d beta fixes
 
 These retests roll up into v2.0. The beta build shows 2.0.1d.
