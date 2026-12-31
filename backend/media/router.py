@@ -87,14 +87,14 @@ def _component_key(flag: str) -> str:
 def image_models_payload() -> dict[str, Any]:
     from backend.engines import registry
     from backend.models.diffusion_components import CATALOGUE
-    from backend.models.scanner import scan_all_models
+    from backend.models.scanner import cached_library
     from backend.runner.manager import diffusion_servers
 
     from backend.models.diffusion import VIDEO_NOTE, generation_defaults, image_fallback, is_video_model
 
     cfg = registry.get_config("image")
     current = cfg.get("model") or ""
-    library = scan_all_models()
+    library = cached_library()
     models = []
     for item in library:
         if item.get("kind") != "diffusion" or item.get("diffusion_role") != "model":

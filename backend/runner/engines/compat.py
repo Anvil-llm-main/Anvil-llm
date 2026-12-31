@@ -34,7 +34,9 @@ def _is_qengine_checkpoint(path: Path) -> bool:
     folder = _follow(folder)
     if not folder.is_dir():
         return False
-    names = {p.name.lower() for p in folder.iterdir()} if folder.is_dir() else set()
+    from backend.models.scanner import listed_dir
+
+    names = {p.name.lower() for p in listed_dir(folder)} if folder.is_dir() else set()
     return "base.safetensors" in names and any(n.startswith("layer-") and n.endswith(".safetensors") for n in names)
 
 
@@ -43,7 +45,9 @@ def _looks_like_hf_folder(path: Path) -> bool:
     folder = _follow(folder)
     if not folder.is_dir():
         return False
-    names = {p.name.lower() for p in folder.iterdir()}
+    from backend.models.scanner import listed_dir
+
+    names = {p.name.lower() for p in listed_dir(folder)}
     return "config.json" in names and any(n.endswith(".safetensors") for n in names)
 
 

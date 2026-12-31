@@ -962,6 +962,9 @@ async def _run_single_download(download_id: str) -> None:
                  downloaded_bytes=dest.stat().st_size, completed_at=time.time())
         if job.get("kind") != "lora":
             try:
+                from backend.models.scanner import invalidate_library_cache
+
+                invalidate_library_cache()
                 await asyncio.to_thread(scan_all_models)
             except Exception:
                 pass

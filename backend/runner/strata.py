@@ -810,13 +810,18 @@ def resolve_model_path(model: str) -> Path | None:
             continue
     if "/" not in text and "\\" not in text and not raw.suffix:
         try:
-            from backend.models.scanner import scan_all_models
+            from backend.models.scanner import library_path_for_id, scan_all_models
 
-            for item in scan_all_models():
-                if str(item.get("id") or "") == text:
-                    found = Path(str(item.get("path") or ""))
-                    if found.exists():
-                        return found.resolve()
+            found_path = library_path_for_id(text)
+            if not found_path:
+                for item in scan_all_models():
+                    if str(item.get("id") or "") == text:
+                        found_path = str(item.get("path") or "")
+                        break
+            if found_path:
+                found = Path(found_path)
+                if found.exists():
+                    return found.resolve()
         except Exception:  # noqa: BLE001
             pass
     return None
@@ -832,11 +837,14 @@ def _resolved_model_text(model: str) -> str:
         return str(model)
 
 
-def _model_key(model: str) -> str:
+def _model_key_for(resolved: str) -> str:
     import hashlib
 
-    resolved = _resolved_model_text(model)
     return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:24]
+
+
+def _model_key(model: str) -> str:
+    return _model_key_for(_resolved_model_text(model))
 
 
 def prepared_dir(model: str) -> Path:
@@ -844,11 +852,11 @@ def prepared_dir(model: str) -> Path:
 
 
 def prepared_config(runtime: Any) -> Path | None:
-    folder = prepared_dir(str(getattr(runtime, "model", "") or ""))
-    marker = folder / "run.json"
-    meta = folder / "model.txt"
     model = str(getattr(runtime, "model", "") or "")
     wanted = _resolved_model_text(model)
+    folder = root() / "prepared" / _model_key_for(wanted)
+    marker = folder / "run.json"
+    meta = folder / "model.txt"
     if marker.is_file() and meta.is_file() and meta.read_text(encoding="utf-8").strip() == wanted:
         return marker
     if marker.is_file() and not meta.is_file() and not _config_names_other_model(marker, wanted):
@@ -1608,6 +1616,13 @@ async def _prepare(model: str, settings: dict[str, Any]) -> None:
         if not cfg.get("exe"):
             raise RuntimeError("Strata's run config has no exe path.")
         _PREPARE.update(state="done", stage="Prepared", progress=100, finished_at=time.time())
+        invalidate_prepared_sizes()
+        try:
+            from backend.models.scanner import invalidate_library_cache
+
+            invalidate_library_cache()
+        except Exception:  # noqa: BLE001
+            pass
         (root() / "PREPARE_AGAIN").unlink(missing_ok=True)
         install.log_line(_PREPARE, f"Saved run config from {written}")
     except Exception as exc:  # noqa: BLE001
@@ -1901,8 +1916,57 @@ def list_prepared() -> list[dict[str, Any]]:
     return items
 
 
+_PREPARED_SIZE_CACHE: dict[tuple[str, float], int] = {}
+
+
+def invalidate_prepared_sizes() -> None:
+    _PREPARED_SIZE_CACHE.clear()
+
+
+def _engine_install_dir(path: Path) -> bool:
+    """True for a Strata install directory, which is not part of a model's prepared size."""
+    try:
+        resolved = path.resolve()
+        base = root().resolve()
+    except OSError:
+        return False
+    if not resolved.is_dir():
+        return False
+    versions = base / "versions"
+    return resolved == base or resolved == versions or versions in resolved.parents or resolved in base.parents
+
+
+def _dir_bytes(folder: Path) -> int:
+    total = 0
+    stack = [folder]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 def _prepared_bytes(folder: Path) -> int:
     """Descriptor folder plus every existing file or directory the run config points at."""
+    marker = folder / "run.json"
+    try:
+        stamp = marker.stat().st_mtime
+    except OSError:
+        stamp = 0.0
+    cache_key = (str(marker), stamp)
+    cached = _PREPARED_SIZE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     seen: set[str] = set()
     total = 0
 
@@ -1923,15 +1987,15 @@ def _prepared_bytes(folder: Path) -> int:
                 return
             return
         if resolved.is_dir():
-            for child in resolved.rglob("*"):
-                if child.is_file():
-                    add(child)
+            if _engine_install_dir(resolved):
+                return
+            total += _dir_bytes(resolved)
 
     add(folder)
-    marker = folder / "run.json"
     try:
         cfg = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        _PREPARED_SIZE_CACHE[cache_key] = total
         return total
 
     def walk(value: Any) -> None:
@@ -1951,6 +2015,7 @@ def _prepared_bytes(folder: Path) -> int:
             add(Path(meta.read_text(encoding="utf-8").strip()))
         except OSError:
             pass
+    _PREPARED_SIZE_CACHE[cache_key] = total
     return total
 
 
@@ -1995,6 +2060,7 @@ def delete_prepared(key: str) -> dict[str, Any]:
     if busy:
         raise HTTPException(status_code=409, detail=f"{busy} is using this prepared model. Stop that server first.")
     install.wipe(folder)
+    invalidate_prepared_sizes()
     return {"ok": True, "removed": key}
 
 
@@ -2059,6 +2125,7 @@ def _activate_version(tag: str, staging: Path) -> None:
         previous = current
         write_marker(root() / "PREVIOUS", previous)
     write_marker(root() / "VERSION", tag)
+    invalidate_prepared_sizes()
     if current and current != tag:
         write_marker(root() / "JUST_UPDATED", current)
     keep_current_and_previous(root() / "versions", tag, previous)
@@ -2098,6 +2165,7 @@ def rollback_version() -> str:
         raise RuntimeError("No previous Strata version is kept.")
     _link_binaries(folder)
     write_marker(root() / "VERSION", previous)
+    invalidate_prepared_sizes()
     if current:
         write_marker(root() / "PREVIOUS", current)
     _apply_think_patch(folder)

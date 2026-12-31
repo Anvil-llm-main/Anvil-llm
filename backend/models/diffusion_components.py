@@ -159,9 +159,9 @@ def locate_variant(component: str, item: dict[str, Any], *, library: list[dict[s
 
 def _library_models() -> list[dict[str, Any]]:
     try:
-        from backend.models.scanner import scan_all_models
+        from backend.models.scanner import cached_library
 
-        return scan_all_models()
+        return cached_library()
     except Exception:
         return []
 

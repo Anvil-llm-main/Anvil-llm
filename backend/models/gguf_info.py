@@ -491,9 +491,6 @@ def detect_capabilities(
     if vision:
         tags.add("Vision")
 
-    if _CODE_RE.search(own) or has("qwen2.5-coder", "qwen3-coder", "deepseek-coder"):
-        tags.add("Code")
-
     thinking = bool(_THINK_TEMPLATE_RE.search(template))
     if not thinking:
         thinking = bool(re.search(r"(?:^|[-_\s/])(r1|qwq|thinking|reason|reasoning|reasoner)(?:[-_\s.]|$)", own)) or has(
@@ -505,6 +502,11 @@ def detect_capabilities(
     embedding = bool(_EMBED_RE.search(own)) or arch in _EMBED_ARCHES or _arch_value(meta, "pooling_type") is not None
     if embedding:
         tags.add("Embedding")
+    reranker = bool(re.search(r"rerank", own))
+    speech = bool(re.search(r"(?:^|[-_\s/.])(?:tts|text-to-speech|speech)(?:[-_\s.]|$)", own))
+    # A chat LLM can write code. Embedding, reranker, speech, image and diffusion models cannot.
+    if not embedding and not reranker and not speech:
+        tags.add("Code")
 
     tools = False
     if template:
@@ -563,7 +565,9 @@ def projector_candidates(model_path: Path | str) -> list[Path]:
     model = Path(str(model_path))
     folder = model.parent
     try:
-        entries = sorted(folder.iterdir())
+        from backend.models.scanner import listed_dir
+
+        entries = sorted(listed_dir(folder))
     except OSError:
         return []
     out: list[Path] = []
