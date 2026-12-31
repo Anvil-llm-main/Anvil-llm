@@ -2283,7 +2283,10 @@ input:disabled {
 
 .instance-list {
   display: grid;
-  gap: 10px;
+  grid-template-columns: 16px minmax(220px, 1fr) minmax(120px, 240px) auto auto auto auto auto;
+  column-gap: 8px;
+  row-gap: 10px;
+  align-items: stretch;
 }
 
 .server-drag-handle {
@@ -2319,16 +2322,10 @@ input:disabled {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.server-stats-toggle {
-  flex: 0 0 auto;
-}
-.server-stats-toggle.is-open {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-}
 .instance-row {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) minmax(4rem, max-content) max-content max-content;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
   gap: 8px;
   min-height: 52px;
@@ -2358,20 +2355,37 @@ input:disabled {
   align-items: center;
   flex-wrap: nowrap;
   gap: 8px;
-  min-width: 12rem;
+  min-width: 0;
+  overflow: hidden;
 }
 .instance-model-col {
-  min-width: 0;
-  max-width: 14rem;
+  min-width: 120px;
+  max-width: 240px;
   overflow: hidden;
+}
+.instance-model-col:empty {
+  min-width: 0;
+  max-width: 0;
 }
 .instance-model-col .model-name-pill {
   display: inline-block;
-  max-width: 7.5rem;
+  min-width: 0;
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
+}
+.instance-badge-col,
+.instance-test-col,
+.instance-status-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: max-content;
+}
+.instance-test-col:empty {
+  min-width: 0;
 }
 .instance-icon-col {
   display: inline-flex;
@@ -2391,9 +2405,10 @@ input:disabled {
   flex: 0 0 26px;
 }
 .instance-radar-slot {
-  width: 52px;
+  width: max-content;
+  min-width: 52px;
   min-height: 18px;
-  flex: 0 0 52px;
+  flex: none;
   display: inline-flex;
   align-items: center;
 }
@@ -2409,7 +2424,7 @@ input:disabled {
   white-space: nowrap;
 }
 .instance-title strong {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2442,7 +2457,7 @@ input:disabled {
   font-size: 12px;
   font-weight: 400;
   white-space: nowrap;
-  flex: 0 0 auto;
+  flex: none;
 }
 
 .instance-actions {
@@ -2756,32 +2771,92 @@ input:disabled {
 }
 
 @media (max-width: 1279px) and (min-width: 901px) {
+  .instance-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .instance-block.has-drag-handle {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .instance-card-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
   .instance-row {
-    grid-template-columns: minmax(0, 1fr) max-content max-content;
-    align-items: center;
+    grid-template-columns: minmax(12rem, 1fr) minmax(120px, 240px) auto auto;
+    grid-template-rows: auto auto;
+    row-gap: 6px;
+  }
+  .instance-name-edit {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .instance-title {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .instance-title strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .instance-model-col {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 120px;
+  }
+  .instance-icon-col {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .instance-badge-col {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .instance-test-col {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .instance-status-col {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
   }
   .instance-actions {
-    grid-column: 1 / -1;
-    justify-self: stretch;
-    width: 100%;
-    min-width: 0;
-    flex-wrap: wrap;
+    grid-column: 4;
+    grid-row: 2;
     justify-content: flex-end;
   }
 }
 
+@media (min-width: 1280px) {
+  .instance-list {
+    grid-template-columns: 16px minmax(max-content, 1fr) minmax(120px, 240px) auto auto auto auto auto;
+  }
+  .instance-name-edit,
+  .instance-title,
+  .instance-title strong {
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .instance-title strong {
+    flex: none;
+  }
+}
+
 @media (max-width: 900px) {
+  .instance-list,
+  .instance-card-body,
   .instance-row {
     grid-template-columns: minmax(0, 1fr);
-    align-items: center;
   }
-  .instance-model-col,
-  .instance-icon-col,
-  .instance-actions {
-    grid-column: 1 / -1;
-    width: auto;
-    min-width: 0;
-    max-width: none;
+  .instance-block.has-drag-handle {
+    grid-template-columns: 16px minmax(0, 1fr);
   }
   .instance-actions {
     flex-wrap: wrap;
@@ -3807,7 +3882,7 @@ select:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 6px;
+  margin-left: 0;
   flex: 0 0 auto;
 }
 
@@ -3887,13 +3962,23 @@ button.cap-icon[aria-pressed="false"]:hover {
   overflow: hidden;
 }
 .instance-block.has-drag-handle {
-  grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: 0;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  column-gap: 8px;
   align-items: stretch;
 }
 .instance-card-body {
-  grid-column: 2;
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
   min-width: 0;
+}
+.instance-card-body > .instance-load,
+.instance-card-body > .instance-live-stats,
+.instance-card-body > .instance-settings-drawer,
+.instance-card-body > .cluster-rejoin-banner,
+.instance-card-body > .cluster-degraded-note {
+  grid-column: 1 / -1;
 }
 .instance-block:not(.has-drag-handle) .instance-card-body {
   grid-column: 1;
@@ -5593,6 +5678,14 @@ input[type="password"] {
   height: 18px;
   padding: 0 6px;
   font-size: 10px;
+}
+.radar-badge.is-unscanned {
+  color: var(--text-muted);
+}
+.instance-settings-tools {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px 0;
 }
 
 .radar-badge.is-clean {

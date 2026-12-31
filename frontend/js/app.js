@@ -1494,15 +1494,8 @@ function makeCapabilityIcons(caps, server = null) {
   const ns = "http://www.w3.org/2000/svg";
   const flags = server ? enabledCapabilitiesFor(server) : null;
   const present = new Set(caps);
-  const names = server ? SERVER_CARD_CAP_SLOTS : caps;
+  const names = server ? SERVER_CARD_CAP_SLOTS.filter((name) => present.has(name)) : caps;
   names.forEach((name) => {
-    if (server && !present.has(name)) {
-      const slot = document.createElement("span");
-      slot.className = "cap-slot";
-      slot.setAttribute("aria-hidden", "true");
-      wrap.append(slot);
-      return;
-    }
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
     const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
     const enabled = flags && toggleable ? flags[name] !== false : true;
@@ -1662,6 +1655,16 @@ function radarApplies(model) {
   if (format) return format === "gguf";
   const name = String(model?.filename || model?.path || model?.name || "").toLowerCase();
   return name.endsWith(".gguf");
+}
+
+function serverRadarBadge(server) {
+  const radarRecord = modelRecordFor(server)?.radar;
+  if (radarRecord?.verdict) return radarBadge(radarRecord, { compact: true });
+  const badge = document.createElement("span");
+  badge.className = "radar-badge is-unscanned is-compact";
+  badge.textContent = "NOT SCANNED";
+  badge.title = "GGUF-Radar has not scanned this file yet";
+  return badge;
 }
 
 function radarBadge(radar, { compact = false } = {}) {
@@ -5491,23 +5494,20 @@ function setStatsPanelOpen(serverId, open) {
 
 function syncStatsAffordance(serverId, available) {
   const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
-  const button = block?.querySelector("[data-stats-toggle]");
-  if (!button) return;
-  button.hidden = !available;
+  const row = block?.querySelector(".instance-row");
+  if (!row) return;
   const open = available && statsPanelOpen(serverId);
-  button.setAttribute("aria-expanded", open ? "true" : "false");
-  button.classList.toggle("is-open", open);
+  row.setAttribute("aria-expanded", open ? "true" : "false");
 }
 
 function toggleServerStats(serverId) {
   const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
-  const button = block?.querySelector("[data-stats-toggle]");
-  if (!button || button.hidden) return;
+  if (!block) return;
   const open = !statsPanelOpen(serverId);
   setStatsPanelOpen(serverId, open);
   const panel = block.querySelector(".instance-live-stats");
   if (panel && panel.childNodes.length) panel.hidden = !open;
-  syncStatsAffordance(serverId, true);
+  syncStatsAffordance(serverId, Boolean(panel && panel.childNodes.length));
   if (open) paintServerLiveStats(serverId, lastServerStats[serverId]);
 }
 
@@ -5517,6 +5517,7 @@ function ensureServerLiveStatsEl(block) {
   el = document.createElement("div");
   el.className = "instance-live-stats";
   el.hidden = true;
+  el.id = `server-stats-${block.dataset.serverId || ""}`;
   el.setAttribute("aria-live", "polite");
   el.setAttribute("aria-label", "Live server stats");
   const host = block.querySelector(".instance-card-body") || block;
@@ -5924,8 +5925,7 @@ function renderInstances() {
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarSlot = document.createElement("span");
     radarSlot.className = "instance-radar-slot";
-    const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+    radarSlot.append(serverRadarBadge(server));
     const kvIcon = makeKvCacheIcon(server);
     const kvSlot = document.createElement("span");
     kvSlot.className = "instance-kv-slot";
@@ -5997,7 +5997,10 @@ function renderInstances() {
     rwChip.hidden = true;
     const iconCol = document.createElement("span");
     iconCol.className = "instance-icon-col";
-    iconCol.append(caps, radarSlot, kvSlot, rwChip);
+    iconCol.append(caps);
+    const badgeCol = document.createElement("span");
+    badgeCol.className = "instance-badge-col";
+    badgeCol.append(radarSlot, kvSlot, rwChip);
     identity.append(dot, title);
 
     const actions = document.createElement("div");
@@ -6015,12 +6018,16 @@ function renderInstances() {
     else if (status === "unloaded") pill.textContent = "Unloaded (idle)";
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
-    actions.append(pill);
+    const testCol = document.createElement("span");
+    testCol.className = "instance-test-col";
+    const statusCol = document.createElement("span");
+    statusCol.className = "instance-status-col";
+    statusCol.append(pill);
     if (!locked) {
-      // Rename stays with the actions so it never sits alone on the icon row.
-      actions.append(rename);
-      if (servers.length > 1) {
-        actions.append(makeDeleteServerButton(server));
+      // Running cards keep Rename and Delete in settings so the row matches a stopped card.
+      if (status !== "running" && status !== "loading") {
+        actions.append(rename);
+        if (servers.length > 1) actions.append(makeDeleteServerButton(server));
       }
       if (status === "running" || status === "loading") {
         if (status === "running") {
@@ -6043,7 +6050,7 @@ function renderInstances() {
           });
           actions.append(test);
           const result = serverTestState[server.id]?.result;
-          if (result) actions.prepend(makeServerTestPill(result));
+          if (result) testCol.append(makeServerTestPill(result));
           const restart = document.createElement("button");
           restart.type = "button";
           restart.className = "btn btn-ghost btn-compact";
@@ -6075,20 +6082,6 @@ function renderInstances() {
         });
         actions.append(start);
       }
-      const statsToggle = document.createElement("button");
-      statsToggle.type = "button";
-      statsToggle.className = "btn btn-ghost btn-compact server-stats-toggle";
-      statsToggle.dataset.statsToggle = server.id;
-      statsToggle.hidden = true;
-      statsToggle.textContent = "Stats";
-      statsToggle.title = "Show or hide live stats";
-      statsToggle.setAttribute("aria-expanded", "false");
-      statsToggle.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleServerStats(server.id);
-      });
-      actions.append(statsToggle);
       actions.append(makeServerChevron(server));
     } else {
       const pro = document.createElement("span");
@@ -6099,7 +6092,7 @@ function renderInstances() {
         actions.append(makeDeleteServerButton(server));
       }
     }
-    row.append(identity, modelCol, iconCol, actions);
+    row.append(identity, modelCol, iconCol, badgeCol, testCol, statusCol, actions);
 
     const block = document.createElement("div");
     block.className = "instance-block";
@@ -6184,13 +6177,25 @@ function renderInstances() {
       const drawer = document.createElement("div");
       drawer.className = "instance-settings-drawer";
       drawer.id = `server-settings-${server.id}`;
+      if (runtimeFor(server.id).status === "running" || runtimeFor(server.id).status === "loading") {
+        const tools = document.createElement("div");
+        tools.className = "instance-settings-tools";
+        const renameAgain = document.createElement("button");
+        renameAgain.type = "button";
+        renameAgain.className = "btn btn-ghost btn-compact";
+        renameAgain.dataset.renameServer = server.id;
+        renameAgain.textContent = "Rename";
+        tools.append(renameAgain);
+        if (servers.length > 1) tools.append(makeDeleteServerButton(server));
+        drawer.append(tools);
+      }
       drawer.append(renderInstancePanel(server));
       body.append(drawer);
     }
 
     if (!locked) {
-    row.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
-    row.setAttribute("aria-controls", `server-settings-${server.id}`);
+    row.setAttribute("aria-expanded", statsPanelOpen(server.id) ? "true" : "false");
+    row.setAttribute("aria-controls", `server-stats-${server.id}`);
     row.title = "Click to show or hide live stats";
     row.addEventListener("click", (event) => {
       // Header click toggles live stats. Settings stay on the chevron.
@@ -9504,13 +9509,12 @@ function refreshServerRowCapabilities(serverId) {
   const existing = iconCol?.querySelector(".cap-icons");
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
   if (existing) existing.replaceWith(next);
-  const radarSlot = iconCol?.querySelector(".instance-radar-slot");
+  const radarSlot = row.querySelector(".instance-radar-slot");
   if (radarSlot) {
     radarSlot.replaceChildren();
-    const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+    radarSlot.append(serverRadarBadge(server));
   }
-  const kvSlot = iconCol?.querySelector(".instance-kv-slot");
+  const kvSlot = row.querySelector(".instance-kv-slot");
   if (kvSlot) {
     kvSlot.replaceChildren();
     const nextKv = makeKvCacheIcon(server);
