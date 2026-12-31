@@ -62,6 +62,7 @@ STR_KEYS = {
     "strata_vision": re.compile(r"^(off|cpu|gpu|no|yes)$"),
     "strata_kv": re.compile(r"^(fp16|int8|fp8|k8v4|q4_0)$"),
     "strata_layer_split": re.compile(r"^[0-9,.\- ]{0,64}$"),
+    "strata_vram_reserve_by_gpu": re.compile(r"^$|^\{[0-9:, ]{0,400}\}$"),
     "strata_spec": re.compile(r"^(none|mtp|drafting|spec:[0-9]{1,2})$"),
     "qengine_small_vram": re.compile(r"^(auto|on|off)$"),
     "override_tensor": re.compile(r"^[^\s]{0,512}$"),

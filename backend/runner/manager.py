@@ -108,7 +108,8 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
-    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_vision: str = Field(default="off", max_length=8)
+    strata_vram_reserve_by_gpu: dict[str, int] = Field(default_factory=dict)
     strata_kv: str = Field(default="int8", max_length=12)
     strata_layer_split: str = Field(default="", max_length=64)
     strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)

@@ -10,6 +10,12 @@ All notable changes to Anvil-LLM are documented here.
 - **Test llama.cpp builds:** server settings can pick an extra `llama-server` found under `llama-core/test-*` when that binary exists. The mmproj vram-swap build adds `--mmproj-vram-swap` when a projector is set, and `--no-mmproj-offload` when it is not already present. Saved extra flags stay as they are. llama.cpp core updates leave those test folders in place.
 - **Licence on reload:** server cards wait until the licence has loaded before showing PRO · Locked.
 - **Updates:** each engine's last-check line names the engine. What's Changed notes strip HTML to plain text.
+- **Strata Vision:** a source build also compiles `strata-vision`, including on CPUs without AVX2. Vision is a tick box, off by default, and writes the helper and mmproj into the run config. The setting says when Vision cannot be used and why. It uses extra VRAM and applies after a restart.
+- **Strata prepared models:** the Models list shows each prepared pack and its disk size. Delete asks for confirmation and refuses while a running Strata server uses that pack.
+- **Strata VRAM reserve:** each GPU can have its own reserve. Until that is changed, the existing first-GPU and later-GPU values stay as they are. q4-lite hides the later-GPU reserve.
+- **Engine options:** server settings hide controls the chosen engine does not use. Saved values stay when switching engine and back.
+- **KV cache:** each llama.cpp server card shows ready, saving, saved or loaded when KV cache files are on, with the last action time and size on hover.
+- **Active Requests:** the header shows busy slots and client requests side by side.
 
 ## v1.9.5
 - **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.
