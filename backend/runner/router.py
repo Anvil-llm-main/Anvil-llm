@@ -867,8 +867,13 @@ async def unified_embeddings(request: Request):
     if switching.needs_swap(body.get("model"), overrides):
         await switching.switch_model(str(body.get("model")), server_id=overrides["server_id"], ctx_size=overrides["ctx_size"], reason="/v1/embeddings", client=overrides["client"])
     req = inflight.begin("/v1/embeddings", model=str(body.get("model") or ""), client=overrides["client"], source=overrides["source"])
+    data: dict[str, Any] = {}
     try:
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="The client disconnected.")
         data = await create_embeddings(body)
+        usage = data.get("usage") if isinstance(data, dict) else {}
+        inflight.set_tokens(req, int((usage or {}).get("prompt_tokens") or (usage or {}).get("total_tokens") or 0))
     finally:
         inflight.finish(req)
     append_log("INFO", "v1-router", "embeddings", f"Routed /v1/embeddings ({len(data.get('data') or [])} input(s))")

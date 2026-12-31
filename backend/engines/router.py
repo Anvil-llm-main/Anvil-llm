@@ -196,7 +196,13 @@ class EmbeddingTestBody(BaseModel):
 
 @router.post("/embeddings/test")
 async def test_embeddings(body: EmbeddingTestBody) -> dict:
-    data = await runners.create_embeddings({"input": body.input, "model": body.model})
+    from backend import inflight
+
+    req = inflight.begin("/v1/embeddings", model=str(body.model or ""), client="embeddings-test", source="dashboard")
+    try:
+        data = await runners.create_embeddings({"input": body.input, "model": body.model})
+    finally:
+        inflight.finish(req)
     vector = ((data.get("data") or [{}])[0] or {}).get("embedding") or []
     return {"model": data.get("model"), "dimensions": len(vector), "preview": vector[:8], "usage": data.get("usage")}
 

@@ -15,6 +15,13 @@ The running version is `backend/__init__.py` (`__version__`). These must change 
 - **Server card drag strip:** the grip is a slim strip inside the card, flush on the left edge, and it runs the full height of the header and any open stats or settings. Dragging, touch, and arrow keys reorder servers again.
 - **Live stats:** the Prompt, Generate, Reply, Context, and Slots panel is hidden until the card header or Stats is clicked. The open state is remembered per server.
 - **Server card columns:** name, model, capability icons, CLEAN badge, KV icon, and Rename use the same columns on every card. A missing capability keeps an empty slot.
+- **Server settings:** Advanced and the other disclosures stay open across status polls. Focus, scroll position, and half-typed fields are kept. The live stats toggle stays as it was left.
+- **Memory fit:** the estimate uses the KV cache type, leaves the projector out of VRAM when it stays on the CPU, and counts a draft model only when it is on the GPU. Tensor-split headroom is shared across GPUs. A payload that has loaded before uses the measured per-GPU VRAM. If the cards together have room but the split estimate does not, Anvil warns and tries the load, then uses the normal eviction path if the load fails. The refusal names the real free and needed memory on each GPU.
+- **Strata tensor parallel:** each Strata server has Tensor parallel: Off, Auto, or 2. The default is Off (`--tp 1`, or `STRATA_TP=1` when the engine does not list `--tp`). The flag is passed only when the engine help lists `--tp`. Strata v0.2.48 can fail to start with tensor parallel on two matched GPUs ([issue 12824](https://github.com/Niko1221/Strata/issues/12824)).
+- **Strata update:** after an update Anvil runs a short startup check. If that check fails and the previous version is still on disk, the previous version stays active. If a Strata server fails to start after an update, the card offers Roll back Strata to the previous version. `POST /api/engines/strata/rollback` does the same.
+- **Strata Vision:** Anvil puts the bundled CUDA libraries on the library path and next to `strata-vision`. Vision is reported as available only after `strata-vision --version` runs.
+- **Strata VRAM reserve:** q4-lite takes one reserve. The per-card fields are disabled, and Anvil passes the largest saved value and shows that value.
+- **Active Requests:** embedding requests, including the embeddings test, leave the list when they finish, fail, or the client disconnects. Entries older than 15 minutes are removed.
 
 ### 2.0.1a beta fixes
 

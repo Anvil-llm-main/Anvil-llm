@@ -115,6 +115,7 @@ class ServerStartBody(BaseModel):
     strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
     strata_vram_reserve_later_mib: int = Field(default=700, ge=0, le=65536)
     strata_spec: str = Field(default="mtp", max_length=24)
+    strata_tp: str = Field(default="1", max_length=8)
     qengine_max_seqs: int = Field(default=4, ge=1, le=64)
     qengine_kv_bits: int = Field(default=8, ge=4, le=8)
     qengine_small_vram: str = Field(default="auto", max_length=8)
@@ -236,6 +237,16 @@ class ServerStartBody(BaseModel):
         if text not in allowed:
             raise ValueError("spec_type is not a supported speculative decoding type.")
         return text
+
+    @field_validator("strata_tp")
+    @classmethod
+    def _check_strata_tp(cls, value: str) -> str:
+        text = str(value or "1").strip().lower()
+        if text in {"off", "0", "1"}:
+            return "1"
+        if text in {"auto", "2"}:
+            return text
+        raise ValueError("strata_tp must be 1 (off), auto, or 2.")
 
     @field_validator("llama_device")
     @classmethod
@@ -1381,12 +1392,26 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
         try:
             await runner.start(runtime)
             _mark_healthy_start(sid)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import clear_update_marker
+
+                    clear_update_marker()
+                except Exception:  # noqa: BLE001
+                    pass
             _plugin_event("server_started", {"server_id": sid, "model": runtime.model_name or runtime.model, "port": runtime.port})
             _plugin_event("model_loaded", {"server_id": sid, "model": runtime.model_name or runtime.model})
         except HTTPException as exc:
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc.detail)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import note_start_failure
+
+                    runtime.error = note_start_failure(runtime.error)
+                except Exception:  # noqa: BLE001
+                    pass
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
             _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
@@ -1395,6 +1420,13 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
             runtime.status = "error"
             runtime.progress = 0
             runtime.error = str(exc)
+            if str((runtime.config or {}).get("engine") or "") == "strata":
+                try:
+                    from backend.runner.strata import note_start_failure
+
+                    runtime.error = note_start_failure(runtime.error)
+                except Exception:  # noqa: BLE001
+                    pass
             runtime.status_text = runtime.error
             append_log("ERROR", runner.name, runtime.name or sid, runtime.error)
             _plugin_event("server_failed", {"server_id": sid, "error": runtime.error})
