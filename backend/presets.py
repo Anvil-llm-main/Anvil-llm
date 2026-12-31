@@ -54,7 +54,7 @@ STR_KEYS = {
     "flash_attn": re.compile(r"^(auto|on|off)$"),
     "op_offload": re.compile(r"^(auto|on|off)$"),
     "spec_type": re.compile(r"^(none|draft-mtp|draft-simple|ngram-simple|ngram-map-k|ngram-map-k4|ngram-mod|ngram-cache)$"),
-    "llama_device": re.compile(r"^(auto|cpu|gpu|cuda|vulkan|rocm)$"),
+    "llama_device": re.compile(r"^(auto|cpu|gpu|cuda|vulkan|rocm|test-[A-Za-z0-9._-]{1,75})$"),
     "rope_scaling": re.compile(r"^(none|linear|yarn)$"),
     "chat_template": re.compile(r"^[\w.:/\-]{1,160}$"),
     "chat_template_thinking": re.compile(r"^(auto|on|off)$"),

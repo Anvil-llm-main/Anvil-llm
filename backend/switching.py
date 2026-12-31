@@ -417,6 +417,30 @@ def lru_order(runtimes: list) -> list:
     return sorted(runtimes, key=lambda item: _LAST_USED.get(item.id, 0.0))
 
 
+def _skip_vram_evict(runtime) -> bool:
+    """CPU-only and embedding servers stay up when a GPU model swap needs memory."""
+    cfg = getattr(runtime, "config", None) or {}
+    try:
+        layers = int(getattr(runtime, "layers", None) if getattr(runtime, "layers", None) is not None else cfg.get("layers") or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(cfg.get("llama_device") or getattr(runtime, "llama_device", "") or "auto").strip().lower()
+    assignment = str(getattr(runtime, "gpu_assignment", None) or cfg.get("gpu_assignment") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"} or assignment in {"cpu", "none"}:
+        return True
+    try:
+        from backend.runner.llama import embedding_mode
+
+        if embedding_mode(runtime):
+            return True
+    except Exception:  # noqa: BLE001
+        caps = {str(item) for item in (getattr(runtime, "detected_capabilities", None) or [])}
+        enabled = getattr(runtime, "enabled_capabilities", None) or {}
+        if "Embedding" in caps and "Chat" not in caps and enabled.get("Embedding", True) is not False:
+            return True
+    return False
+
+
 def pick_instance(server_id: str = "") -> str:
     """Instance to load a new model on: explicit id, else the least-recently-used idle running one."""
     from backend import inflight, servers_store
@@ -483,6 +507,7 @@ def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dic
         candidates = [
             item for item in running_servers()
             if item.id != server_id and item.id not in busy and item.status == "running" and not is_swapping(item.id)
+            and not _skip_vram_evict(item)
         ]
         for item in lru_order(candidates):
             if need + headroom <= have:
@@ -519,8 +544,9 @@ async def _evict_for_limit(server_id: str, settings: dict[str, Any]) -> list[str
         return []
     busy = inflight.busy_instances()
     evicted = []
-    for item in lru_order([r for r in running if r.id not in busy and not is_swapping(r.id)])[:over]:
-        await stop_runtime(item.id, user=False)
+    victims = [r for r in running if r.id not in busy and not is_swapping(r.id) and not _skip_vram_evict(r)]
+    for item in lru_order(victims)[:over]:
+        await stop_runtime(item.id, user=False, persist=True)
         evicted.append(item.id)
     return evicted
 
@@ -596,7 +622,7 @@ async def switch_model(
         except Exception:  # noqa: BLE001
             pass
         for victim in memory["evict"]:
-            await stop_runtime(victim, user=False)
+            await stop_runtime(victim, user=False, persist=True)
             evicted.append(victim)
             append_log("INFO", "switching", victim, "evicted (least recently used) to free memory for a model swap")
         evicted += await _evict_for_limit(sid, settings)

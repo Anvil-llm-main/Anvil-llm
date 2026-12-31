@@ -66,7 +66,7 @@ async def _sweep() -> None:
                 await save_runtime(runtime)
             except Exception:  # noqa: BLE001
                 pass
-            await stop_runtime(runtime.id, user=False)
+            await stop_runtime(runtime.id, user=False, persist=True)
             _mark_unloaded(runtime.id)
 
 

@@ -700,6 +700,14 @@ def _config_names_other_model(path: Path, wanted: str) -> bool:
     return False
 
 
+def _config_has_exe(path: Path) -> bool:
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(cfg, dict) and str(cfg.get("exe") or "").strip())
+
+
 def _config_matches_model(path: Path, wanted: str) -> bool:
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -1058,12 +1066,19 @@ def _find_written_config(model: str = "", since: float | None = None) -> Path | 
     wanted = _resolved_model_text(model) if model else ""
     candidates: list[Path] = []
     for path in dict.fromkeys(found):
-        if not path.is_file() or path.name.endswith(".bak") or path.name.endswith(".shared-settings.json"):
+        if (
+            not path.is_file()
+            or path.name.endswith(".bak")
+            or path.name.endswith(".shared-settings.json")
+            or path.name.endswith(".choices.json")
+        ):
             continue
         try:
             if since is not None and path.stat().st_mtime < since:
                 continue
         except OSError:
+            continue
+        if not _config_has_exe(path):
             continue
         if wanted and not _config_matches_model(path, wanted):
             continue
@@ -1224,6 +1239,7 @@ async def _install(source_build: bool = False, latest: bool = False) -> None:
         if staging is not None:
             _activate_version(tag, staging)
             staging = None
+        _apply_think_patch()
         _JOB.update(state="done", stage="Installed", progress=100, finished_at=time.time())
     except asyncio.CancelledError:
         if staging is not None:
@@ -1266,6 +1282,7 @@ async def _stage_prebuilt() -> tuple[str, Path]:
     await asyncio.to_thread(install.extract_archive, tmp, staging)
     tmp.unlink(missing_ok=True)
     _verify_binary(staging)
+    _apply_think_patch(staging)
     return tag, staging
 
 
@@ -1370,6 +1387,16 @@ async def _probe_engine(binary: Path) -> None:
         raise RuntimeError("The built Strata engine did not start on this CPU.")
 
 
+def _apply_think_patch(base: Path | None = None) -> None:
+    """Patch Strata's think-tag parser when the installed file is a known original. Never fails install."""
+    try:
+        from backend.runner.strata_think_patch import apply_to_tree
+
+        apply_to_tree(base or root(), lambda text: install.log_line(_JOB, text))
+    except Exception as exc:  # noqa: BLE001
+        install.log_line(_JOB, f"Strata think-tag patch skipped: {exc}")
+
+
 def _verify_binary(version_dir: Path) -> Path:
     found = version_dir / "bin" / "strata"
     if not found.is_file():
@@ -1402,6 +1429,7 @@ def _activate_version(tag: str, staging: Path) -> None:
         write_marker(root() / "PREVIOUS", previous)
     write_marker(root() / "VERSION", tag)
     keep_current_and_previous(root() / "versions", tag, previous)
+    _apply_think_patch(final)
     sources = root() / "src"
     if sources.is_dir():
         for child in list(sources.iterdir()):
@@ -1423,6 +1451,7 @@ def rollback_version() -> str:
     write_marker(root() / "VERSION", previous)
     if current:
         write_marker(root() / "PREVIOUS", current)
+    _apply_think_patch(folder)
     return previous
 
 
@@ -1481,7 +1510,13 @@ def shared_configs() -> list[dict[str, str]]:
         return []
     out = []
     for path in folder.rglob("strata-*.json"):
-        if path.is_file() and not path.name.endswith(".bak") and not path.name.endswith(".shared-settings.json"):
+        if (
+            path.is_file()
+            and not path.name.endswith(".bak")
+            and not path.name.endswith(".shared-settings.json")
+            and not path.name.endswith(".choices.json")
+            and _config_has_exe(path)
+        ):
             out.append({"path": str(path), "name": path.name})
     return out[:40]
 

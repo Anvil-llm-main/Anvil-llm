@@ -142,6 +142,7 @@ let appSettings = {
 };
 let busyCount = 0;
 let license = {
+  loaded: false,
   tier: "free",
   features: { multi_server: false, standby_models: false, multi_gpu: false, failover: false },
   mode: "licence",
@@ -207,12 +208,14 @@ function isPrimaryServer(server) {
 }
 
 function isServerLocked(server) {
+  if (!license.loaded) return false;
   return !featureAllowed("multi_server") && !isPrimaryServer(server);
 }
 
 function applyLicense(payload) {
   if (!payload?.tier) return;
   license = {
+    loaded: true,
     tier: payload.tier === "pro" ? "pro" : "free",
     features: Object.fromEntries(Object.entries(payload.features || {}).map(([k, v]) => [k, Boolean(v)])),
     mode: payload.mode || "licence",
@@ -901,7 +904,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v1.9.5";
+    const label = data?.version ? `v${data.version}` : "v2.0";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2340,7 +2343,31 @@ function appendLog(level, source, instance, msg) {
   renderLogs();
 }
 
-const serverDefaults = { context: 2048, layers: 0, threads: 0, has_gpu: false };
+const serverDefaults = { context: 2048, layers: 0, threads: 0, has_gpu: false, llama_test_builds: [] };
+
+function normalizeLlamaDevice(value) {
+  const text = String(value || "auto").trim().toLowerCase();
+  if (["auto", "cpu", "gpu", "cuda"].includes(text)) return text;
+  if (/^test-[a-z0-9._-]{1,75}$/.test(text)) return text;
+  return "auto";
+}
+
+function fillLlamaDeviceSelect(select, chosen) {
+  if (!select) return;
+  const current = normalizeLlamaDevice(chosen);
+  select.replaceChildren(
+    new Option("Auto", "auto"),
+    new Option("GPU build", "gpu"),
+    new Option("CPU build", "cpu"),
+  );
+  (serverDefaults.llama_test_builds || []).forEach((item) => {
+    if (item?.id) select.append(new Option(item.label || item.id, item.id));
+  });
+  if (current.startsWith("test-") && ![...select.options].some((opt) => opt.value === current)) {
+    select.append(new Option(`Test llama (${current})`, current));
+  }
+  select.value = [...select.options].some((opt) => opt.value === current) ? current : "auto";
+}
 
 async function loadServerDefaults() {
   const data = await api("/api/servers/defaults");
@@ -2349,6 +2376,8 @@ async function loadServerDefaults() {
   serverDefaults.layers = Number.isFinite(Number(data.layers)) ? Number(data.layers) : serverDefaults.layers;
   serverDefaults.threads = Number(data.threads) || 0;
   serverDefaults.has_gpu = Boolean(data.has_gpu);
+  serverDefaults.llama_test_builds = Array.isArray(data.llama_test_builds) ? data.llama_test_builds : [];
+  document.querySelectorAll("#instance-llama-device").forEach((select) => fillLlamaDeviceSelect(select, select.value));
 }
 
 function numberOr(value, fallback) {
@@ -2586,7 +2615,7 @@ function normalizeServer(raw, index = 0) {
     specN: clampNumber(raw?.specN ?? raw?.spec_draft_n_max, 0, 16, 3, true),
     specLayers: clampNumber(raw?.specLayers ?? raw?.spec_draft_gpu_layers, 0, 999, 0, true),
     cacheReuse: clampNumber(raw?.cacheReuse ?? raw?.cache_reuse, 0, 1048576, 0, true),
-    llamaDevice: ["auto", "cpu", "gpu", "cuda"].includes(String(raw?.llamaDevice ?? raw?.llama_device ?? "auto")) ? String(raw?.llamaDevice ?? raw?.llama_device ?? "auto") : "auto",
+    llamaDevice: normalizeLlamaDevice(raw?.llamaDevice ?? raw?.llama_device ?? "auto"),
     idleMinutes: clampNumber(raw?.idleMinutes ?? raw?.idle_minutes, 0, 10080, 0, true),
     followAutotune: (raw?.followAutotune ?? raw?.follow_autotune) !== false,
     secondSlot: Boolean(raw?.secondSlot ?? raw?.second_slot),
@@ -5979,7 +6008,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
             </label>
             <label class="field">
               <span>llama.cpp device</span>
-              <select id="instance-llama-device" aria-label="llama.cpp CPU or GPU build">
+              <select id="instance-llama-device" aria-label="llama.cpp CPU, GPU or test build">
                 <option value="auto">Auto</option>
                 <option value="gpu">GPU build</option>
                 <option value="cpu">CPU build</option>
@@ -8081,7 +8110,8 @@ function bindLaunchExtras(panel, server, { creating = false } = {}) {
   wire("#instance-spec-n", (node) => { node.value = String(server.specN || 3); }, (node) => { server.specN = Math.max(1, Math.min(16, Math.round(Number(node.value) || 3))); });
   wire("#instance-spec-layers", (node) => { node.value = String(server.specLayers || 0); }, (node) => { server.specLayers = Math.max(0, Math.round(Number(node.value) || 0)); });
   wire("#instance-cache-reuse", (node) => { node.value = String(server.cacheReuse || 0); }, (node) => { server.cacheReuse = Math.max(0, Math.round(Number(node.value) || 0)); });
-  wire("#instance-llama-device", (node) => { node.value = server.llamaDevice || "auto"; }, (node) => { server.llamaDevice = node.value || "auto"; });
+  fillLlamaDeviceSelect(panel.querySelector("#instance-llama-device"), server.llamaDevice);
+  wire("#instance-llama-device", (node) => { fillLlamaDeviceSelect(node, server.llamaDevice); }, (node) => { server.llamaDevice = node.value || "auto"; });
   wire("#instance-idle", (node) => { node.value = String(server.idleMinutes || 0); }, (node) => { server.idleMinutes = Math.max(0, Math.round(Number(node.value) || 0)); });
   const draft = panel.querySelector("#instance-spec-draft");
   if (draft) {
