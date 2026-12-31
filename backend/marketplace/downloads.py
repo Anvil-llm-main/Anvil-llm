@@ -270,7 +270,11 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
 
 def list_downloads() -> dict[str, Any]:
     with _LOCK:
-        jobs = [_public_job(job) for job in _JOBS.values()]
+        jobs = [
+            _public_job(job)
+            for job in _JOBS.values()
+            if not (job.get("acknowledged") and job.get("status") in {"completed", "error", "canceled"})
+        ]
     jobs.sort(key=lambda item: item["started_at"], reverse=True)
     return {"downloads": jobs, "count": len(jobs)}
 
@@ -964,7 +968,7 @@ async def _run_single_download(download_id: str) -> None:
     except asyncio.CancelledError:
         paused = bool((_JOBS.get(download_id) or {}).get("pause"))
         if paused:
-            size = part.stat().st_size if part.is_file() else 0
+            size = int((_JOBS.get(download_id) or {}).get("downloaded_bytes") or 0)
             _set_job(download_id, status="paused", message="Paused", speed_bps=0, downloaded_bytes=size, error="")
             _persist_paused()
         else:
@@ -1456,13 +1460,11 @@ def restore_paused_downloads() -> None:
         for row in rows:
             if not isinstance(row, dict) or not row.get("id"):
                 continue
-            part = Path(str(row.get("part_path") or ""))
-            size = part.stat().st_size if part.is_file() else 0
             _JOBS[str(row["id"])] = {
                 **row,
                 "key": tuple(row.get("key") or ()),
                 "status": "paused",
-                "downloaded_bytes": size or int(row.get("downloaded_bytes") or 0),
+                "downloaded_bytes": int(row.get("downloaded_bytes") or 0),
                 "speed_bps": 0,
                 "error": "",
                 "message": "Paused",
@@ -1488,8 +1490,7 @@ async def pause_download(download_id: str) -> dict[str, Any]:
             await task
         except (asyncio.CancelledError, Exception):
             pass
-    part = Path(str((_JOBS.get(download_id) or {}).get("part_path") or ""))
-    size = part.stat().st_size if part.is_file() else int((_JOBS.get(download_id) or {}).get("downloaded_bytes") or 0)
+    size = int((_JOBS.get(download_id) or {}).get("downloaded_bytes") or 0)
     _set_job(download_id, status="paused", message="Paused", speed_bps=0, downloaded_bytes=size, error="")
     _persist_paused()
     return {"ok": True, "download": get_download(download_id)}

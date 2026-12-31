@@ -96,15 +96,56 @@ def _remote_instances() -> list:
 WILDCARD_MODELS = frozenset({"default", "auto"})  # v1.6.2f
 
 
+def _chat_capable(runtime) -> bool:
+    """Chat default must not land on embedding, rerank, image, or TTS servers."""
+    if str(getattr(runtime, "kind", "llama") or "llama") == "diffusion":
+        return False
+    flags = str(getattr(runtime, "extra_flags", "") or "").lower()
+    if any(flag in flags for flag in ("--embedding", "--embeddings", "--rerank", "--reranking")):
+        return False
+    try:
+        from backend.runner.llama import embedding_mode, runtime_capabilities
+
+        if embedding_mode(runtime):
+            return False
+        caps = {str(item) for item in runtime_capabilities(runtime)}
+    except Exception:  # noqa: BLE001
+        caps = {str(item) for item in (getattr(runtime, "detected_capabilities", None) or [])}
+    blocked = {"Embedding", "Rerank", "Image", "TTS", "Speech"}
+    if caps and "Chat" not in caps and caps & blocked:
+        return False
+    enabled = getattr(runtime, "enabled_capabilities", None) or {}
+    if enabled.get("Chat") is False and "Chat" in caps:
+        return False
+    return True
+
+
+def _saved_order(items: list) -> list:
+    try:
+        from backend import servers_store
+
+        order = {row["id"]: int(row.get("position") or 0) for row in servers_store.list_configs()}
+    except Exception:  # noqa: BLE001
+        order = {}
+    return sorted(items, key=lambda item: (order.get(getattr(item, "id", ""), 10**6), str(getattr(item, "id", ""))))
+
+
 def resolve_runtime(model: str | None = None):
     """Local instances first; then OpenAI endpoints hosted on cluster workers."""
     active = _active_instances()
     needle = str(model or "").strip()
     # v1.6.2f: "default" / "auto" mean "whatever is loaded", like an empty model name.
+    wildcard = (not needle) or needle.lower() in WILDCARD_MODELS
     if needle.lower() in WILDCARD_MODELS:
         needle = ""
-    if active and not needle:
-        return active[0]
+    if wildcard:
+        chat = [item for item in _saved_order(active) if item.status == "running" and _chat_capable(item)]
+        if chat:
+            return chat[0]
+        remote_chat = [item for item in _remote_instances() if getattr(item, "status", "running") == "running" and _chat_capable(item)]
+        if remote_chat:
+            return remote_chat[0]
+        raise HTTPException(status_code=503, detail="No chat model is running")
     for item in active:
         if needle in _model_ids(item):
             return item

@@ -84,6 +84,9 @@ async def _resolve_chat_runtime(plugin_id: str, body: dict[str, Any]):
     else:
         runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
         runtime = runtime or v1.resolve_runtime(model)
+    needle = str(model or "").strip().lower()
+    if (not needle or needle in {"default", "auto"}) and runtime is not None and not v1._chat_capable(runtime):
+        runtime = v1.resolve_runtime(model)
     switching.touch(runtime.id)
     return runtime
 

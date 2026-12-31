@@ -146,7 +146,17 @@ def server_status() -> dict[str, dict[str, Any]]:
                 except OSError:
                     continue
         state = str(last.get("state") or "ready")
-        out[sid] = {"state": state, "at": last.get("at"), "bytes": size}
+        reason = ""
+        try:
+            from backend.runner.manager import get_runtime
+
+            runtime = get_runtime(sid)
+            reason = skip_reason(runtime) if runtime is not None else ""
+        except Exception:  # noqa: BLE001
+            reason = ""
+        if reason:
+            state = "skipped"
+        out[sid] = {"state": state, "at": last.get("at"), "bytes": size, "reason": reason}
     return out
 
 

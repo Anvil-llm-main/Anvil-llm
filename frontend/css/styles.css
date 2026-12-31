@@ -529,6 +529,8 @@ a {
 }
 
 .tabs button {
+  display: inline-flex;
+  align-items: center;
   position: relative;
   appearance: none;
   background: none;

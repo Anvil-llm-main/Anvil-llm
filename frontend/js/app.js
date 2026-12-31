@@ -942,7 +942,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0";
+    const label = data?.version ? `v${data.version}` : "v2.0.1a";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -5673,10 +5673,11 @@ function renderInstances() {
     if (kvCacheEnabled && serverKind(server) === "llama" && (server.engine || "llama.cpp") === "llama.cpp" && kv) {
       const kvPill = document.createElement("span");
       kvPill.className = "pill kv-cache-pill";
-      kvPill.textContent = `KV ${kv.state || "ready"}`;
+      const skipped = kv.state === "skipped";
+      kvPill.textContent = skipped ? "KV skipped" : `KV ${kv.state || "ready"}`;
       const when = kv.at ? new Date(Number(kv.at) * 1000).toLocaleString() : "no action yet";
       const size = Number(kv.bytes) ? `${Math.round(Number(kv.bytes) / 1024)} KiB` : "0 KiB";
-      kvPill.title = `${kv.state || "ready"} · ${when} · ${size}`;
+      kvPill.title = skipped ? (kv.reason || "KV cache is not supported for this server.") : `${kv.state || "ready"} · ${when} · ${size}`;
       actions.append(kvPill);
     }
     if (!locked) {
@@ -5794,6 +5795,11 @@ function renderInstances() {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text;
+      block.append(note);
+    } else if (!locked && status === "error" && (runtime.status_text || runtime.error)) {
+      const note = document.createElement("div");
+      note.className = "cluster-degraded-note";
+      note.textContent = runtime.status_text || runtime.error;
       block.append(note);
     }
     if (!locked && settingsOpenServerId === server.id) {
@@ -8546,7 +8552,13 @@ function bindSpeedControls(panel, server) {
           visionBoxNow.disabled = false;
         }
         const later = panel.querySelector("#instance-strata-vram-later")?.closest("label");
-        if (later) later.hidden = chosen === "strata" && String(st.geometry || st.engine_geometry || "").includes("q4");
+        const q4 = chosen === "strata" && String(st.geometry || st.engine_geometry || "").includes("q4");
+        if (later) later.hidden = q4;
+        panel.querySelectorAll("#instance-strata-vram-cards input").forEach((input, index) => {
+          const locked = q4 && index > 0;
+          input.disabled = locked;
+          input.title = locked ? (st.vram_reserve_note || "This Strata engine uses one VRAM reserve. Later-card values are not passed to it.") : "";
+        });
         applyEngineOptionVisibility(panel, chosen);
       } catch (error) {
         basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;

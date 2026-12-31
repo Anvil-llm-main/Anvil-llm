@@ -946,7 +946,27 @@ def _restore_payload(item: dict[str, Any]) -> dict[str, Any]:
         payload.pop("enabled_capabilities", None)
     if "rpc_workers" in payload and not isinstance(payload.get("rpc_workers"), list):
         payload.pop("rpc_workers", None)
+    payload["llama_device"] = _migrate_llama_device(payload.get("llama_device"))
     return payload
+
+
+def _migrate_llama_device(value: Any) -> str:
+    """Pre-2.0 saved ``test`` as the test llama.cpp build. Map it to the matching test-* folder."""
+    text = str(value or "auto").strip().lower()
+    if text != "test":
+        return text or "auto"
+    try:
+        from backend.updater.core import list_test_llama_builds
+
+        builds = list_test_llama_builds()
+    except Exception:  # noqa: BLE001
+        builds = []
+    for item in builds:
+        if item.get("id") == "test-mmproj-vram-swap":
+            return "test-mmproj-vram-swap"
+    if len(builds) == 1:
+        return str(builds[0].get("id") or "auto")
+    return "auto"
 
 
 def _restore_body(item: dict[str, Any]) -> ServerStartBody:
@@ -954,13 +974,8 @@ def _restore_body(item: dict[str, Any]) -> ServerStartBody:
     fields = {k: v for k, v in payload.items() if k in ServerStartBody.model_fields}
     try:
         return ServerStartBody(**fields)
-    except Exception:
-        core = {
-            key: fields[key]
-            for key in ("id", "name", "port", "model", "model_name", "kind", "extra_flags", "lan_bind")
-            if key in fields
-        }
-        return ServerStartBody(**core)
+    except Exception as exc:
+        raise ValueError(str(exc)) from exc
 
 
 async def _wait_restore_status(server_id: str, timeout: float | None = None) -> str:
@@ -1027,7 +1042,16 @@ async def _restore_desired_servers(items: list[dict[str, Any]], restored: list[s
         try:
             body = _restore_body(item)
         except Exception as exc:  # noqa: BLE001
-            append_log("ERROR", "auto-restore", label, f"saved settings are invalid: {exc}")
+            message = f"Saved start settings were not restored: {exc}"
+            append_log("ERROR", "auto-restore", label, message)
+            runtime = get_runtime(item["id"])
+            if runtime is None:
+                runtime = ServerRuntime(id=item["id"], name=label)
+                with _LOCK:
+                    _RUNTIMES[item["id"]] = runtime
+            runtime.status = "error"
+            runtime.error = message
+            runtime.status_text = message
             skipped.append(label)
             continue
         started = False
