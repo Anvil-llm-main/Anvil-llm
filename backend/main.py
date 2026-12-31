@@ -113,6 +113,12 @@ async def lifespan(_app: FastAPI):
     ensure_layout()
     cleanup_stale_uploads()
     try:
+        from backend.marketplace.downloads import restore_paused_downloads
+
+        restore_paused_downloads()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from backend.runner.strata_think_patch import apply_installed
 
         apply_installed()

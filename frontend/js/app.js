@@ -203,6 +203,39 @@ function primaryServer() {
   return servers[0] || null;
 }
 
+function pinPrimaryBeforeReorder() {
+  if (String(appSettings.primary_server_id || "").trim()) return;
+  const current = servers[0];
+  if (!current) return;
+  appSettings.primary_server_id = current.id;
+  api("/api/settings", { method: "POST", body: JSON.stringify({ primary_server_id: current.id }) }).catch(() => {});
+}
+
+async function saveServerOrder() {
+  persistServers();
+  try {
+    const result = await api("/api/servers/config/order", {
+      method: "PUT",
+      body: JSON.stringify({ ids: servers.map((server) => server.id) }),
+    });
+    if (result?.revision !== undefined) serverSyncRevision = result.revision;
+  } catch (error) {
+    showToast(error.message || "Could not save the server order.", "error");
+  }
+  renderInstances();
+}
+
+function moveServer(serverId, delta) {
+  if (settingsOpenServerId) return;
+  const index = servers.findIndex((server) => server.id === serverId);
+  const next = index + delta;
+  if (index < 0 || next < 0 || next >= servers.length) return;
+  pinPrimaryBeforeReorder();
+  const [item] = servers.splice(index, 1);
+  servers.splice(next, 0, item);
+  saveServerOrder();
+}
+
 function isPrimaryServer(server) {
   return Boolean(server && primaryServer() && server.id === primaryServer().id);
 }
@@ -5546,6 +5579,59 @@ function renderInstances() {
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarRecord = modelRecordFor(server)?.radar;
     if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "btn btn-ghost btn-compact server-drag-handle";
+    handle.textContent = "⋮⋮";
+    handle.title = "Drag to reorder. Arrow keys also move this server.";
+    handle.setAttribute("aria-label", `Reorder ${server.name}`);
+    handle.draggable = settingsOpenServerId !== server.id;
+    handle.disabled = settingsOpenServerId === server.id;
+    handle.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        moveServer(server.id, event.key === "ArrowUp" ? -1 : 1);
+      }
+    });
+    handle.addEventListener("dragstart", (event) => {
+      if (settingsOpenServerId) {
+        event.preventDefault();
+        return;
+      }
+      event.dataTransfer.setData("text/plain", server.id);
+      event.dataTransfer.effectAllowed = "move";
+      row.classList.add("is-dragging");
+    });
+    handle.addEventListener("dragend", () => row.classList.remove("is-dragging"));
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" || settingsOpenServerId) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      row.classList.add("is-dragging");
+      const finish = (up) => {
+        handle.releasePointerCapture(event.pointerId);
+        row.classList.remove("is-dragging");
+        handle.removeEventListener("pointerup", finish);
+        handle.removeEventListener("pointercancel", finish);
+        const target = document.elementFromPoint(up.clientX, up.clientY)?.closest?.(".instance-row");
+        const toId = target?.dataset?.serverId || target?.closest?.("[data-server-id]")?.dataset?.serverId;
+        if (!toId || toId === server.id || settingsOpenServerId) return;
+        const from = servers.findIndex((item) => item.id === server.id);
+        const to = servers.findIndex((item) => item.id === toId);
+        if (from < 0 || to < 0) return;
+        pinPrimaryBeforeReorder();
+        const [item] = servers.splice(from, 1);
+        servers.splice(to, 0, item);
+        saveServerOrder();
+      };
+      handle.addEventListener("pointerup", finish);
+      handle.addEventListener("pointercancel", finish);
+    });
     const rename = document.createElement("button");
     rename.type = "button";
     rename.className = "btn btn-ghost btn-compact";
@@ -5556,7 +5642,7 @@ function renderInstances() {
     rwChip.className = "instance-rw-chip";
     rwChip.dataset.rwChip = "1";
     rwChip.hidden = true;
-    if (!locked) identity.append(dot, title, caps, rename, rwChip);
+    if (!locked) identity.append(handle, dot, title, caps, rename, rwChip);
     else identity.append(dot, title, caps, rwChip);
 
     const actions = document.createElement("div");
@@ -5725,6 +5811,24 @@ function renderInstances() {
         event.preventDefault();
         toggleServerSettings(server.id);
       }
+    });
+    row.addEventListener("dragover", (event) => {
+      if (settingsOpenServerId) return;
+      event.preventDefault();
+    });
+    row.addEventListener("drop", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (settingsOpenServerId) return;
+      const fromId = event.dataTransfer.getData("text/plain");
+      if (!fromId || fromId === server.id) return;
+      const from = servers.findIndex((item) => item.id === fromId);
+      const to = servers.findIndex((item) => item.id === server.id);
+      if (from < 0 || to < 0) return;
+      pinPrimaryBeforeReorder();
+      const [item] = servers.splice(from, 1);
+      servers.splice(to, 0, item);
+      saveServerOrder();
     });
     }
 

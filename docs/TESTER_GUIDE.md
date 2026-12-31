@@ -1,0 +1,108 @@
+# Anvil-LLM v2.0 tester guide
+
+Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
+
+## Strata think-tag patch — hardware
+
+1. Install or update Strata from Anvil on a machine whose Strata `serve/frontend.py` is the known v0.2.42 file.
+2. Start a thinking model and send a prompt that produces a think block.
+
+Expected: the reply is split into thinking and answer. The original file is kept beside it as a backup. A Strata file that is already patched is left alone. A different Strata version is skipped with a warning, and the install still finishes.
+
+## CPU and embedding servers survive eviction — hardware
+
+1. Run an embedding server (for example bge-m3) and a CPU-only server (0 GPU layers).
+2. Start GPU models until Anvil has to free VRAM.
+
+Expected: the embedding server and the CPU-only server stay running. Only GPU servers are stopped to free VRAM.
+
+## Evicted servers stay stopped after restart — hardware
+
+1. Let Anvil stop a GPU server for eviction or idle unload.
+2. Restart Anvil.
+
+Expected: that server stays stopped. It does not start again and collide with the other GPU server.
+
+## Test llama.cpp build — hardware
+
+1. Put a `llama-server` in `llama-core/test-mmproj-vram-swap/` (or another `llama-core/test-*` folder).
+2. Open server settings and choose that build. Set a projector if you have one.
+3. Start the server. Then update the normal llama.cpp core.
+
+Expected: the option appears only when the binary exists. The server starts that binary. With a projector, the command includes `--mmproj-vram-swap`, and `--no-mmproj-offload` if it was not already there. Saved extra flags are unchanged. The test folder is still there after the core update. Servers that did not pick the test build are unchanged.
+
+## Strata Vision on a CPU without AVX2 — hardware
+
+1. On a machine such as a Xeon E5-2630 v2, build Strata from source in Anvil.
+2. Open a Strata server that has an mmproj file. Leave Vision off, then tick Vision and restart the server.
+3. Send a picture.
+
+Expected: the source build also produces `strata-vision`. Vision is off by default. The tick box says it uses extra VRAM and applies after a restart. If Vision cannot run, the setting says why. With Vision on and a working helper, the model can read the picture.
+
+## Prepared Strata models
+
+1. Prepare a Strata model.
+2. Open Models. Note the disk size. Delete the pack while no server is using it.
+3. Start a Strata server on a pack and try to delete that pack.
+
+Expected: the prepared pack is listed with its size. Delete asks first. Delete is refused while a running Strata server uses the pack.
+
+## Per-card Strata VRAM reserve — hardware
+
+1. Leave the per-card reserve unchanged and start a q4-lite Strata server.
+2. Give one GPU a larger reserve and restart.
+
+Expected: unchanged setups behave as before. After a change, that GPU keeps the reserve you set. q4-lite does not show the later-GPU reserve.
+
+## Engine options keep saved values
+
+1. Set llama.cpp options, switch the server to Strata, then switch back.
+2. Look at the settings and the server card.
+
+Expected: options the chosen engine does not use are hidden. Switching back shows the values you saved. Empty sections are hidden. The card summary matches the engine.
+
+## KV cache label — hardware
+
+1. Turn KV cache files on.
+2. Use a llama.cpp chat until the cache saves, then continue the chat.
+
+Expected: the server card shows ready, saving, saved, or loaded. Hover shows the last action time and size.
+
+## Active Requests
+
+1. Send one request that uses several slots, for example an embedding call.
+2. Look at the header and the request list.
+
+Expected: the header shows busy slots and client requests side by side, each labelled. One client request is not counted as several client requests.
+
+## Drag servers to reorder
+
+1. Drag a server by the handle to a new place. Also move one with the handle focused and the arrow keys. Try a touch drag.
+2. Open a server's settings and try to drag it.
+3. Note the Primary server, then reorder.
+
+Expected: the new order is saved and is still there after a reload. A server whose settings are open does not move. The Primary server stays the same server. The default model choice does not silently change.
+
+## Pause and resume a download
+
+1. Start a model download and press Pause.
+2. Press Resume.
+3. Pause, restart Anvil, and press Resume.
+4. If you can, resume from a server that does not support HTTP Range.
+
+Expected: the row shows Paused. Resume continues from the bytes already saved. After an Anvil restart the paused download is still listed. If the server cannot resume, Anvil says so and starts the download again.
+
+## Worker setup replaces an old worker
+
+1. Leave an older worker running so it holds port 50070.
+2. Run worker setup again.
+3. Separately, put some other program on port 50070 or 50052 and run setup.
+
+Expected: setup stops the old Anvil worker and starts the new one. If a port is held by something else, setup says which port is busy and does not pretend the start succeeded.
+
+## Removed worker stops
+
+1. Join a worker, then remove it on the master.
+2. Open the worker status page.
+
+Expected: rpc-server stops. The status page says "Removed, run setup again." The worker does not keep serving in the background.

@@ -16,6 +16,11 @@ All notable changes to Anvil-LLM are documented here.
 - **Engine options:** server settings hide controls the chosen engine does not use. Saved values stay when switching engine and back.
 - **KV cache:** each llama.cpp server card shows ready, saving, saved or loaded when KV cache files are on, with the last action time and size on hover.
 - **Active Requests:** the header shows busy slots and client requests side by side.
+- **Server order:** drag a server by its handle, or move it with the arrow keys. Touch drag is supported. The order is saved. A server whose settings are open does not move. The Primary server stays the same server.
+- **Downloads:** Pause keeps the partial file. Resume continues with HTTP Range. If the server cannot resume, Anvil says so and starts again. A paused download is still listed after an Anvil restart.
+- **Worker setup:** setup stops an older worker that is still running, then starts the new one. If port 50070 or 50052 is held by something else, setup says so.
+- **Removed worker:** when the master removes a worker, the agent stops rpc-server and the status page says "Removed, run setup again."
+- **Docs:** `docs/TESTER_GUIDE.md`, `docs/Anvil_Technical_doc.md`, and `docs/plugin_spec.md`.
 
 ## v1.9.5
 - **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.

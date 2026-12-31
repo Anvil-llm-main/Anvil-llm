@@ -2043,11 +2043,10 @@ class Agent:
             if exc.status == 404:
                 self.removed = True
                 self.master_state = "removed"
-                self.master_error = "This worker was removed on the master. Run 'anvil-worker' and choose 1 to add it again."
+                self.master_error = "Removed, run setup again."
                 self.rpc.stop()
                 self.local.stop()
                 stop_rpc_listeners(int(self.cfg.get("rpc_port") or DEFAULT_RPC_PORT))
-                self._stop.set()
                 return False
             self.master_state = "unreachable" if exc.status == 0 else "error"
             self.master_error = str(exc)
@@ -2349,7 +2348,12 @@ class Agent:
         failures = 0
         while not self._stop.is_set():
             self.check_local_cache_clear()
-            if not joined(self.cfg) or self.removed:
+            if self.removed:
+                self.rpc.stop()
+                self.local.stop()
+                self._stop.wait(5)
+                continue
+            if not joined(self.cfg):
                 self._stop.wait(5)
                 continue
             ok = self.heartbeat_once()
@@ -2396,6 +2400,7 @@ def render_status_page(status: dict) -> str:
 <div class="card"><b>Master:</b> {esc(status.get('master') or 'not joined')} —
 <span class="{'ok' if good else 'bad'}">{esc(status.get('master_state'))}</span> (last heartbeat {esc(ago)})
 {('<br><span class="bad">' + esc(status.get('master_error')) + '</span>') if status.get('master_error') else ''}
+{('<br><span class="bad">Removed, run setup again.</span>') if status.get('master_state') == 'removed' else ''}
 {('<br><span class="bad">Disabled on the master.</span>') if status.get('disabled_on_master') else ''}</div>
 <div class="card"><b>rpc-server:</b> <span class="{'ok' if rpc_ok else 'bad'}">{esc(rpc_label)}</span>
 on port {esc(rpc.get('port'))} · build {esc(status.get('llama_build') or '?')} (master {esc(status.get('master_llama_build') or '?')})
@@ -3077,6 +3082,10 @@ def cmd_join(args, say=print) -> int:
     rpc_port = int(args.rpc_port or cfg.get("rpc_port") or DEFAULT_RPC_PORT)
     agent_port = int(args.agent_port or cfg.get("agent_port") or DEFAULT_AGENT_PORT)
     backend = (args.backend or cfg.get("backend") or default_backend()).lower()
+    blocked = stop_stale_workers({"agent_port": agent_port, "rpc_port": rpc_port}, say)
+    if blocked:
+        say(blocked[0])
+        return 1
     running_before = _worker_running_now(cfg)
     cfg.update({"master": master, "insecure": insecure, "name": name, "rpc_port": rpc_port, "agent_port": agent_port, "backend": backend})
     if fingerprint:
@@ -3976,6 +3985,52 @@ def _probe_status_page(port: int) -> str:
     return f"{name}, agent {version}"
 
 
+def stop_stale_workers(cfg: dict, say=print) -> tuple[str, int] | None:
+    """Stop an older Anvil worker that is still running. Warn if a port is held by something else."""
+    agent_port = int(cfg.get("agent_port") or DEFAULT_AGENT_PORT)
+    rpc_port = int(cfg.get("rpc_port") or DEFAULT_RPC_PORT)
+    me = os.getpid()
+    pids = [pid for pid in worker_process_pids() if pid != me]
+    ident = _probe_status_page(agent_port) if port_open("127.0.0.1", agent_port, 0.4) else ""
+    if ident and not pids:
+        pids = [pid for pid in listening_pids(agent_port) if pid != me]
+    if pids or ident:
+        say(f"Stopping the Anvil worker that is already running{(' (pid ' + ', '.join(map(str, pids)) + ')') if pids else ''}.")
+        for pid in pids:
+            if is_windows():
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+                continue
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.time() + 8
+        while time.time() < deadline and any(process_alive(pid) for pid in pids):
+            time.sleep(0.2)
+        for pid in pids:
+            if process_alive(pid) and not is_windows():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        stop_rpc_listeners(rpc_port)
+    agent_busy = port_open("127.0.0.1", agent_port, 0.4)
+    rpc_busy = port_open("127.0.0.1", rpc_port, 0.4)
+    rpc_owners = [cmd for pid in listening_pids(rpc_port) if (cmd := _proc_cmdline(pid))]
+    rpc_is_ours = any("rpc-server" in cmd.lower() or "ggml-rpc" in cmd.lower() for cmd in rpc_owners)
+    if rpc_busy and rpc_is_ours:
+        stop_rpc_listeners(rpc_port)
+        rpc_busy = port_open("127.0.0.1", rpc_port, 0.4)
+    bits = []
+    if agent_busy:
+        bits.append(f"Port {agent_port} is busy with something else.")
+    if rpc_busy:
+        bits.append(f"Port {rpc_port} is busy with something else.")
+    if bits:
+        return " ".join(bits) + " Stop that program, then run setup again.", 1
+    return None
+
+
 def existing_agent_conflict(cfg: dict) -> tuple[str, int] | None:
     """A clear message when an old worker already holds 50070 / 50052. None when the ports are free.
 
@@ -4067,9 +4122,9 @@ def main(argv: list[str] | None = None) -> int:
         if not cfg:
             print("Not set up yet. Run 'anvil-worker setup --master … --token …'.", file=sys.stderr)
             return 2
-        existing = existing_agent_conflict(cfg)
-        if existing:
-            message, code = existing
+        blocked = stop_stale_workers(cfg)
+        if blocked:
+            message, code = blocked
             print(message, file=sys.stderr)
             return code
         Agent(cfg).run()

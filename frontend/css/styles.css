@@ -2284,6 +2284,14 @@ input:disabled {
   gap: 10px;
 }
 
+.server-drag-handle {
+  cursor: grab;
+  letter-spacing: -2px;
+  padding: 2px 6px;
+}
+.instance-row.is-dragging {
+  opacity: 0.55;
+}
 .instance-row {
   display: flex;
   align-items: center;
