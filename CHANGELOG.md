@@ -4,11 +4,20 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1b. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1c. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1c beta fixes
+
+- **Chat model list:** the Chat tab's Model dropdown refreshes when a server starts, stops, or swaps, and on the status poll. The current selection stays if that chat model is still loaded. Otherwise the dropdown falls back to `default`. Embedding, rerank, image, and TTS servers are left out, including bge-m3. `/v1/models` is unchanged for API clients. The Chat tab uses `/api/chat/models`, which lists chat servers only.
+- **Server settings Model section:** opening an existing server's settings shows the Model section again, including Server type, the inference engine, and the model picker. Engine-specific fields no longer hide the whole Model fieldset.
+- **Server card headers:** the name column takes the free width, and a long name truncates only when the space runs out. The full name is on the tooltip. Stopped servers show the configured model filename. Capability icons sit in one compact row of 26px slots. Strata cards keep a greyed KV icon and a blank CLEAN slot so Rename stays aligned. Stats is a small button before the chevron. After Test, the result pill keeps its text instead of shrinking to a tick.
+- **Model swap target:** a request for a model that is not loaded starts the stopped server configured for that model. A chat model is not swapped into an embedding, rerank, image, TTS, or CPU-only server unless that server is configured for the same model. A server another client is using is left alone. If no suitable server exists, the request gets a clear error.
+- **Strata tensor parallel:** Tensor parallel stays visible on a Strata server, with Off, Auto, and 2. It is shown even when this Strata build does not list `--tp`.
+- **q4-lite VRAM reserve:** on q4-lite, the per-GPU reserve fields are disabled and the note says q4-lite takes one reserve.
 
 ### 2.0.1b beta fixes
 

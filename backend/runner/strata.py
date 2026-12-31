@@ -539,6 +539,7 @@ def requirements() -> dict[str, Any]:
         reason = ""
     can_build = host.system() == "Linux" and bool(gpus) and floor != "unsupported" and not tools
     binary = find_binary()
+    geometry = (_built_geometries() or ["q4_lite"])[0] or "q4_lite"
     disk_needed = 400_000_000 if choice != "build" else 4_000_000_000
     cuda_note = ""
     if can_build and _cuda_download_needed(gpus):
@@ -575,7 +576,8 @@ def requirements() -> dict[str, Any]:
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec", "strata_tp"],
         "packs": pack_usage(),
-        "geometry": (_built_geometries() or [""])[0],
+        "geometry": geometry,
+        "q4_lite": "q4" in str(geometry),
         "vram_reserve_per_gpu": False,
         "vram_reserve_note": _vram_reserve_note(),
         "tp_supported": tp_flag_supported(),
@@ -1020,7 +1022,7 @@ def _q4_reserve(reserve: int, later: int, by_gpu: dict[str, int], gpus: list[int
 
 
 def _vram_reserve_note() -> str:
-    geometry = (_built_geometries() or [""])[0]
+    geometry = (_built_geometries() or ["q4_lite"])[0] or "q4_lite"
     if "q4" in str(geometry):
         return (
             "q4-lite takes one VRAM reserve for every GPU. Per-card fields are not passed to this engine. "

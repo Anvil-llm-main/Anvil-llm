@@ -2320,22 +2320,15 @@ input:disabled {
   background: var(--accent-soft);
 }
 .server-stats-toggle {
-  appearance: none;
-  border: 0;
-  background: none;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: 11px;
-  padding: 0 2px;
-  cursor: pointer;
+  flex: 0 0 auto;
 }
-.server-stats-toggle.is-open,
-.server-stats-toggle:hover {
-  color: var(--text-muted);
+.server-stats-toggle.is-open {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 .instance-row {
   display: grid;
-  grid-template-columns: minmax(0, 16rem) minmax(0, 11rem) max-content minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 1fr) var(--model-col, max-content) max-content minmax(11rem, 16.5rem);
   align-items: center;
   gap: 10px;
   padding: 10px;
@@ -2368,11 +2361,12 @@ input:disabled {
 }
 .instance-model-col {
   min-width: 0;
+  max-width: 14rem;
   overflow: hidden;
 }
 .instance-model-col .model-name-pill {
   display: inline-block;
-  max-width: 100%;
+  max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2382,13 +2376,18 @@ input:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  min-width: max-content;
+  width: max-content;
+}
+.cap-icons {
+  gap: 4px;
 }
 .cap-slot,
-.instance-kv-slot {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+.instance-kv-slot,
+.instance-icon-col .cap-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
 }
 .instance-radar-slot {
   width: 52px;
@@ -2403,11 +2402,14 @@ input:disabled {
   align-items: baseline;
   gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
 }
 .instance-title strong {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2449,6 +2451,7 @@ input:disabled {
   justify-content: flex-end;
   gap: 8px;
   min-width: 0;
+  max-width: 16.5rem;
 }
 
 .instance-actions .status-pill,
@@ -2754,6 +2757,18 @@ input:disabled {
   .instance-actions {
     flex-wrap: nowrap;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 1100px) {
+  .instance-row {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .instance-icon-col,
+  .instance-actions {
+    grid-column: 1 / -1;
+    max-width: none;
+    justify-content: flex-start;
   }
 }
 
@@ -3793,8 +3808,8 @@ select:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   appearance: none;
   font: inherit;
@@ -5855,11 +5870,12 @@ input[type="password"] {
 
 /* Test Server result pill */
 .server-test-pill {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 
 .server-test-pill.is-ok {

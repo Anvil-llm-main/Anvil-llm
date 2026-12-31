@@ -503,6 +503,24 @@ def list_unified_models() -> dict:
     return {"object": "list", "data": data}
 
 
+def list_chat_models() -> dict:
+    """Dashboard Chat picker: running chat servers only. /v1/models stays the full list."""
+    payload = list_unified_models()
+    known: dict[str, Any] = {}
+    for item in list(_active_instances()) + list(_remote_instances()):
+        known[str(getattr(item, "id", "") or "")] = item
+        entry_id = str(_model_entry(item).get("id") or "")
+        if entry_id:
+            known.setdefault(entry_id, item)
+    data = []
+    for entry in payload.get("data") or []:
+        runtime = known.get(str(entry.get("instance_id") or "")) or known.get(str(entry.get("id") or ""))
+        if runtime is not None and not _chat_capable(runtime):
+            continue
+        data.append(entry)
+    return {"object": "list", "data": data}
+
+
 def _remote(request: Request) -> str:
     return request.client.host if request.client else ""
 
@@ -1027,7 +1045,7 @@ dashboard_chat_router = APIRouter(tags=["dashboard-chat"])
 def dashboard_chat_models() -> dict:
     token = _dashboard_chat.set(True)
     try:
-        return list_unified_models()
+        return list_chat_models()
     finally:
         _dashboard_chat.reset(token)
 
