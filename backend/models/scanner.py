@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import tempfile
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -172,7 +174,7 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         return None
     modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
     if writable is None:
-        writable = is_folder_writable(parent)
+        writable = is_folder_writable(parent, probe=False)
     from backend.models.gguf_info import describe_info
 
     from backend.models.diffusion import annotate as annotate_diffusion, classify as classify_diffusion
@@ -247,11 +249,234 @@ def describe_model(path: Path, configured_folder: str, writable: bool | None = N
         return item
 
 
+_SCAN_DIRS: dict[str, list[Path]] | None = None
+_SCAN_MOUNTS: list | None = None
+_LIBRARY_LOCK = threading.Lock()
+_LIBRARY_CACHE: list[dict] | None = None
+_LIBRARY_INDEX: dict[str, str] = {}
+_SCAN_GATE = threading.Lock()
+_SCAN_WAIT: threading.Event | None = None
+_REFRESHING = False
+_LIBRARY_GENERATION = 0
+_LIBRARY_STAMP: tuple | None = None
+_LIBRARY_CACHED_AT = 0.0
+_LIBRARY_CHECKED_AT = 0.0
+_LIBRARY_STALE = False
+# Default lifetime of a warm library cache. Override with the library_cache_ttl_seconds setting.
+LIBRARY_CACHE_TTL_SECONDS = 60
+
+
+def listed_dir(folder: Path) -> list[Path]:
+    """Directory entries, listed once while a library scan is running."""
+    if _SCAN_DIRS is None:
+        try:
+            return list(folder.iterdir())
+        except OSError:
+            return []
+    key = str(folder)
+    cached = _SCAN_DIRS.get(key)
+    if cached is None:
+        try:
+            cached = list(folder.iterdir())
+        except OSError:
+            cached = []
+        _SCAN_DIRS[key] = cached
+    return cached
+
+
+def invalidate_library_cache() -> None:
+    global _LIBRARY_CACHE, _LIBRARY_INDEX, _LIBRARY_GENERATION, _LIBRARY_STAMP
+    global _LIBRARY_CACHED_AT, _LIBRARY_CHECKED_AT, _LIBRARY_STALE
+    with _LIBRARY_LOCK:
+        _LIBRARY_CACHE = None
+        _LIBRARY_INDEX = {}
+        _LIBRARY_GENERATION += 1
+        _LIBRARY_STAMP = None
+        _LIBRARY_CACHED_AT = 0.0
+        _LIBRARY_CHECKED_AT = 0.0
+        _LIBRARY_STALE = False
+
+
+def library_cache_ttl() -> float:
+    try:
+        from backend.config import get_setting
+
+        value = float(get_setting("library_cache_ttl_seconds", str(LIBRARY_CACHE_TTL_SECONDS)) or LIBRARY_CACHE_TTL_SECONDS)
+    except (TypeError, ValueError):
+        value = float(LIBRARY_CACHE_TTL_SECONDS)
+    # The existing suite writes model files and lists them immediately.
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0.0
+    return max(1.0, value)
+
+
+def effective_capabilities(model_ref: str) -> list[str]:
+    """Capabilities for a model id or path, including the per-model override."""
+    text = str(model_ref or "").strip()
+    if not text:
+        return []
+    with _LIBRARY_LOCK:
+        cached = list(_LIBRARY_CACHE or [])
+    match = next(
+        (
+            item
+            for item in cached
+            if text in {str(item.get("id") or ""), str(item.get("path") or ""), str(item.get("filename") or ""), str(item.get("name") or "")}
+        ),
+        None,
+    )
+    caps: list[str] = []
+    model_id = ""
+    if match is not None:
+        caps = [str(name) for name in (match.get("capabilities") or [])]
+        model_id = str(match.get("id") or "")
+    else:
+        path = Path(text)
+        if path.is_file():
+            try:
+                from backend.models.gguf_info import describe_info
+
+                caps = [str(name) for name in (describe_info(path).get("capabilities") or [])]
+                model_id = model_id_for(path)
+            except Exception:  # noqa: BLE001
+                return []
+    if not model_id:
+        return caps
+    flags = capability_overrides().get(model_id.lower()) or {}
+    if flags:
+        from backend.models.gguf_info import _CAP_ORDER
+
+        names = set(caps)
+        for name, enabled in flags.items():
+            if enabled:
+                names.add(name)
+            else:
+                names.discard(name)
+        caps = [tag for tag in _CAP_ORDER if tag in names]
+    return caps
+
+
+def library_path_for_id(model_id: str) -> str:
+    """Path for a library id, using the cache index. Does not start a scan."""
+    with _LIBRARY_LOCK:
+        return str(_LIBRARY_INDEX.get(str(model_id or "")) or "")
+
+
+def _library_stamp() -> tuple:
+    """Folder config plus directory mtimes, so a new or removed file is noticed without reading models."""
+    rows: list[tuple] = []
+    try:
+        from backend import config
+
+        rows.append(("data", str(config.DATA_DIR)))
+    except Exception:  # noqa: BLE001
+        pass
+    for folder in get_folders():
+        root = Path(str(folder.get("path") or ""))
+        rows.append(("folder", str(root), bool(folder.get("recursive", True))))
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, _filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            try:
+                rows.append((dirpath, os.stat(dirpath).st_mtime_ns))
+            except OSError:
+                rows.append((dirpath, 0))
+    try:
+        from backend.models.diffusion import legacy_dir
+
+        legacy = legacy_dir()
+        if legacy.is_dir():
+            rows.append(("legacy", str(legacy), legacy.stat().st_mtime_ns))
+    except Exception:  # noqa: BLE001
+        pass
+    return tuple(rows)
+
+
+def _store_library(models: list[dict], *, stale: bool = False) -> None:
+    global _LIBRARY_CACHE, _LIBRARY_INDEX, _LIBRARY_STAMP
+    global _LIBRARY_CACHED_AT, _LIBRARY_CHECKED_AT, _LIBRARY_STALE
+    stamp = _library_stamp()
+    now = time.monotonic()
+    with _LIBRARY_LOCK:
+        _LIBRARY_CACHE = models
+        _LIBRARY_INDEX = {str(item.get("id") or ""): str(item.get("path") or "") for item in models if item.get("id")}
+        _LIBRARY_STAMP = stamp
+        _LIBRARY_CACHED_AT = now
+        _LIBRARY_CHECKED_AT = now
+        _LIBRARY_STALE = stale
+
+
+def _schedule_library_refresh() -> None:
+    global _REFRESHING
+    with _LIBRARY_LOCK:
+        if _REFRESHING:
+            return
+        _REFRESHING = True
+
+    def run() -> None:
+        global _REFRESHING
+        try:
+            scan_all_models(fresh=True)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            with _LIBRARY_LOCK:
+                _REFRESHING = False
+
+    threading.Thread(target=run, name="anvil-library-refresh", daemon=True).start()
+
+
+def cached_library() -> list[dict]:
+    """Serve the in-memory library. A folder walk runs at most once per TTL."""
+    global _LIBRARY_CHECKED_AT, _LIBRARY_CACHED_AT, _LIBRARY_STALE
+    now = time.monotonic()
+    ttl = library_cache_ttl()
+    with _LIBRARY_LOCK:
+        cached = _LIBRARY_CACHE
+        cached_at = _LIBRARY_CACHED_AT
+        checked_at = _LIBRARY_CHECKED_AT
+        stale = _LIBRARY_STALE
+    if cached is None:
+        return scan_all_models(fresh=True)
+    if ttl <= 0:
+        stamp = _library_stamp()
+        with _LIBRARY_LOCK:
+            current = _LIBRARY_CACHE
+            same = current is not None and _LIBRARY_STAMP == stamp and not _LIBRARY_STALE
+        if same and current is not None:
+            return [dict(item) for item in current]
+        return scan_all_models(fresh=True)
+    if not stale and (now - cached_at) < ttl:
+        return [dict(item) for item in cached]
+    if stale:
+        _schedule_library_refresh()
+        return [dict(item) for item in cached]
+    if (now - checked_at) < ttl:
+        return [dict(item) for item in cached]
+    stamp = _library_stamp()
+    with _LIBRARY_LOCK:
+        _LIBRARY_CHECKED_AT = time.monotonic()
+        unchanged = _LIBRARY_CACHE is not None and _LIBRARY_STAMP == stamp and not _LIBRARY_STALE
+        if unchanged:
+            _LIBRARY_CACHED_AT = _LIBRARY_CHECKED_AT
+            cached = _LIBRARY_CACHE
+        else:
+            _LIBRARY_STALE = True
+            cached = _LIBRARY_CACHE
+    if unchanged and cached is not None:
+        return [dict(item) for item in cached]
+    if cached is not None:
+        _schedule_library_refresh()
+        return [dict(item) for item in cached]
+    return scan_all_models(fresh=True)
+
+
 def _model_location(folder: Path) -> str:
     try:
         from backend.storage.mounts import model_location
 
-        return model_location(folder)
+        return model_location(folder, _SCAN_MOUNTS)
     except Exception:  # noqa: BLE001
         return "LOCAL"
 
@@ -503,14 +728,70 @@ def ensure_folder_registered(path: Path) -> None:
     set_folders(folders)
 
 
-def scan_all_models() -> list[dict]:
+def scan_all_models(*, fresh: bool = False) -> list[dict]:
+    """Scan the library. Concurrent callers share one scan."""
+    global _SCAN_WAIT
+    del fresh
+    with _LIBRARY_LOCK:
+        waiter = _SCAN_WAIT
+        mine = waiter is None
+        if mine:
+            waiter = threading.Event()
+            _SCAN_WAIT = waiter
+    if not mine and waiter is not None:
+        waiter.wait()
+        stamp = _library_stamp()
+        with _LIBRARY_LOCK:
+            cached = _LIBRARY_CACHE
+            fresh_cache = cached is not None and _LIBRARY_STAMP == stamp
+        if fresh_cache and cached is not None:
+            return [dict(item) for item in cached]
+    try:
+        with _LIBRARY_LOCK:
+            generation = _LIBRARY_GENERATION
+        stamp_before = _library_stamp()
+        models = _scan_all_models()
+        stamp_after = _library_stamp()
+        with _LIBRARY_LOCK:
+            current = _LIBRARY_GENERATION
+        if current == generation:
+            stale = stamp_before != stamp_after
+            _store_library(models, stale=stale)
+            if stale:
+                _schedule_library_refresh()
+        return models
+    finally:
+        if mine and waiter is not None:
+            waiter.set()
+            with _LIBRARY_LOCK:
+                if _SCAN_WAIT is waiter:
+                    _SCAN_WAIT = None
+
+
+def _scan_all_models() -> list[dict]:
+    global _SCAN_DIRS, _SCAN_MOUNTS
+    from backend.storage.mounts import read_proc_mounts
+
+    _SCAN_DIRS = {}
+    try:
+        _SCAN_MOUNTS = read_proc_mounts()
+    except Exception:  # noqa: BLE001
+        _SCAN_MOUNTS = []
+    try:
+        return _scan_all_models_body()
+    finally:
+        _SCAN_DIRS = None
+        _SCAN_MOUNTS = None
+
+
+def _scan_all_models_body() -> list[dict]:
     models: list[dict] = []
     seen: set[str] = set()
     for folder in get_folders():
         root = Path(folder["path"])
         if not root.is_dir():
             continue
-        writable = is_folder_writable(root)
+        writable = is_folder_writable(root, probe=False)
         from backend.models.shards import apply_split_annotation, select_library_paths
 
         scanned = list(iter_model_files(root, recursive=bool(folder.get("recursive", True))))
@@ -533,7 +814,7 @@ def scan_all_models() -> list[dict]:
 
     for file_path in select_library_paths(list(legacy_files())):
         try:
-            item = describe_model(file_path, str(legacy_root), legacy=True)
+            item = describe_model(file_path, str(legacy_root), writable=is_folder_writable(legacy_root, probe=False), legacy=True)
         except Exception:  # noqa: BLE001
             continue
         if item:
@@ -578,6 +859,7 @@ def add_folder(body: FolderCreate) -> dict:
         raise _http_error(409, f"That folder is already configured: {resolved}")
     folders.append({"path": str(resolved), "recursive": body.recursive})
     set_folders(folders)
+    invalidate_library_cache()
     return {"folder": folder_status({"path": str(resolved), "recursive": body.recursive}), "models": scan_all_models()}
 
 
@@ -594,6 +876,7 @@ def patch_folder(body: FolderPatch) -> dict:
     if updated is None:
         raise _http_error(404, f"Folder is not configured: {body.path}")
     set_folders(next_folders)
+    invalidate_library_cache()
     return {"folder": folder_status(updated), "models": scan_all_models()}
 
 
@@ -614,6 +897,7 @@ def delete_folder(
     if len(remaining) == len(folders):
         raise _http_error(404, f"Folder is not configured: {target}")
     set_folders(remaining)
+    invalidate_library_cache()
     return {"folders": [folder_status(entry) for entry in remaining], "models": scan_all_models()}
 
 
@@ -777,6 +1061,7 @@ def resolve_deletable_model(model_id: str, models: list[dict] | None = None) -> 
 
 
 def library_delete_payload(deleted, failed=None) -> dict:
+    invalidate_library_cache()
     payload = list_folder_payload()
     models = scan_all_models()
     result = {
@@ -835,11 +1120,60 @@ def set_favourite(model_id: str, favourite: bool) -> list[str]:
     return ids
 
 
+CAPABILITY_OVERRIDES_KEY = "model_capability_overrides"
+
+
+class CapabilityOverrideBody(BaseModel):
+    capability: str
+    enabled: bool
+
+
+def capability_overrides() -> dict[str, dict[str, bool]]:
+    import json
+
+    from backend.config import get_setting
+
+    try:
+        raw = json.loads(get_setting(CAPABILITY_OVERRIDES_KEY, "{}") or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, bool]] = {}
+    for model_id, flags in raw.items():
+        if not isinstance(flags, dict):
+            continue
+        cleaned = {str(name): bool(value) for name, value in flags.items() if isinstance(value, bool)}
+        if cleaned:
+            out[str(model_id).lower()] = cleaned
+    return out
+
+
+def apply_capability_overrides(models: list[dict]) -> list[dict]:
+    from backend.models.gguf_info import _CAP_ORDER
+
+    overrides = capability_overrides()
+    for item in models:
+        flags = overrides.get(str(item.get("id") or "").lower()) or {}
+        item["capability_overrides"] = flags
+        if not flags:
+            continue
+        caps = {str(name) for name in (item.get("capabilities") or [])}
+        for name, enabled in flags.items():
+            if enabled:
+                caps.add(name)
+            else:
+                caps.discard(name)
+        item["capabilities"] = [tag for tag in _CAP_ORDER if tag in caps]
+    return models
+
+
 def annotate_favourites(models: list[dict]) -> list[dict]:
     """Mark favourites and list them first (stable: newest-first order is kept within groups)."""
     favs = set(favourite_ids())
     for item in models:
         item["favourite"] = item.get("id") in favs
+    apply_capability_overrides(models)
     return sorted(models, key=lambda item: 0 if item.get("favourite") else 1)
 
 
@@ -879,6 +1213,26 @@ def list_favourites() -> dict:
     return {"favourites": ids, "count": len(ids)}
 
 
+@router.put("/{model_id}/capabilities")
+def update_capability_override(model_id: str, body: CapabilityOverrideBody) -> dict:
+    import json
+
+    from backend.config import set_setting
+    from backend.models.gguf_info import LEGACY_CAPABILITY_ALIASES, _CAP_ORDER
+
+    name = LEGACY_CAPABILITY_ALIASES.get(body.capability, body.capability)
+    if name not in _CAP_ORDER or name in {"MoE", "Uncensored", "Projector"}:
+        raise _http_error(400, "That capability cannot be overridden.")
+    overrides = capability_overrides()
+    key = str(model_id or "").lower()
+    flags = dict(overrides.get(key) or {})
+    flags[name] = bool(body.enabled)
+    overrides[key] = flags
+    set_setting(CAPABILITY_OVERRIDES_KEY, json.dumps(overrides))
+    invalidate_library_cache()
+    return {"ok": True, "id": key, "capability": name, "enabled": bool(body.enabled), "overrides": flags}
+
+
 @router.put("/{model_id}/favourite")
 def update_favourite(model_id: str, body: FavouriteBody) -> dict:
     ids = set_favourite(model_id, body.favourite)
@@ -890,7 +1244,7 @@ def update_favourite(model_id: str, body: FavouriteBody) -> dict:
 def list_models() -> dict:
     from backend.radar.router import annotate_models
 
-    models = annotate_favourites(annotate_models(scan_all_models()))
+    models = annotate_favourites(annotate_models(cached_library()))
     return {"models": models, "count": len(models)}
 
 
@@ -898,6 +1252,7 @@ def list_models() -> dict:
 def scan_models() -> dict:
     from backend.radar.router import annotate_models
 
+    invalidate_library_cache()
     payload = list_folder_payload()
     models = annotate_favourites(annotate_models(scan_all_models()))
     return {

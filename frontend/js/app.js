@@ -8,6 +8,7 @@ import { openTelemetryHistory } from "./stage3.js";
 import { loadOverview as reloadOverview, refreshEngines } from "./stage3.js";
 import { ensureEngineInstallButtons, initStage4 } from "./stage4.js";
 import { initMedia } from "./media.js";
+import { loadMediaLibrary } from "./media.js";
 import { initTokenUsage } from "./token_usage.js";
 import { initUsageCard } from "./usage_card.js";
 import { applyClusterGate, bindClusterControls, clusterFieldset, clusterStartFields, initCluster, setClusterVisible } from "./cluster.js";
@@ -814,7 +815,22 @@ function goToLicenseSettings() {
   openSettingsCard("license-card");
 }
 
+const inflightGets = new Map();
+const DEDUPED_GETS = new Set(["/api/settings", "/api/servers/defaults", "/api/updates/status", "/api/updates/overview"]);
+
 async function api(url, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  if (method === "GET" && DEDUPED_GETS.has(url)) {
+    const pending = inflightGets.get(url);
+    if (pending) return pending;
+    const request = apiRequest(url, options).finally(() => inflightGets.delete(url));
+    inflightGets.set(url, request);
+    return request;
+  }
+  return apiRequest(url, options);
+}
+
+async function apiRequest(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
@@ -1041,7 +1057,7 @@ async function refreshLibrary({ scan = false } = {}) {
     }
   }
   applyLibraryPayload({ models: data?.models, folders: folderPayload });
-  await refreshPreparedModels();
+  refreshPreparedModels().catch(() => {});
   return data;
 }
 
@@ -1082,6 +1098,7 @@ function applyLibraryPayload({ models, folders }) {
   }
   refreshModelSelects();
   renderStandbyTable();
+  renderInstances();
 }
 
 function renderFolderTable() {
@@ -1385,6 +1402,20 @@ function favouritesFirst(models) {
   return [...models].sort((a, b) => (b?.favourite ? 1 : 0) - (a?.favourite ? 1 : 0));
 }
 
+async function toggleModelCode(model, enabled) {
+  if (!model?.id) return;
+  try {
+    await api(`/api/models/${encodeURIComponent(model.id)}/capabilities`, {
+      method: "PUT",
+      body: JSON.stringify({ capability: "Code", enabled: Boolean(enabled) }),
+    });
+    await refreshLibrary();
+    renderInstances();
+  } catch (error) {
+    showToast(error.message || "Could not update the Code capability.", "error");
+  }
+}
+
 async function toggleFavourite(model) {
   if (!model?.id) return;
   const want = !model.favourite;
@@ -1437,7 +1468,10 @@ function modelRecordFor(server) {
 function capabilitiesForServer(server) {
   // The Thinking icon only appears for models whose metadata advertises Thinking; its state
   // follows the drawer's Thinking / Reasoning checkbox (see enabledCapabilitiesFor).
-  return capabilityList(modelRecordFor(server));
+  const model = modelRecordFor(server);
+  if (model) return capabilityList(model);
+  const runtime = server?.id ? runtimeFor(server.id) : null;
+  return capabilityList({ capabilities: runtime?.detected_capabilities || server?.detectedCapabilities || [] });
 }
 
 function modelSupportsThinking(server) {
@@ -2000,6 +2034,20 @@ function renderLibraryTable() {
     // v1.5.2: one pill row — capabilities, then the GGUF-Radar verdict, then LOCAL / NAS.
     const pills = makeCapabilityPills(caps);
     pills.classList.add("library-pills");
+    if (!model.is_projector && !isDiffusionModel(model)) {
+      const codeOn = caps.includes("Code");
+      const codeToggle = document.createElement("button");
+      codeToggle.type = "button";
+      codeToggle.className = `cap-pill cap-pill--code${codeOn ? "" : " is-off"}`;
+      codeToggle.textContent = codeOn ? "Code" : "Code off";
+      codeToggle.title = codeOn ? "Code is on for this model. Click to turn it off." : "Code is off for this model. Click to turn it on.";
+      codeToggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleModelCode(model, !codeOn);
+      });
+      pills.append(codeToggle);
+    }
     if (radarApplies(model)) pills.append(radarBadge(model.radar, { compact: true }));
     pills.append(makeLocationPill(model));
     (model.engines || []).forEach((engineName) => {
@@ -3825,6 +3873,7 @@ function switchTab(name, { updateHash = true } = {}) {
   }
 
   setClusterVisible(name === "cluster");
+  if (name === "settings") loadMediaLibrary().catch(() => {});
   setServerStatsVisible(name === "dashboard");
   if (name === "dashboard") paintIdleCharts();
   if (name === "settings") ensureEngineInstallButtons();
@@ -11067,34 +11116,34 @@ async function startAuthenticatedApp() {
 function loadDashboardData() {
   loadVersion();
   Promise.all([
-    loadLicense().catch((error) => {
-      showToast(error.message || "Could not load the license state.");
-    }),
-    loadGpus().catch((error) => {
-      showToast(error.message || "Could not load the GPU list.");
-    }),
-    loadSettings().catch((error) => {
-      showToast(error.message || "Could not load settings.");
-    }),
-    refreshLibrary().catch((error) => {
-      showToast(error.message || "Could not load the model library.");
-    }),
-    startTelemetry().catch(() => {
-      setTelemetryStatus("reconnect");
-    }),
-    loadDevEmulatorSetting().catch(() => {}),
-    loadServerDefaults().catch(() => {}),
-    loadInferenceKey().then(() => renderInferenceKeyUi()).catch(() => {}),
-    loadStatusKey().then(() => renderStatusKeyUi()).catch(() => {}),
     loadServersFromBackend().catch(() => {
       serverSyncReady = false;
     }),
     pullServerRuntimes({ render: true }).catch(() => {}),
-    pullBackendLogs().catch(() => {}),
-    loadUpdatesStatus().catch(() => {}),
   ]).then(() => {
     renderInstances();
   });
+  refreshLibrary().catch((error) => {
+    showToast(error.message || "Could not load the model library.");
+  });
+  loadLicense().catch((error) => {
+    showToast(error.message || "Could not load the license state.");
+  });
+  loadGpus().catch((error) => {
+    showToast(error.message || "Could not load the GPU list.");
+  });
+  loadSettings().catch((error) => {
+    showToast(error.message || "Could not load settings.");
+  });
+  startTelemetry().catch(() => {
+    setTelemetryStatus("reconnect");
+  });
+  loadDevEmulatorSetting().catch(() => {});
+  loadServerDefaults().catch(() => {});
+  loadInferenceKey().then(() => renderInferenceKeyUi()).catch(() => {});
+  loadStatusKey().then(() => renderStatusKeyUi()).catch(() => {});
+  pullBackendLogs().catch(() => {});
+  loadUpdatesStatus().catch(() => {});
   initStage3({
     api,
     showToast,

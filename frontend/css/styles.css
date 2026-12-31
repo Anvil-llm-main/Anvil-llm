@@ -2394,7 +2394,7 @@ input:disabled {
   overflow: hidden;
 }
 .instance-model-col {
-  min-width: 140px;
+  min-width: 96px;
   max-width: 260px;
   overflow: hidden;
 }
@@ -2403,13 +2403,16 @@ input:disabled {
   max-width: 0;
 }
 .instance-model-col .model-name-pill {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   max-width: min(260px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: middle;
+  line-height: 1;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 .instance-badge-col,
 .instance-test-col,
@@ -2859,7 +2862,7 @@ input:disabled {
   .instance-model-col {
     grid-column: 3;
     grid-row: 1;
-    min-width: 0;
+    min-width: 96px;
     max-width: 260px;
   }
   .instance-icon-col {
@@ -5810,6 +5813,7 @@ input[type="password"] {
   align-items: center;
   height: 20px;
   padding: 0 7px;
+  line-height: 1;
   border: var(--border-width) solid var(--border);
   border-radius: 999px;
   font-family: var(--mono);
@@ -5825,6 +5829,7 @@ input[type="password"] {
   height: 18px;
   padding: 0 6px;
   font-size: 10px;
+  line-height: 1;
 }
 .radar-badge.is-unscanned {
   color: var(--text-muted);

@@ -353,7 +353,7 @@ function bindChannels() {
 }
 
 export async function loadOverview() {
-  const data = await ctx.api("/api/updates/overview");
+  const data = await ctx.api("/api/updates/status");
   applyOverview(data);
   return data;
 }

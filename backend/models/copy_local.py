@@ -376,6 +376,9 @@ def _run_job(job_id: str) -> None:
             raise InterruptedError("cancelled")
         _update(job_id, status="finalising", current_file="", message="Scanning local library…")
         _ensure_folder_configured(dest_dir)
+        from backend.models.scanner import invalidate_library_cache
+
+        invalidate_library_cache()
         scan_all_models()
         with _lock:
             job = _jobs[job_id]

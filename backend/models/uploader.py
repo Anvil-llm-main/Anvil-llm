@@ -509,6 +509,9 @@ def complete_upload(upload_id: str) -> dict:
 
     _drop_session(upload_id)
     ensure_folder_registered(folder)
+    from backend.models.scanner import invalidate_library_cache
+
+    invalidate_library_cache()
     models = scan_all_models()
     model = next((item for item in models if item["path"] == str(final_path.resolve())), None)
     if model is None:
