@@ -418,6 +418,39 @@ function applySettings(payload) {
   fillPrimaryGpuSelect();
   refreshUnifiedRouterUi();
   refreshSupervisionUi();
+  refreshChatTimeUi();
+}
+
+function browserTimeZone() {
+  try {
+    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function refreshChatTimeUi() {
+  setSwitch("toggle-chat-time", appSettings.chat_time_context_enabled !== false);
+  const input = document.getElementById("chat-timezone");
+  const hint = document.getElementById("chat-timezone-hint");
+  const list = document.getElementById("chat-timezone-suggestions");
+  const detected = String(appSettings.chat_timezone_detected || "UTC");
+  const saved = String(appSettings.chat_timezone || detected);
+  const browser = browserTimeZone();
+  if (input && document.activeElement !== input) input.value = saved;
+  if (list) {
+    list.replaceChildren();
+    const zones = [...new Set([browser, detected, saved].filter(Boolean))];
+    zones.forEach((zone) => {
+      const option = document.createElement("option");
+      option.value = zone;
+      list.append(option);
+    });
+  }
+  if (hint) {
+    const browserNote = browser ? ` This browser's zone is ${browser}.` : "";
+    hint.textContent = `Server zone: ${detected}. Use an IANA name.${browserNote}`;
+  }
 }
 
 let kvCacheEnabled = false;
@@ -891,6 +924,32 @@ function currentModelLabel(value, server) {
   return text;
 }
 
+function looksLikeModelId(value) {
+  const text = String(value || "").trim().replace(/\.gguf$/i, "");
+  return /^[0-9a-f]{12,}$/i.test(text);
+}
+
+function friendlyModelLabel(server, runtime) {
+  const record = resolveLibraryModel(server?.model) || resolveLibraryModel(server?.modelName) || resolveLibraryModel(runtime?.model);
+  const candidates = [
+    record?.name,
+    record?.filename,
+    record?.path,
+    server?.modelName,
+    runtime?.model_name,
+    server?.model,
+    runtime?.model,
+  ];
+  for (const raw of candidates) {
+    let text = String(raw || "").trim();
+    if (!text) continue;
+    if (text.includes("/") || text.includes("\\")) text = text.split(/[\\/]/).pop() || "";
+    if (!text || looksLikeModelId(text)) continue;
+    return text;
+  }
+  return "";
+}
+
 function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…", { kind = "llama" } = {}) {
   if (!select) return;
   const owner = { kind };
@@ -942,7 +1001,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1c";
+    const label = data?.version ? `v${data.version}` : "v2.0.1d";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1435,15 +1494,8 @@ function makeCapabilityIcons(caps, server = null) {
   const ns = "http://www.w3.org/2000/svg";
   const flags = server ? enabledCapabilitiesFor(server) : null;
   const present = new Set(caps);
-  const names = server ? SERVER_CARD_CAP_SLOTS : caps;
+  const names = server ? SERVER_CARD_CAP_SLOTS.filter((name) => present.has(name)) : caps;
   names.forEach((name) => {
-    if (server && !present.has(name)) {
-      const slot = document.createElement("span");
-      slot.className = "cap-slot";
-      slot.setAttribute("aria-hidden", "true");
-      wrap.append(slot);
-      return;
-    }
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
     const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
     const enabled = flags && toggleable ? flags[name] !== false : true;
@@ -1603,6 +1655,16 @@ function radarApplies(model) {
   if (format) return format === "gguf";
   const name = String(model?.filename || model?.path || model?.name || "").toLowerCase();
   return name.endsWith(".gguf");
+}
+
+function serverRadarBadge(server) {
+  const radarRecord = modelRecordFor(server)?.radar;
+  if (radarRecord?.verdict) return radarBadge(radarRecord, { compact: true });
+  const badge = document.createElement("span");
+  badge.className = "radar-badge is-unscanned is-compact";
+  badge.textContent = "NOT SCANNED";
+  badge.title = "GGUF-Radar has not scanned this file yet";
+  return badge;
 }
 
 function radarBadge(radar, { compact = false } = {}) {
@@ -2519,13 +2581,12 @@ function normalizeReserveByGpu(value) {
 }
 
 function strataGeometryIsQ4(status) {
-  // Default Strata geometry is q4-lite. Keep the per-GPU fields locked until
-  // status names a geometry that is not q4-lite.
+  // Use this server's geometry. A host can have both default and q4_lite builds.
   if (!status) return true;
-  if (status.q4_lite === true) return true;
-  if (status.q4_lite === false) return false;
   const geometry = String(status.geometry || status.engine_geometry || "");
   if (geometry) return geometry.includes("q4");
+  if (status.q4_lite === true) return true;
+  if (status.q4_lite === false) return false;
   return true;
 }
 
@@ -5433,23 +5494,20 @@ function setStatsPanelOpen(serverId, open) {
 
 function syncStatsAffordance(serverId, available) {
   const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
-  const button = block?.querySelector("[data-stats-toggle]");
-  if (!button) return;
-  button.hidden = !available;
+  const row = block?.querySelector(".instance-row");
+  if (!row) return;
   const open = available && statsPanelOpen(serverId);
-  button.setAttribute("aria-expanded", open ? "true" : "false");
-  button.classList.toggle("is-open", open);
+  row.setAttribute("aria-expanded", open ? "true" : "false");
 }
 
 function toggleServerStats(serverId) {
   const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
-  const button = block?.querySelector("[data-stats-toggle]");
-  if (!button || button.hidden) return;
+  if (!block) return;
   const open = !statsPanelOpen(serverId);
   setStatsPanelOpen(serverId, open);
   const panel = block.querySelector(".instance-live-stats");
   if (panel && panel.childNodes.length) panel.hidden = !open;
-  syncStatsAffordance(serverId, true);
+  syncStatsAffordance(serverId, Boolean(panel && panel.childNodes.length));
   if (open) paintServerLiveStats(serverId, lastServerStats[serverId]);
 }
 
@@ -5459,6 +5517,7 @@ function ensureServerLiveStatsEl(block) {
   el = document.createElement("div");
   el.className = "instance-live-stats";
   el.hidden = true;
+  el.id = `server-stats-${block.dataset.serverId || ""}`;
   el.setAttribute("aria-live", "polite");
   el.setAttribute("aria-label", "Live server stats");
   const host = block.querySelector(".instance-card-body") || block;
@@ -5830,10 +5889,7 @@ function renderInstances() {
     portTag.textContent = `(Port ${server.port})`;
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
-    const configuredModel = String(server.modelName || "").trim()
-      || String(server.model || "").split(/[\\/]/).pop()
-      || "";
-    const loadedName = (runtime.model_name || configuredModel || "").trim();
+    const loadedName = friendlyModelLabel(server, runtime);
     const modelCol = document.createElement("span");
     modelCol.className = "instance-model-col";
     if (loadedName) {
@@ -5869,8 +5925,7 @@ function renderInstances() {
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarSlot = document.createElement("span");
     radarSlot.className = "instance-radar-slot";
-    const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+    radarSlot.append(serverRadarBadge(server));
     const kvIcon = makeKvCacheIcon(server);
     const kvSlot = document.createElement("span");
     kvSlot.className = "instance-kv-slot";
@@ -5942,8 +5997,10 @@ function renderInstances() {
     rwChip.hidden = true;
     const iconCol = document.createElement("span");
     iconCol.className = "instance-icon-col";
-    if (!locked) iconCol.append(caps, radarSlot, kvSlot, rename, rwChip);
-    else iconCol.append(caps, radarSlot, kvSlot, rwChip);
+    iconCol.append(caps);
+    const badgeCol = document.createElement("span");
+    badgeCol.className = "instance-badge-col";
+    badgeCol.append(radarSlot, kvSlot, rwChip);
     identity.append(dot, title);
 
     const actions = document.createElement("div");
@@ -5961,12 +6018,16 @@ function renderInstances() {
     else if (status === "unloaded") pill.textContent = "Unloaded (idle)";
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
-    actions.append(pill);
+    const testCol = document.createElement("span");
+    testCol.className = "instance-test-col";
+    const statusCol = document.createElement("span");
+    statusCol.className = "instance-status-col";
+    statusCol.append(pill);
     if (!locked) {
-      // v1.5.2: the whole server bar is the accordion toggle; Delete sits before the run
-      // controls so the chevron can be the very last item, right after Stop / Start.
-      if (servers.length > 1) {
-        actions.append(makeDeleteServerButton(server));
+      // Running cards keep Rename and Delete in settings so the row matches a stopped card.
+      if (status !== "running" && status !== "loading") {
+        actions.append(rename);
+        if (servers.length > 1) actions.append(makeDeleteServerButton(server));
       }
       if (status === "running" || status === "loading") {
         if (status === "running") {
@@ -5989,7 +6050,7 @@ function renderInstances() {
           });
           actions.append(test);
           const result = serverTestState[server.id]?.result;
-          if (result) actions.prepend(makeServerTestPill(result));
+          if (result) testCol.append(makeServerTestPill(result));
           const restart = document.createElement("button");
           restart.type = "button";
           restart.className = "btn btn-ghost btn-compact";
@@ -6021,20 +6082,6 @@ function renderInstances() {
         });
         actions.append(start);
       }
-      const statsToggle = document.createElement("button");
-      statsToggle.type = "button";
-      statsToggle.className = "btn btn-ghost btn-compact server-stats-toggle";
-      statsToggle.dataset.statsToggle = server.id;
-      statsToggle.hidden = true;
-      statsToggle.textContent = "Stats";
-      statsToggle.title = "Show or hide live stats";
-      statsToggle.setAttribute("aria-expanded", "false");
-      statsToggle.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleServerStats(server.id);
-      });
-      actions.append(statsToggle);
       actions.append(makeServerChevron(server));
     } else {
       const pro = document.createElement("span");
@@ -6045,7 +6092,7 @@ function renderInstances() {
         actions.append(makeDeleteServerButton(server));
       }
     }
-    row.append(identity, modelCol, iconCol, actions);
+    row.append(handle, identity, modelCol, iconCol, badgeCol, testCol, statusCol, actions);
 
     const block = document.createElement("div");
     block.className = "instance-block";
@@ -6075,7 +6122,6 @@ function renderInstances() {
       handle.disabled = true;
       handle.draggable = false;
     }
-    block.append(handle);
     block.append(body);
     body.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
@@ -6130,13 +6176,25 @@ function renderInstances() {
       const drawer = document.createElement("div");
       drawer.className = "instance-settings-drawer";
       drawer.id = `server-settings-${server.id}`;
+      if (runtimeFor(server.id).status === "running" || runtimeFor(server.id).status === "loading") {
+        const tools = document.createElement("div");
+        tools.className = "instance-settings-tools";
+        const renameAgain = document.createElement("button");
+        renameAgain.type = "button";
+        renameAgain.className = "btn btn-ghost btn-compact";
+        renameAgain.dataset.renameServer = server.id;
+        renameAgain.textContent = "Rename";
+        tools.append(renameAgain);
+        if (servers.length > 1) tools.append(makeDeleteServerButton(server));
+        drawer.append(tools);
+      }
       drawer.append(renderInstancePanel(server));
       body.append(drawer);
     }
 
     if (!locked) {
-    row.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
-    row.setAttribute("aria-controls", `server-settings-${server.id}`);
+    row.setAttribute("aria-expanded", statsPanelOpen(server.id) ? "true" : "false");
+    row.setAttribute("aria-controls", `server-stats-${server.id}`);
     row.title = "Click to show or hide live stats";
     row.addEventListener("click", (event) => {
       // Header click toggles live stats. Settings stay on the chevron.
@@ -8837,7 +8895,10 @@ function bindSpeedControls(panel, server) {
     if (!extra) return;
     if (isStrata || isQengine) {
       try {
-        const st = await api(`/api/engines/${chosen}/status`);
+        const statusQuery = chosen === "strata"
+          ? `?server_id=${encodeURIComponent(server.id || "")}&model=${encodeURIComponent(server.model || "")}`
+          : "";
+        const st = await api(`/api/engines/${chosen}/status${statusQuery}`);
         const job = st.job || {};
         const engineName = chosen === "qengine" ? "QEngine" : "Strata";
         if (chosen === "strata" && st.engine_choice === "build") {
@@ -9447,13 +9508,12 @@ function refreshServerRowCapabilities(serverId) {
   const existing = iconCol?.querySelector(".cap-icons");
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
   if (existing) existing.replaceWith(next);
-  const radarSlot = iconCol?.querySelector(".instance-radar-slot");
+  const radarSlot = row.querySelector(".instance-radar-slot");
   if (radarSlot) {
     radarSlot.replaceChildren();
-    const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+    radarSlot.append(serverRadarBadge(server));
   }
-  const kvSlot = iconCol?.querySelector(".instance-kv-slot");
+  const kvSlot = row.querySelector(".instance-kv-slot");
   if (kvSlot) {
     kvSlot.replaceChildren();
     const nextKv = makeKvCacheIcon(server);
@@ -10812,6 +10872,7 @@ function init() {
     });
   });
   [
+    ["toggle-chat-time", "chat_time_context_enabled", "Chat time"],
     ["toggle-auto-restore", "auto_restore_enabled", "Auto-restore on startup"],
     ["toggle-auto-restart", "auto_restart_enabled", "Auto-restart crashed servers"],
     ["toggle-radar-predownload", "radar_predownload_enabled", "GGUF-Radar pre-download check"],
@@ -10822,6 +10883,22 @@ function init() {
       saveSettings({ [key]: want }, `${label} ${want ? "on" : "off"}.`).catch((error) => {
         showToast(error.message || "Could not update settings.", "error");
       });
+    });
+  });
+  document.getElementById("chat-timezone-save")?.addEventListener("click", () => {
+    const input = document.getElementById("chat-timezone");
+    const value = String(input?.value || "").trim();
+    saveSettings({ chat_timezone: value }, value ? `Chat time zone set to ${value}.` : "Chat time zone set to the server zone.").catch((error) => {
+      showToast(error.message || "Could not save the time zone.", "error");
+    });
+  });
+  document.getElementById("chat-timezone-browser")?.addEventListener("click", () => {
+    const zone = browserTimeZone();
+    const input = document.getElementById("chat-timezone");
+    if (!zone || !input) return;
+    input.value = zone;
+    saveSettings({ chat_timezone: zone }, `Chat time zone set to ${zone}.`).catch((error) => {
+      showToast(error.message || "Could not save the time zone.", "error");
     });
   });
   document.getElementById("market-connections")?.addEventListener("change", (event) => {

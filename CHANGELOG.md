@@ -4,11 +4,17 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1c. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1d. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1d beta fixes
+
+- **Chat time:** every chat completion on a chat server gets a line such as `Current local time: Thursday 31 December 2026, 19:19 (Area/City).` The line is added on the server, so the dashboard Chat tab, `/v1/chat/completions`, and plugin `ctx.chat` all receive it. It is prepended to the existing system message, or a system message is added when there is none. Embedding, rerank, image, and TTS servers are left alone. Settings → General has an on/off switch, default on, and an IANA time zone. The default zone is this server's zone, or UTC. The browser zone is offered as a suggestion. A request can skip the line with `anvil_time_context: false` and can pass `anvil_timezone`. Plugins use `ctx.chat(..., time_context=False, timezone=...)`. If the messages already contain `Current local time:`, Anvil does not add a second line.
+- **q4-lite VRAM reserve:** Strata status reports the geometry of the active binary, or of the server being edited. It does not pick the first installed build name. A q4-lite server keeps the per-GPU reserve fields disabled when both the default and q4-lite builds are installed.
+- **Server card layout:** at 1280px and wider each card is one row. Name and port stay fully visible, the model pill takes the free space after the name, up to 260px, and the card stays inside the panel, and only the capabilities a server has are shown, packed together. Every card shows CLEAN, WARNING, MALICIOUS, ERROR, or NOT SCANNED in the same column, and badges, status pills, and actions line up across cards. On a running card, Rename and Delete sit in the settings drawer. Between 900px and 1280px the card uses two rows, with the actions on the second row. The drag handle is a full-height strip on the left of the card row. The Stats button is gone. Clicking the card bar still shows or hides live stats, and that open state is remembered. Enter or Space on the bar still opens settings. The model pill shows the model name or GGUF filename, and stays hidden when the only value is a hash or id.
 
 ### 2.0.1c beta fixes
 

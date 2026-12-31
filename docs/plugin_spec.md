@@ -6,7 +6,7 @@
 
 - `ctx.log`, `ctx.kv`
 - `ctx.servers`, server start and stop when the plugin has `servers.control`
-- `ctx.chat`, including `second_slot`
+- `ctx.chat`, including `second_slot`, `time_context`, and `timezone`
 - `ctx.tools()` and `ctx.call_tool(name, args)` (v1.6.2m)
 - `ctx.on("tools_changed", handler)`
 

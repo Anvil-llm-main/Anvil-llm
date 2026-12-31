@@ -47,6 +47,8 @@ Both emit `tools_changed` with that name in `changed`.
 
 Needs `chat`. `second_slot=True` asks Anvil to run this chat on the reserved second slot of the answering llama.cpp server. If that server has no working second slot (feature off, another engine, or a build without the flags), the chat runs as a normal chat and does not raise. A prompt that leaves no room in the second slot fails with error type `second_slot_prompt_too_large`. If another plugin is already using the second slot, this call waits.
 
+`time_context=False` skips the current-local-time line for this call. `timezone="Area/City"` sets the IANA zone used for that line. The same controls on `/v1/chat/completions` and the dashboard chat route are the request fields `anvil_time_context` and `anvil_timezone`. If the messages already contain a `Current local time:` line, Anvil does not add another.
+
 ## `await ctx.second_slot(model="default")`
 
 Needs `chat`. Read-only. Uses the same server `ctx.chat()` would use for that model.

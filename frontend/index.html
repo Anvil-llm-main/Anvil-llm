@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/anvil-logo-1-mark.svg" />
     <link rel="alternate icon" type="image/png" href="/assets/anvil-logo-1-mark.png" />
     <link rel="apple-touch-icon" href="/assets/anvil-logo-1-mark.png" />
-    <link rel="stylesheet" href="/css/styles.css?v=2.0.1c" />
+    <link rel="stylesheet" href="/css/styles.css?v=2.0.1d" />
   </head>
   <body>
     <div class="app">
@@ -17,7 +17,7 @@
           <img class="brand-wordmark" src="/assets/anvil-wordmark-header.svg" alt="" width="134" height="24" aria-hidden="true" />
           <img class="brand-mark brand-mark-img" src="/assets/anvil-mark-compact.svg" alt="" width="28" height="18" aria-hidden="true" />
           <span class="brand-name">Anvil-LLM</span>
-          <span class="pill version-pill" id="version-pill">v2.0.1c</span>
+          <span class="pill version-pill" id="version-pill">v2.0.1d</span>
           <span class="pill tier-badge tier-free" id="tier-badge">FREE</span>
           <button type="button" class="pill server-led-pill" id="server-led-pill" title="Servers: running / not running — click to open Servers" aria-label="Server status: 0 running, 0 not running">
             <span class="led-group" title="Running"><span class="led led-green" aria-hidden="true"></span><span id="led-running-count">0</span></span>
@@ -1097,6 +1097,33 @@
                   </label>
                 </div>
               </article>
+              <article class="card settings-collapsible is-collapsed card-span-2" id="chat-time-card">
+                <header class="card-head">
+                  <div>
+                    <h2>Chat time</h2>
+                    <p class="card-kicker">The server clock is UTC. Chat uses this time zone so the model sees the local date and time.</p>
+                  </div>
+                </header>
+                <div class="setting-row">
+                  <div>
+                    <strong>Add the current local time to chats</strong>
+                    <p>On by default. Adds one line to the system message of each chat completion. Embedding, rerank, image, and speech servers are left alone. A request can skip the line with <code>anvil_time_context: false</code>.</p>
+                  </div>
+                  <button type="button" class="toggle" id="toggle-chat-time" role="switch" aria-checked="true">
+                    <span class="toggle-thumb"></span>
+                  </button>
+                </div>
+                <label class="field field-full">
+                  <span>Time zone</span>
+                  <input type="text" id="chat-timezone" maxlength="80" spellcheck="false" autocomplete="off" list="chat-timezone-suggestions" placeholder="IANA time zone" />
+                  <datalist id="chat-timezone-suggestions"></datalist>
+                  <small class="hint" id="chat-timezone-hint">Use an IANA name. The browser zone is offered as a suggestion.</small>
+                </label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost btn-compact" id="chat-timezone-browser">Use this browser's zone</button>
+                  <button type="button" class="btn btn-accent-outline btn-compact" id="chat-timezone-save">Save time zone</button>
+                </div>
+              </article>
               <article class="card settings-collapsible is-collapsed" id="supervision-card">
                 <header class="card-head">
                   <div>
@@ -1236,7 +1263,7 @@
                 <dl class="meta-list updates-meta">
                   <div>
                     <dt>Dashboard</dt>
-                    <dd><span id="dashboard-version">v2.0.1c</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
+                    <dd><span id="dashboard-version">v2.0.1d</span> <span class="pill update-pill" id="anvil-update-pill" hidden>Update available</span></dd>
                   </div>
                   <div>
                     <dt>Anvil-LLM latest</dt>
@@ -2084,7 +2111,7 @@
           </section>
         </main>
           <footer class="app-footer">
-            <span id="footer-version">Anvil-LLM v2.0.1c</span>
+            <span id="footer-version">Anvil-LLM v2.0.1d</span>
             <nav class="app-footer-links" aria-label="Footer">
               <a href="/manual.pdf" target="_blank" rel="noopener">User Manual (PDF)</a>
               <a href="/plugins-guide.pdf" target="_blank" rel="noopener">Plugins Guide (PDF)</a>
@@ -2733,6 +2760,6 @@
       <p class="hint" id="newsletter-status" role="status" hidden></p>
     </div>
 
-    <script type="module" src="/js/app.js?v=2.0.1c"></script>
+    <script type="module" src="/js/app.js?v=2.0.1d"></script>
   </body>
 </html>
