@@ -381,7 +381,22 @@ def get_app_settings_light() -> dict:
         "strata_gpu_release_wait_seconds": _strata_gpu_release_wait_seconds(),
         "primary_server_id": get_setting("primary_server_id", "") or "",
         "trusted_proxies": get_setting("trusted_proxies", "") or "",
+        "chat_time_context_enabled": _as_bool(get_setting("chat_time_context_enabled", "true"), True),
+        "chat_timezone": _chat_timezone_setting(),
+        "chat_timezone_detected": _chat_timezone_detected(),
     }
+
+
+def _chat_timezone_detected() -> str:
+    from backend.time_context import detect_server_timezone
+
+    return detect_server_timezone()
+
+
+def _chat_timezone_setting() -> str:
+    from backend.time_context import saved_timezone
+
+    return saved_timezone()
 
 
 def get_app_settings() -> dict:
@@ -522,4 +537,13 @@ def update_app_settings(patch: dict) -> dict:
         if not value.is_integer() or not 5 <= value <= 120:
             raise ValueError("strata_gpu_release_wait_seconds must be a whole number between 5 and 120.")
         set_setting("strata_gpu_release_wait_seconds", str(int(value)))
+    if "chat_time_context_enabled" in patch:
+        set_setting("chat_time_context_enabled", "true" if _as_bool(patch["chat_time_context_enabled"], True) else "false")
+    if "chat_timezone" in patch:
+        from backend.time_context import valid_timezone
+
+        text = str(patch["chat_timezone"] or "").strip()
+        if text and not valid_timezone(text):
+            raise ValueError("chat_timezone must be an IANA time zone name.")
+        set_setting("chat_timezone", text)
     return get_app_settings()

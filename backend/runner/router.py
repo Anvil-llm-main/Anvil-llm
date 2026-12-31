@@ -305,6 +305,9 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     try:
         from backend.second_slot import prepare_request
 
@@ -580,6 +583,9 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
         reply = take_direct_reply()
         if reply is not None:
             return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+        from backend.time_context import apply_chat_time
+
+        body = apply_chat_time(runtime, body)
     inflight.attach(req, runtime)
     try:
         if kind == "chat":

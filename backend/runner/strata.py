@@ -460,13 +460,107 @@ def cmake_args(isa_floor: str, archs: list[str], geometry: str) -> list[str]:
 
 def geometry_of(exe: str) -> str:
     text = str(exe or "").strip().lower()
-    if text == "component:strata-q4-lite" or any(token in text for token in ("q4-lite", "q4_lite", "q4lite")):
+    # Match the engine name, not a parent folder. A path can contain q4_lite
+    # in an unrelated directory and must not change the geometry.
+    name = Path(text).name if ("/" in text or "\\" in text) else text
+    parent = Path(text).parent.name if ("/" in text or "\\" in text) else ""
+    label = f"{parent}/{name}" if parent else name
+    if text == "component:strata-q4-lite" or any(token in label for token in ("q4-lite", "q4_lite", "q4lite")):
         return "q4_lite"
     if text in {"component:strata-engine", "component:engine", "component:strata"}:
         return "default"
     if text.startswith("component:"):
         return ""
     return "default"
+
+
+def geometry_of_binary(exe: str) -> str:
+    """Geometry of a resolved Strata binary, including versions/.../built/<geometry>/strata."""
+    text = str(exe or "").strip()
+    if not text:
+        return ""
+    resolved = text
+    if not text.startswith("component:"):
+        try:
+            resolved = str(Path(text).expanduser().resolve())
+        except OSError:
+            resolved = text
+    parts = Path(resolved).parts
+    if "built" in parts:
+        index = parts.index("built")
+        if index + 1 < len(parts) and parts[index + 1] and not parts[index + 1].startswith("."):
+            return parts[index + 1]
+    return geometry_of(resolved)
+
+
+def active_geometry() -> str:
+    """Geometry of the installed Strata binary, not the first built folder name."""
+    binary = find_binary()
+    if binary:
+        geometry = geometry_of_binary(str(binary))
+        if geometry:
+            return geometry
+    built = [name for name in _built_geometries() if name]
+    if len(built) == 1:
+        return built[0]
+    return _geometry_to_build()
+
+
+def _server_model(server_id: str) -> str:
+    if not server_id:
+        return ""
+    try:
+        from backend.runner.manager import get_runtime
+
+        runtime = get_runtime(server_id)
+        if runtime and getattr(runtime, "model", ""):
+            return str(runtime.model)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from backend import servers_store
+
+        saved = servers_store.get_config(server_id) or {}
+        card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+        payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+        return str(payload.get("model") or card.get("model") or saved.get("model") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def geometry_for_server(server_id: str = "", model: str = "") -> str:
+    """Geometry this server will run, from its profile or prepared Strata config."""
+    if server_id:
+        profile = root() / "profiles" / f"{server_id}.json"
+        if profile.is_file():
+            try:
+                saved = json.loads(profile.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                saved = {}
+            exe = str(saved.get("exe") or saved.get("anvil_original_exe") or "")
+            geometry = geometry_of_binary(exe) if exe else ""
+            if geometry:
+                return geometry
+    model = str(model or _server_model(server_id) or "")
+    if model:
+        class _Model:
+            pass
+
+        runtime = _Model()
+        runtime.model = model
+        marker = prepared_config(runtime)
+        if marker and marker.is_file():
+            try:
+                exe = str(json.loads(marker.read_text(encoding="utf-8")).get("exe") or "")
+            except (OSError, ValueError):
+                exe = ""
+            geometry = geometry_of_binary(exe) if exe else ""
+            if geometry:
+                built = built_engine(geometry)
+                if built:
+                    return geometry_of_binary(str(built)) or geometry
+                return geometry
+    return active_geometry()
 
 
 def built_engine(geometry: str, tag: str = "") -> Path | None:
@@ -504,7 +598,7 @@ def _built_geometries() -> list[str]:
     return found or [_geometry_to_build()]
 
 
-def requirements() -> dict[str, Any]:
+def requirements(server_id: str = "", model: str = "") -> dict[str, Any]:
     problems: list[str] = []
     arch = host.linux_asset_arch()
     gpus = host.nvidia_gpus()
@@ -539,7 +633,8 @@ def requirements() -> dict[str, Any]:
         reason = ""
     can_build = host.system() == "Linux" and bool(gpus) and floor != "unsupported" and not tools
     binary = find_binary()
-    geometry = (_built_geometries() or ["q4_lite"])[0] or "q4_lite"
+    geometry = geometry_for_server(server_id, model) if (server_id or model) else active_geometry()
+    geometry = geometry or "q4_lite"
     disk_needed = 400_000_000 if choice != "build" else 4_000_000_000
     cuda_note = ""
     if can_build and _cuda_download_needed(gpus):
@@ -577,9 +672,10 @@ def requirements() -> dict[str, Any]:
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec", "strata_tp"],
         "packs": pack_usage(),
         "geometry": geometry,
+        "geometries": _built_geometries(),
         "q4_lite": "q4" in str(geometry),
         "vram_reserve_per_gpu": False,
-        "vram_reserve_note": _vram_reserve_note(),
+        "vram_reserve_note": _vram_reserve_note(geometry),
         "tp_supported": tp_flag_supported(),
         "tp_issue": TP_ISSUE,
         "rollback_available": _previous_on_disk(),
@@ -1021,8 +1117,8 @@ def _q4_reserve(reserve: int, later: int, by_gpu: dict[str, int], gpus: list[int
     return max(values) if values else int(reserve)
 
 
-def _vram_reserve_note() -> str:
-    geometry = (_built_geometries() or ["q4_lite"])[0] or "q4_lite"
+def _vram_reserve_note(geometry: str = "") -> str:
+    geometry = geometry or active_geometry() or "q4_lite"
     if "q4" in str(geometry):
         return (
             "q4-lite takes one VRAM reserve for every GPU. Per-card fields are not passed to this engine. "
@@ -2010,8 +2106,8 @@ def rollback_version() -> str:
 
 
 @router.get("/status")
-def status() -> dict:
-    return requirements()
+def status(server_id: str = "", model: str = "") -> dict:
+    return requirements(server_id=server_id, model=model)
 
 
 @router.post("/install")

@@ -451,6 +451,8 @@ class SettingsUpdate(BaseModel):
     strata_gpu_release_wait_seconds: int | None = None
     trusted_proxies: str | None = None
     primary_server_id: str | None = None
+    chat_time_context_enabled: bool | None = None
+    chat_timezone: str | None = None
 
 
 @app.get("/api/license")

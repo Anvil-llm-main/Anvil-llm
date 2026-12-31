@@ -418,6 +418,39 @@ function applySettings(payload) {
   fillPrimaryGpuSelect();
   refreshUnifiedRouterUi();
   refreshSupervisionUi();
+  refreshChatTimeUi();
+}
+
+function browserTimeZone() {
+  try {
+    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function refreshChatTimeUi() {
+  setSwitch("toggle-chat-time", appSettings.chat_time_context_enabled !== false);
+  const input = document.getElementById("chat-timezone");
+  const hint = document.getElementById("chat-timezone-hint");
+  const list = document.getElementById("chat-timezone-suggestions");
+  const detected = String(appSettings.chat_timezone_detected || "UTC");
+  const saved = String(appSettings.chat_timezone || detected);
+  const browser = browserTimeZone();
+  if (input && document.activeElement !== input) input.value = saved;
+  if (list) {
+    list.replaceChildren();
+    const zones = [...new Set([browser, detected, saved].filter(Boolean))];
+    zones.forEach((zone) => {
+      const option = document.createElement("option");
+      option.value = zone;
+      list.append(option);
+    });
+  }
+  if (hint) {
+    const browserNote = browser ? ` This browser's zone is ${browser}.` : "";
+    hint.textContent = `Server zone: ${detected}. Use an IANA name.${browserNote}`;
+  }
 }
 
 let kvCacheEnabled = false;
@@ -891,6 +924,32 @@ function currentModelLabel(value, server) {
   return text;
 }
 
+function looksLikeModelId(value) {
+  const text = String(value || "").trim().replace(/\.gguf$/i, "");
+  return /^[0-9a-f]{12,}$/i.test(text);
+}
+
+function friendlyModelLabel(server, runtime) {
+  const record = resolveLibraryModel(server?.model) || resolveLibraryModel(server?.modelName) || resolveLibraryModel(runtime?.model);
+  const candidates = [
+    record?.name,
+    record?.filename,
+    record?.path,
+    server?.modelName,
+    runtime?.model_name,
+    server?.model,
+    runtime?.model,
+  ];
+  for (const raw of candidates) {
+    let text = String(raw || "").trim();
+    if (!text) continue;
+    if (text.includes("/") || text.includes("\\")) text = text.split(/[\\/]/).pop() || "";
+    if (!text || looksLikeModelId(text)) continue;
+    return text;
+  }
+  return "";
+}
+
 function fillModelSelect(select, current, emptyLabel = "Select a .gguf model…", { kind = "llama" } = {}) {
   if (!select) return;
   const owner = { kind };
@@ -942,7 +1001,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1c";
+    const label = data?.version ? `v${data.version}` : "v2.0.1d";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -2519,13 +2578,12 @@ function normalizeReserveByGpu(value) {
 }
 
 function strataGeometryIsQ4(status) {
-  // Default Strata geometry is q4-lite. Keep the per-GPU fields locked until
-  // status names a geometry that is not q4-lite.
+  // Use this server's geometry. A host can have both default and q4_lite builds.
   if (!status) return true;
-  if (status.q4_lite === true) return true;
-  if (status.q4_lite === false) return false;
   const geometry = String(status.geometry || status.engine_geometry || "");
   if (geometry) return geometry.includes("q4");
+  if (status.q4_lite === true) return true;
+  if (status.q4_lite === false) return false;
   return true;
 }
 
@@ -5830,10 +5888,7 @@ function renderInstances() {
     portTag.textContent = `(Port ${server.port})`;
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
-    const configuredModel = String(server.modelName || "").trim()
-      || String(server.model || "").split(/[\\/]/).pop()
-      || "";
-    const loadedName = (runtime.model_name || configuredModel || "").trim();
+    const loadedName = friendlyModelLabel(server, runtime);
     const modelCol = document.createElement("span");
     modelCol.className = "instance-model-col";
     if (loadedName) {
@@ -8837,7 +8892,10 @@ function bindSpeedControls(panel, server) {
     if (!extra) return;
     if (isStrata || isQengine) {
       try {
-        const st = await api(`/api/engines/${chosen}/status`);
+        const statusQuery = chosen === "strata"
+          ? `?server_id=${encodeURIComponent(server.id || "")}&model=${encodeURIComponent(server.model || "")}`
+          : "";
+        const st = await api(`/api/engines/${chosen}/status${statusQuery}`);
         const job = st.job || {};
         const engineName = chosen === "qengine" ? "QEngine" : "Strata";
         if (chosen === "strata" && st.engine_choice === "build") {
@@ -10812,6 +10870,7 @@ function init() {
     });
   });
   [
+    ["toggle-chat-time", "chat_time_context_enabled", "Chat time"],
     ["toggle-auto-restore", "auto_restore_enabled", "Auto-restore on startup"],
     ["toggle-auto-restart", "auto_restart_enabled", "Auto-restart crashed servers"],
     ["toggle-radar-predownload", "radar_predownload_enabled", "GGUF-Radar pre-download check"],
@@ -10822,6 +10881,22 @@ function init() {
       saveSettings({ [key]: want }, `${label} ${want ? "on" : "off"}.`).catch((error) => {
         showToast(error.message || "Could not update settings.", "error");
       });
+    });
+  });
+  document.getElementById("chat-timezone-save")?.addEventListener("click", () => {
+    const input = document.getElementById("chat-timezone");
+    const value = String(input?.value || "").trim();
+    saveSettings({ chat_timezone: value }, value ? `Chat time zone set to ${value}.` : "Chat time zone set to the server zone.").catch((error) => {
+      showToast(error.message || "Could not save the time zone.", "error");
+    });
+  });
+  document.getElementById("chat-timezone-browser")?.addEventListener("click", () => {
+    const zone = browserTimeZone();
+    const input = document.getElementById("chat-timezone");
+    if (!zone || !input) return;
+    input.value = zone;
+    saveSettings({ chat_timezone: zone }, `Chat time zone set to ${zone}.`).catch((error) => {
+      showToast(error.message || "Could not save the time zone.", "error");
     });
   });
   document.getElementById("market-connections")?.addEventListener("change", (event) => {

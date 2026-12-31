@@ -2328,7 +2328,9 @@ input:disabled {
 }
 .instance-row {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) var(--model-col, max-content) max-content minmax(11rem, 16.5rem);
+  /* The page is at most 1280px wide, so a running card cannot fit the name,
+     model, capability slots, and run buttons on one line without overlap. */
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
   gap: 10px;
   padding: 10px;
@@ -2376,6 +2378,7 @@ input:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  grid-column: 1 / -1;
   min-width: max-content;
   width: max-content;
 }
@@ -2448,10 +2451,12 @@ input:disabled {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
+  grid-column: 1 / -1;
   min-width: 0;
-  max-width: 16.5rem;
+  max-width: none;
+  width: auto;
 }
 
 .instance-actions .status-pill,
@@ -2750,25 +2755,6 @@ input:disabled {
 
   .menu button {
     padding: 12px 12px;
-  }
-}
-
-@media (min-width: 901px) {
-  .instance-actions {
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-  }
-}
-
-@media (max-width: 1100px) {
-  .instance-row {
-    grid-template-columns: minmax(0, 1fr) max-content;
-  }
-  .instance-icon-col,
-  .instance-actions {
-    grid-column: 1 / -1;
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 

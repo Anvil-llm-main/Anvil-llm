@@ -2,6 +2,14 @@
 
 Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
 
+## v2.0.1d beta fixes
+
+These retests roll up into v2.0. The beta build shows 2.0.1d.
+
+1. **Chat time.** Open Settings → General → Chat time. Expected: the switch is on, and the time zone is this server's zone or UTC. Set a zone and send a dashboard chat that asks for the current time. Expected: the model can answer with that zone's local time. Turn the switch off and send again. Expected: Anvil does not add the time line. A `/v1/chat/completions` request with `anvil_time_context: false` also skips the line. An embedding request is unchanged.
+2. **q4-lite VRAM reserve — hardware.** On a host with both the default and q4-lite Strata builds, open the q4-lite server's settings. Expected: the per-GPU reserve fields stay disabled, the later-GPU field stays hidden, and the note says q4-lite takes one reserve.
+3. **Server cards at 1024, 1280, and 1440.** Open Servers with one running card and several stopped cards, including a Strata card. Expected: on the running card, the Running pill, Delete, Test, Restart, and Stop do not cover each other or the CLEAN badge. Rename stays readable. The Strata card shows the KV slot. A model pill shows the model name or filename, not a hash. A card whose model is only a hash shows no model pill.
+
 ## v2.0.1c beta fixes
 
 These retests roll up into v2.0. The beta build shows 2.0.1c.

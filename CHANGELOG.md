@@ -4,11 +4,17 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1c. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1d. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1d beta fixes
+
+- **Chat time:** every chat completion on a chat server gets a line such as `Current local time: Thursday 31 December 2026, 19:19 (Area/City).` The line is added on the server, so the dashboard Chat tab, `/v1/chat/completions`, and plugin `ctx.chat` all receive it. It is prepended to the existing system message, or a system message is added when there is none. Embedding, rerank, image, and TTS servers are left alone. Settings → General has an on/off switch, default on, and an IANA time zone. The default zone is this server's zone, or UTC. The browser zone is offered as a suggestion. A request can skip the line with `anvil_time_context: false` and can pass `anvil_timezone`. Plugins use `ctx.chat(..., time_context=False, timezone=...)`. If the messages already contain `Current local time:`, Anvil does not add a second line.
+- **q4-lite VRAM reserve:** Strata status reports the geometry of the active binary, or of the server being edited. It does not pick the first installed build name. A q4-lite server keeps the per-GPU reserve fields disabled when both the default and q4-lite builds are installed.
+- **Server card layout:** a running card's status and buttons stay in their own column and wrap when the row is narrow. They do not cover the CLEAN badge, Rename, Delete, or Test. Every card keeps the CLEAN and KV slots. The model pill shows the model name or GGUF filename, and stays hidden when the only value is a hash or id.
 
 ### 2.0.1c beta fixes
 
