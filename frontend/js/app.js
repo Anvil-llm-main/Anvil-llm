@@ -1470,6 +1470,45 @@ function makeCapabilityIcons(caps, server = null) {
   return wrap;
 }
 
+function kvCacheTitle(kv) {
+  const state = String(kv?.state || "ready");
+  if (state === "skipped") {
+    const reason = String(kv?.reason || "");
+    if (/vision|mmproj|projector/i.test(reason)) return "KV cache files not supported with a vision projector";
+    return reason ? `KV cache: ${reason}` : "KV cache: skipped";
+  }
+  if (state === "off") return "KV cache: off";
+  return `KV cache: ${state}`;
+}
+
+function makeKvCacheIcon(server) {
+  if (!kvCacheEnabled || serverKind(server) !== "llama" || (server.engine || "llama.cpp") !== "llama.cpp") return null;
+  const kv = kvCacheByServer[server.id] || { state: "ready" };
+  const state = String(kv.state || "ready");
+  const icon = document.createElement("span");
+  const busy = state === "saving" || state === "loading";
+  const dim = state === "skipped" || state === "off";
+  icon.className = `cap-icon cap-icon--kv is-info${dim ? " is-disabled" : " is-enabled"}${busy ? " is-busy" : ""}`;
+  icon.dataset.kvCache = state;
+  const tip = kvCacheTitle(kv);
+  icon.title = tip;
+  icon.setAttribute("aria-label", tip);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M3 4.2c0-1 2.2-1.7 5-1.7s5 .7 5 1.7-2.2 1.7-5 1.7-5-.7-5-1.7zm0 3.2c0 1 2.2 1.7 5 1.7s5-.7 5-1.7M3 7.4v4.4c0 1 2.2 1.7 5 1.7s5-.7 5-1.7V7.4");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  icon.append(svg);
+  return icon;
+}
+
 async function toggleServerCapability(server, name) {
   const next = !isCapabilityEnabled(server, name);
   server.enabledCapabilities = { ...enabledCapabilitiesFor(server), [name]: next };
@@ -5588,6 +5627,7 @@ function renderInstances() {
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
     const radarRecord = modelRecordFor(server)?.radar;
     if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
+    const kvIcon = makeKvCacheIcon(server);
     const handle = document.createElement("button");
     handle.type = "button";
     handle.className = "btn btn-ghost btn-compact server-drag-handle";
@@ -5651,8 +5691,8 @@ function renderInstances() {
     rwChip.className = "instance-rw-chip";
     rwChip.dataset.rwChip = "1";
     rwChip.hidden = true;
-    if (!locked) identity.append(dot, title, caps, rename, rwChip);
-    else identity.append(dot, title, caps, rwChip);
+    if (!locked) identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rename, rwChip);
+    else identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rwChip);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
@@ -5670,17 +5710,6 @@ function renderInstances() {
     else if (status === "error") pill.textContent = "Error";
     else pill.textContent = "Stopped";
     actions.append(pill);
-    const kv = kvCacheByServer[server.id];
-    if (kvCacheEnabled && serverKind(server) === "llama" && (server.engine || "llama.cpp") === "llama.cpp" && kv) {
-      const kvPill = document.createElement("span");
-      kvPill.className = "pill kv-cache-pill";
-      const skipped = kv.state === "skipped";
-      kvPill.textContent = skipped ? "KV skipped" : `KV ${kv.state || "ready"}`;
-      const when = kv.at ? new Date(Number(kv.at) * 1000).toLocaleString() : "no action yet";
-      const size = Number(kv.bytes) ? `${Math.round(Number(kv.bytes) / 1024)} KiB` : "0 KiB";
-      kvPill.title = skipped ? (kv.reason || "KV cache is not supported for this server.") : `${kv.state || "ready"} · ${when} · ${size}`;
-      actions.append(kvPill);
-    }
     if (!locked) {
       // v1.5.2: the whole server bar is the accordion toggle; Delete sits before the run
       // controls so the chevron can be the very last item, right after Stop / Start.
@@ -9099,6 +9128,14 @@ function refreshServerRowCapabilities(serverId) {
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
   const radarRecord = modelRecordFor(server)?.radar;
   if (radarRecord?.verdict) next.append(radarBadge(radarRecord, { compact: true }));
+  const oldKv = identity?.querySelector(".cap-icon--kv");
+  const nextKv = makeKvCacheIcon(server);
+  if (oldKv && nextKv) oldKv.replaceWith(nextKv);
+  else if (!oldKv && nextKv) {
+    const rename = identity?.querySelector("[data-rename-server]");
+    if (rename) rename.before(nextKv);
+    else identity?.append(nextKv);
+  } else if (oldKv && !nextKv) oldKv.remove();
   if (existing) existing.replaceWith(next);
   else if (identity) {
     const port = identity.querySelector(".instance-port-tag");

@@ -21,7 +21,7 @@ The running version is `backend/__init__.py` (`__version__`). These must change 
 - **Memory fit:** a GPU model is checked against free VRAM, including tensor split when it is set. System RAM is not counted as free VRAM. CPU and embedding servers are not evicted.
 - **Paused downloads:** progress uses the bytes actually written, including after an Anvil restart.
 - **Dynamic switch:** a model switch keeps the server's saved capability toggles.
-- **KV cache label:** servers the cache skips, such as vision projector servers, show skipped instead of ready.
+- **KV cache label:** servers the cache skips, such as vision projector servers, show skipped instead of ready. The status is a capability-row icon before Rename, with a tooltip. The separate KV text pill is removed.
 - **Finished downloads:** a dismissed finished download leaves the list.
 - **Embedding servers:** batch size is at least the context and the ubatch setting, unless extra flags already set the batch size.
 - **Server card drag handle:** the reorder grip is a full-height strip on the left of the card, with a gap before the status dot. The collapsed card stays one row on desktop. Rename stays inline, and a long server name truncates with an ellipsis.

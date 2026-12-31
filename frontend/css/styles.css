@@ -3797,6 +3797,20 @@ button.cap-icon[aria-pressed="false"]:hover {
   display: block;
 }
 
+.cap-icon--kv.is-busy {
+  animation: kv-cache-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes kv-cache-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap-icon--kv.is-busy {
+    animation: none;
+  }
+}
+
 .instance-block {
   display: grid;
   gap: 0;
