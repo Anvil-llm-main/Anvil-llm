@@ -18,6 +18,7 @@ These retests roll up into v2.0. The beta build shows 2.0.1a.
 10. **KV cache label.** Start a vision server with a projector, with KV cache files on. Expected: the card says KV skipped.
 11. **Finished download.** Finish a download and dismiss the notice. Expected: it does not stay in the download list.
 12. **Embedding length.** Set an embedding server context and ubatch above 2048 and send an input longer than 2048 tokens. Expected: the request succeeds.
+13. **Drag handle and collapsed card.** Open Servers. Expected: each card has a full-height grip strip on the left, with a gap before the status dot. On a desktop width the collapsed card is one row: name, port, icons, and Rename stay on that row, and a long name ends in an ellipsis. Expand the card and narrow the window. Expected: the strip still spans the whole card, and the content wraps without covering the strip. A stopped vision server shows KV skipped, not KV ready.
 
 ## Strata think-tag patch — hardware
 

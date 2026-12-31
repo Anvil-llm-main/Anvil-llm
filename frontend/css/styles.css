@@ -2287,9 +2287,32 @@ input:disabled {
 }
 
 .server-drag-handle {
-  cursor: grab;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-muted);
   letter-spacing: -2px;
-  padding: 2px 6px;
+  cursor: grab;
+}
+.server-drag-handle:hover,
+.server-drag-handle:focus-visible {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.server-drag-handle:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 .instance-row.is-dragging {
   opacity: 0.55;
@@ -2336,7 +2359,12 @@ input:disabled {
   gap: 6px;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
   white-space: nowrap;
+}
+.instance-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .instance-name-edit strong,
@@ -2673,6 +2701,20 @@ input:disabled {
 
   .menu button {
     padding: 12px 12px;
+  }
+}
+
+@media (min-width: 901px) {
+  .instance-row,
+  .instance-name-edit {
+    flex-wrap: nowrap;
+  }
+  .instance-name-edit {
+    flex: 1 1 auto;
+  }
+  .instance-actions {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
   }
 }
 
@@ -3759,6 +3801,15 @@ button.cap-icon[aria-pressed="false"]:hover {
   display: grid;
   gap: 0;
 }
+.instance-block.has-drag-handle {
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: stretch;
+}
+.instance-block.has-drag-handle > :not(.server-drag-handle) {
+  grid-column: 2;
+  min-width: 0;
+}
 
 .instance-load {
   margin-top: 6px;
@@ -4227,10 +4278,21 @@ button.cap-icon[aria-pressed="false"]:hover {
   }
 }
 
+@media (max-width: 900px) {
+  .instance-row,
+  .instance-name-edit,
+  .instance-actions {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 480px) {
   .instance-list,
   .instance-block {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .instance-block.has-drag-handle {
+    grid-template-columns: 28px minmax(0, 1fr);
   }
 
   .instance-title {

@@ -5548,6 +5548,7 @@ function renderInstances() {
     title.className = "instance-title";
     const name = document.createElement("strong");
     name.textContent = server.name;
+    name.title = server.name;
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(Port ${server.port})`;
@@ -5650,7 +5651,7 @@ function renderInstances() {
     rwChip.className = "instance-rw-chip";
     rwChip.dataset.rwChip = "1";
     rwChip.hidden = true;
-    if (!locked) identity.append(handle, dot, title, caps, rename, rwChip);
+    if (!locked) identity.append(dot, title, caps, rename, rwChip);
     else identity.append(dot, title, caps, rwChip);
 
     const actions = document.createElement("div");
@@ -5772,6 +5773,10 @@ function renderInstances() {
     loadDetail.className = "instance-load-detail";
     load.append(loadDetail);
     renderLoadDetail(load, runtime);
+    if (!locked) {
+      block.classList.add("has-drag-handle");
+      block.append(handle);
+    }
     block.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
     if (!locked && status === "running" && rejoin.length) {

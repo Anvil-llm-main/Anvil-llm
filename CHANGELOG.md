@@ -24,6 +24,7 @@ The running version is `backend/__init__.py` (`__version__`). These must change 
 - **KV cache label:** servers the cache skips, such as vision projector servers, show skipped instead of ready.
 - **Finished downloads:** a dismissed finished download leaves the list.
 - **Embedding servers:** batch size is at least the context and the ubatch setting, unless extra flags already set the batch size.
+- **Server card drag handle:** the reorder grip is a full-height strip on the left of the card, with a gap before the status dot. The collapsed card stays one row on desktop. Rename stays inline, and a long server name truncates with an ellipsis.
 
 - **Strata think tags:** when Anvil installs, updates, builds or rolls back Strata, it applies a tested think-tag parser fix to Strata's `serve/frontend.py` if that file matches the known v0.2.42 original. The original is kept as a backup. A file that is already patched is left alone. Any other version is skipped with a warning and the install still finishes.
 - **Strata Prepare model:** Prepare ignores Strata `*.choices.json` settings files and only copies a written config that has an `exe` path, so `run.json` is not overwritten by the choices file.
