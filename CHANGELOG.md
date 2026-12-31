@@ -4,7 +4,7 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1e. When this release is promoted to main, the version becomes 2.0.
+Anvil v2.0. This release includes the beta builds 2.0.1a, 2.0.1b, 2.0.1c, 2.0.1d, and 2.0.1e. The version on main is 2.0.
 
 ### Version
 
