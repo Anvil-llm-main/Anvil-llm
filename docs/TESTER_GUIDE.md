@@ -2,6 +2,24 @@
 
 Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
 
+## v2.0.1a beta fixes
+
+These retests roll up into v2.0. The beta build shows 2.0.1a.
+
+1. **Plugins tab.** Open Settings so the Plugins badge is visible. Expected: the tab text and badge sit on one line.
+2. **Strata on an AVX-only CPU — hardware.** On the Xeon without AVX2, build or update Strata v0.2.48 or newer, then run the built engine with `--version`. Expected: it prints a version and does not crash. The build log says the AVX2 lookup table was patched, or that the patch was skipped because the pattern was absent. If the update fails, the previous Strata version is still the installed one.
+3. **Default chat model.** Run a chat server and a CPU embedding server. Send a plugin or `/v1` chat with model `default`. Expected: the chat server answers. Stop every chat server and repeat. Expected: "No chat model is running".
+4. **Auto-restore — hardware.** Save a server with llama device `test`, restart Anvil. Expected: it starts with the saved context, layers, temperature, and the matching test build. If start settings cannot be restored, the card shows the error and the saved settings stay saved.
+5. **Prepared model size.** Open Models after preparing a large Strata model. Expected: the size is the real data size, not about 1.6 KB.
+6. **Strata VRAM reserve — hardware.** Set different reserves for GPU 0 and GPU 1 and start a non-q4-lite Strata server. Expected: the engine command uses the first-card value and the later-card value. On q4-lite, the later-GPU field is hidden.
+7. **Memory fit — hardware.** Fill the GPUs, leave system RAM free, and switch to a GPU model that does not fit in VRAM. Expected: Anvil evicts an idle GPU server or refuses the load. The embedding server stays running.
+8. **Paused download.** Pause a large download. Expected: the percent matches the bytes written, not 100%. Restart Anvil and check the paused row again.
+9. **Dynamic switch.** Turn Thinking off, then switch the model. Expected: Thinking stays off.
+10. **KV cache label.** Start a vision server with a projector, with KV cache files on. Expected: the capability row shows a dimmed KV icon before Rename, with a tooltip that the cache is not supported with a vision projector. A normal llama.cpp server shows the icon in the accent colour when the cache is ready. The old KV text pill is gone.
+11. **Finished download.** Finish a download and dismiss the notice. Expected: it does not stay in the download list.
+12. **Embedding length.** Set an embedding server context and ubatch above 2048 and send an input longer than 2048 tokens. Expected: the request succeeds.
+13. **Drag handle and collapsed card.** Open Servers. Expected: each card has a full-height grip strip on the left, with a gap before the status dot. On a desktop width the collapsed card is one row: name, port, icons, and Rename stay on that row, and a long name ends in an ellipsis. Expand the card and narrow the window. Expected: the strip still spans the whole card, and the content wraps without covering the strip. A stopped vision server shows KV skipped, not KV ready.
+
 ## Strata think-tag patch — hardware
 
 1. Install or update Strata from Anvil on a machine whose Strata `serve/frontend.py` is the known v0.2.42 file.

@@ -3,6 +3,29 @@
 All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
+
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1a. When this release is promoted to main, the version becomes 2.0.
+
+### Version
+
+The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1a beta fixes
+
+- **Plugins tab:** tab buttons line up with the Plugins badge.
+- **Strata on AVX-only CPUs:** before a source build, Anvil patches `dot_avx2.cpp` when the MXFP4 lookup table is a load-time global, so the AVX2 initialiser does not run before CPU dispatch. The original file is kept as a backup. A file without that pattern is left alone. A failed update still leaves the previous Strata version installed.
+- **Default chat model:** an empty, `default`, or `auto` chat request uses a running chat server, in saved server order. Embedding, rerank, image, and TTS servers are skipped. If none is running, the reply is "No chat model is running".
+- **Auto-restore:** a saved llama.cpp device of `test` becomes the matching `test-*` build when that build exists, otherwise the normal build. If saved start settings still fail validation, Anvil keeps them, logs the error, and shows it on the server card. It does not replace them with defaults.
+- **Prepared Strata models:** the Models list shows the size of the files the prepared config points to, not only the small descriptor folder.
+- **Strata VRAM reserve:** the first GPU reserve and the later-GPU reserve are passed to the engine. q4-lite hides the later-GPU field. Per-card fields the engine cannot honour are disabled with an explanation.
+- **Memory fit:** a GPU model is checked against free VRAM, including tensor split when it is set. System RAM is not counted as free VRAM. CPU and embedding servers are not evicted.
+- **Paused downloads:** progress uses the bytes actually written, including after an Anvil restart.
+- **Dynamic switch:** a model switch keeps the server's saved capability toggles.
+- **KV cache label:** servers the cache skips, such as vision projector servers, show skipped instead of ready. The status is a capability-row icon before Rename, with a tooltip. The separate KV text pill is removed.
+- **Finished downloads:** a dismissed finished download leaves the list.
+- **Embedding servers:** batch size is at least the context and the ubatch setting, unless extra flags already set the batch size.
+- **Server card drag handle:** the reorder grip is a full-height strip on the left of the card, with a gap before the status dot. The collapsed card stays one row on desktop. Rename stays inline, and a long server name truncates with an ellipsis.
+
 - **Strata think tags:** when Anvil installs, updates, builds or rolls back Strata, it applies a tested think-tag parser fix to Strata's `serve/frontend.py` if that file matches the known v0.2.42 original. The original is kept as a backup. A file that is already patched is left alone. Any other version is skipped with a warning and the install still finishes.
 - **Strata Prepare model:** Prepare ignores Strata `*.choices.json` settings files and only copies a written config that has an `exe` path, so `run.json` is not overwritten by the choices file.
 - **Dynamic switching:** LRU / VRAM eviction leaves CPU-only servers (0 GPU layers, or device none/CPU) and embedding servers running.

@@ -299,6 +299,24 @@ def estimate_bytes(model: dict[str, Any], ctx_size: int) -> int:
     return int(size * MODEL_OVERHEAD) + int(max(0, ctx_size) * per_token)
 
 
+def gpu_free_bytes() -> dict[int, int]:
+    """Free VRAM in bytes, keyed by GPU index."""
+    free: dict[int, int] = {}
+    try:
+        from backend.telemetry.collector import get_snapshot
+
+        snap = get_snapshot("all") or {}
+        if snap.get("emulated"):
+            return free
+        for position, gpu in enumerate(snap.get("gpus") or []):
+            mem = gpu.get("memory") or {}
+            index = int(gpu.get("index") if gpu.get("index") is not None else position)
+            free[index] = max(0, int(mem.get("total_mb") or 0) - int(mem.get("used_mb") or 0)) * 1024 * 1024
+    except Exception:  # noqa: BLE001
+        return free
+    return free
+
+
 def available_memory_bytes() -> int:
     """Free system RAM plus free VRAM across GPUs (llama.cpp offloads layers to VRAM)."""
     total = 0
@@ -489,6 +507,53 @@ def _base_payload(server_id: str) -> dict[str, Any]:
     return payload
 
 
+def _gpu_offloaded(server_id: str, runtime) -> bool:
+    cfg = getattr(runtime, "config", None) or {}
+    if not cfg:
+        try:
+            from backend import servers_store
+
+            saved = servers_store.get_config(server_id) or {}
+            cfg = dict(saved.get("start_payload") or {})
+        except Exception:  # noqa: BLE001
+            cfg = {}
+    try:
+        layers = int(cfg.get("layers") if cfg.get("layers") is not None else getattr(runtime, "layers", 0) or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(cfg.get("llama_device") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"}:
+        return False
+    if runtime is not None and _skip_vram_evict(runtime) and layers <= 0:
+        return False
+    return bool(gpu_free_bytes())
+
+
+def _tensor_split_fits(server_id: str, runtime, need: int, headroom: int, free: dict[int, int], reclaim: int) -> bool:
+    cfg = getattr(runtime, "config", None) or {}
+    raw = str(cfg.get("tensor_split") or "").strip()
+    if not raw or not free:
+        return True
+    parts = []
+    for item in raw.split(","):
+        try:
+            parts.append(max(0.0, float(item)))
+        except ValueError:
+            return True
+    total = sum(parts) or 1.0
+    indexes = list(free)
+    for offset, share in enumerate(parts):
+        if offset >= len(indexes):
+            break
+        want = int(need * (share / total)) + headroom
+        have = int(free.get(indexes[offset], 0))
+        if offset == 0:
+            have += reclaim
+        if want > have:
+            return False
+    return True
+
+
 def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dict[str, Any]) -> dict[str, Any]:
     """Returns {need, have, evicted}; evicts idle LRU instances or raises 507."""
     from backend import inflight
@@ -498,7 +563,14 @@ def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dic
     headroom = int(settings["memory_headroom_mb"]) * 1024 * 1024
     current = get_runtime(server_id)
     reclaim = _runtime_bytes(current) if current and current.status in {"running", "loading"} and not current.emulated else 0
-    have = available_memory_bytes() + reclaim
+    gpu_model = _gpu_offloaded(server_id, current)
+    if gpu_model:
+        free = gpu_free_bytes()
+        have = sum(free.values()) + (reclaim if current and not _skip_vram_evict(current) else 0)
+        if not _tensor_split_fits(server_id, current, need, headroom, free, reclaim):
+            have = min(have, need + headroom - 1)
+    else:
+        have = available_memory_bytes() + reclaim
     result = {"need": need, "have": have, "evict": []}
     if not settings["memory_check"] or need + headroom <= have:
         return result
@@ -627,13 +699,19 @@ async def switch_model(
             append_log("INFO", "switching", victim, "evicted (least recently used) to free memory for a model swap")
         evicted += await _evict_for_limit(sid, settings)
         detected, enabled = _capabilities_for_model(model["path"])
+        saved_enabled = payload.get("enabled_capabilities") if isinstance(payload.get("enabled_capabilities"), dict) else {}
+        if saved_enabled:
+            enabled = dict(enabled)
+            for key, value in saved_enabled.items():
+                if key in enabled:
+                    enabled[key] = bool(value)
         payload.update(
             model=model["path"],
             model_name=model["name"],
             context=ctx,
             detected_capabilities=detected,
             enabled_capabilities=enabled,
-            mmproj="auto",
+            mmproj=payload.get("mmproj") or "auto",
         )
         if gpu_layers is not None:
             payload["layers"] = int(gpu_layers)

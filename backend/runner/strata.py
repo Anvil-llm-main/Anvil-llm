@@ -488,6 +488,9 @@ def requirements() -> dict[str, Any]:
         "fields": ["context", "parallel", "strata_vision", "strata_kv", "strata_layer_split",
                    "strata_vram_reserve_mib", "strata_vram_reserve_later_mib", "strata_spec"],
         "packs": pack_usage(),
+        "geometry": (_built_geometries() or [""])[0],
+        "vram_reserve_per_gpu": False,
+        "vram_reserve_note": "Strata takes one reserve for the first GPU and one for later GPUs. A separate value for every card is saved, and the first and later values are passed to the engine.",
         "prepare_again": (
             "Prepare needs running again after this Strata update."
             if (root() / "PREPARE_AGAIN").is_file()
@@ -847,9 +850,7 @@ def overlay_config(base: dict[str, Any], runtime: Any) -> dict[str, Any]:
         reserve = int(by_gpu.get(first, reserve))
         later_vals = [int(by_gpu[str(gpu)]) for gpu in gpus[1:] if str(gpu) in by_gpu]
         if later_vals:
-            later = later_vals[0] if len(set(later_vals)) == 1 else later_vals[0]
-            if len(set(later_vals)) > 1:
-                cfg["vram_reserve_later_by_gpu"] = {str(gpu): int(by_gpu[str(gpu)]) for gpu in gpus[1:] if str(gpu) in by_gpu}
+            later = later_vals[0]
         cfg["vram_reserve_by_gpu"] = {str(gpu): int(by_gpu.get(str(gpu), reserve if gpu == gpus[0] else later)) for gpu in gpus}
     _set_arg(args, "--vram-reserve-mib", str(reserve))
     exe = str(cfg.get("anvil_original_exe") or cfg.get("exe") or "").lower()
@@ -1426,6 +1427,12 @@ async def _build_engine(tag: str, geometry: str, dest_parent: Path | None = None
         src.parent.mkdir(parents=True, exist_ok=True)
         _JOB.update(stage="Downloading source")
         await install.run_logged(["git", "clone", "--depth", "1", "--branch", tag, f"https://github.com/{REPO}.git", str(src)], _JOB)
+    try:
+        from backend.runner.strata_avx_patch import apply_to_tree
+
+        apply_to_tree(src, lambda text: install.log_line(_JOB, text))
+    except Exception as exc:  # noqa: BLE001
+        install.log_line(_JOB, f"Strata AVX2 lookup patch skipped: {exc}")
     engine = src / "engine"
     build = root() / "build" / f"{tag}-{geometry}"
     install.wipe(build)
@@ -1537,13 +1544,7 @@ def list_prepared() -> list[dict[str, Any]]:
                 model = meta.read_text(encoding="utf-8").strip()
             except OSError:
                 model = ""
-        total = 0
-        for path in child.rglob("*"):
-            if path.is_file():
-                try:
-                    total += path.stat().st_size
-                except OSError:
-                    continue
+        total = _prepared_bytes(child)
         name = Path(model).name if model else child.name
         items.append({
             "id": f"strata-prepared:{child.name}",
@@ -1556,6 +1557,59 @@ def list_prepared() -> list[dict[str, Any]]:
             "prepared": True,
         })
     return items
+
+
+def _prepared_bytes(folder: Path) -> int:
+    """Descriptor folder plus every existing file or directory the run config points at."""
+    seen: set[str] = set()
+    total = 0
+
+    def add(path: Path) -> None:
+        nonlocal total
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:
+            return
+        key = str(resolved)
+        if key in seen or not resolved.exists():
+            return
+        seen.add(key)
+        if resolved.is_file():
+            try:
+                total += resolved.stat().st_size
+            except OSError:
+                return
+            return
+        if resolved.is_dir():
+            for child in resolved.rglob("*"):
+                if child.is_file():
+                    add(child)
+
+    add(folder)
+    marker = folder / "run.json"
+    try:
+        cfg = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return total
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str) and ("/" in value or value.endswith((".gguf", ".bin", ".safetensors"))):
+            add(Path(value))
+
+    walk(cfg)
+    meta = folder / "model.txt"
+    if meta.is_file():
+        try:
+            add(Path(meta.read_text(encoding="utf-8").strip()))
+        except OSError:
+            pass
+    return total
 
 
 def _human_bytes(n: int) -> str:

@@ -146,7 +146,17 @@ def server_status() -> dict[str, dict[str, Any]]:
                 except OSError:
                     continue
         state = str(last.get("state") or "ready")
-        out[sid] = {"state": state, "at": last.get("at"), "bytes": size}
+        reason = ""
+        try:
+            from backend.runner.manager import get_runtime
+
+            runtime = get_runtime(sid)
+            reason = skip_reason(runtime) if runtime is not None else ""
+        except Exception:  # noqa: BLE001
+            reason = ""
+        if reason:
+            state = "skipped"
+        out[sid] = {"state": state, "at": last.get("at"), "bytes": size, "reason": reason}
     return out
 
 
@@ -232,8 +242,19 @@ def skip_reason(runtime: Any) -> str:
         return "KV cache across restarts is llama.cpp only."
     if (getattr(runtime, "config", None) or {}).get("_cluster_worker"):
         return "KV cache is skipped for remote cluster servers."
-    if str(getattr(runtime, "mmproj_path", "") or "").strip():
+    cfg = getattr(runtime, "config", None) or {}
+    mmproj = str(getattr(runtime, "mmproj_path", "") or getattr(runtime, "mmproj", "") or cfg.get("mmproj") or "").strip()
+    if mmproj and mmproj.lower() not in {"none", "off", "false", "auto"}:
         return "Vision / mmproj models are not cached."
+    if mmproj.lower() in {"", "auto"}:
+        try:
+            from backend.models.gguf_info import find_mmproj
+
+            model = str(getattr(runtime, "model", "") or cfg.get("model") or "")
+            if model and find_mmproj(model):
+                return "Vision / mmproj models are not cached."
+        except Exception:  # noqa: BLE001
+            pass
     try:
         from backend.models.gguf_info import describe_info
 

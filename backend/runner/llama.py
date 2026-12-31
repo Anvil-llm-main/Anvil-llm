@@ -445,6 +445,7 @@ def _build_command(binary: Path, runtime: ServerRuntime) -> list[str]:
         runtime.extra_flags = strip_extra(runtime.extra_flags)
     command.extend(context_args(runtime))
     command.extend(ubatch_args(runtime))
+    command.extend(embedding_batch_args(runtime))
     command.extend(moe_command_args(runtime, binary))
     command.extend(flash_attn_args(runtime, binary))
     # v1.6.1: --no-op-offload (auto for partial offload over RPC), -ot and n-gram lookup.
@@ -630,6 +631,20 @@ def context_args(runtime: ServerRuntime) -> list[str]:
 
 
 _UBATCH_FLAGS = {"-ub", "--ubatch-size"}
+
+
+def embedding_batch_args(runtime: ServerRuntime) -> list[str]:
+    """Embedding inputs fail when batch is smaller than ubatch or the context. Use those settings."""
+    if not embedding_mode(runtime):
+        return []
+    if _user_flags(runtime.extra_flags) & {"-b", "--batch-size"}:
+        return []
+    context = max(0, int(runtime.context or 0))
+    ubatch = _num_arg((runtime.config or {}).get("ubatch_size"), int, low=0, high=65536) or 0
+    batch = max(context, int(ubatch or 0))
+    if batch <= 0:
+        return []
+    return ["-b", str(batch)]
 
 
 def ubatch_args(runtime: ServerRuntime) -> list[str]:
