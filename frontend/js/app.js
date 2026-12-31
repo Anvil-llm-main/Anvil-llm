@@ -5997,8 +5997,7 @@ function renderInstances() {
     rwChip.hidden = true;
     const iconCol = document.createElement("span");
     iconCol.className = "instance-icon-col";
-    if (!locked) iconCol.append(caps, radarSlot, kvSlot, rename, rwChip);
-    else iconCol.append(caps, radarSlot, kvSlot, rwChip);
+    iconCol.append(caps, radarSlot, kvSlot, rwChip);
     identity.append(dot, title);
 
     const actions = document.createElement("div");
@@ -6018,8 +6017,8 @@ function renderInstances() {
     else pill.textContent = "Stopped";
     actions.append(pill);
     if (!locked) {
-      // v1.5.2: the whole server bar is the accordion toggle; Delete sits before the run
-      // controls so the chevron can be the very last item, right after Stop / Start.
+      // Rename stays with the actions so it never sits alone on the icon row.
+      actions.append(rename);
       if (servers.length > 1) {
         actions.append(makeDeleteServerButton(server));
       }

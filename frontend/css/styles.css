@@ -2328,12 +2328,11 @@ input:disabled {
 }
 .instance-row {
   display: grid;
-  /* The page is at most 1280px wide, so a running card cannot fit the name,
-     model, capability slots, and run buttons on one line without overlap. */
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(8rem, 1fr) minmax(4rem, max-content) max-content max-content;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  min-height: 52px;
+  padding: 6px 10px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--card-muted);
@@ -2359,7 +2358,7 @@ input:disabled {
   align-items: center;
   flex-wrap: nowrap;
   gap: 8px;
-  min-width: 0;
+  min-width: 12rem;
 }
 .instance-model-col {
   min-width: 0;
@@ -2368,7 +2367,7 @@ input:disabled {
 }
 .instance-model-col .model-name-pill {
   display: inline-block;
-  max-width: 14rem;
+  max-width: 7.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2378,7 +2377,6 @@ input:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  grid-column: 1 / -1;
   min-width: max-content;
   width: max-content;
 }
@@ -2450,13 +2448,12 @@ input:disabled {
 .instance-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 8px;
-  grid-column: 1 / -1;
-  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: max-content;
   max-width: none;
-  width: auto;
+  width: max-content;
 }
 
 .instance-actions .status-pill,
@@ -2758,19 +2755,43 @@ input:disabled {
   }
 }
 
+@media (max-width: 1279px) and (min-width: 901px) {
+  .instance-row {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    align-items: center;
+  }
+  .instance-actions {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 @media (max-width: 900px) {
   .instance-row {
     grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+  }
+  .instance-model-col,
+  .instance-icon-col,
+  .instance-actions {
+    grid-column: 1 / -1;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+  .instance-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 }
 
 @media (max-width: 1024px) {
   .log-manage-grid {
     grid-template-columns: 1fr;
-  }
-
-  .instance-row {
-    align-items: flex-start;
   }
 }
 
