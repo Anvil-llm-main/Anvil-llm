@@ -15,7 +15,7 @@
 
 Anvil-LLM is a web dashboard for running and managing local `llama.cpp` / `llama-server` inference on your own hardware. It brings server control, live telemetry, a model library and downloads, a unified OpenAI-compatible `/v1` API, image and speech engines, cluster (RPC) workers, sign-in, self-update and plugins together in one place.
 
-v1.9 can also run Basalt, Strata and QEngine where the host and model fit. Strata and QEngine support is new. Strata needs a supported MoE family, a Prepare model step, and an NVIDIA GPU for the published CUDA engines. QEngine needs compute capability 8.6 or newer and its own checkpoint layout. Neither engine is a general GGUF runner. Lower-bit quants can be less reliable at tool calling.
+v2.0 can also run Basalt, Strata and QEngine where the host and model fit. Strata and QEngine support is new. Strata needs a supported MoE family, a Prepare model step, and an NVIDIA GPU for the published CUDA engines. QEngine needs compute capability 8.6 or newer and its own checkpoint layout. Neither engine is a general GGUF runner. Lower-bit quants can be less reliable at tool calling.
 
 ## Quick start
 
