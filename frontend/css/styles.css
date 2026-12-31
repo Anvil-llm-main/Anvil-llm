@@ -2283,10 +2283,31 @@ input:disabled {
 
 .instance-list {
   display: grid;
-  grid-template-columns: 16px minmax(220px, 1fr) minmax(120px, 240px) auto auto auto auto auto;
-  column-gap: 8px;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(140px, 260px) auto auto auto auto auto;
+  column-gap: 6px;
   row-gap: 10px;
   align-items: stretch;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.instance-list > *,
+.instance-block,
+.instance-card-body,
+.instance-row,
+.instance-row > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.instance-row > .instance-icon-col,
+.instance-row > .instance-badge-col,
+.instance-row > .instance-test-col,
+.instance-row > .instance-status-col,
+.instance-row > .instance-actions {
+  min-width: max-content;
+  max-width: none;
 }
 
 .server-drag-handle {
@@ -2334,7 +2355,8 @@ input:disabled {
   border-radius: var(--radius-sm);
   background: var(--card-muted);
   cursor: pointer;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   text-align: left;
   color: inherit;
   font: inherit;
@@ -2359,8 +2381,8 @@ input:disabled {
   overflow: hidden;
 }
 .instance-model-col {
-  min-width: 120px;
-  max-width: 240px;
+  min-width: 140px;
+  max-width: 260px;
   overflow: hidden;
 }
 .instance-model-col:empty {
@@ -2370,7 +2392,7 @@ input:disabled {
 .instance-model-col .model-name-pill {
   display: inline-block;
   min-width: 0;
-  max-width: 240px;
+  max-width: min(260px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2468,7 +2490,7 @@ input:disabled {
   gap: 6px;
   min-width: max-content;
   max-width: none;
-  width: max-content;
+  width: auto;
 }
 
 .instance-actions .status-pill,
@@ -2785,7 +2807,7 @@ input:disabled {
     grid-template-columns: minmax(0, 1fr);
   }
   .instance-row {
-    grid-template-columns: minmax(12rem, 1fr) minmax(120px, 240px) auto auto;
+    grid-template-columns: minmax(0, 1fr) minmax(140px, 260px) auto auto;
     grid-template-rows: auto auto;
     row-gap: 6px;
   }
@@ -2807,7 +2829,7 @@ input:disabled {
   .instance-model-col {
     grid-column: 2;
     grid-row: 1;
-    min-width: 120px;
+    min-width: 140px;
   }
   .instance-icon-col {
     grid-column: 3;
@@ -2836,9 +2858,59 @@ input:disabled {
 
 @media (min-width: 1280px) {
   .instance-list {
-    grid-template-columns: 16px minmax(max-content, 1fr) minmax(120px, 240px) auto auto auto auto auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  .instance-name-edit,
+  .instance-block.has-drag-handle {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .instance-card-body,
+  .instance-row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto auto auto auto auto;
+  }
+  .instance-card-body {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .instance-row {
+    grid-column: 1 / -1;
+  }
+  .instance-name-edit {
+    min-width: max-content;
+    overflow: hidden;
+  }
+  .instance-model-col {
+    min-width: 0;
+    max-width: 260px;
+  }
+  .instance-row {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  .instance-actions .btn {
+    padding: 0 8px;
+  }
+  .instance-model-col .model-name-pill {
+    max-width: min(260px, 100%);
+  }
+  .instance-row > .instance-icon-col {
+    min-width: 116px;
+  }
+  .instance-row > .instance-badge-col {
+    min-width: 113px;
+  }
+  .instance-row > .instance-test-col {
+    min-width: 117px;
+  }
+  .instance-row > .instance-status-col {
+    min-width: 111px;
+  }
+  .instance-row > .instance-actions {
+    min-width: 223px;
+  }
   .instance-title,
   .instance-title strong {
     overflow: visible;
@@ -3964,7 +4036,7 @@ button.cap-icon[aria-pressed="false"]:hover {
 .instance-block.has-drag-handle {
   grid-template-columns: subgrid;
   grid-column: 1 / -1;
-  column-gap: 8px;
+  column-gap: 6px;
   align-items: stretch;
 }
 .instance-card-body {
