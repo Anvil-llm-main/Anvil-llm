@@ -2359,9 +2359,10 @@ input:disabled {
   display: grid;
   grid-template-columns: subgrid;
   grid-column: 1 / -1;
-  align-items: stretch;
+  grid-template-rows: auto auto;
+  align-items: center;
   gap: 8px;
-  min-height: 52px;
+  min-height: 76px;
   padding: 0 10px 0 0;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
@@ -2427,6 +2428,8 @@ input:disabled {
   gap: 4px;
   min-width: max-content;
   width: max-content;
+  justify-self: start;
+  padding-left: 16px;
 }
 .cap-icons {
   gap: 4px;
@@ -2804,85 +2807,124 @@ input:disabled {
   }
 }
 
-@media (max-width: 1279px) and (min-width: 901px) {
+@media (min-width: 901px) {
   .instance-list {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 14px max-content minmax(0, 1fr) auto auto auto auto;
     gap: 10px;
   }
-  .instance-block.has-drag-handle {
+  .instance-block,
+  .instance-card-body,
+  .instance-row {
+    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: subgrid;
   }
-  .instance-card-body {
+  .instance-card-body > :not(.instance-row) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1279px) and (min-width: 901px) {
+  .instance-list {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    column-gap: 4px;
   }
   .instance-row {
-    grid-template-columns: 14px minmax(0, 1fr) minmax(140px, 260px) auto auto;
     grid-template-rows: auto auto;
-    row-gap: 6px;
+    row-gap: 4px;
+    column-gap: 6px;
+  }
+  .instance-actions {
+    gap: 4px;
+  }
+  .instance-actions .btn {
+    padding: 0 6px;
   }
   .instance-name-edit {
     grid-column: 2;
     grid-row: 1;
-    min-width: 0;
-    overflow: hidden;
+    min-width: max-content;
+    overflow: visible;
   }
-  .instance-title {
-    min-width: 0;
-    overflow: hidden;
+  .instance-title,
+  .instance-title strong {
+    overflow: visible;
+    text-overflow: clip;
   }
   .instance-title strong {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: none;
   }
   .instance-model-col {
     grid-column: 3;
     grid-row: 1;
-    min-width: 140px;
+    min-width: 0;
+    max-width: 260px;
   }
   .instance-icon-col {
-    grid-column: 4;
-    grid-row: 1;
+    grid-column: 2;
+    grid-row: 2;
   }
   .instance-badge-col {
-    grid-column: 5;
-    grid-row: 1;
+    grid-column: 4;
+    grid-row: 1 / 3;
+    align-self: center;
   }
   .instance-test-col {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
+    grid-column: 5;
+    grid-row: 1 / 3;
+    align-self: center;
   }
   .instance-status-col {
-    grid-column: 4;
-    grid-row: 2;
-    justify-self: end;
+    grid-column: 6;
+    grid-row: 1 / 3;
+    align-self: center;
   }
   .instance-actions {
-    grid-column: 5;
-    grid-row: 2;
+    grid-column: 7;
+    grid-row: 1 / 3;
+    align-self: center;
     justify-content: flex-end;
   }
 }
 
 @media (min-width: 1280px) {
   .instance-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .instance-block.has-drag-handle {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
   }
   .instance-card-body,
   .instance-row {
     display: grid;
-    grid-template-columns: 14px max-content minmax(0, 1fr) auto auto auto auto auto;
+    grid-template-columns: subgrid;
   }
+  .instance-row {
+    grid-template-rows: auto auto;
+  }
+  .instance-name-edit {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .instance-model-col {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .instance-icon-col {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .instance-badge-col,
+  .instance-test-col,
+  .instance-status-col,
+  .instance-actions {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .instance-badge-col { grid-column: 4; }
+  .instance-test-col { grid-column: 5; }
+  .instance-status-col { grid-column: 6; }
+  .instance-actions { grid-column: 7; }
   .instance-card-body {
     grid-column: 2;
     min-width: 0;
@@ -2892,7 +2934,7 @@ input:disabled {
   }
   .instance-name-edit {
     min-width: max-content;
-    overflow: hidden;
+    overflow: visible;
   }
   .instance-model-col {
     min-width: 0;
@@ -2907,9 +2949,6 @@ input:disabled {
   }
   .instance-model-col .model-name-pill {
     max-width: min(260px, 100%);
-  }
-  .instance-row > .instance-icon-col {
-    min-width: 116px;
   }
   .instance-row > .instance-badge-col {
     min-width: 113px;
@@ -2940,22 +2979,22 @@ input:disabled {
   }
   .instance-row {
     grid-template-columns: 14px minmax(0, 1fr);
-    grid-template-rows: repeat(7, auto);
+    grid-template-rows: auto auto auto auto auto auto;
   }
   .instance-row > .server-drag-handle {
     grid-column: 1;
-    grid-row: 1 / 8;
+    grid-row: 1 / 7;
     align-self: stretch;
     height: auto;
     min-height: 0;
   }
   .instance-row > .instance-name-edit { grid-column: 2; grid-row: 1; align-self: center; }
-  .instance-row > .instance-model-col { grid-column: 2; grid-row: 2; align-self: center; }
-  .instance-row > .instance-icon-col { grid-column: 2; grid-row: 3; align-self: center; }
+  .instance-row > .instance-icon-col { grid-column: 2; grid-row: 2; align-self: center; }
+  .instance-row > .instance-model-col { grid-column: 2; grid-row: 3; align-self: center; }
   .instance-row > .instance-badge-col { grid-column: 2; grid-row: 4; align-self: center; }
   .instance-row > .instance-test-col { grid-column: 2; grid-row: 5; align-self: center; }
-  .instance-row > .instance-status-col { grid-column: 2; grid-row: 6; align-self: center; }
-  .instance-row > .instance-actions { grid-column: 2; grid-row: 7; align-self: center; }
+  .instance-row > .instance-status-col { grid-column: 2; grid-row: 5; align-self: center; justify-self: end; }
+  .instance-row > .instance-actions { grid-column: 2; grid-row: 6; align-self: center; justify-content: flex-end; }
   .instance-block.has-drag-handle {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4072,6 +4111,14 @@ button.cap-icon[aria-pressed="false"]:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+}
+@media (min-width: 901px) {
+  .instance-block.has-drag-handle,
+  .instance-card-body,
+  .instance-row {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
 }
 .instance-card-body > .instance-load,
 .instance-card-body > .instance-live-stats,

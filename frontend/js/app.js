@@ -1001,7 +1001,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1e";
+    const label = data?.version ? `v${data.version}` : "v2.0.1f";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1334,7 +1334,7 @@ const CAPABILITY_ICONS = {
 /* v1.5.1: older builds called these Coding / Reasoning. */
 const CAPABILITY_ALIASES = { Coding: "Code", Reasoning: "Thinking" };
 const CAPABILITY_ORDER = ["Chat", "Vision", "Tools", "Thinking", "Code", "Embedding", "MoE", "Uncensored", "Projector"];
-/* Server-card icon slots stay in this order. A missing capability keeps an empty slot. */
+/* Server-card icon slots stay in this order. A missing capability stays in the slot, dimmed. */
 const SERVER_CARD_CAP_SLOTS = ["Chat", "Vision", "Code", "Thinking", "Tools", "Uncensored", "Embedding", "MoE", "Projector"];
 /* Badges that are facts about the weights, not features you can switch off per server. */
 const INFO_ONLY_CAPABILITIES = new Set(["MoE", "Uncensored", "Projector"]);
@@ -1494,18 +1494,26 @@ function makeCapabilityIcons(caps, server = null) {
   const ns = "http://www.w3.org/2000/svg";
   const flags = server ? enabledCapabilitiesFor(server) : null;
   const present = new Set(caps);
-  const names = server ? SERVER_CARD_CAP_SLOTS.filter((name) => present.has(name)) : caps;
+  const embeddingOnly = Boolean(server) && present.has("Embedding") && !present.has("Chat");
+  const names = !server
+    ? caps
+    : embeddingOnly
+      ? SERVER_CARD_CAP_SLOTS.filter((name) => present.has(name))
+      : SERVER_CARD_CAP_SLOTS;
   names.forEach((name) => {
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
-    const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
-    const enabled = flags && toggleable ? flags[name] !== false : true;
+    const available = !server || present.has(name);
+    const toggleable = Boolean(server) && available && !INFO_ONLY_CAPABILITIES.has(name);
+    const enabled = available && (flags && toggleable ? flags[name] !== false : true);
     const icon = document.createElement(toggleable ? "button" : "span");
     if (toggleable) icon.type = "button";
     icon.className = `cap-icon cap-icon--${String(name).toLowerCase()}${enabled ? " is-enabled" : " is-disabled"}${toggleable ? "" : " is-info"}`;
     icon.dataset.capability = name;
-    const tip = toggleable
-      ? `${name}: ${enabled ? "Enabled (click to disable)" : "Disabled (click to enable)"}`
-      : spec.label;
+    const tip = !available
+      ? `${name}: not available`
+      : toggleable
+        ? `${name}: ${enabled ? "Enabled (click to disable)" : "Disabled (click to enable)"}`
+        : spec.label;
     icon.title = tip;
     icon.setAttribute("aria-label", tip);
     if (toggleable) icon.setAttribute("aria-pressed", enabled ? "true" : "false");
@@ -5997,10 +6005,10 @@ function renderInstances() {
     rwChip.hidden = true;
     const iconCol = document.createElement("span");
     iconCol.className = "instance-icon-col";
-    iconCol.append(caps);
+    iconCol.append(caps, kvSlot);
     const badgeCol = document.createElement("span");
     badgeCol.className = "instance-badge-col";
-    badgeCol.append(radarSlot, kvSlot, rwChip);
+    badgeCol.append(radarSlot, rwChip);
     identity.append(dot, title);
 
     const actions = document.createElement("div");
