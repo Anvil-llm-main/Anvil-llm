@@ -349,6 +349,23 @@ def master_llama_build() -> str:
 
 
 _RPC_HANDSHAKE_RE = re.compile(r"RPC (?:server version mismatch|handshake failed)[^\n]*", re.I)
+# Tail read from each runtime log when checking recent RPC handshake lines.
+RUNTIME_LOG_TAIL_BYTES = 256 * 1024
+_RUNTIME_LOG_TAIL_CACHE: dict[str, tuple[int, float, str]] = {}
+
+
+def _runtime_log_tail(path: Path) -> str:
+    stat = path.stat()
+    key = str(path)
+    cached = _RUNTIME_LOG_TAIL_CACHE.get(key)
+    if cached and cached[0] == stat.st_size and cached[1] == stat.st_mtime:
+        return cached[2]
+    with path.open("rb") as handle:
+        if stat.st_size > RUNTIME_LOG_TAIL_BYTES:
+            handle.seek(-RUNTIME_LOG_TAIL_BYTES, os.SEEK_END)
+        body = handle.read().decode("utf-8", errors="replace")
+    _RUNTIME_LOG_TAIL_CACHE[key] = (stat.st_size, stat.st_mtime, body)
+    return body
 
 
 def rpc_handshake_issues(limit: int = 6) -> list[dict[str, Any]]:
@@ -367,7 +384,7 @@ def rpc_handshake_issues(limit: int = 6) -> list[dict[str, Any]]:
         return []
     for path in paths[:12]:
         try:
-            body = path.read_text(encoding="utf-8", errors="replace")
+            body = _runtime_log_tail(path)
         except OSError:
             continue
         session = body

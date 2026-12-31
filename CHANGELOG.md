@@ -4,11 +4,15 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1f. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1g. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1g beta fixes
+
+- **Dashboard load:** the model library is scanned once and reused by the library, image-model, and diffusion-component requests. A later request returns the cached list and refreshes it in the background. Server cards appear when the server list arrives, then update when the library arrives. Strata prepared sizes are cached, and a prepared model's size does not include the Strata install folders. Cluster status reads only the end of each runtime log. API requests slower than 1 second are logged. At about 1024px the model pill keeps a minimum width and uses an ellipsis. The text inside the model pill and the CLEAN / NOT SCANNED badge is vertically centred. Chat models show the Code capability by default, and each model can turn Code on or off in the library. Embedding, reranker, speech, image, and diffusion models stay without Code.
 
 ### 2.0.1f beta fixes
 

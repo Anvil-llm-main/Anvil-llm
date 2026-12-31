@@ -1300,6 +1300,10 @@ function bind() {
   $("generated-clear-all")?.addEventListener("click", () => clearGenerated(null, "all"));
 }
 
+export function loadMediaLibrary() {
+  return loadImageModels();
+}
+
 export function initMedia(nextCtx) {
   ctx = { ...ctx, ...(nextCtx || {}) };
   if (!bound) {
@@ -1309,7 +1313,6 @@ export function initMedia(nextCtx) {
   writeOptionsToForm("txt2img");
   writeOptionsToForm("img2img");
   loadMediaSettings();
-  loadImageModels();
   loadGenerated();
   loadCustomVoices();
   initLoras({ api: ctx.api, toast: (msg, kind = "info") => toast(msg, kind) });

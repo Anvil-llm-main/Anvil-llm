@@ -94,11 +94,11 @@ class CapabilityBadgeTests(_IsolatedCache):
         cases = {
             "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf": {"Chat", "Code"},
             "Codestral-22B-v0.1-Q4_K_M.gguf": {"Chat", "Code"},
-            "Qwen3-30B-A3B-abliterated.Q4_K_M.gguf": {"Chat", "MoE", "Uncensored"},
-            "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf": {"Chat", "Uncensored"},
-            "L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q4_k_s.gguf": {"Chat", "MoE", "Uncensored"},
-            "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf": {"Chat", "Thinking"},
-            "Llama-3.1-8B-Instruct-Q6_K.gguf": {"Chat"},
+            "Qwen3-30B-A3B-abliterated.Q4_K_M.gguf": {"Chat", "Code", "MoE", "Uncensored"},
+            "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf": {"Chat", "Code", "Uncensored"},
+            "L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q4_k_s.gguf": {"Chat", "Code", "MoE", "Uncensored"},
+            "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf": {"Chat", "Code", "Thinking"},
+            "Llama-3.1-8B-Instruct-Q6_K.gguf": {"Chat", "Code"},
         }
         for name, expected in cases.items():
             with self.subTest(name=name):
@@ -125,13 +125,13 @@ class CapabilityBadgeTests(_IsolatedCache):
         path = self.root / "m" / "plain-name-Q4_K_M.gguf"
         build_gguf(path, model_kvs(arch="qwen3moe", template=QWEN3_TEMPLATE, extra=[("qwen3moe.expert_count", 128), ("qwen3moe.expert_used_count", 8), ("qwen3moe.embedding_length", 2048)]))
         info = describe_info(path)
-        self.assertEqual(info["capabilities"], ["Chat", "Tools", "Thinking", "MoE"])
+        self.assertEqual(info["capabilities"], ["Chat", "Tools", "Thinking", "Code", "MoE"])
         self.assertEqual(info["expert_count"], 128)
         self.assertEqual(info["embedding_length"], 2048)
         self.assertFalse(info["is_projector"])
         plain = self.root / "m2" / "other-Q4_K_M.gguf"
         build_gguf(plain, model_kvs(template=PLAIN_TEMPLATE))
-        self.assertEqual(describe_info(plain)["capabilities"], ["Chat"])
+        self.assertEqual(describe_info(plain)["capabilities"], ["Chat", "Code"])
 
     def test_diffusion_weights_get_no_llm_badges(self):
         self.assertEqual(detect_capabilities(Path("Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf")), [])

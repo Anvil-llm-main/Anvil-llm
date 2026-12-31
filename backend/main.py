@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -94,6 +95,27 @@ REVALIDATE_PATHS = {"/", "/login", "/licenses"}
 def needs_revalidation(path: str) -> bool:
     """v1.5.4: UI shell files always revalidate so an in-app update never leaves a stale page."""
     return path in REVALIDATE_PATHS or path.lower().endswith(REVALIDATE_SUFFIXES)
+
+
+# API requests slower than this are logged. The value is a constant, not a hardware limit.
+SLOW_API_MS = 1000
+
+
+class SlowApiLogMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next) -> Response:
+        started = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        if request.url.path.startswith("/api/") and elapsed_ms > SLOW_API_MS:
+            import logging
+
+            logging.getLogger("anvil.api").warning(
+                "%s %s %.0f ms",
+                request.method,
+                request.url.path,
+                elapsed_ms,
+            )
+        return response
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -321,6 +343,7 @@ from backend.radar.router import router as radar_router
 
 from backend.plugins.manager import PluginDispatchMiddleware
 
+app.add_middleware(SlowApiLogMiddleware)
 app.add_middleware(PluginDispatchMiddleware)  # innermost: plugin routes run after auth + security headers
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(AuthGuardMiddleware)
