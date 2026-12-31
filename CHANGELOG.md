@@ -4,15 +4,13 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1f. When this release is promoted to main, the version becomes 2.0.
+Anvil v2.0. This release includes the beta builds 2.0.1a, 2.0.1b, 2.0.1c, 2.0.1d, 2.0.1e, and 2.0.1f. The version on main is 2.0.
+
+- Server cards: two-line layout
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
-
-### 2.0.1f beta fixes
-
-- Server cards: two-line layout
 
 ### 2.0.1e beta fixes
 
