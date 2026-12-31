@@ -190,6 +190,88 @@ function panelLabel(p) {
   return raw ? raw.slice(0, 24) : "Open panel";
 }
 
+function pageLabel(p) {
+  const raw = typeof p?.ui?.page_label === "string" ? p.ui.page_label.trim() : "";
+  const fallback = String(p?.name || p?.id || "Plugin").trim();
+  return (raw || fallback).slice(0, 24);
+}
+
+function pluginTabReady(p) {
+  return Boolean(p?.ui?.page && p.state === "running" && p.enabled && !p.licence_locked);
+}
+
+function pluginIconSrc(p) {
+  const icon = String(p?.icon || "");
+  if (!icon.startsWith("ui/") && !icon.startsWith("assets/")) return "";
+  return `${BASE}/${encodeURIComponent(p.id)}/files/${icon}`;
+}
+
+function syncPluginTabs() {
+  const nav = document.getElementById("tab-menu");
+  const settings = document.getElementById("tab-settings");
+  const main = document.querySelector("main");
+  if (!nav || !settings || !main) return;
+  const wanted = (state.plugins || []).filter(pluginTabReady).sort((a, b) => pageLabel(a).localeCompare(pageLabel(b)));
+  const keep = new Set(wanted.map((p) => `plugin:${p.id}`));
+  nav.querySelectorAll("[data-plugin-tab]").forEach((btn) => {
+    if (!keep.has(btn.dataset.tab)) btn.remove();
+  });
+  main.querySelectorAll("[data-plugin-view]").forEach((view) => {
+    if (keep.has(view.dataset.view)) return;
+    const id = String(view.dataset.view || "").slice("plugin:".length);
+    const cleanup = mounted.get(`page:${id}`);
+    try { cleanup?.(); } catch { /* ignore */ }
+    mounted.delete(`page:${id}`);
+    view.remove();
+  });
+  wanted.forEach((p) => {
+    const tabId = `plugin:${p.id}`;
+    let btn = nav.querySelector(`[data-tab="${CSS.escape(tabId)}"]`);
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.id = `tab-plugin-${p.id}`;
+      btn.dataset.tab = tabId;
+      btn.dataset.pluginTab = p.id;
+      btn.setAttribute("aria-selected", "false");
+      btn.setAttribute("aria-controls", `view-plugin-${p.id}`);
+      settings.before(btn);
+    }
+    const icon = pluginIconSrc(p);
+    btn.replaceChildren();
+    if (icon) {
+      const img = document.createElement("img");
+      img.src = icon;
+      img.alt = "";
+      img.width = 16;
+      img.height = 16;
+      img.className = "plugin-tab-icon";
+      btn.append(img);
+    }
+    btn.append(document.createTextNode(pageLabel(p)));
+    let view = document.getElementById(`view-plugin-${p.id}`);
+    if (!view) {
+      view = document.createElement("section");
+      view.id = `view-plugin-${p.id}`;
+      view.className = "view plugin-page-view";
+      view.setAttribute("role", "tabpanel");
+      view.setAttribute("aria-labelledby", btn.id);
+      view.dataset.view = tabId;
+      view.dataset.pluginView = p.id;
+      view.hidden = true;
+      const host = document.createElement("div");
+      host.className = "plugin-page-host";
+      view.append(host);
+      main.append(view);
+    }
+    view.dataset.title = pageLabel(p);
+    view.dataset.subtitle = p.description || "";
+    if (!mounted.has(`page:${p.id}`)) mountPluginModule(p, view.querySelector(".plugin-page-host"), p.ui.page, true);
+  });
+  window.dispatchEvent(new CustomEvent("anvil:plugin-tabs"));
+}
+
 async function fillDynamicSelects(form) {
   const modelSelects = form.querySelectorAll("select[data-type=model]");
   const serverSelects = form.querySelectorAll("select[data-type=server]");
@@ -297,8 +379,11 @@ function pluginCard(p) {
 function renderInstalled() {
   const list = $("plugins-installed-list");
   if (!list) return;
-  mounted.forEach((cleanup) => { try { cleanup?.(); } catch { /* ignore */ } });
-  mounted.clear();
+  [...mounted.keys()].forEach((key) => {
+    if (String(key).startsWith("page:")) return;
+    try { mounted.get(key)?.(); } catch { /* ignore */ }
+    mounted.delete(key);
+  });
   const items = state.plugins || [];
   if (!items.length) {
     list.innerHTML = '<p class="plugins-small">No plugins installed yet. Browse the catalogue, or install a zip.</p>';
@@ -328,6 +413,7 @@ async function refresh() {
     state = await call("GET", BASE);
     if (state.auto_update) updateInfo = { ...updateInfo, auto_update: state.auto_update.auto_update, flagged: state.auto_update.flagged || {} };
     renderInstalled();
+    syncPluginTabs();
   } catch (err) {
     const list = $("plugins-installed-list");
     if (list) list.textContent = `Could not load plugins: ${err.message}`;
@@ -338,6 +424,7 @@ function applyOverview(data) {
   if (data?.plugins) {
     state = { ...state, ...data };
     renderInstalled();
+    syncPluginTabs();
   }
 }
 
@@ -507,9 +594,8 @@ function panelApi(p) {
   };
 }
 
-async function showPanel(p, box) {
-  const ui = p.ui?.settings_tab;
-  if (!ui) return;
+async function mountPluginModule(p, box, ui, page = false) {
+  if (!ui || !box) return;
   const dir = ui.includes("/") ? ui.slice(0, ui.lastIndexOf("/") + 1) : "";
   const cssHref = `${BASE}/${encodeURIComponent(p.id)}/files/${dir}panel.css`;
   if (!document.querySelector(`link[data-plugin-css="${p.id}"]`)) {
@@ -522,14 +608,19 @@ async function showPanel(p, box) {
   box.innerHTML = "";
   const wrap = document.createElement("div");
   wrap.className = `plugin-${p.id} plugin-panel`;
+  if (page) wrap.classList.add("plugin-page");
   box.append(wrap);
   try {
     const mod = await import(`${BASE}/${encodeURIComponent(p.id)}/files/${ui}?v=${encodeURIComponent(p.version || "")}-${Date.now()}`);
     const cleanup = mod.default(wrap, panelApi(p));
-    if (typeof cleanup === "function") mounted.set(p.id, cleanup);
+    if (typeof cleanup === "function") mounted.set(page ? `page:${p.id}` : p.id, cleanup);
   } catch (err) {
-    wrap.textContent = `This plugin's panel failed to load: ${err.message}`;
+    wrap.textContent = `This plugin's ${page ? "page" : "panel"} failed to load: ${err.message}`;
   }
+}
+
+async function showPanel(p, box) {
+  await mountPluginModule(p, box, p.ui?.settings_tab, false);
 }
 
 async function showLogs(p, box) {

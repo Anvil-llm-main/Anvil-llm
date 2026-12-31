@@ -1,6 +1,6 @@
 # Plugin tool API (v1.6.2m)
 
-`plugin_spec.md` is not in this repository. This note is the core contract the
+The wider plugin notes are in `docs/plugin_spec.md`. This note is the core contract the
 `programmatic_tools` plugin needs. It extends plugin spec section 5.7.
 
 ## `await ctx.tools()`

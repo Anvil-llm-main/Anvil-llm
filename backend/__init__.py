@@ -1,3 +1,3 @@
 """Anvil-LLM — local inference control panel."""
 
-__version__ = "1.9.5"
+__version__ = "2.0"

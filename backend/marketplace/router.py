@@ -10,6 +10,8 @@ from backend.marketplace.downloads import (
     DownloadStart,
     acknowledge_download,
     cancel_download,
+    pause_download,
+    resume_download,
     get_download,
     list_downloads,
     start_download,
@@ -174,6 +176,16 @@ async def marketplace_start_download(body: DownloadStart) -> dict:
 def marketplace_ack_download(download_id: str) -> dict:
     """v1.5.5: the "Download finished" notice was shown; never show it again for this job."""
     return acknowledge_download(download_id)
+
+
+@router.post("/downloads/{download_id}/pause")
+async def marketplace_pause_download(download_id: str) -> dict:
+    return await pause_download(download_id)
+
+
+@router.post("/downloads/{download_id}/resume")
+async def marketplace_resume_download(download_id: str) -> dict:
+    return await resume_download(download_id)
 
 
 @router.delete("/downloads/{download_id}")

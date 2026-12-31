@@ -37,6 +37,7 @@ _SAVE_LOCKS: dict[str, asyncio.Lock] = {}
 _UNCERTAIN: dict[str, set[int]] = {}
 _WAITERS: dict[str, int] = {}
 _INFLIGHT: set[tuple[str, str]] = set()
+_LAST: dict[str, dict[str, Any]] = {}
 FORMAT = 2
 
 DEFAULTS = {
@@ -115,7 +116,38 @@ def settings_public() -> dict[str, Any]:
         "restart_required": True,
         "skipped": "Vision / mmproj and sliding-window (SWA) models are not cached.",
         "problem": problem,
+        "servers": server_status(),
     }
+
+
+def _note(server_id: str, state: str, size: int = 0) -> None:
+    _LAST[str(server_id)] = {"state": state, "at": time.time(), "bytes": int(size or 0)}
+
+
+def server_status() -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    folder = chosen_dir() / "anvil-kv"
+    try:
+        from backend.runner.manager import list_runtimes
+
+        ids = [str(item.get("id") or "") for item in list_runtimes()]
+    except Exception:  # noqa: BLE001
+        ids = []
+    for sid in ids:
+        if not sid:
+            continue
+        last = dict(_LAST.get(sid) or {})
+        size = int(last.get("bytes") or 0)
+        if not size and folder.is_dir():
+            safe = "".join(ch for ch in sid if ch.isalnum() or ch in "-_")[:24] or "server"
+            for path in folder.glob(f"*-{safe}.bin"):
+                try:
+                    size += path.stat().st_size
+                except OSError:
+                    continue
+        state = str(last.get("state") or "ready")
+        out[sid] = {"state": state, "at": last.get("at"), "bytes": size}
+    return out
 
 
 def folder_bytes(folder: Path | None = None) -> int:
@@ -496,6 +528,10 @@ async def _assign_slot(runtime: Any, body: dict[str, Any], session: str, client:
         )
         if resp.status_code >= 400:
             return body
+        try:
+            _note(server_id, "loaded", path.stat().st_size if path.is_file() else 0)
+        except OSError:
+            _note(server_id, "loaded", 0)
     else:
         try:
             from backend.second_slot import keep_main_slot
@@ -627,6 +663,7 @@ async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, bas
     if folder_bytes(folder) >= max_bytes and not (folder / filename).is_file():
         log.warning("KV cache save skipped for %s: size cap reached", session[:12])
         return
+    _note(str(runtime.id), "saving", 0)
     resp = await client.post(
         f"{base}/slots/{int(slot_id)}?action=save",
         json={"filename": filename},
@@ -636,6 +673,7 @@ async def _save_owned(runtime: Any, session: str, slot_id: int, client: Any, bas
         path = folder / filename
         if path.is_file():
             os.chmod(path, 0o600)
+            _note(str(runtime.id), "saved", path.stat().st_size)
             if path.stat().st_size > max_bytes:
                 path.unlink(missing_ok=True)
                 log.warning("KV cache save discarded for %s: file exceeds the size cap", session[:12])

@@ -108,7 +108,8 @@ class ServerStartBody(BaseModel):
     ngram_cache_dir: str = Field(default="", max_length=4096)
     # v1.6.1: inference engine for this server: "llama.cpp" (default) or "basalt".
     engine: str = Field(default="llama.cpp", max_length=16)
-    strata_vision: str = Field(default="gpu", max_length=8)
+    strata_vision: str = Field(default="off", max_length=8)
+    strata_vram_reserve_by_gpu: dict[str, int] = Field(default_factory=dict)
     strata_kv: str = Field(default="int8", max_length=12)
     strata_layer_split: str = Field(default="", max_length=64)
     strata_vram_reserve_mib: int = Field(default=700, ge=0, le=65536)
@@ -145,7 +146,7 @@ class ServerStartBody(BaseModel):
     spec_draft_n_max: int = Field(default=3, ge=0, le=16)
     spec_draft_gpu_layers: int = Field(default=0, ge=0, le=999)
     cache_reuse: int = Field(default=0, ge=0, le=1_048_576)
-    llama_device: str = Field(default="auto", max_length=12)
+    llama_device: str = Field(default="auto", max_length=80)
     idle_minutes: int = Field(default=0, ge=0, le=10080)
     follow_autotune: bool = True
     # v1.9.3: reserved second slot for plugin quick replies (llama.cpp chat servers).
@@ -240,9 +241,11 @@ class ServerStartBody(BaseModel):
     @classmethod
     def _check_llama_device(cls, value: str) -> str:
         text = str(value or "auto").strip().lower()
-        if text not in {"auto", "cpu", "gpu", "cuda", "vulkan", "rocm"}:
-            raise ValueError("llama_device must be auto, cpu or gpu.")
-        return text
+        if text in {"auto", "cpu", "gpu", "cuda", "vulkan", "rocm"}:
+            return text
+        if text.startswith("test-") and all(ch.isalnum() or ch in "._-" for ch in text) and 6 <= len(text) <= 80:
+            return text
+        raise ValueError("llama_device must be auto, cpu, gpu, or a test-* llama.cpp build.")
 
     @field_validator("kind")
     @classmethod
@@ -702,6 +705,8 @@ def handle_unexpected_exit(runtime: ServerRuntime, code: int | None) -> None:
     """Called by a runner when its process exits without the user stopping it."""
     sid = runtime.id
     label = runtime.name or sid
+    if runtime.status in {"stopped", "stopping", "unloaded"}:
+        return
     try:
         from backend.kv_cache import clear_server
 
@@ -1213,7 +1218,14 @@ def read_server_defaults() -> dict:
     from backend.runner.llama import cpu_safe_defaults, find_binary
 
     binary = find_binary()
-    return {**cpu_safe_defaults(), "llama_server_installed": bool(binary), "llama_server_path": str(binary) if binary else None}
+    from backend.updater.core import list_test_llama_builds
+
+    return {
+        **cpu_safe_defaults(),
+        "llama_server_installed": bool(binary),
+        "llama_server_path": str(binary) if binary else None,
+        "llama_test_builds": list_test_llama_builds(),
+    }
 
 
 @router.get("/api/servers/next-port")
@@ -1371,11 +1383,16 @@ async def start_server(server_id: str, body: ServerStartBody) -> dict:
     return {"ok": True, "server": runtime.public()}
 
 
-async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
-    """Stop a runtime. ``user=True`` records that the user wants it stopped (no auto-restore)."""
+async def stop_runtime(server_id: str, *, user: bool = True, persist: bool | None = None) -> dict:
+    """Stop a runtime. ``user=True`` records that the user wants it stopped (no auto-restore).
+
+    ``persist=True`` also clears desired_running for a system stop (eviction, idle unload).
+    Service shutdown, licence suspend, restart and core updates keep desired_running.
+    """
     runtime = get_runtime(server_id)
     if not runtime:
         raise _http_error(404, "Server was not found.")
+    runtime.status = "stopping"
     _cancel_restart(server_id)
     task = _TASKS.pop(server_id, None)
     if task:
@@ -1396,7 +1413,7 @@ async def stop_runtime(server_id: str, *, user: bool = True) -> dict:
     runtime.progress = 0
     runtime.status_text = "Stopped"
     runtime.endpoint = ""
-    if user:
+    if user or persist:
         _persist_stop(server_id)
         _reset_restarts(server_id)
     append_log("INFO", runner.name, runtime.name or server_id, "stopped")

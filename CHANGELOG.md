@@ -2,6 +2,27 @@
 
 All notable changes to Anvil-LLM are documented here.
 
+## v2.0
+- **Strata think tags:** when Anvil installs, updates, builds or rolls back Strata, it applies a tested think-tag parser fix to Strata's `serve/frontend.py` if that file matches the known v0.2.42 original. The original is kept as a backup. A file that is already patched is left alone. Any other version is skipped with a warning and the install still finishes.
+- **Strata Prepare model:** Prepare ignores Strata `*.choices.json` settings files and only copies a written config that has an `exe` path, so `run.json` is not overwritten by the choices file.
+- **Dynamic switching:** LRU / VRAM eviction leaves CPU-only servers (0 GPU layers, or device none/CPU) and embedding servers running.
+- **Stopped servers:** a server Anvil stops for eviction or idle unload is marked not desired-running, so an Anvil restart does not launch it again. A stop in progress is not treated as a crash.
+- **Test llama.cpp builds:** server settings can pick an extra `llama-server` found under `llama-core/test-*` when that binary exists. The mmproj vram-swap build adds `--mmproj-vram-swap` when a projector is set, and `--no-mmproj-offload` when it is not already present. Saved extra flags stay as they are. llama.cpp core updates leave those test folders in place.
+- **Licence on reload:** server cards wait until the licence has loaded before showing PRO · Locked.
+- **Updates:** each engine's last-check line names the engine. What's Changed notes strip HTML to plain text.
+- **Strata Vision:** a source build also compiles `strata-vision`, including on CPUs without AVX2. Vision is a tick box, off by default, and writes the helper and mmproj into the run config. The setting says when Vision cannot be used and why. It uses extra VRAM and applies after a restart.
+- **Strata prepared models:** the Models list shows each prepared pack and its disk size. Delete asks for confirmation and refuses while a running Strata server uses that pack.
+- **Strata VRAM reserve:** each GPU can have its own reserve. Until that is changed, the existing first-GPU and later-GPU values stay as they are. q4-lite hides the later-GPU reserve.
+- **Engine options:** server settings hide controls the chosen engine does not use. Saved values stay when switching engine and back.
+- **KV cache:** each llama.cpp server card shows ready, saving, saved or loaded when KV cache files are on, with the last action time and size on hover.
+- **Active Requests:** the header shows busy slots and client requests side by side.
+- **Server order:** drag a server by its handle, or move it with the arrow keys. Touch drag is supported. The order is saved. A server whose settings are open does not move. The Primary server stays the same server.
+- **Downloads:** Pause keeps the partial file. Resume continues with HTTP Range. If the server cannot resume, Anvil says so and starts again. A paused download is still listed after an Anvil restart.
+- **Worker setup:** setup stops an older worker that is still running, then starts the new one. If port 50070 or 50052 is held by something else, setup says so.
+- **Removed worker:** when the master removes a worker, the agent stops rpc-server and the status page says "Removed, run setup again."
+- **Docs:** `docs/TESTER_GUIDE.md`, `docs/Anvil_Technical_doc.md`, and `docs/plugin_spec.md`.
+- **Plugin tabs:** a plugin with `ui.page` gets a top-bar tab after Chat while it is installed, enabled, and running. The tab uses `ui.page_label`, or the plugin name, and the same mount contract as the settings panel.
+
 ## v1.9.5
 - **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.
 - **Strata Prepare model:** prepare now also finds the run config in Strata's own folders (`~/.local/share/strata/install/`, or `XDG_DATA_HOME`, and `~/.local/state/strata/launch/`), and only uses a config that belongs to the selected model.

@@ -140,6 +140,7 @@ class PluginRecord:
             "requires": m.get("requires") or [],
             "settings_schema": [_schema_public(s) for s in m.get("settings") or []],
             "ui": m.get("ui") or {},
+            "icon": m.get("icon") or "",
             "has_ui_css": bool(m.get("ui", {}).get("settings_tab") or m.get("ui", {}).get("page"))
             and any((self.folder / Path(p).parent / "panel.css").is_file() for k, p in (m.get("ui") or {}).items() if k in ("settings_tab", "page")),  # v1.6.2a: skip ui.panel_label
             "listeners": ctx.listeners() if ctx is not None else [],
