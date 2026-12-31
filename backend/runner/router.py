@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend.config import get_setting
 from backend import config, inflight, switching, throughput
@@ -1092,9 +1092,29 @@ async def plugin_inference_route(plugin_id: str, path: str, request: Request):
     handler = routes.get(clean) if getattr(rec, "state", "") == "running" else None
     if handler is None:
         raise HTTPException(status_code=404, detail="That plugin route is not available.")
-    result = handler(request_user(request))
+    owner = request_user(request)
+    offered = {
+        "owner_scope": owner,
+        "query": dict(request.query_params),
+        "request": request,
+    }
+    try:
+        signature = inspect.signature(handler)
+    except (TypeError, ValueError):
+        signature = None
+    if signature is None or any(item.kind == inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values()):
+        kwargs = offered
+    else:
+        kwargs = {name: value for name, value in offered.items() if name in signature.parameters}
+    result = handler(**kwargs)
     if inspect.isawaitable(result):
         result = await result
+    if isinstance(result, Response):
+        return result
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict):
+        return JSONResponse(result[1], status_code=int(result[0]))
+    if isinstance(result, dict):
+        return JSONResponse(result)
     return result
 
 

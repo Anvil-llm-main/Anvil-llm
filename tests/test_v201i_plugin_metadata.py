@@ -56,3 +56,10 @@ def test_inference_route_requires_key(monkeypatch):
     assert denied.status_code == 401
     missing = client.get("/v1/plugins/compactor/context", headers={"Authorization": "Bearer secret-key"})
     assert missing.status_code == 404
+
+    from backend.plugins.context import PluginContext
+
+    ctx = PluginContext.__new__(PluginContext)
+    key = ctx.conversation_key("local", "chat-1")
+    assert key == ctx.conversation_key("local", "chat-1")
+    assert key != ctx.conversation_key("other", "chat-1")

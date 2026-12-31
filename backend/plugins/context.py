@@ -526,6 +526,14 @@ class PluginContext:
 
         return await registry.dispatch(name, args or {}, caller_plugin=self.id)
 
+    def conversation_key(self, owner_scope: str, conversation_id: str | None) -> str:
+        """Owner-scoped key for a conversation_id, matching the key sent to before_chat."""
+        import hashlib
+
+        owner = str(owner_scope or "local").strip() or "local"
+        raw = str(conversation_id or "")[:512]
+        return hashlib.sha256(f"{owner}\0{raw}".encode("utf-8")).hexdigest()
+
     def set_response_metadata(self, data: dict) -> None:
         """Store JSON metadata for the current chat request. Emitted as anvil_metadata.<plugin id>."""
         from backend.plugins.chat_meta import set_response_metadata
