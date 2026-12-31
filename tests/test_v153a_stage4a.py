@@ -307,7 +307,7 @@ class SwitchingLiveTests(unittest.TestCase):
         call(cls.base, "/api/switching", "POST", {"keepalive_seconds": 1, "memory_check": False})
         cls.alpha = str(models / "alpha-chat-7b.Q4_K_M.gguf")
         status, _, _ = call(cls.base, "/api/servers/t153-live/start", "POST", {
-            "id": "t153-live", "name": "Live", "port": _free_port(), "model": cls.alpha, "model_name": "alpha-chat-7b.Q4_K_M", "context": 4096,
+            "id": "t153-live", "name": "Live", "port": _free_port(), "model": cls.alpha, "model_name": "alpha-chat-7b.Q4_K_M", "context": 4096, "layers": 99,
         })
         assert status == 200
         deadline = time.time() + 15

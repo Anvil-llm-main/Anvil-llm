@@ -942,7 +942,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1b";
+    const label = data?.version ? `v${data.version}` : "v2.0.1c";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1493,8 +1493,31 @@ function kvCacheTitle(kv) {
 }
 
 function makeKvCacheIcon(server) {
-  if (!kvCacheEnabled || serverKind(server) !== "llama" || (server.engine || "llama.cpp") !== "llama.cpp") return null;
-  const kv = kvCacheByServer[server.id] || { state: "ready" };
+  if (serverKind(server) !== "llama") return null;
+  const engine = server.engine || "llama.cpp";
+  if (engine !== "llama.cpp") {
+    const icon = document.createElement("span");
+    icon.className = "cap-icon cap-icon--kv is-info is-disabled";
+    icon.dataset.kvCache = "unsupported";
+    const tip = engine === "strata" ? "KV cache: not supported for Strata" : `KV cache: not supported for ${engine}`;
+    icon.title = tip;
+    icon.setAttribute("aria-label", tip);
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M3 4.2c0-1 2.2-1.7 5-1.7s5 .7 5 1.7-2.2 1.7-5 1.7-5-.7-5-1.7zm0 3.2c0 1 2.2 1.7 5 1.7s5-.7 5-1.7M3 7.4v4.4c0 1 2.2 1.7 5 1.7s5-.7 5-1.7V7.4");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.append(path);
+    icon.append(svg);
+    return icon;
+  }
+  const kv = kvCacheEnabled ? (kvCacheByServer[server.id] || { state: "ready" }) : { state: "off" };
   const state = String(kv.state || "ready");
   const icon = document.createElement("span");
   const busy = state === "saving" || state === "loading";
@@ -2495,14 +2518,52 @@ function normalizeReserveByGpu(value) {
   return out;
 }
 
-function fillStrataReserveCards(panel, server) {
+function strataGeometryIsQ4(status) {
+  // Default Strata geometry is q4-lite. Keep the per-GPU fields locked until
+  // status names a geometry that is not q4-lite.
+  if (!status) return true;
+  if (status.q4_lite === true) return true;
+  if (status.q4_lite === false) return false;
+  const geometry = String(status.geometry || status.engine_geometry || "");
+  if (geometry) return geometry.includes("q4");
+  return true;
+}
+
+function applyStrataReserveLock(panel, q4, note) {
+  const reserveCards = panel.querySelector("#instance-strata-vram-cards");
+  if (!reserveCards) return;
+  let reserveNote = reserveCards.querySelector(".strata-reserve-note");
+  const text = note || "q4-lite takes one VRAM reserve. Per-card values are not passed to this engine.";
+  if (q4) {
+    if (!reserveNote) {
+      reserveNote = document.createElement("small");
+      reserveNote.className = "hint field-full strata-reserve-note";
+      reserveCards.append(reserveNote);
+    }
+    const values = [...reserveCards.querySelectorAll("input")].map((input) => Number(input.value) || 0);
+    const applied = values.length ? Math.max(...values) : 700;
+    reserveNote.textContent = `${text} Applied reserve: ${applied} MiB.`;
+  } else if (reserveNote) {
+    reserveNote.remove();
+  }
+  reserveCards.querySelectorAll("input").forEach((input) => {
+    input.disabled = Boolean(q4);
+    input.title = q4 ? text : "";
+  });
+}
+
+function fillStrataReserveCards(panel, server, gpus) {
   const box = panel.querySelector("#instance-strata-vram-cards");
   if (!box) return;
-  const gpus = Array.isArray(hostGpus.gpus) ? hostGpus.gpus : [];
+  const list = Array.isArray(gpus) && gpus.length ? gpus : (Array.isArray(hostGpus.gpus) ? hostGpus.gpus : []);
+  const note = box.querySelector(".strata-reserve-note");
   box.replaceChildren();
-  if (gpus.length < 2) return;
+  if (list.length < 2) {
+    if (note) box.append(note);
+    return;
+  }
   const saved = normalizeReserveByGpu(server.strataVramReserveByGpu);
-  gpus.forEach((gpu, index) => {
+  list.forEach((gpu, index) => {
     const id = String(gpu.index ?? index);
     const label = document.createElement("label");
     label.className = "field";
@@ -2520,6 +2581,7 @@ function fillStrataReserveCards(panel, server) {
     label.append(input);
     box.append(label);
   });
+  if (note) box.append(note);
 }
 
 const ENGINE_OPTIONS = {
@@ -2548,7 +2610,14 @@ function applyEngineOptionVisibility(panel, engine) {
   const chosen = ["basalt", "strata", "qengine"].includes(engine) ? engine : "llama.cpp";
   const show = (selector, engines) => {
     panel.querySelectorAll(selector).forEach((node) => {
-      const host = node.closest("label, details, fieldset, .field, .check-field") || node;
+      // Hide the field itself. closest() must not walk up to a .ss-section fieldset:
+      // #instance-strata-fields and #instance-qengine-fields sit directly in the Model
+      // fieldset, and hiding that fieldset removes the engine and model pickers.
+      let host = node;
+      if (!node.matches("label, details, .field, .check-field, .field-full, .second-slot-block, .btn-row")) {
+        host = node.closest("label, details.ss-sub, .field, .check-field, .second-slot-block, .btn-row") || node;
+      }
+      if (host.matches("fieldset, .ss-section")) host = node;
       host.hidden = !engines.includes(chosen);
     });
   };
@@ -5755,15 +5824,19 @@ function renderInstances() {
     const name = document.createElement("strong");
     name.textContent = server.name;
     name.title = server.name;
+    title.title = server.name;
     const portTag = document.createElement("span");
     portTag.className = "instance-port-tag";
     portTag.textContent = `(Port ${server.port})`;
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
-    const loadedName = (runtime.model_name || server.modelName || "").trim();
+    const configuredModel = String(server.modelName || "").trim()
+      || String(server.model || "").split(/[\\/]/).pop()
+      || "";
+    const loadedName = (runtime.model_name || configuredModel || "").trim();
     const modelCol = document.createElement("span");
     modelCol.className = "instance-model-col";
-    if (loadedName && (status === "running" || status === "loading" || status === "unloaded")) {
+    if (loadedName) {
       const modelPill = document.createElement("span");
       modelPill.className = "pill model-name-pill";
       modelPill.textContent = loadedName;
@@ -5950,7 +6023,7 @@ function renderInstances() {
       }
       const statsToggle = document.createElement("button");
       statsToggle.type = "button";
-      statsToggle.className = "server-stats-toggle";
+      statsToggle.className = "btn btn-ghost btn-compact server-stats-toggle";
       statsToggle.dataset.statsToggle = server.id;
       statsToggle.hidden = true;
       statsToggle.textContent = "Stats";
@@ -6108,6 +6181,17 @@ function renderInstances() {
   renderLogs();
   paintAllServerLiveStats(lastServerStats);
   restoreInstanceUi(uiSnap);
+  syncModelColumnWidth();
+}
+
+function syncModelColumnWidth() {
+  const list = document.getElementById("instance-list");
+  if (!list) return;
+  let width = 0;
+  list.querySelectorAll(".model-name-pill").forEach((pill) => {
+    width = Math.max(width, Math.ceil(pill.scrollWidth));
+  });
+  list.style.setProperty("--model-col", width ? `${Math.min(width, 224)}px` : "0px");
 }
 
 function fillMmprojSelect(select, hint, server) {
@@ -7996,8 +8080,10 @@ async function swapServerModels(server) {
     }
     beginRuntimePoll();
     pullBackendLogs();
+    refreshChatModels({ quiet: true }).catch(() => {});
   } catch (error) {
     const message = error.message || "Could not load the swapped model.";
+    refreshChatModels({ quiet: true }).catch(() => {});
     showToast(`Swapped models on ${server.name}. ${message}`);
   }
 }
@@ -8739,6 +8825,9 @@ function bindSpeedControls(panel, server) {
     basaltRow.hidden = !extra;
     panel.querySelector("#instance-strata-fields").hidden = !isStrata;
     panel.querySelector("#instance-qengine-fields").hidden = !isQengine;
+    const tpFieldNow = panel.querySelector("#instance-strata-tp-field");
+    if (tpFieldNow) tpFieldNow.hidden = !isStrata;
+    if (isStrata) applyStrataReserveLock(panel, true, "q4-lite takes one VRAM reserve. Per-card values are not passed to this engine.");
     box.querySelectorAll("#instance-op-offload, #instance-override-tensor, #instance-ngram").forEach((el) => { el.disabled = extra; });
     engineHint.textContent = isBasalt ? "Basalt runs .basalt model packs only; cluster splitting, MoE and template options are llama.cpp only."
       : isStrata ? "Strata runs supported MoE families. Prepare the model before the first start."
@@ -8808,28 +8897,18 @@ function bindSpeedControls(panel, server) {
           visionBoxNow.disabled = false;
         }
         const later = panel.querySelector("#instance-strata-vram-later")?.closest("label");
-        const q4 = chosen === "strata" && String(st.geometry || st.engine_geometry || "").includes("q4");
+        const q4 = chosen === "strata" && strataGeometryIsQ4(st);
         if (later) later.hidden = q4;
-        const reserveCards = panel.querySelector("#instance-strata-vram-cards");
-        let reserveNote = reserveCards?.querySelector(".strata-reserve-note");
-        if (reserveCards && q4) {
-          if (!reserveNote) {
-            reserveNote = document.createElement("small");
-            reserveNote.className = "hint field-full strata-reserve-note";
-            reserveCards.append(reserveNote);
-          }
-          const values = [...reserveCards.querySelectorAll("input")].map((input) => Number(input.value) || 0);
-          const applied = values.length ? Math.max(...values) : (server.strataVramReserve ?? 700);
-          reserveNote.textContent = `${st.vram_reserve_note || "q4-lite takes one VRAM reserve."} Applied reserve: ${applied} MiB.`;
-        } else if (reserveNote) {
-          reserveNote.remove();
+        if (chosen === "strata" && Array.isArray(st.gpus) && st.gpus.length >= 2) {
+          fillStrataReserveCards(panel, server, st.gpus);
         }
-        panel.querySelectorAll("#instance-strata-vram-cards input").forEach((input) => {
-          input.disabled = q4;
-          input.title = q4 ? (st.vram_reserve_note || "q4-lite takes one VRAM reserve. Per-card values are not passed to this engine.") : "";
-        });
+        applyStrataReserveLock(panel, q4, st.vram_reserve_note || "");
         const tpField = panel.querySelector("#instance-strata-tp-field");
-        if (tpField) tpField.hidden = chosen === "strata" && st.tp_supported === false;
+        if (tpField) tpField.hidden = chosen !== "strata";
+        const tpHint = panel.querySelector("#instance-strata-tp-hint");
+        if (tpHint && chosen === "strata" && st.tp_supported === false) {
+          tpHint.textContent = "Default Off. This Strata build does not list --tp, so Anvil passes STRATA_TP=1. Auto and 2 stay available for a build that lists --tp.";
+        }
         applyEngineOptionVisibility(panel, chosen);
       } catch (error) {
         basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
@@ -8983,6 +9062,9 @@ function bindSpeedControls(panel, server) {
     });
   }
   fillStrataReserveCards(panel, server);
+  if ((server.engine || "") === "strata") {
+    applyStrataReserveLock(panel, true, "q4-lite takes one VRAM reserve. Per-card values are not passed to this engine.");
+  }
   bindEngineField("#instance-strata-kv", "strataKv", () => server.strataKv || "int8");
   bindEngineField("#instance-strata-split", "strataLayerSplit", () => server.strataLayerSplit || "");
   bindEngineField("#instance-strata-spec", "strataSpec", () => server.strataSpec || "mtp");
@@ -9411,8 +9493,10 @@ function beginRuntimePoll() {
         }) && JSON.parse(before) && true;
         const prevObj = JSON.parse(before);
         const statusChanged = Object.keys({ ...prevObj, ...serverRuntimes }).some((id) => (prevObj[id]?.status || "stopped") !== (serverRuntimes[id]?.status || "stopped"));
-        if (statusChanged) renderInstances();
-        else Object.keys(serverRuntimes).forEach((id) => updateServerLoadDom(id));
+        if (statusChanged) {
+          renderInstances();
+          refreshChatModels({ quiet: true }).catch(() => {});
+        } else Object.keys(serverRuntimes).forEach((id) => updateServerLoadDom(id));
       }
       if (!anyServerBusy()) {
         window.clearInterval(runtimePollTimer);
@@ -9452,8 +9536,10 @@ async function runtimeSyncTick() {
         kvCacheByServer = st.servers && typeof st.servers === "object" ? st.servers : {};
       } catch { /* label stays on the last reading */ }
     }
-    if (changed) renderInstances();
-    else if (kvCacheEnabled) servers.forEach((server) => refreshServerRowCapabilities(server.id));
+    if (changed) {
+      renderInstances();
+      refreshChatModels({ quiet: true }).catch(() => {});
+    } else if (kvCacheEnabled) servers.forEach((server) => refreshServerRowCapabilities(server.id));
     if (anyServerBusy()) beginRuntimePoll();
   } catch {
     /* transient: next tick retries */
@@ -9516,8 +9602,9 @@ function makeServerTestPill(result) {
       showDiffusionTestImage(result);
     });
   } else if (result.ok) {
-    pill.textContent = `✓ ${Math.round(Number(result.latency_ms) || 0)} ms · pp ${formatTps(result.pp_tps)} · tg ${formatTps(result.tg_tps)} tok/s`;
-    pill.title = `Healthy · ${result.prompt_tokens || 0} prompt / ${result.completion_tokens || 0} completion tokens${result.reply ? ` · reply: ${result.reply}` : ""}`;
+    const full = `✓ ${Math.round(Number(result.latency_ms) || 0)} ms · pp ${formatTps(result.pp_tps)} · tg ${formatTps(result.tg_tps)} tok/s`;
+    pill.textContent = `✓ ${Math.round(Number(result.latency_ms) || 0)} ms, ${formatTps(result.tg_tps)} tok/s`;
+    pill.title = `${full} · ${result.prompt_tokens || 0} prompt / ${result.completion_tokens || 0} completion tokens${result.reply ? ` · reply: ${result.reply}` : ""}`;
   } else {
     pill.textContent = "✕ Test failed";
     pill.title = result.error || "Test failed";
@@ -9623,6 +9710,7 @@ async function startServerInstance(server) {
     }
     beginRuntimePoll();
     pullBackendLogs();
+    refreshChatModels({ quiet: true }).catch(() => {});
   } catch (error) {
     showToast(error.message || "Could not start the server.", "error");
   }
@@ -9634,6 +9722,7 @@ async function stopServerInstance(server) {
     if (stopped?.server) serverRuntimes[server.id] = stopped.server;
     renderInstances();
     pullBackendLogs();
+    refreshChatModels({ quiet: true }).catch(() => {});
   } catch (error) {
     showToast(error.message || "Could not stop the server.", "error");
   }
@@ -9649,6 +9738,7 @@ async function restartServerInstance(server) {
     renderInstances();
     beginRuntimePoll();
     pullBackendLogs();
+    refreshChatModels({ quiet: true }).catch(() => {});
   } catch (error) {
     showToast(error.message || "Could not restart the server.", "error");
   }

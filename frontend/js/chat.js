@@ -903,7 +903,9 @@ async function syncServerHistory() {
   }
 }
 
-export async function refreshChatModels() {
+let chatModelsSignature = "";
+
+export async function refreshChatModels({ quiet = false } = {}) {
   ensureStore();
   const select = $("chat-model-select");
   if (!select || !apiFn) return;
@@ -911,8 +913,12 @@ export async function refreshChatModels() {
   try {
     const data = await apiFn("/api/chat/models");
     const models = Array.isArray(data?.data) ? data.data : [];
+    const ids = models.map((model) => String(model?.id || "").trim()).filter(Boolean);
+    const signature = ids.join("\n");
+    if (quiet && signature === chatModelsSignature && select.options.length) return;
+    chatModelsSignature = signature;
     select.replaceChildren();
-    if (!models.length) {
+    if (!ids.length) {
       const empty = document.createElement("option");
       empty.value = "";
       empty.textContent = "No model loaded";
@@ -921,22 +927,28 @@ export async function refreshChatModels() {
       setStatus("No model loaded");
     } else {
       select.disabled = false;
-      for (const model of models) {
-        const id = String(model?.id || "").trim();
-        if (!id) continue;
+      const fallback = document.createElement("option");
+      fallback.value = "default";
+      fallback.textContent = "default";
+      select.append(fallback);
+      for (const id of ids) {
+        if (id === "default") continue;
         const option = document.createElement("option");
         option.value = id;
         option.textContent = id;
         select.append(option);
       }
-      const wanted = previous && [...select.options].some((option) => option.value === previous) ? previous : select.options[0]?.value || "";
+      const valid = previous && [...select.options].some((option) => option.value === previous);
+      const wanted = valid ? previous : "default";
       select.value = wanted;
       if (wanted) localStorage.setItem(MODEL_KEY, wanted);
       if ($("chat-status")?.textContent === "No model loaded") setStatus("Ready");
     }
   } catch (error) {
-    setStatus("Models unavailable");
-    toastFn?.(error?.message || "Could not load chat models.", "error");
+    if (!quiet) {
+      setStatus("Models unavailable");
+      toastFn?.(error?.message || "Could not load chat models.", "error");
+    }
   }
-  refreshTools();
+  if (!quiet) refreshTools();
 }

@@ -2,6 +2,17 @@
 
 Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
 
+## v2.0.1c beta fixes
+
+These retests roll up into v2.0. The beta build shows 2.0.1c.
+
+1. **Chat model list.** Start a chat server and an embedding server such as bge-m3. Open Chat. Expected: the Model dropdown lists `default` and the chat model, and does not list bge-m3. Swap or stop the chat server, or start a different chat model, without reloading the page. Expected: the dropdown updates. If the selected model is still loaded, it stays selected. If it is gone, the dropdown falls back to `default`.
+2. **Server settings Model section.** Open settings on a stopped llama.cpp server, then on a Strata server. Also open Add server. Expected: each panel starts with the Model section: Server type, Inference engine, and the model picker. You can change the engine and the model.
+3. **Server card headers.** On a wide window, open Servers with several long names, one running server, and one Strata server. Expected: names use the free space and are not cut short while the middle is empty. A truncated name shows the full name on hover. Stopped servers show the configured model filename. Capability icons sit close together and line up across cards. The Strata card shows a greyed KV icon, and Rename lines up with the other cards. Stats is a small button before the chevron. Press Test on the running server. Expected: the result pill shows the tick and the timing text, not only a tiny tick.
+4. **Chat model swap target — hardware.** Run the CPU embedding server and leave the Muse server stopped. Send `/v1/chat/completions` with the Muse model name. Expected: Anvil starts the Muse server. The embedding server keeps bge-m3. If no suitable server exists, the reply says so and does not replace the embedding model.
+5. **Strata tensor parallel.** Open a Strata server's settings. Expected: Tensor parallel is visible, with Off, Auto, and 2. The default is Off.
+6. **q4-lite VRAM reserve — hardware.** Open a q4-lite Strata server on a host with two GPUs. Expected: the per-GPU reserve fields are disabled, and the note says q4-lite takes one reserve.
+
 ## v2.0.1b beta fixes
 
 These retests roll up into v2.0. The beta build shows 2.0.1b.

@@ -635,20 +635,122 @@ def _skip_vram_evict(runtime) -> bool:
     return False
 
 
-def pick_instance(server_id: str = "") -> str:
-    """Instance to load a new model on: explicit id, else the least-recently-used idle running one."""
-    from backend import inflight, servers_store
-    from backend.runner.manager import running_servers
+def _config_model(server_id: str) -> str:
+    from backend import servers_store
+    from backend.runner.manager import get_runtime
 
-    if server_id:
-        return server_id
+    runtime = get_runtime(server_id)
+    if runtime and runtime.model:
+        return str(runtime.model)
+    saved = servers_store.get_config(server_id) or {}
+    card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+    payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+    return str(payload.get("model") or card.get("model") or saved.get("model") or "")
+
+
+def _config_matches_model(server_id: str, model: dict[str, Any]) -> bool:
+    configured = _config_model(server_id)
+    if not configured:
+        return False
+    path = str(model.get("path") or "")
+    names = {str(model.get("name") or ""), str(model.get("id") or ""), Path(path).name, Path(path).stem}
+    try:
+        if path and Path(configured).resolve() == Path(path).resolve():
+            return True
+    except OSError:
+        pass
+    return configured in names or Path(configured).name in names or Path(configured).stem in names
+
+
+def _runtime_for_config(server_id: str):
+    from backend.runner.manager import ServerRuntime, get_runtime
+
+    runtime = get_runtime(server_id)
+    if runtime is not None:
+        return runtime
+    from backend import servers_store
+
+    saved = servers_store.get_config(server_id) or {}
+    card = saved.get("card") if isinstance(saved.get("card"), dict) else {}
+    payload = saved.get("start_payload") if isinstance(saved.get("start_payload"), dict) else {}
+    runtime = ServerRuntime(id=server_id)
+    runtime.model = str(payload.get("model") or card.get("model") or "")
+    runtime.extra_flags = str(payload.get("extra_flags") or card.get("extraFlags") or card.get("extra_flags") or "")
+    runtime.kind = str(payload.get("kind") or card.get("kind") or "llama")
+    try:
+        runtime.layers = int(payload.get("layers") if payload.get("layers") is not None else card.get("layers") or 0)
+    except (TypeError, ValueError):
+        runtime.layers = 0
+    runtime.config = dict(payload or card)
+    runtime.detected_capabilities = list(payload.get("detected_capabilities") or card.get("detectedCapabilities") or [])
+    runtime.enabled_capabilities = dict(payload.get("enabled_capabilities") or card.get("enabledCapabilities") or {})
+    return runtime
+
+
+def _swap_target_ok(server_id: str, model: dict[str, Any]) -> bool:
+    """A chat swap may use this server only when it is a chat server, or it is configured for this model."""
+    if _config_matches_model(server_id, model):
+        return True
+    runtime = _runtime_for_config(server_id)
+    from backend.runner.router import _chat_capable
+
+    if not _chat_capable(runtime):
+        return False
+    if _skip_vram_evict(runtime):
+        return False
+    return True
+
+
+def pick_instance(server_id: str = "", model: dict[str, Any] | None = None) -> str:
+    """Pick the server that should load ``model``.
+
+    A stopped server configured with that model is preferred. A chat model is never swapped
+    into an embedding, rerank, image, TTS, or CPU-only server unless that server is configured
+    for the same model. A server another client is using is not taken.
+    """
+    from backend import inflight, servers_store
+    from backend.runner.manager import get_runtime, running_servers
+
     busy = inflight.busy_instances()
+    if server_id:
+        if model is not None and not _swap_target_ok(server_id, model):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Server {server_id} cannot load {model.get('name') or 'that model'}. It is not a chat server for that model.",
+            )
+        if server_id in busy:
+            raise HTTPException(status_code=409, detail=f"Server {server_id} is busy with another request.")
+        return server_id
+
+    if model is not None:
+        for item in servers_store.list_configs():
+            sid = str(item.get("id") or "")
+            if not sid or not _config_matches_model(sid, model):
+                continue
+            runtime = get_runtime(sid)
+            if runtime and runtime.status in {"running", "loading"} and _model_matches(runtime, model):
+                return sid
+            if sid in busy or is_swapping(sid):
+                raise HTTPException(status_code=409, detail=f"The server configured for {model.get('name')} is busy.")
+            return sid
+
     running = [item for item in running_servers() if item.status == "running"]
     idle = [item for item in running if item.id not in busy and not is_swapping(item.id)]
+    if model is not None:
+        idle = [item for item in idle if _swap_target_ok(item.id, model)]
     if idle:
         return lru_order(idle)[0].id
-    if running:
+    if running and model is None:
         raise HTTPException(status_code=409, detail="Every running instance is busy; retry in a moment or pass server_id.")
+    if model is not None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"No suitable server can load {model.get('name') or 'that model'}. "
+                "Start the server configured for it, or free a chat server. "
+                "Embedding, rerank, image, TTS, and CPU-only servers are not used for a chat model swap."
+            ),
+        )
     configs = servers_store.list_configs()
     if configs:
         return configs[0]["id"]
@@ -915,7 +1017,7 @@ async def switch_model(
             if runtime.status == "running" and _model_matches(runtime, model) and (ctx_size is None or int(runtime.context) == int(ctx_size)):
                 touch(runtime.id)
                 return {"ok": True, "swapped": False, "server": runtime.public(), "model": model["name"]}
-    sid = pick_instance(server_id)
+    sid = pick_instance(server_id, model)
     started = time.monotonic()
     async with lock_for(sid):
         runtime = get_runtime(sid)
