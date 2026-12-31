@@ -14,6 +14,7 @@ from typing import Any
 
 MAX_TRACKED = 256
 MAX_LISTED = 25
+STALE_SECONDS = 15 * 60
 _CLIENT_RE = re.compile(r"[^A-Za-z0-9 ._:/@()+-]+")
 
 _LOCK = Lock()
@@ -217,7 +218,20 @@ def _image_views() -> list[dict[str, Any]]:
         return []
 
 
+def sweep_stale(max_age: float = STALE_SECONDS) -> int:
+    """Drop entries that finished without a finish() call, or that outlived the request timeout."""
+    cutoff = time.monotonic() - max(30.0, float(max_age))
+    removed = 0
+    with _LOCK:
+        stale = [item_id for item_id, item in _ACTIVE.items() if item.started < cutoff]
+        for item_id in stale:
+            _ACTIVE.pop(item_id, None)
+            removed += 1
+    return removed
+
+
 def active(limit: int = MAX_LISTED) -> list[dict[str, Any]]:
+    sweep_stale()
     now = time.monotonic()
     with _LOCK:
         items = sorted(_ACTIVE.values(), key=lambda item: item.started)
@@ -227,6 +241,7 @@ def active(limit: int = MAX_LISTED) -> list[dict[str, Any]]:
 
 
 def active_count() -> int:
+    sweep_stale()
     with _LOCK:
         chat = len(_ACTIVE)
     try:

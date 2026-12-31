@@ -287,16 +287,192 @@ def find_library_model(name: str, *, rescan: bool = True) -> dict[str, Any] | No
     return None
 
 
-def estimate_bytes(model: dict[str, Any], ctx_size: int) -> int:
+_CACHE_VALUE_BYTES = {
+    "f32": 4.0, "fp32": 4.0,
+    "f16": 2.0, "fp16": 2.0, "bf16": 2.0,
+    "q8_0": 1.0, "q8_1": 1.0, "q8_k": 1.0, "int8": 1.0,
+    "q5_0": 0.625, "q5_1": 0.625, "q5_k": 0.625,
+    "q4_0": 0.5, "q4_1": 0.5, "q4_k": 0.5, "iq4_nl": 0.5, "iq4_xs": 0.5, "q4": 0.5,
+}
+_MEASURED_VRAM = config.DATA_DIR / "switch_measured_vram.json"
+
+
+def _flag_tokens(flags: str) -> list[str]:
+    return str(flags or "").replace("=", " ").split()
+
+
+def _flag_value(flags: str, names: tuple[str, ...]) -> str:
+    tokens = _flag_tokens(flags)
+    lowered = {name.lower() for name in names}
+    for index, token in enumerate(tokens):
+        if token.lower() in lowered and index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+            return tokens[index + 1].strip().lower()
+    return ""
+
+
+def cache_value_bytes(payload: dict[str, Any] | None, which: str) -> float:
+    """Bytes per KV value. f16 is 2, q8_0 is 1, q4 is 0.5."""
+    payload = payload or {}
+    flags = str(payload.get("extra_flags") or "")
+    names = ("-ctk", "--cache-type-k", "--cache-type-k-") if which == "k" else ("-ctv", "--cache-type-v")
+    named = _flag_value(flags, names)
+    if named in _CACHE_VALUE_BYTES:
+        return _CACHE_VALUE_BYTES[named]
+    if which == "k" and payload.get("cache_type_k_q8"):
+        return 1.0
+    if which == "v" and payload.get("cache_type_v_q8"):
+        return 1.0
+    return 2.0
+
+
+def _file_bytes(path: str) -> int:
+    try:
+        return max(0, int(Path(path).stat().st_size))
+    except OSError:
+        return 0
+
+
+def _projector_path(model: dict[str, Any], payload: dict[str, Any]) -> str:
+    choice = str(payload.get("mmproj") or "auto").strip()
+    if choice.lower() in {"none", "off", "false", "cpu"}:
+        return ""
+    if choice and choice.lower() not in {"auto", ""}:
+        return choice
+    return str(model.get("mmproj") or "")
+
+
+def _projector_on_gpu(payload: dict[str, Any]) -> bool:
+    flags = str(payload.get("extra_flags") or "").lower()
+    if "--no-mmproj-offload" in flags or "--no-mmproj" in flags:
+        return False
+    choice = str(payload.get("mmproj") or "auto").strip().lower()
+    if choice in {"none", "off", "false", "cpu"}:
+        return False
+    try:
+        layers = int(payload.get("layers") if payload.get("layers") is not None else 0)
+    except (TypeError, ValueError):
+        layers = 0
+    device = str(payload.get("llama_device") or "auto").strip().lower()
+    if layers <= 0 or device in {"cpu", "none"}:
+        return False
+    return True
+
+
+def _draft_bytes(payload: dict[str, Any]) -> int:
+    path = str(payload.get("spec_draft_model") or "").strip()
+    if not path:
+        return 0
+    try:
+        layers = int(payload.get("spec_draft_gpu_layers") or 0)
+    except (TypeError, ValueError):
+        layers = 0
+    if layers <= 0:
+        return 0
+    return _file_bytes(path)
+
+
+def estimate_bytes(model: dict[str, Any], ctx_size: int, payload: dict[str, Any] | None = None) -> int:
     size = int(model.get("size_bytes") or 0)
     if not size:
+        size = _file_bytes(str(model.get("path") or ""))
+    payload = payload or {}
+    if payload and _projector_on_gpu(payload):
+        projector = _projector_path(model, payload)
+        if projector:
+            size += _file_bytes(projector)
+    if payload:
+        size += _draft_bytes(payload)
+    k_bytes = cache_value_bytes(payload, "k") if payload else 2.0
+    v_bytes = cache_value_bytes(payload, "v") if payload else 2.0
+    per_token = 0
+    meta = model.get("context_meta") if isinstance(model.get("context_meta"), dict) else {}
+    if meta and (k_bytes != 2.0 or v_bytes != 2.0):
         try:
-            size = Path(model.get("path") or "").stat().st_size
-        except OSError:
-            size = 0
-    # v1.5.5: use the model's real f16 KV-cache size per token when its GGUF header has it.
-    per_token = int(model.get("kv_bytes_per_token") or 0) or KV_BYTES_PER_TOKEN
+            from backend.models.gguf_info import kv_bytes_per_token
+
+            per_token = kv_bytes_per_token(meta, k_bytes=k_bytes, v_bytes=v_bytes)
+        except Exception:  # noqa: BLE001
+            per_token = 0
+    if not per_token:
+        base = int(model.get("kv_bytes_per_token") or 0) or KV_BYTES_PER_TOKEN
+        # The stored figure is f16. Scale it by the cache types actually in use.
+        per_token = int(base * ((k_bytes + v_bytes) / 4.0))
     return int(size * MODEL_OVERHEAD) + int(max(0, ctx_size) * per_token)
+
+
+def _measured_key(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any]) -> str:
+    parts = [
+        server_id,
+        str(model.get("path") or model.get("id") or ""),
+        str(ctx),
+        str(payload.get("layers") or ""),
+        str(payload.get("tensor_split") or ""),
+        str(payload.get("extra_flags") or ""),
+        str(payload.get("mmproj") or ""),
+        str(bool(payload.get("cache_type_k_q8"))),
+        str(bool(payload.get("cache_type_v_q8"))),
+        str(payload.get("spec_draft_model") or ""),
+        str(payload.get("spec_draft_gpu_layers") or 0),
+    ]
+    return "|".join(parts)
+
+
+def _load_measured() -> dict[str, Any]:
+    try:
+        data = json.loads(_MEASURED_VRAM.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def measured_vram(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    row = _load_measured().get(_measured_key(server_id, model, ctx, payload))
+    if not isinstance(row, dict):
+        return None
+    gpus = row.get("gpus") if isinstance(row.get("gpus"), dict) else {}
+    cleaned = {}
+    for key, value in gpus.items():
+        try:
+            cleaned[str(int(key))] = max(0, int(value))
+        except (TypeError, ValueError):
+            continue
+    if not cleaned:
+        return None
+    return {"gpus": cleaned, "total": sum(cleaned.values())}
+
+
+def gpu_used_bytes() -> dict[int, int]:
+    used: dict[int, int] = {}
+    try:
+        from backend.telemetry.collector import get_snapshot
+
+        snap = get_snapshot("all") or {}
+        if snap.get("emulated"):
+            return used
+        for position, gpu in enumerate(snap.get("gpus") or []):
+            mem = gpu.get("memory") or {}
+            index = int(gpu.get("index") if gpu.get("index") is not None else position)
+            used[index] = max(0, int(mem.get("used_mb") or 0)) * 1024 * 1024
+    except Exception:  # noqa: BLE001
+        return used
+    return used
+
+
+def record_measured_vram(server_id: str, model: dict[str, Any], ctx: int, payload: dict[str, Any], before: dict[int, int], after: dict[int, int]) -> None:
+    gpus = {}
+    for index, now in after.items():
+        delta = max(0, int(now) - int(before.get(index, 0)))
+        if delta > 0:
+            gpus[str(index)] = delta
+    if not gpus:
+        return
+    data = _load_measured()
+    data[_measured_key(server_id, model, ctx, payload)] = {"gpus": gpus, "total": sum(gpus.values()), "at": time.time()}
+    try:
+        _MEASURED_VRAM.parent.mkdir(parents=True, exist_ok=True)
+        _MEASURED_VRAM.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        return
 
 
 def gpu_free_bytes() -> dict[int, int]:
@@ -529,52 +705,115 @@ def _gpu_offloaded(server_id: str, runtime) -> bool:
     return bool(gpu_free_bytes())
 
 
-def _tensor_split_fits(server_id: str, runtime, need: int, headroom: int, free: dict[int, int], reclaim: int) -> bool:
-    cfg = getattr(runtime, "config", None) or {}
+def _split_parts(server_id: str, runtime, payload: dict[str, Any] | None = None) -> list[float]:
+    cfg = dict(payload or {}) or (getattr(runtime, "config", None) or {})
+    if not cfg:
+        try:
+            from backend import servers_store
+
+            saved = servers_store.get_config(server_id) or {}
+            cfg = dict(saved.get("start_payload") or {})
+        except Exception:  # noqa: BLE001
+            cfg = {}
     raw = str(cfg.get("tensor_split") or "").strip()
-    if not raw or not free:
-        return True
+    if not raw:
+        return []
     parts = []
     for item in raw.split(","):
         try:
             parts.append(max(0.0, float(item)))
         except ValueError:
-            return True
-    total = sum(parts) or 1.0
+            return []
+    return parts
+
+
+def _tensor_split_report(
+    server_id: str,
+    runtime,
+    need: int,
+    headroom: int,
+    free: dict[int, int],
+    reclaim: int,
+    payload: dict[str, Any] | None = None,
+    measured: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    parts = _split_parts(server_id, runtime, payload)
+    rows = []
+    if not free:
+        return {"fits": True, "rows": rows}
     indexes = list(free)
+    measured_gpus = (measured or {}).get("gpus") if measured else None
+    if measured_gpus:
+        for index in indexes:
+            want = int(measured_gpus.get(str(index), 0))
+            have = int(free.get(index, 0)) + (reclaim if index == indexes[0] else 0)
+            rows.append({"gpu": index, "need": want, "free": have})
+        fits = all(row["need"] <= row["free"] for row in rows if row["need"] > 0)
+        return {"fits": fits, "rows": rows, "measured": True}
+    if not parts:
+        return {"fits": True, "rows": rows}
+    total = sum(parts) or 1.0
+    fits = True
+    budget = need + headroom
     for offset, share in enumerate(parts):
         if offset >= len(indexes):
             break
-        want = int(need * (share / total)) + headroom
-        have = int(free.get(indexes[offset], 0))
+        index = indexes[offset]
+        want = int(budget * (share / total))
+        have = int(free.get(index, 0))
         if offset == 0:
             have += reclaim
+        rows.append({"gpu": index, "need": want, "free": have})
         if want > have:
-            return False
-    return True
+            fits = False
+    return {"fits": fits, "rows": rows, "measured": False}
 
 
-def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dict[str, Any]) -> dict[str, Any]:
+def _tensor_split_fits(server_id: str, runtime, need: int, headroom: int, free: dict[int, int], reclaim: int) -> bool:
+    return bool(_tensor_split_report(server_id, runtime, need, headroom, free, reclaim).get("fits"))
+
+
+def _gpu_lines(rows: list[dict[str, Any]]) -> str:
+    bits = []
+    for row in rows:
+        bits.append(
+            f"GPU {row['gpu']} needs ~{row['need'] / 1024**3:.1f} GB and has ~{row['free'] / 1024**3:.1f} GB free"
+        )
+    return "; ".join(bits)
+
+
+def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dict[str, Any], payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Returns {need, have, evicted}; evicts idle LRU instances or raises 507."""
     from backend import inflight
     from backend.runner.manager import get_runtime, running_servers
 
-    need = estimate_bytes(model, ctx)
+    payload = payload or {}
+    if not payload:
+        try:
+            payload = _base_payload(server_id)
+        except HTTPException:
+            payload = {}
+    need = estimate_bytes(model, ctx, payload)
+    measured = measured_vram(server_id, model, ctx, payload) if payload else None
+    if measured and measured.get("total"):
+        need = int(measured["total"])
     headroom = int(settings["memory_headroom_mb"]) * 1024 * 1024
     current = get_runtime(server_id)
     reclaim = _runtime_bytes(current) if current and current.status in {"running", "loading"} and not current.emulated else 0
     gpu_model = _gpu_offloaded(server_id, current)
+    split = {"fits": True, "rows": []}
     if gpu_model:
         free = gpu_free_bytes()
         have = sum(free.values()) + (reclaim if current and not _skip_vram_evict(current) else 0)
-        if not _tensor_split_fits(server_id, current, need, headroom, free, reclaim):
-            have = min(have, need + headroom - 1)
+        split = _tensor_split_report(server_id, current, need, headroom, free, reclaim, payload, measured)
     else:
         have = available_memory_bytes() + reclaim
-    result = {"need": need, "have": have, "evict": []}
-    if not settings["memory_check"] or need + headroom <= have:
+    result = {"need": need, "have": have, "evict": [], "gpus": split.get("rows") or [], "try_anyway": False, "measured": bool(measured)}
+    total_fits = need + headroom <= have
+    split_fits = bool(split.get("fits"))
+    if not settings["memory_check"] or (total_fits and split_fits):
         return result
-    if settings["lru_evict"]:
+    if settings["lru_evict"] and not total_fits:
         busy = inflight.busy_instances()
         candidates = [
             item for item in running_servers()
@@ -590,16 +829,32 @@ def _check_memory(server_id: str, model: dict[str, Any], ctx: int, settings: dic
             result["evict"].append(item.id)
             have += freed
         result["have"] = have
-        if need + headroom <= have:
-            return result
-    raise HTTPException(
-        status_code=507,
-        detail=(
-            f"Not enough memory to load {model.get('name')}: needs ~{need / 1024**3:.1f} GB "
-            f"(+{headroom / 1024**3:.1f} GB headroom) but only ~{have / 1024**3:.1f} GB is free"
-            + (" after evicting idle instances." if settings["lru_evict"] else ". Enable LRU eviction or free memory.")
-        ),
+        total_fits = need + headroom <= have
+        if gpu_model:
+            split = _tensor_split_report(server_id, current, need, headroom, gpu_free_bytes(), reclaim + sum(
+                _runtime_bytes(get_runtime(item_id)) for item_id in result["evict"]
+            ), payload, measured)
+            result["gpus"] = split.get("rows") or []
+            split_fits = bool(split.get("fits"))
+    if total_fits and split_fits:
+        return result
+    if total_fits and not split_fits:
+        # The cards together have room. The per-GPU estimate can be wrong, so warn and try the load.
+        result["try_anyway"] = True
+        result["warning"] = (
+            f"Memory estimate for {model.get('name')} does not fit the tensor split, but "
+            f"~{have / 1024**3:.1f} GB is free in total. Trying the load. "
+            + _gpu_lines(result["gpus"])
+        )
+        return result
+    detail = (
+        f"Not enough memory to load {model.get('name')}: needs ~{need / 1024**3:.1f} GB "
+        f"(+{headroom / 1024**3:.1f} GB headroom) but only ~{have / 1024**3:.1f} GB is free"
     )
+    if result["gpus"]:
+        detail += ". " + _gpu_lines(result["gpus"])
+    detail += " after evicting idle instances." if settings["lru_evict"] else ". Enable LRU eviction or free memory."
+    raise HTTPException(status_code=507, detail=detail)
 
 
 async def _evict_for_limit(server_id: str, settings: dict[str, Any]) -> list[str]:
@@ -677,12 +932,14 @@ async def switch_model(
         label = payload.get("name") or sid
         event_base = {"server_id": sid, "server": label, "model": model["name"], "previous_model": previous, "ctx_size": ctx, "reason": reason, "client": client}
         try:
-            memory = _check_memory(sid, model, ctx, settings)
+            memory = _check_memory(sid, model, ctx, settings, payload)
         except HTTPException as exc:
             record_event("swap_failed", **event_base, error=str(exc.detail))
             fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
             append_log("WARN", "switching", label, f"swap to {model['name']} refused: {exc.detail}")
             raise
+        if memory.get("warning"):
+            append_log("WARN", "switching", label, str(memory["warning"]))
         record_event("swap_start", **event_base)
         fire_webhooks("swap_start", event_base)
         append_log("INFO", "switching", label, f"dynamic swap: {previous or 'idle'} → {model['name']} (ctx {ctx}, {reason}{', client ' + client if client else ''})")
@@ -716,6 +973,7 @@ async def switch_model(
         if gpu_layers is not None:
             payload["layers"] = int(gpu_layers)
         body = ServerStartBody(**{k: v for k, v in payload.items() if k in ServerStartBody.model_fields})
+        before_vram = gpu_used_bytes()
         try:
             if runtime and runtime.status in {"running", "loading"}:
                 await stop_runtime(sid, user=False)
@@ -726,17 +984,49 @@ async def switch_model(
             runtime = get_runtime(sid)
             if not runtime or runtime.status != "running":
                 raise HTTPException(status_code=502, detail=(runtime.error if runtime else "") or "The model did not start.")
+        except HTTPException as exc:
+            if memory.get("try_anyway") and settings["lru_evict"]:
+                append_log("WARN", "switching", label, f"load failed after the memory warning ({exc.detail}); evicting idle instances and trying again")
+                busy_ids = set()
+                try:
+                    from backend import inflight
+
+                    busy_ids = inflight.busy_instances()
+                except Exception:  # noqa: BLE001
+                    busy_ids = set()
+                victims = [
+                    item for item in running_servers()
+                    if item.id != sid and item.id not in busy_ids and item.status == "running" and not is_swapping(item.id)
+                    and not _skip_vram_evict(item)
+                ]
+                for item in lru_order(victims):
+                    await stop_runtime(item.id, user=False, persist=True)
+                    evicted.append(item.id)
+                try:
+                    await start_server(sid, body)
+                    task = _TASKS.get(sid)
+                    if task is not None:
+                        await asyncio.wait_for(asyncio.shield(task), timeout=settings["timeout_seconds"])
+                    runtime = get_runtime(sid)
+                    if not runtime or runtime.status != "running":
+                        raise HTTPException(status_code=502, detail=(runtime.error if runtime else "") or "The model did not start.")
+                except HTTPException as retry_exc:
+                    record_event("swap_failed", **event_base, error=str(retry_exc.detail))
+                    fire_webhooks("swap_failed", {**event_base, "error": str(retry_exc.detail)})
+                    append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {retry_exc.detail}")
+                    raise
+            else:
+                record_event("swap_failed", **event_base, error=str(exc.detail))
+                fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
+                append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {exc.detail}")
+                raise
         except asyncio.TimeoutError:
             error = f"Model load timed out after {settings['timeout_seconds']} s."
             record_event("swap_failed", **event_base, error=error)
             fire_webhooks("swap_failed", {**event_base, "error": error})
             append_log("ERROR", "switching", label, error)
             raise HTTPException(status_code=504, detail=error) from None
-        except HTTPException as exc:
-            record_event("swap_failed", **event_base, error=str(exc.detail))
-            fire_webhooks("swap_failed", {**event_base, "error": str(exc.detail)})
-            append_log("ERROR", "switching", label, f"swap to {model['name']} failed: {exc.detail}")
-            raise
+        record_measured_vram(sid, model, ctx, payload, before_vram, gpu_used_bytes())
         _sync_card(sid, model, ctx)
         touch(sid)
         took = round(time.monotonic() - started, 2)

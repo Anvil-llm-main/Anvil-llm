@@ -138,15 +138,19 @@ async def second_slot(plugin_id: str, model: str = "default") -> dict[str, Any]:
 
 
 async def embed(plugin_id: str, texts: list[str], model: str | None) -> list[list[float]]:
+    from backend import inflight
     from backend.engines.runners import create_embeddings
 
     body: dict[str, Any] = {"input": list(texts)}
     if model and model != "default":
         body["model"] = model
+    req = inflight.begin("/v1/embeddings", model=str(model or ""), client=f"plugin:{plugin_id}", source="plugin")
     try:
         data = await create_embeddings(body)
     except HTTPException as exc:
         raise PluginCallError(_detail(exc), exc.status_code) from None
+    finally:
+        inflight.finish(req)
     rows = sorted(data.get("data") or [], key=lambda item: int(item.get("index") or 0))
     return [list(item.get("embedding") or []) for item in rows]
 

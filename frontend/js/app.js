@@ -942,7 +942,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1a";
+    const label = data?.version ? `v${data.version}` : "v2.0.1b";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1275,6 +1275,8 @@ const CAPABILITY_ICONS = {
 /* v1.5.1: older builds called these Coding / Reasoning. */
 const CAPABILITY_ALIASES = { Coding: "Code", Reasoning: "Thinking" };
 const CAPABILITY_ORDER = ["Chat", "Vision", "Tools", "Thinking", "Code", "Embedding", "MoE", "Uncensored", "Projector"];
+/* Server-card icon slots stay in this order. A missing capability keeps an empty slot. */
+const SERVER_CARD_CAP_SLOTS = ["Chat", "Vision", "Code", "Thinking", "Tools", "Uncensored", "Embedding", "MoE", "Projector"];
 /* Badges that are facts about the weights, not features you can switch off per server. */
 const INFO_ONLY_CAPABILITIES = new Set(["MoE", "Uncensored", "Projector"]);
 
@@ -1432,7 +1434,16 @@ function makeCapabilityIcons(caps, server = null) {
   wrap.className = "cap-icons";
   const ns = "http://www.w3.org/2000/svg";
   const flags = server ? enabledCapabilitiesFor(server) : null;
-  caps.forEach((name) => {
+  const present = new Set(caps);
+  const names = server ? SERVER_CARD_CAP_SLOTS : caps;
+  names.forEach((name) => {
+    if (server && !present.has(name)) {
+      const slot = document.createElement("span");
+      slot.className = "cap-slot";
+      slot.setAttribute("aria-hidden", "true");
+      wrap.append(slot);
+      return;
+    }
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
     const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
     const enabled = flags && toggleable ? flags[name] !== false : true;
@@ -2655,6 +2666,7 @@ function defaultServer() {
     strataVramReserve: 700,
     strataVramReserveLater: 700,
     strataSpec: "mtp",
+    strataTp: "1",
     qengineMaxSeqs: 4,
     qengineKvBits: 8,
     qengineSmallVram: "auto",
@@ -2824,6 +2836,7 @@ function normalizeServer(raw, index = 0) {
     strataVramReserve: clampNumber(raw?.strataVramReserve ?? raw?.strata_vram_reserve_mib, 0, 65536, 700, true),
     strataVramReserveLater: clampNumber(raw?.strataVramReserveLater ?? raw?.strata_vram_reserve_later_mib, 0, 65536, 700, true),
     strataSpec: String(raw?.strataSpec ?? raw?.strata_spec ?? "mtp"),
+    strataTp: ["1", "2", "auto", "off"].includes(String(raw?.strataTp ?? raw?.strata_tp ?? "1")) ? String(raw?.strataTp ?? raw?.strata_tp ?? "1").replace("off", "1") : "1",
     qengineMaxSeqs: clampNumber(raw?.qengineMaxSeqs ?? raw?.qengine_max_seqs, 1, 64, 4, true),
     qengineKvBits: clampNumber(raw?.qengineKvBits ?? raw?.qengine_kv_bits, 4, 8, 8, true),
     qengineSmallVram: ["auto", "on", "off"].includes(String(raw?.qengineSmallVram ?? raw?.qengine_small_vram ?? "")) ? String(raw?.qengineSmallVram ?? raw?.qengine_small_vram) : "auto",
@@ -3220,7 +3233,7 @@ const PRESET_FIELD_MAP = {
   strata_vision: "strataVision", strata_kv: "strataKv", strata_layer_split: "strataLayerSplit",
   strata_vram_reserve_mib: "strataVramReserve", strata_vram_reserve_later_mib: "strataVramReserveLater",
   strata_vram_reserve_by_gpu: "strataVramReserveByGpu",
-  strata_spec: "strataSpec", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
+  strata_spec: "strataSpec", strata_tp: "strataTp", qengine_max_seqs: "qengineMaxSeqs", qengine_kv_bits: "qengineKvBits",
   qengine_small_vram: "qengineSmallVram",
   second_slot: "secondSlot", second_slot_size: "secondSlotSize",
 };
@@ -3264,6 +3277,7 @@ function presetFromServer(server) {
     strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
     strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
     strata_spec: server.strataSpec || "mtp",
+    strata_tp: server.strataTp || "1",
     qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
     qengine_kv_bits: Number(server.qengineKvBits) || 8,
     qengine_small_vram: server.qengineSmallVram || "auto",
@@ -5326,6 +5340,50 @@ function formatCount(value) {
   return n.toLocaleString();
 }
 
+const STATS_OPEN_KEY = "anvil-server-stats-open";
+
+function statsOpenMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATS_OPEN_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function statsPanelOpen(serverId) {
+  return Boolean(statsOpenMap()[serverId]);
+}
+
+function setStatsPanelOpen(serverId, open) {
+  const map = statsOpenMap();
+  if (open) map[serverId] = true;
+  else delete map[serverId];
+  localStorage.setItem(STATS_OPEN_KEY, JSON.stringify(map));
+}
+
+function syncStatsAffordance(serverId, available) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  const button = block?.querySelector("[data-stats-toggle]");
+  if (!button) return;
+  button.hidden = !available;
+  const open = available && statsPanelOpen(serverId);
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  button.classList.toggle("is-open", open);
+}
+
+function toggleServerStats(serverId) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  const button = block?.querySelector("[data-stats-toggle]");
+  if (!button || button.hidden) return;
+  const open = !statsPanelOpen(serverId);
+  setStatsPanelOpen(serverId, open);
+  const panel = block.querySelector(".instance-live-stats");
+  if (panel && panel.childNodes.length) panel.hidden = !open;
+  syncStatsAffordance(serverId, true);
+  if (open) paintServerLiveStats(serverId, lastServerStats[serverId]);
+}
+
 function ensureServerLiveStatsEl(block) {
   let el = block.querySelector(".instance-live-stats");
   if (el) return el;
@@ -5334,7 +5392,8 @@ function ensureServerLiveStatsEl(block) {
   el.hidden = true;
   el.setAttribute("aria-live", "polite");
   el.setAttribute("aria-label", "Live server stats");
-  const load = block.querySelector(".instance-load");
+  const host = block.querySelector(".instance-card-body") || block;
+  const load = host.querySelector(".instance-load");
   if (load) load.after(el);
   else {
     const row = block.querySelector(".instance-row");
@@ -5394,9 +5453,11 @@ function paintServerLiveStats(serverId, stats) {
     el.hidden = true;
     el.classList.remove("is-busy");
     el.replaceChildren();
+    syncStatsAffordance(serverId, false);
     return;
   }
-  el.hidden = false;
+  el.hidden = !statsPanelOpen(serverId);
+  syncStatsAffordance(serverId, true);
   el.classList.toggle("is-busy", Boolean(stats.busy));
 
   const list = document.createElement("dl");
@@ -5551,9 +5612,115 @@ async function loadPresetOnPrimary(preset) {
   }
 }
 
+const DETAILS_OPEN_KEY = "anvil-server-details-open";
+const detailsOpenMemory = {};
+
+function detailsOpenMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DETAILS_OPEN_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function detailsSectionKey(node) {
+  if (!node) return "";
+  if (node.id) return node.id;
+  const named = [...node.classList].find((name) => name.startsWith("ss-") || name === "drawer");
+  return named || node.querySelector("summary")?.textContent?.trim() || "";
+}
+
+function rememberDetailsOpen(serverId, node) {
+  const key = detailsSectionKey(node);
+  if (!serverId || !key) return;
+  const map = detailsOpenMap();
+  const row = { ...(map[serverId] || {}), ...(detailsOpenMemory[serverId] || {}) };
+  if (node.open) row[key] = true;
+  else delete row[key];
+  detailsOpenMemory[serverId] = row;
+  map[serverId] = row;
+  try {
+    localStorage.setItem(DETAILS_OPEN_KEY, JSON.stringify(map));
+  } catch {
+    /* private mode */
+  }
+}
+
+function captureInstanceUi() {
+  const list = document.getElementById("instance-list");
+  const snap = { details: {}, values: {}, focus: null, scrolls: {}, windowY: window.scrollY };
+  if (!list) return snap;
+  list.querySelectorAll(".instance-block[data-server-id]").forEach((block) => {
+    const serverId = block.dataset.serverId;
+    block.querySelectorAll("details").forEach((node) => {
+      const key = detailsSectionKey(node);
+      if (!key) return;
+      snap.details[`${serverId}:${key}`] = node.open;
+      rememberDetailsOpen(serverId, node);
+    });
+    block.querySelectorAll("input, select, textarea").forEach((node) => {
+      if (!node.id) return;
+      snap.values[`${serverId}:${node.id}`] = node.type === "checkbox" || node.type === "radio" ? node.checked : node.value;
+    });
+    block.querySelectorAll(".instance-settings-drawer, .console, .drawer-body, .ss-advanced-body").forEach((node, index) => {
+      snap.scrolls[`${serverId}:${node.className}:${index}`] = node.scrollTop;
+    });
+  });
+  const active = document.activeElement;
+  if (active && list.contains(active)) {
+    const block = active.closest(".instance-block[data-server-id]");
+    snap.focus = {
+      serverId: block?.dataset.serverId || "",
+      id: active.id || "",
+      start: active.selectionStart,
+      end: active.selectionEnd,
+    };
+  }
+  return snap;
+}
+
+function restoreInstanceUi(snap) {
+  if (!snap) return;
+  const list = document.getElementById("instance-list");
+  if (!list) return;
+  const saved = detailsOpenMap();
+  list.querySelectorAll(".instance-block[data-server-id]").forEach((block) => {
+    const serverId = block.dataset.serverId;
+    const row = { ...(saved[serverId] || {}), ...(detailsOpenMemory[serverId] || {}) };
+    block.querySelectorAll("details").forEach((node) => {
+      const key = detailsSectionKey(node);
+      const live = snap.details[`${serverId}:${key}`];
+      if (live === true || row[key]) node.open = true;
+      node.addEventListener("toggle", () => rememberDetailsOpen(serverId, node));
+    });
+    block.querySelectorAll("input, select, textarea").forEach((node) => {
+      const key = `${serverId}:${node.id}`;
+      if (!node.id || !(key in snap.values)) return;
+      if (node.type === "checkbox" || node.type === "radio") node.checked = Boolean(snap.values[key]);
+      else node.value = snap.values[key];
+    });
+    block.querySelectorAll(".instance-settings-drawer, .console, .drawer-body, .ss-advanced-body").forEach((node, index) => {
+      const top = snap.scrolls[`${serverId}:${node.className}:${index}`];
+      if (top) node.scrollTop = top;
+    });
+  });
+  if (snap.focus?.id) {
+    const node = document.getElementById(snap.focus.id);
+    if (node && list.contains(node)) {
+      node.focus();
+      if (typeof snap.focus.start === "number" && typeof node.setSelectionRange === "function") {
+        try { node.setSelectionRange(snap.focus.start, snap.focus.end); } catch { /* not a text field */ }
+      }
+    }
+  }
+  if (typeof snap.windowY === "number") window.scrollTo(0, snap.windowY);
+}
+
 function renderInstances() {
   const list = document.getElementById("instance-list");
   if (!list) return;
+  const uiSnap = captureInstanceUi();
   if (!servers.length) servers = [defaultServer()];
   if (!servers.some((server) => server.id === selectedServerId)) {
     selectedServerId = servers[0].id;
@@ -5594,12 +5761,14 @@ function renderInstances() {
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
     const loadedName = (runtime.model_name || server.modelName || "").trim();
+    const modelCol = document.createElement("span");
+    modelCol.className = "instance-model-col";
     if (loadedName && (status === "running" || status === "loading" || status === "unloaded")) {
       const modelPill = document.createElement("span");
       modelPill.className = "pill model-name-pill";
       modelPill.textContent = loadedName;
       modelPill.title = loadedName;
-      title.append(modelPill);
+      modelCol.append(modelPill);
     }
     if (serverKind(server) === "diffusion") {
       const kindPill = document.createElement("span");
@@ -5625,13 +5794,18 @@ function renderInstances() {
       title.append(" ", templatePill);
     }
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
+    const radarSlot = document.createElement("span");
+    radarSlot.className = "instance-radar-slot";
     const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
+    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
     const kvIcon = makeKvCacheIcon(server);
+    const kvSlot = document.createElement("span");
+    kvSlot.className = "instance-kv-slot";
+    if (kvIcon) kvSlot.append(kvIcon);
     const handle = document.createElement("button");
     handle.type = "button";
-    handle.className = "btn btn-ghost btn-compact server-drag-handle";
-    handle.textContent = "⋮⋮";
+    handle.className = "server-drag-handle";
+    handle.textContent = "⋮";
     handle.title = "Drag to reorder. Arrow keys also move this server.";
     handle.setAttribute("aria-label", `Reorder ${server.name}`);
     handle.draggable = settingsOpenServerId !== server.id;
@@ -5654,21 +5828,23 @@ function renderInstances() {
       }
       event.dataTransfer.setData("text/plain", server.id);
       event.dataTransfer.effectAllowed = "move";
-      row.classList.add("is-dragging");
+      block.classList.add("is-dragging");
     });
-    handle.addEventListener("dragend", () => row.classList.remove("is-dragging"));
+    handle.addEventListener("dragend", () => {
+      document.querySelectorAll(".instance-block.is-dragging").forEach((item) => item.classList.remove("is-dragging"));
+    });
     handle.addEventListener("pointerdown", (event) => {
       if (event.pointerType === "mouse" || settingsOpenServerId) return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
-      row.classList.add("is-dragging");
+      block.classList.add("is-dragging");
       const finish = (up) => {
         handle.releasePointerCapture(event.pointerId);
-        row.classList.remove("is-dragging");
+        block.classList.remove("is-dragging");
         handle.removeEventListener("pointerup", finish);
         handle.removeEventListener("pointercancel", finish);
-        const target = document.elementFromPoint(up.clientX, up.clientY)?.closest?.(".instance-row");
-        const toId = target?.dataset?.serverId || target?.closest?.("[data-server-id]")?.dataset?.serverId;
+        const target = document.elementFromPoint(up.clientX, up.clientY)?.closest?.(".instance-block");
+        const toId = target?.dataset?.serverId;
         if (!toId || toId === server.id || settingsOpenServerId) return;
         const from = servers.findIndex((item) => item.id === server.id);
         const to = servers.findIndex((item) => item.id === toId);
@@ -5691,8 +5867,11 @@ function renderInstances() {
     rwChip.className = "instance-rw-chip";
     rwChip.dataset.rwChip = "1";
     rwChip.hidden = true;
-    if (!locked) identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rename, rwChip);
-    else identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rwChip);
+    const iconCol = document.createElement("span");
+    iconCol.className = "instance-icon-col";
+    if (!locked) iconCol.append(caps, radarSlot, kvSlot, rename, rwChip);
+    else iconCol.append(caps, radarSlot, kvSlot, rwChip);
+    identity.append(dot, title);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
@@ -5769,6 +5948,20 @@ function renderInstances() {
         });
         actions.append(start);
       }
+      const statsToggle = document.createElement("button");
+      statsToggle.type = "button";
+      statsToggle.className = "server-stats-toggle";
+      statsToggle.dataset.statsToggle = server.id;
+      statsToggle.hidden = true;
+      statsToggle.textContent = "Stats";
+      statsToggle.title = "Show or hide live stats";
+      statsToggle.setAttribute("aria-expanded", "false");
+      statsToggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleServerStats(server.id);
+      });
+      actions.append(statsToggle);
       actions.append(makeServerChevron(server));
     } else {
       const pro = document.createElement("span");
@@ -5779,11 +5972,13 @@ function renderInstances() {
         actions.append(makeDeleteServerButton(server));
       }
     }
-    row.append(identity, actions);
+    row.append(identity, modelCol, iconCol, actions);
 
     const block = document.createElement("div");
     block.className = "instance-block";
     block.dataset.serverId = server.id;
+    const body = document.createElement("div");
+    body.className = "instance-card-body";
     const load = document.createElement("div");
     load.className = "instance-load";
     load.hidden = status !== "loading";
@@ -5802,11 +5997,14 @@ function renderInstances() {
     loadDetail.className = "instance-load-detail";
     load.append(loadDetail);
     renderLoadDetail(load, runtime);
-    if (!locked) {
-      block.classList.add("has-drag-handle");
-      block.append(handle);
+    block.classList.add("has-drag-handle");
+    if (locked) {
+      handle.disabled = true;
+      handle.draggable = false;
     }
-    block.append(row, load);
+    block.append(handle);
+    block.append(body);
+    body.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
     if (!locked && status === "running" && rejoin.length) {
       const banner = document.createElement("div");
@@ -5824,34 +6022,53 @@ function renderInstances() {
         restartServerInstance(server);
       });
       banner.append(text, btn);
-      block.append(banner);
+      body.append(banner);
     } else if (!locked && status === "running" && runtime.status_text && (String(runtime.status_text).startsWith("degraded:") || String(runtime.status_text).includes("one GPU"))) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text;
-      block.append(note);
+      body.append(note);
     } else if (!locked && status === "error" && (runtime.status_text || runtime.error)) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text || runtime.error;
-      block.append(note);
+      body.append(note);
+      const rollbackTo = String(runtime.error || runtime.status_text || "").match(/Roll back Strata to (\S+)/);
+      if (server.engine === "strata" && rollbackTo) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-accent-outline btn-compact";
+        btn.textContent = `Roll back Strata to ${rollbackTo[1].replace(/\.$/, "")}`;
+        btn.addEventListener("click", async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          try {
+            const data = await api("/api/engines/strata/rollback", { method: "POST", body: "{}" });
+            showToast(`Strata rolled back to ${data.version || rollbackTo[1]}.`, "info");
+            renderInstances();
+          } catch (error) {
+            showToast(error.message || "Could not roll back Strata.", "error");
+          }
+        });
+        body.append(btn);
+      }
     }
     if (!locked && settingsOpenServerId === server.id) {
       const drawer = document.createElement("div");
       drawer.className = "instance-settings-drawer";
       drawer.id = `server-settings-${server.id}`;
       drawer.append(renderInstancePanel(server));
-      block.append(drawer);
+      body.append(drawer);
     }
 
     if (!locked) {
     row.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
     row.setAttribute("aria-controls", `server-settings-${server.id}`);
-    row.title = settingsOpenServerId === server.id ? "Click to close server settings" : "Click to open server settings";
+    row.title = "Click to show or hide live stats";
     row.addEventListener("click", (event) => {
-      // v1.5.2 accordion: interactive controls inside the bar keep their own behaviour.
+      // Header click toggles live stats. Settings stay on the chevron.
       if (isServerBarControl(event.target, row)) return;
-      toggleServerSettings(server.id);
+      toggleServerStats(server.id);
     });
     row.addEventListener("keydown", (event) => {
       if (event.target !== row) return;
@@ -5860,13 +6077,15 @@ function renderInstances() {
         toggleServerSettings(server.id);
       }
     });
-    row.addEventListener("dragover", (event) => {
+    block.addEventListener("dragover", (event) => {
       if (settingsOpenServerId) return;
       event.preventDefault();
     });
-    row.addEventListener("drop", (event) => {
+    block.addEventListener("drop", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      block.classList.remove("is-dragging");
+      document.querySelectorAll(".instance-block.is-dragging").forEach((item) => item.classList.remove("is-dragging"));
       if (settingsOpenServerId) return;
       const fromId = event.dataTransfer.getData("text/plain");
       if (!fromId || fromId === server.id) return;
@@ -5888,6 +6107,7 @@ function renderInstances() {
   renderStandbyTable();
   renderLogs();
   paintAllServerLiveStats(lastServerStats);
+  restoreInstanceUi(uiSnap);
 }
 
 function fillMmprojSelect(select, hint, server) {
@@ -5974,6 +6194,7 @@ function renderInstancePanel(server, { mode = "edit" } = {}) {
             <label class="field"><span>KV type</span><select id="instance-strata-kv"><option value="fp16">fp16</option><option value="int8">int8</option><option value="fp8">fp8</option><option value="k8v4">k8v4</option><option value="q4_0">q4_0</option></select></label>
             <label class="field"><span>Layer split</span><input type="text" id="instance-strata-split" maxlength="64" placeholder="e.g. 12,12" /></label>
             <label class="field"><span>Speculative decoding</span><select id="instance-strata-spec"><option value="none">Off</option><option value="mtp">MTP</option><option value="drafting">Drafting</option></select><small class="hint" id="instance-strata-spec-hint">Some Strata packs need speculative decoding on. If a start fails with "needs --spec", turn this back on.</small></label>
+            <label class="field" id="instance-strata-tp-field"><span>Tensor parallel <button type="button" class="help-tip" data-tip="Off passes --tp 1 and keeps layer split. Auto lets Strata choose. 2 forces two-GPU tensor parallel. Strata v0.2.48 can fail to start with tensor parallel on two matched GPUs: https://github.com/Niko1221/Strata/issues/12824" aria-label="About Tensor parallel" aria-expanded="false">?</button></span><select id="instance-strata-tp" aria-label="Tensor parallel"><option value="1">Off</option><option value="auto">Auto</option><option value="2">2</option></select><small class="hint" id="instance-strata-tp-hint">Default Off. On Strata v0.2.48, Auto can enable TP=2 and fail while capturing the verify window. See <a href="https://github.com/Niko1221/Strata/issues/12824" target="_blank" rel="noopener">Strata issue 12824</a>.</small></label>
             <button type="button" class="btn btn-ghost btn-compact" id="instance-strata-prepare">Prepare model</button>
             <small class="hint" id="instance-strata-prepare-status" aria-live="polite"></small>
           </div>
@@ -8389,6 +8610,7 @@ function speedStartFields(server) {
     strata_vram_reserve_mib: Number.isFinite(Number(server.strataVramReserve)) ? Number(server.strataVramReserve) : 700,
     strata_vram_reserve_later_mib: Number.isFinite(Number(server.strataVramReserveLater)) ? Number(server.strataVramReserveLater) : 700,
     strata_spec: server.strataSpec || "mtp",
+    strata_tp: server.strataTp || "1",
     qengine_max_seqs: Number(server.qengineMaxSeqs) || 4,
     qengine_kv_bits: Number(server.qengineKvBits) || 8,
     qengine_small_vram: server.qengineSmallVram || "auto",
@@ -8588,11 +8810,26 @@ function bindSpeedControls(panel, server) {
         const later = panel.querySelector("#instance-strata-vram-later")?.closest("label");
         const q4 = chosen === "strata" && String(st.geometry || st.engine_geometry || "").includes("q4");
         if (later) later.hidden = q4;
-        panel.querySelectorAll("#instance-strata-vram-cards input").forEach((input, index) => {
-          const locked = q4 && index > 0;
-          input.disabled = locked;
-          input.title = locked ? (st.vram_reserve_note || "This Strata engine uses one VRAM reserve. Later-card values are not passed to it.") : "";
+        const reserveCards = panel.querySelector("#instance-strata-vram-cards");
+        let reserveNote = reserveCards?.querySelector(".strata-reserve-note");
+        if (reserveCards && q4) {
+          if (!reserveNote) {
+            reserveNote = document.createElement("small");
+            reserveNote.className = "hint field-full strata-reserve-note";
+            reserveCards.append(reserveNote);
+          }
+          const values = [...reserveCards.querySelectorAll("input")].map((input) => Number(input.value) || 0);
+          const applied = values.length ? Math.max(...values) : (server.strataVramReserve ?? 700);
+          reserveNote.textContent = `${st.vram_reserve_note || "q4-lite takes one VRAM reserve."} Applied reserve: ${applied} MiB.`;
+        } else if (reserveNote) {
+          reserveNote.remove();
+        }
+        panel.querySelectorAll("#instance-strata-vram-cards input").forEach((input) => {
+          input.disabled = q4;
+          input.title = q4 ? (st.vram_reserve_note || "q4-lite takes one VRAM reserve. Per-card values are not passed to this engine.") : "";
         });
+        const tpField = panel.querySelector("#instance-strata-tp-field");
+        if (tpField) tpField.hidden = chosen === "strata" && st.tp_supported === false;
         applyEngineOptionVisibility(panel, chosen);
       } catch (error) {
         basaltStatus.textContent = error.message || `Could not read the ${chosen} status.`;
@@ -8749,6 +8986,7 @@ function bindSpeedControls(panel, server) {
   bindEngineField("#instance-strata-kv", "strataKv", () => server.strataKv || "int8");
   bindEngineField("#instance-strata-split", "strataLayerSplit", () => server.strataLayerSplit || "");
   bindEngineField("#instance-strata-spec", "strataSpec", () => server.strataSpec || "mtp");
+  bindEngineField("#instance-strata-tp", "strataTp", () => server.strataTp || "1");
   bindEngineField("#instance-qengine-seqs", "qengineMaxSeqs", () => String(server.qengineMaxSeqs ?? 4));
   bindEngineField("#instance-qengine-kv", "qengineKvBits", () => String(server.qengineKvBits ?? 8));
   bindEngineField("#instance-qengine-small", "qengineSmallVram", () => server.qengineSmallVram || "auto");
@@ -9123,24 +9361,21 @@ function refreshServerRowCapabilities(serverId) {
   const server = servers.find((item) => item.id === serverId);
   const row = document.querySelector(`.instance-row[data-server-id="${CSS.escape(serverId)}"]`);
   if (!server || !row) return;
-  const identity = row.querySelector(".instance-name-edit");
-  const existing = identity?.querySelector(".cap-icons");
+  const iconCol = row.querySelector(".instance-icon-col");
+  const existing = iconCol?.querySelector(".cap-icons");
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
-  const radarRecord = modelRecordFor(server)?.radar;
-  if (radarRecord?.verdict) next.append(radarBadge(radarRecord, { compact: true }));
-  const oldKv = identity?.querySelector(".cap-icon--kv");
-  const nextKv = makeKvCacheIcon(server);
-  if (oldKv && nextKv) oldKv.replaceWith(nextKv);
-  else if (!oldKv && nextKv) {
-    const rename = identity?.querySelector("[data-rename-server]");
-    if (rename) rename.before(nextKv);
-    else identity?.append(nextKv);
-  } else if (oldKv && !nextKv) oldKv.remove();
   if (existing) existing.replaceWith(next);
-  else if (identity) {
-    const port = identity.querySelector(".instance-port-tag");
-    if (port) port.after(next);
-    else identity.append(next);
+  const radarSlot = iconCol?.querySelector(".instance-radar-slot");
+  if (radarSlot) {
+    radarSlot.replaceChildren();
+    const radarRecord = modelRecordFor(server)?.radar;
+    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+  }
+  const kvSlot = iconCol?.querySelector(".instance-kv-slot");
+  if (kvSlot) {
+    kvSlot.replaceChildren();
+    const nextKv = makeKvCacheIcon(server);
+    if (nextKv) kvSlot.append(nextKv);
   }
 }
 
@@ -9217,7 +9452,8 @@ async function runtimeSyncTick() {
         kvCacheByServer = st.servers && typeof st.servers === "object" ? st.servers : {};
       } catch { /* label stays on the last reading */ }
     }
-    if (changed || kvCacheEnabled) renderInstances();
+    if (changed) renderInstances();
+    else if (kvCacheEnabled) servers.forEach((server) => refreshServerRowCapabilities(server.id));
     if (anyServerBusy()) beginRuntimePoll();
   } catch {
     /* transient: next tick retries */

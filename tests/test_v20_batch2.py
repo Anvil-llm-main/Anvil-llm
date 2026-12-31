@@ -81,6 +81,7 @@ def test_per_card_reserve_defaults_keep_single_flag(monkeypatch):
     }
     changed = strata.overlay_config({"exe": "component:strata-q4-lite", "args": []}, Runtime())
     assert changed["vram_reserve_by_gpu"]["0"] == 700
+    assert changed["args"][changed["args"].index("--vram-reserve-mib") + 1] == "2048"
 
 
 def test_kv_status_records_last_action():
@@ -99,6 +100,6 @@ def test_frontend_batch2_strings():
     assert "instance-strata-vision" in app and "Uses extra VRAM" in app
     assert "STRATA PREPARED" in app
     assert "ENGINE_OPTIONS" in app
-    assert "KV ${kv.state" in app
+    assert "KV cache:" in app and "cap-icon--kv" in app
     assert 'id="throughput-clients"' in index
     assert "slot" in app and "request" in app
