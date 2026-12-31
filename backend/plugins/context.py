@@ -315,6 +315,7 @@ class PluginContext:
         self.servers = _Servers(self)
         self.storage = _Storage(self)
         self._handlers: dict[str, list[Callable]] = {}
+        self._inference_routes: dict[str, Callable] = {}
         self._tasks: set[asyncio.Task] = set()
         self._listeners: set[Listener] = set()
         self._processes: set[asyncio.subprocess.Process] = set()
@@ -525,7 +526,35 @@ class PluginContext:
 
         return await registry.dispatch(name, args or {}, caller_plugin=self.id)
 
+    def conversation_key(self, owner_scope: str, conversation_id: str | None) -> str:
+        """Owner-scoped key for a conversation_id, matching the key sent to before_chat."""
+        import hashlib
+
+        owner = str(owner_scope or "local").strip() or "local"
+        raw = str(conversation_id or "")[:512]
+        return hashlib.sha256(f"{owner}\0{raw}".encode("utf-8")).hexdigest()
+
+    def set_response_metadata(self, data: dict) -> None:
+        """Store JSON metadata for the current chat request. Emitted as anvil_metadata.<plugin id>."""
+        from backend.plugins.chat_meta import set_response_metadata
+
+        set_response_metadata(self.id, data)
+
     # -------------------------------------------------------------- routes
+    def inference_route(self, path: str):
+        """GET /v1/plugins/<id>/<path>, protected by the inference API key."""
+        clean = str(path or "").strip().strip("/")
+        if not clean or ".." in clean or clean.startswith("/"):
+            raise ValueError("inference_route path must be a relative path.")
+
+        def decorator(handler):
+            if not hasattr(self, "_inference_routes"):
+                self._inference_routes = {}
+            self._inference_routes[clean] = handler
+            return handler
+
+        return decorator
+
     def public_route(self, path: str, methods: list[str] | None = None, **kwargs: Any):
         """Route without Anvil login at /api/plugins/<id>/public<path>. Check a secret yourself."""
         self._need("routes.public")

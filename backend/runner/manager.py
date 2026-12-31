@@ -1910,6 +1910,9 @@ async def proxy_chat(server_id: str, request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
+    from backend.plugins.chat_meta import begin_chat_request, finish_json
+
+    begin_chat_request(request, body, stream=bool(body.get("stream")))
     if isinstance(body.get("messages"), list):
         from backend.plugins.hooks import apply_before_chat
 
@@ -1920,7 +1923,7 @@ async def proxy_chat(server_id: str, request: Request):
         if reply is not None:
             from backend.runner.router import _direct_reply_response
 
-            return _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
+            return await _direct_reply_response(runtime, body, reply, bool(body.get("stream")), None)
         from backend.time_context import apply_chat_time
 
         body = apply_chat_time(runtime, body)
@@ -1930,7 +1933,8 @@ async def proxy_chat(server_id: str, request: Request):
         body = await pin_main(runtime, body)
     except Exception:  # noqa: BLE001
         pass
-    return await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
+    data = await asyncio.to_thread(runner_for(runtime).openai_chat, runtime, body)
+    return await finish_json(data, runtime)
 
 
 # --- DEV EMULATOR WIRING (remove with backend/runner/dev_emulator.py) ---
