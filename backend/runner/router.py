@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import inspect
 import json
 import time
 from pathlib import Path
@@ -268,13 +269,20 @@ async def _relay_and_save(runtime, client, response, req):
 
 
 async def _relay(runtime, client, response, req=None):
+    from backend.plugins.chat_meta import finish_sse
+
     tracker = throughput.StreamTracker(runtime.id, emulated=False, client=getattr(req, "client", "") or "")
-    try:
+
+    async def upstream():
         async for chunk in response.aiter_bytes():
             if req is not None and getattr(req, "cancelled", False):
                 break
             tracker.feed(chunk)
             inflight.add_tokens(req, inflight.count_stream_tokens(chunk))
+            yield chunk
+
+    try:
+        async for chunk in finish_sse(upstream(), runtime):
             yield chunk
     finally:
         tracker.finish()
@@ -304,7 +312,7 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
 
         reply = take_direct_reply()
         if reply is not None:
-            return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+            return _chat_tab_headers(await _direct_reply_response(runtime, body, reply, stream, req))
         from backend.time_context import apply_chat_time
 
         body = apply_chat_time(runtime, body)
@@ -361,6 +369,9 @@ async def _proxy(runtime, path: str, body: dict[str, Any], *, stream: bool, req=
                     ),
                 )
             data = response.json()
+            from backend.plugins.chat_meta import finish_json
+
+            data = await finish_json(data, runtime)
             throughput.record_from_response(runtime.id, data, time.perf_counter() - started, client=getattr(req, "client", "") or "")
             inflight.set_tokens(req, int(((data.get("usage") or {}) if isinstance(data, dict) else {}).get("completion_tokens") or 0))
             await _save_kv_later(runtime)
@@ -528,7 +539,7 @@ def _remote(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-def _direct_reply_response(runtime, body, reply: str, stream: bool, req):
+async def _direct_reply_response(runtime, body, reply: str, stream: bool, req):
     payload = {
         "id": "chatcmpl-anvil",
         "object": "chat.completion",
@@ -537,11 +548,15 @@ def _direct_reply_response(runtime, body, reply: str, stream: bool, req):
         "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     }
+    from backend.plugins.chat_meta import finish_json, finish_sse
+
+    payload = await finish_json(payload, runtime)
     if stream:
         async def events():
             chunk = _chat_chunk(payload)
-            yield f"data: {json.dumps(chunk)}\n\n"
-            yield "data: [DONE]\n\n"
+            raw = [f"data: {json.dumps(chunk)}\n\n".encode(), b"data: [DONE]\n\n"]
+            async for piece in finish_sse(raw, runtime):
+                yield piece
             inflight.finish(req)
 
         return StreamingResponse(events(), media_type="text/event-stream")
@@ -582,7 +597,7 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
 
         reply = take_direct_reply()
         if reply is not None:
-            return _chat_tab_headers(_direct_reply_response(runtime, body, reply, stream, req))
+            return _chat_tab_headers(await _direct_reply_response(runtime, body, reply, stream, req))
         from backend.time_context import apply_chat_time
 
         body = apply_chat_time(runtime, body)
@@ -595,9 +610,16 @@ async def _serve_emulated(runtime, kind: str, body: dict[str, Any], stream: bool
     except BaseException:
         inflight.finish(req)
         raise
+    if kind == "chat":
+        from backend.plugins.chat_meta import finish_json, finish_sse
+
+        payload = await finish_json(payload, runtime)
     if stream:
         chunk = _chat_chunk(payload) if kind == "chat" else _completion_chunk(payload)
-        return _chat_tab_headers(_sse_events([chunk], req, kind=kind))
+        events = _sse_events([chunk], req, kind=kind)
+        if kind == "chat":
+            events = finish_sse(events, runtime)
+        return _chat_tab_headers(events)
     inflight.set_tokens(req, int((payload.get("usage") or {}).get("completion_tokens") or 0))
     inflight.finish(req)
     return payload
@@ -623,6 +645,10 @@ async def _route(request: Request, kind: str):
             use_plugin_tools = False
     overrides = switching.request_overrides(body, request.headers, _remote(request))
     stream = bool(body.get("stream"))
+    if kind == "chat":
+        from backend.plugins.chat_meta import begin_chat_request
+
+        begin_chat_request(request, body, stream=stream)
     if kind == "chat":
         try:
             from backend.plugins.hooks import apply_route_model, note_route_server
@@ -666,7 +692,12 @@ async def _route(request: Request, kind: str):
             if runtime.emulated:
                 return await _serve_emulated(runtime, kind, body, False, req)
             return await _proxy(runtime, path, body, stream=False, req=req)
-        return _chat_tab_headers(StreamingResponse(_swap_then_stream(_do_swap, kind, path, body, req), media_type="text/event-stream"))
+        swap_events = _swap_then_stream(_do_swap, kind, path, body, req)
+        if kind == "chat":
+            from backend.plugins.chat_meta import finish_sse
+
+            swap_events = finish_sse(swap_events, None)
+        return _chat_tab_headers(StreamingResponse(swap_events, media_type="text/event-stream"))
     runtime = switching.serving_runtime(model, overrides["server_id"], None) if overrides["server_id"] else None
     runtime = runtime or resolve_runtime(model)
     if kind == "chat":
@@ -723,7 +754,11 @@ async def _chat_with_plugin_tools(runtime, body: dict[str, Any], stream: bool, o
         result = await _proxy(runtime, "/chat/completions", one, stream=False, req=req)
         return json.loads(bytes(result.body).decode("utf-8")) if hasattr(result, "body") else result
 
-    reply = await plugin_tools.run_chat_with_tools(body, send)
+    from backend.plugins.chat_meta import finish_json, finish_sse, inner_chat
+
+    with inner_chat():
+        reply = await plugin_tools.run_chat_with_tools(body, send)
+    reply = await finish_json(reply, runtime)
     if not stream:
         return _chat_tab_headers(JSONResponse(reply))
     chunk = _chat_chunk(reply)
@@ -731,7 +766,7 @@ async def _chat_with_plugin_tools(runtime, body: dict[str, Any], stream: bool, o
     if calls:  # the client's own tools: pass the calls on in stream form
         chunk["choices"][0]["delta"]["tool_calls"] = [{"index": i, **c} for i, c in enumerate(calls) if isinstance(c, dict)]
         chunk["choices"][0]["finish_reason"] = "tool_calls"
-    return _chat_tab_headers(_sse([chunk], None, kind="chat"))
+    return _chat_tab_headers(StreamingResponse(finish_sse(_sse_events([chunk], None, kind="chat"), runtime), media_type="text/event-stream"))
 
 
 async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any], req):
@@ -762,6 +797,15 @@ async def _swap_then_stream(do_swap, kind: str, path: str, body: dict[str, Any],
             return
         switching.touch(runtime.id)
         inflight.attach(req, runtime)
+        try:
+            from backend.plugins.chat_meta import current_state
+
+            chat_state = current_state()
+            if chat_state is not None:
+                chat_state.server_id = str(getattr(runtime, "id", "") or "")
+                chat_state.model = str(getattr(runtime, "model_name", "") or chat_state.model)
+        except Exception:  # noqa: BLE001
+            pass
         if kind == "chat" and isinstance(body.get("messages"), list):
             from backend.plugins.hooks import apply_before_chat, chat_was_shortened, take_direct_reply
 
@@ -1033,6 +1077,25 @@ async def unified_speech(request: Request):
 
     service.save_audio(audio, media, text=str(body.get("input") or ""), voice=body.get("voice"), source="api")
     return speech_response(audio, media)
+
+
+@router.get("/plugins/{plugin_id}/{path:path}")
+async def plugin_inference_route(plugin_id: str, path: str, request: Request):
+    _require_enabled()
+    from backend.plugins.manager import get_manager
+    from backend.session_key import request_user
+
+    clean = str(path or "").strip().strip("/")
+    rec = get_manager().records.get(plugin_id)
+    ctx = getattr(rec, "ctx", None) if rec is not None else None
+    routes = getattr(ctx, "_inference_routes", {}) if ctx is not None else {}
+    handler = routes.get(clean) if getattr(rec, "state", "") == "running" else None
+    if handler is None:
+        raise HTTPException(status_code=404, detail="That plugin route is not available.")
+    result = handler(request_user(request))
+    if inspect.isawaitable(result):
+        result = await result
+    return result
 
 
 @router.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])

@@ -325,6 +325,16 @@ async def apply_before_chat(messages: list | None, runtime: Any = None) -> list:
                     payload["model"] = str(getattr(runtime, "model_name", "") or "")
                     payload["server_id"] = str(getattr(runtime, "id", "") or "")
                     payload["context"] = context_tokens
+                try:
+                    from backend.plugins.chat_meta import current_state
+
+                    chat_state = current_state()
+                except Exception:  # noqa: BLE001
+                    chat_state = None
+                if chat_state is not None:
+                    payload["conversation_id"] = chat_state.conversation_id
+                    payload["conversation_key"] = chat_state.conversation_key
+                    payload["tools"] = list(chat_state.tools)
                 result = handler(payload)
                 if inspect.isawaitable(result):
                     result = await asyncio.wait_for(result, timeout=before_chat_timeout())

@@ -4,11 +4,15 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1h. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1i. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1i beta fixes
+
+- **Plugin chat metadata:** `before_chat` receives `conversation_id`, `conversation_key`, and `tools`. Plugins can call `ctx.set_response_metadata()` and register `after_chat`. Core returns that metadata as `anvil_metadata` on JSON replies and as one SSE chunk before `[DONE]`. `ctx.inference_route()` adds a GET route under `/v1/plugins/<id>/` that uses the inference API key.
 
 ### 2.0.1h beta fixes
 
