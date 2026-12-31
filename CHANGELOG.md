@@ -4,11 +4,17 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1a. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1b. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1b beta fixes
+
+- **Server card drag strip:** the grip is a slim strip inside the card, flush on the left edge, and it runs the full height of the header and any open stats or settings. Dragging, touch, and arrow keys reorder servers again.
+- **Live stats:** the Prompt, Generate, Reply, Context, and Slots panel is hidden until the card header or Stats is clicked. The open state is remembered per server.
+- **Server card columns:** name, model, capability icons, CLEAN badge, KV icon, and Rename use the same columns on every card. A missing capability keeps an empty slot.
 
 ### 2.0.1a beta fixes
 

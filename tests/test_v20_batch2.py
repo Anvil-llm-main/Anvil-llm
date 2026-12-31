@@ -99,6 +99,6 @@ def test_frontend_batch2_strings():
     assert "instance-strata-vision" in app and "Uses extra VRAM" in app
     assert "STRATA PREPARED" in app
     assert "ENGINE_OPTIONS" in app
-    assert "KV ${kv.state" in app
+    assert "KV cache:" in app and "cap-icon--kv" in app
     assert 'id="throughput-clients"' in index
     assert "slot" in app and "request" in app

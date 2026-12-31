@@ -942,7 +942,7 @@ async function loadVersion() {
   try {
     const data = await api("/api/health");
     if (data?.version) setLoadedVersion(data.version);
-    const label = data?.version ? `v${data.version}` : "v2.0.1a";
+    const label = data?.version ? `v${data.version}` : "v2.0.1b";
     const pill = document.getElementById("version-pill");
     const meta = document.getElementById("dashboard-version");
     const footer = document.getElementById("footer-version");
@@ -1275,6 +1275,8 @@ const CAPABILITY_ICONS = {
 /* v1.5.1: older builds called these Coding / Reasoning. */
 const CAPABILITY_ALIASES = { Coding: "Code", Reasoning: "Thinking" };
 const CAPABILITY_ORDER = ["Chat", "Vision", "Tools", "Thinking", "Code", "Embedding", "MoE", "Uncensored", "Projector"];
+/* Server-card icon slots stay in this order. A missing capability keeps an empty slot. */
+const SERVER_CARD_CAP_SLOTS = ["Chat", "Vision", "Code", "Thinking", "Tools", "Uncensored", "Embedding", "MoE", "Projector"];
 /* Badges that are facts about the weights, not features you can switch off per server. */
 const INFO_ONLY_CAPABILITIES = new Set(["MoE", "Uncensored", "Projector"]);
 
@@ -1432,7 +1434,16 @@ function makeCapabilityIcons(caps, server = null) {
   wrap.className = "cap-icons";
   const ns = "http://www.w3.org/2000/svg";
   const flags = server ? enabledCapabilitiesFor(server) : null;
-  caps.forEach((name) => {
+  const present = new Set(caps);
+  const names = server ? SERVER_CARD_CAP_SLOTS : caps;
+  names.forEach((name) => {
+    if (server && !present.has(name)) {
+      const slot = document.createElement("span");
+      slot.className = "cap-slot";
+      slot.setAttribute("aria-hidden", "true");
+      wrap.append(slot);
+      return;
+    }
     const spec = CAPABILITY_ICONS[name] || { label: name, path: "M4 8h8" };
     const toggleable = Boolean(server) && !INFO_ONLY_CAPABILITIES.has(name);
     const enabled = flags && toggleable ? flags[name] !== false : true;
@@ -5326,6 +5337,50 @@ function formatCount(value) {
   return n.toLocaleString();
 }
 
+const STATS_OPEN_KEY = "anvil-server-stats-open";
+
+function statsOpenMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATS_OPEN_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function statsPanelOpen(serverId) {
+  return Boolean(statsOpenMap()[serverId]);
+}
+
+function setStatsPanelOpen(serverId, open) {
+  const map = statsOpenMap();
+  if (open) map[serverId] = true;
+  else delete map[serverId];
+  localStorage.setItem(STATS_OPEN_KEY, JSON.stringify(map));
+}
+
+function syncStatsAffordance(serverId, available) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  const button = block?.querySelector("[data-stats-toggle]");
+  if (!button) return;
+  button.hidden = !available;
+  const open = available && statsPanelOpen(serverId);
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  button.classList.toggle("is-open", open);
+}
+
+function toggleServerStats(serverId) {
+  const block = document.querySelector(`.instance-block[data-server-id="${CSS.escape(serverId)}"]`);
+  const button = block?.querySelector("[data-stats-toggle]");
+  if (!button || button.hidden) return;
+  const open = !statsPanelOpen(serverId);
+  setStatsPanelOpen(serverId, open);
+  const panel = block.querySelector(".instance-live-stats");
+  if (panel && panel.childNodes.length) panel.hidden = !open;
+  syncStatsAffordance(serverId, true);
+  if (open) paintServerLiveStats(serverId, lastServerStats[serverId]);
+}
+
 function ensureServerLiveStatsEl(block) {
   let el = block.querySelector(".instance-live-stats");
   if (el) return el;
@@ -5334,7 +5389,8 @@ function ensureServerLiveStatsEl(block) {
   el.hidden = true;
   el.setAttribute("aria-live", "polite");
   el.setAttribute("aria-label", "Live server stats");
-  const load = block.querySelector(".instance-load");
+  const host = block.querySelector(".instance-card-body") || block;
+  const load = host.querySelector(".instance-load");
   if (load) load.after(el);
   else {
     const row = block.querySelector(".instance-row");
@@ -5394,9 +5450,11 @@ function paintServerLiveStats(serverId, stats) {
     el.hidden = true;
     el.classList.remove("is-busy");
     el.replaceChildren();
+    syncStatsAffordance(serverId, false);
     return;
   }
-  el.hidden = false;
+  el.hidden = !statsPanelOpen(serverId);
+  syncStatsAffordance(serverId, true);
   el.classList.toggle("is-busy", Boolean(stats.busy));
 
   const list = document.createElement("dl");
@@ -5594,12 +5652,14 @@ function renderInstances() {
     if (serverKind(server) === "diffusion") portTag.textContent = "(Image · sd.cpp)";
     title.append(name, portTag);
     const loadedName = (runtime.model_name || server.modelName || "").trim();
+    const modelCol = document.createElement("span");
+    modelCol.className = "instance-model-col";
     if (loadedName && (status === "running" || status === "loading" || status === "unloaded")) {
       const modelPill = document.createElement("span");
       modelPill.className = "pill model-name-pill";
       modelPill.textContent = loadedName;
       modelPill.title = loadedName;
-      title.append(modelPill);
+      modelCol.append(modelPill);
     }
     if (serverKind(server) === "diffusion") {
       const kindPill = document.createElement("span");
@@ -5625,13 +5685,18 @@ function renderInstances() {
       title.append(" ", templatePill);
     }
     const caps = makeCapabilityIcons(capabilitiesForServer(server), server);
+    const radarSlot = document.createElement("span");
+    radarSlot.className = "instance-radar-slot";
     const radarRecord = modelRecordFor(server)?.radar;
-    if (radarRecord?.verdict) caps.append(radarBadge(radarRecord, { compact: true }));
+    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
     const kvIcon = makeKvCacheIcon(server);
+    const kvSlot = document.createElement("span");
+    kvSlot.className = "instance-kv-slot";
+    if (kvIcon) kvSlot.append(kvIcon);
     const handle = document.createElement("button");
     handle.type = "button";
-    handle.className = "btn btn-ghost btn-compact server-drag-handle";
-    handle.textContent = "⋮⋮";
+    handle.className = "server-drag-handle";
+    handle.textContent = "⋮";
     handle.title = "Drag to reorder. Arrow keys also move this server.";
     handle.setAttribute("aria-label", `Reorder ${server.name}`);
     handle.draggable = settingsOpenServerId !== server.id;
@@ -5654,21 +5719,23 @@ function renderInstances() {
       }
       event.dataTransfer.setData("text/plain", server.id);
       event.dataTransfer.effectAllowed = "move";
-      row.classList.add("is-dragging");
+      block.classList.add("is-dragging");
     });
-    handle.addEventListener("dragend", () => row.classList.remove("is-dragging"));
+    handle.addEventListener("dragend", () => {
+      document.querySelectorAll(".instance-block.is-dragging").forEach((item) => item.classList.remove("is-dragging"));
+    });
     handle.addEventListener("pointerdown", (event) => {
       if (event.pointerType === "mouse" || settingsOpenServerId) return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
-      row.classList.add("is-dragging");
+      block.classList.add("is-dragging");
       const finish = (up) => {
         handle.releasePointerCapture(event.pointerId);
-        row.classList.remove("is-dragging");
+        block.classList.remove("is-dragging");
         handle.removeEventListener("pointerup", finish);
         handle.removeEventListener("pointercancel", finish);
-        const target = document.elementFromPoint(up.clientX, up.clientY)?.closest?.(".instance-row");
-        const toId = target?.dataset?.serverId || target?.closest?.("[data-server-id]")?.dataset?.serverId;
+        const target = document.elementFromPoint(up.clientX, up.clientY)?.closest?.(".instance-block");
+        const toId = target?.dataset?.serverId;
         if (!toId || toId === server.id || settingsOpenServerId) return;
         const from = servers.findIndex((item) => item.id === server.id);
         const to = servers.findIndex((item) => item.id === toId);
@@ -5691,8 +5758,11 @@ function renderInstances() {
     rwChip.className = "instance-rw-chip";
     rwChip.dataset.rwChip = "1";
     rwChip.hidden = true;
-    if (!locked) identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rename, rwChip);
-    else identity.append(dot, title, caps, ...(kvIcon ? [kvIcon] : []), rwChip);
+    const iconCol = document.createElement("span");
+    iconCol.className = "instance-icon-col";
+    if (!locked) iconCol.append(caps, radarSlot, kvSlot, rename, rwChip);
+    else iconCol.append(caps, radarSlot, kvSlot, rwChip);
+    identity.append(dot, title);
 
     const actions = document.createElement("div");
     actions.className = "instance-actions";
@@ -5769,6 +5839,20 @@ function renderInstances() {
         });
         actions.append(start);
       }
+      const statsToggle = document.createElement("button");
+      statsToggle.type = "button";
+      statsToggle.className = "server-stats-toggle";
+      statsToggle.dataset.statsToggle = server.id;
+      statsToggle.hidden = true;
+      statsToggle.textContent = "Stats";
+      statsToggle.title = "Show or hide live stats";
+      statsToggle.setAttribute("aria-expanded", "false");
+      statsToggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleServerStats(server.id);
+      });
+      actions.append(statsToggle);
       actions.append(makeServerChevron(server));
     } else {
       const pro = document.createElement("span");
@@ -5779,11 +5863,13 @@ function renderInstances() {
         actions.append(makeDeleteServerButton(server));
       }
     }
-    row.append(identity, actions);
+    row.append(identity, modelCol, iconCol, actions);
 
     const block = document.createElement("div");
     block.className = "instance-block";
     block.dataset.serverId = server.id;
+    const body = document.createElement("div");
+    body.className = "instance-card-body";
     const load = document.createElement("div");
     load.className = "instance-load";
     load.hidden = status !== "loading";
@@ -5802,11 +5888,14 @@ function renderInstances() {
     loadDetail.className = "instance-load-detail";
     load.append(loadDetail);
     renderLoadDetail(load, runtime);
-    if (!locked) {
-      block.classList.add("has-drag-handle");
-      block.append(handle);
+    block.classList.add("has-drag-handle");
+    if (locked) {
+      handle.disabled = true;
+      handle.draggable = false;
     }
-    block.append(row, load);
+    block.append(handle);
+    block.append(body);
+    body.append(row, load);
     const rejoin = Array.isArray(runtime.rpc_rejoin_available) ? runtime.rpc_rejoin_available.filter((item) => item && (item.name || item.id)) : [];
     if (!locked && status === "running" && rejoin.length) {
       const banner = document.createElement("div");
@@ -5824,34 +5913,34 @@ function renderInstances() {
         restartServerInstance(server);
       });
       banner.append(text, btn);
-      block.append(banner);
+      body.append(banner);
     } else if (!locked && status === "running" && runtime.status_text && (String(runtime.status_text).startsWith("degraded:") || String(runtime.status_text).includes("one GPU"))) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text;
-      block.append(note);
+      body.append(note);
     } else if (!locked && status === "error" && (runtime.status_text || runtime.error)) {
       const note = document.createElement("div");
       note.className = "cluster-degraded-note";
       note.textContent = runtime.status_text || runtime.error;
-      block.append(note);
+      body.append(note);
     }
     if (!locked && settingsOpenServerId === server.id) {
       const drawer = document.createElement("div");
       drawer.className = "instance-settings-drawer";
       drawer.id = `server-settings-${server.id}`;
       drawer.append(renderInstancePanel(server));
-      block.append(drawer);
+      body.append(drawer);
     }
 
     if (!locked) {
     row.setAttribute("aria-expanded", settingsOpenServerId === server.id ? "true" : "false");
     row.setAttribute("aria-controls", `server-settings-${server.id}`);
-    row.title = settingsOpenServerId === server.id ? "Click to close server settings" : "Click to open server settings";
+    row.title = "Click to show or hide live stats";
     row.addEventListener("click", (event) => {
-      // v1.5.2 accordion: interactive controls inside the bar keep their own behaviour.
+      // Header click toggles live stats. Settings stay on the chevron.
       if (isServerBarControl(event.target, row)) return;
-      toggleServerSettings(server.id);
+      toggleServerStats(server.id);
     });
     row.addEventListener("keydown", (event) => {
       if (event.target !== row) return;
@@ -5860,13 +5949,15 @@ function renderInstances() {
         toggleServerSettings(server.id);
       }
     });
-    row.addEventListener("dragover", (event) => {
+    block.addEventListener("dragover", (event) => {
       if (settingsOpenServerId) return;
       event.preventDefault();
     });
-    row.addEventListener("drop", (event) => {
+    block.addEventListener("drop", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      block.classList.remove("is-dragging");
+      document.querySelectorAll(".instance-block.is-dragging").forEach((item) => item.classList.remove("is-dragging"));
       if (settingsOpenServerId) return;
       const fromId = event.dataTransfer.getData("text/plain");
       if (!fromId || fromId === server.id) return;
@@ -9123,24 +9214,21 @@ function refreshServerRowCapabilities(serverId) {
   const server = servers.find((item) => item.id === serverId);
   const row = document.querySelector(`.instance-row[data-server-id="${CSS.escape(serverId)}"]`);
   if (!server || !row) return;
-  const identity = row.querySelector(".instance-name-edit");
-  const existing = identity?.querySelector(".cap-icons");
+  const iconCol = row.querySelector(".instance-icon-col");
+  const existing = iconCol?.querySelector(".cap-icons");
   const next = makeCapabilityIcons(capabilitiesForServer(server), server);
-  const radarRecord = modelRecordFor(server)?.radar;
-  if (radarRecord?.verdict) next.append(radarBadge(radarRecord, { compact: true }));
-  const oldKv = identity?.querySelector(".cap-icon--kv");
-  const nextKv = makeKvCacheIcon(server);
-  if (oldKv && nextKv) oldKv.replaceWith(nextKv);
-  else if (!oldKv && nextKv) {
-    const rename = identity?.querySelector("[data-rename-server]");
-    if (rename) rename.before(nextKv);
-    else identity?.append(nextKv);
-  } else if (oldKv && !nextKv) oldKv.remove();
   if (existing) existing.replaceWith(next);
-  else if (identity) {
-    const port = identity.querySelector(".instance-port-tag");
-    if (port) port.after(next);
-    else identity.append(next);
+  const radarSlot = iconCol?.querySelector(".instance-radar-slot");
+  if (radarSlot) {
+    radarSlot.replaceChildren();
+    const radarRecord = modelRecordFor(server)?.radar;
+    if (radarRecord?.verdict) radarSlot.append(radarBadge(radarRecord, { compact: true }));
+  }
+  const kvSlot = iconCol?.querySelector(".instance-kv-slot");
+  if (kvSlot) {
+    kvSlot.replaceChildren();
+    const nextKv = makeKvCacheIcon(server);
+    if (nextKv) kvSlot.append(nextKv);
   }
 }
 

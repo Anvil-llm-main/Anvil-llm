@@ -2,6 +2,14 @@
 
 Plain checks for v2.0. Each item has steps and the result you should see. Items marked **hardware** need a real GPU, Strata install, or a second PC.
 
+## v2.0.1b beta fixes
+
+These retests roll up into v2.0. The beta build shows 2.0.1b.
+
+1. **Drag strip.** Open Servers. Expected: each card has a slim grip strip inside the left edge, the same height as the whole card. Drag a card, or focus the strip and use the arrow keys. Expected: the order changes and stays after reload. A card with settings open does not drag. The strip uses the accent colour only while dragging.
+2. **Live stats.** Start a server. Expected: the running card is one row, the same height as a stopped card, with a Stats label. Click the header, not a button, or click Stats. Expected: the stats panel opens inside the same card, and the drag strip covers it. Reload. Expected: that server's stats stay open. Click again to close them.
+3. **Card columns.** Put two servers with different names and capabilities on the Dashboard. Expected: the capability icons, CLEAN badge, KV icon, and Rename line up vertically. A missing capability leaves an empty slot in the same place on every card.
+
 ## v2.0.1a beta fixes
 
 These retests roll up into v2.0. The beta build shows 2.0.1a.

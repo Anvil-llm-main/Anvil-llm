@@ -2293,36 +2293,51 @@ input:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  width: 16px;
   min-height: 100%;
   height: auto;
   margin: 0;
   padding: 0;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-radius: 0;
   background: var(--bg);
-  color: var(--text-muted);
-  letter-spacing: -2px;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1;
   cursor: grab;
 }
 .server-drag-handle:hover,
 .server-drag-handle:focus-visible {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 70%, var(--card-muted));
 }
 .server-drag-handle:disabled {
   cursor: default;
   opacity: 0.55;
 }
-.instance-row.is-dragging {
-  opacity: 0.55;
+.instance-block.is-dragging .server-drag-handle {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.server-stats-toggle {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.server-stats-toggle.is-open,
+.server-stats-toggle:hover {
+  color: var(--text-muted);
 }
 .instance-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 11rem) max-content minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
   padding: 10px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
@@ -2347,10 +2362,40 @@ input:disabled {
 .instance-name-edit {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 220px;
+}
+.instance-model-col {
+  min-width: 0;
+  overflow: hidden;
+}
+.instance-model-col .model-name-pill {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.instance-icon-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cap-slot,
+.instance-kv-slot {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+}
+.instance-radar-slot {
+  width: 52px;
+  min-height: 18px;
+  flex: 0 0 52px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .instance-title {
@@ -2398,11 +2443,12 @@ input:disabled {
 }
 
 .instance-actions {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 auto;
 }
 
 .instance-actions .status-pill,
@@ -2705,16 +2751,15 @@ input:disabled {
 }
 
 @media (min-width: 901px) {
-  .instance-row,
-  .instance-name-edit {
-    flex-wrap: nowrap;
-  }
-  .instance-name-edit {
-    flex: 1 1 auto;
-  }
   .instance-actions {
-    flex: 0 1 auto;
     flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 900px) {
+  .instance-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3814,15 +3859,40 @@ button.cap-icon[aria-pressed="false"]:hover {
 .instance-block {
   display: grid;
   gap: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-muted);
+  overflow: hidden;
 }
 .instance-block.has-drag-handle {
-  grid-template-columns: 28px minmax(0, 1fr);
-  column-gap: 10px;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 0;
   align-items: stretch;
 }
-.instance-block.has-drag-handle > :not(.server-drag-handle) {
+.instance-card-body {
   grid-column: 2;
   min-width: 0;
+}
+.instance-block:not(.has-drag-handle) .instance-card-body {
+  grid-column: 1;
+}
+.instance-block .instance-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+}
+.instance-block .instance-live-stats {
+  margin: 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--border);
+  border-radius: 0;
+}
+.instance-block .instance-settings-drawer {
+  margin: 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--border);
+  border-radius: 0;
 }
 
 .instance-load {
@@ -4306,7 +4376,7 @@ button.cap-icon[aria-pressed="false"]:hover {
     grid-template-columns: minmax(0, 1fr);
   }
   .instance-block.has-drag-handle {
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: 16px minmax(0, 1fr);
   }
 
   .instance-title {
