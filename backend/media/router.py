@@ -224,12 +224,12 @@ def select_image_model(body: ImageModelBody) -> dict:
     """
     from backend.engines import registry
     from backend.models.diffusion import describe_requirements
-    from backend.models.scanner import scan_all_models
+    from backend.models.scanner import cached_library
 
     path = Path(body.model)
     if not path.is_absolute() or not path.is_file():
         raise HTTPException(status_code=404, detail="That model file was not found.")
-    library = scan_all_models()
+    library = cached_library()
     record = next((item for item in library if item.get("path") == str(path)), None)
     if record is None or record.get("kind") != "diffusion":
         raise HTTPException(status_code=400, detail="That file is not a diffusion (image) model.")
