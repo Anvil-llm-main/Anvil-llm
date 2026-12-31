@@ -50,6 +50,10 @@ This note covers behaviour added from 1.6.0 through 2.0. It does not include sec
 - Setup stops an older Anvil worker that is still holding the status or RPC port, then starts the new one. If port 50070 or 50052 is held by something else, setup says so.
 - When the master reports the worker as removed, the agent stops rpc-server and the status page says "Removed, run setup again."
 
+### Plugin tabs
+
+A running plugin with `ui.page` gets a top-bar tab. See `docs/plugin_spec.md`.
+
 ## Endpoints plugins or the UI may use
 
 - `GET /api/engines/strata/prepared`

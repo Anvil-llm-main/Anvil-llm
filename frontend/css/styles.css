@@ -8526,6 +8526,9 @@ a.btn[hidden] {
 .plugin-firewall-cmd { display: block; white-space: pre-wrap; word-break: break-all; user-select: all; padding: 4px 6px; margin: 4px 0; background: var(--bg); border-radius: 4px; }
 .plugin-item { min-width: 0; }
 .plugin-panel { min-width: 0; overflow-wrap: anywhere; }
+.plugin-page-view { width: 100%; }
+.plugin-page { width: 100%; }
+.plugin-tab-icon { width: 16px; height: 16px; margin-right: 6px; vertical-align: -2px; }
 .plugin-panel p { white-space: normal; max-width: none; }
 
 /* Item 12: Multi-Modal Engines layout. Short cards no longer stretch to the tall Image Generation

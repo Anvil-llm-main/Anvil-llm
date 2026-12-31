@@ -12,6 +12,32 @@
 
 No new plugin hook or ctx method was added in v2.0.
 
+## Top-bar page (v2.0, `anvil_min` 2.0.0)
+
+A plugin that wants its own top-bar tab sets `ui.page` in `plugin.json` to a `.js` file. Optional `ui.page_label` is plain text, collapsed whitespace, capped at 24 characters. If it is omitted, the tab uses the plugin name.
+
+```json
+"anvil_min": "2.0.0",
+"ui": {
+  "page": "ui/page.js",
+  "page_label": "Notes",
+  "settings_tab": "ui/page.js"
+}
+```
+
+`ui.page` and `ui.settings_tab` may be the same file. The tab is shown only while the plugin is installed, enabled, and running, the same condition as the panel button. A Pro plugin that is licence-locked does not get a tab. Tabs are sorted by label and sit after Chat and before Settings. The tab id and URL hash are `plugin:<id>`.
+
+The page module uses the same contract as the settings panel:
+
+```js
+export default function mount(element, api) {
+  // draw into element
+  return () => { /* optional cleanup */ };
+}
+```
+
+`api` is the panel helper: `get`, `post`, `put`, `del`, `settings`, `saveSettings`, and `notify`. Requests use the signed-in dashboard session. `panel.css` next to the page file is loaded the same way as for a panel. The page mounts full width in its own view, not in the Plugins panel.
+
 ## HTTP a plugin may call
 
 These are dashboard endpoints, not new plugin hooks.

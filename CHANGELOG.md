@@ -21,6 +21,7 @@ All notable changes to Anvil-LLM are documented here.
 - **Worker setup:** setup stops an older worker that is still running, then starts the new one. If port 50070 or 50052 is held by something else, setup says so.
 - **Removed worker:** when the master removes a worker, the agent stops rpc-server and the status page says "Removed, run setup again."
 - **Docs:** `docs/TESTER_GUIDE.md`, `docs/Anvil_Technical_doc.md`, and `docs/plugin_spec.md`.
+- **Plugin tabs:** a plugin with `ui.page` gets a top-bar tab after Chat while it is installed, enabled, and running. The tab uses `ui.page_label`, or the plugin name, and the same mount contract as the settings panel.
 
 ## v1.9.5
 - **Strata Prepare model:** Prepare model no longer fails with "failed with code 6" after Strata has prepared the model. Strata v0.2.42 has no prepare-only mode, so `strata launch` is now given a free port instead of its default 8080, which Anvil itself uses. The launch server is still stopped afterwards so Anvil owns serving. If the start fails after Strata has written this model's run config, prepare keeps that config instead of failing.

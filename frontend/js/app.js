@@ -3590,8 +3590,16 @@ function modelPathFor(value) {
   return model?.path || value;
 }
 
+function pluginTabMeta(name) {
+  if (!String(name || "").startsWith("plugin:")) return null;
+  const view = [...document.querySelectorAll(".view")].find((item) => item.dataset.view === name);
+  if (!view) return null;
+  return { title: view.dataset.title || "Plugin", subtitle: view.dataset.subtitle || "" };
+}
+
 function switchTab(name, { updateHash = true } = {}) {
-  if (!VIEWS[name]) name = "dashboard";
+  const meta = VIEWS[name] || pluginTabMeta(name);
+  if (!meta) name = "dashboard";
 
   const current = document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab;
   if (current === "settings" && name !== "settings") collapseAllSettingsCards();
@@ -3608,15 +3616,15 @@ function switchTab(name, { updateHash = true } = {}) {
 
   document.body.classList.toggle("is-chat-view", name === "chat");
 
-  const meta = VIEWS[name];
+  const shown = VIEWS[name] || pluginTabMeta(name) || VIEWS.dashboard;
   const title = document.getElementById("page-title");
   const subtitle = document.getElementById("page-subtitle");
-  if (title) title.textContent = meta.title;
-  if (subtitle) subtitle.textContent = meta.subtitle;
+  if (title) title.textContent = shown.title;
+  if (subtitle) subtitle.textContent = shown.subtitle;
   const menuLabel = document.getElementById("tab-menu-current");
   if (menuLabel) menuLabel.textContent = "Menu";
   closeTabMenu();
-  document.title = `${meta.title} · Anvil-LLM`;
+  document.title = `${shown.title} · Anvil-LLM`;
 
   if (updateHash) {
     const next = `#${name}`;
@@ -9948,6 +9956,11 @@ function init() {
   switchTab(initial, { updateHash: false });
   initSettingsTabs({ goToServers: () => switchTab("dashboard") });
   window.addEventListener("anvil:goto-view", (event) => switchTab(event.detail?.view || "dashboard"));
+  window.addEventListener("anvil:plugin-tabs", () => {
+    const view = window.location.hash.replace("#", "").split("/")[0] || "dashboard";
+    const current = document.querySelector("[data-tab][aria-selected='true']")?.dataset.tab || "";
+    if (view.startsWith("plugin:") || current.startsWith("plugin:")) switchTab(view.startsWith("plugin:") ? view : current, { updateHash: true });
+  });
   window.addEventListener("anvil:settings-tab", (event) => {
     if (event.detail?.tab === "engines") {
       ensureEngineInstallButtons();
