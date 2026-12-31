@@ -4,11 +4,15 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1i. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1j. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1j beta fixes
+
+- **Chat images:** dashboard chat reads `anvil_metadata.*.images` from the JSON reply and the final stream metadata chunk, and shows a thumbnail gallery under the assistant message. Thumbnails load only from the same-origin `proxy_url`. The gallery is saved with the chat. `ctx.current_request()` returns the current chat request ids during a chat, including while a plugin tool runs.
 
 ### 2.0.1i beta fixes
 

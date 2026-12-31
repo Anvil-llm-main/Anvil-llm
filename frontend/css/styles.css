@@ -9691,6 +9691,20 @@ body.is-chat-view .page {
 #view-chat .chat-msg-body {
   overflow-wrap: anywhere;
 }
+#view-chat .chat-image-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin-top: 0.5em;
+}
+#view-chat .chat-image-gallery img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+#view-chat .chat-image-missing {
+  font-size: 0.85em;
+}
 
 #view-chat .chat-msg-body p {
   margin: 0 0 0.45em;
