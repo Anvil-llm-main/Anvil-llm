@@ -54,6 +54,14 @@ These are dashboard endpoints, not new plugin hooks.
 | `POST /api/marketplace/downloads/{id}/pause` | 2.0 | Pauses and keeps the partial file |
 | `POST /api/marketplace/downloads/{id}/resume` | 2.0 | Resumes with Range, or restarts if Range is unavailable |
 
+## Inference routes
+
+`ctx.inference_route(path, methods=["GET"])` registers a handler under `/v1/plugins/<plugin id>/<path>`. `methods` may include `GET`, `POST`, `PATCH`, `PUT`, and `DELETE`. The default is `GET`. The path may include parameters such as `memories/{id}`. The same inference API key used by `/v1` protects these routes. Two plugins may use the same method and path; each stays under its own plugin id. One plugin may register the same path with different methods.
+
+The handler receives only the argument names it declares: `request`, `owner_scope`, `query`, `body`, and `path_params`. `body` is the parsed JSON body, or `None` when the request has no body. Invalid JSON returns HTTP 400 with `{"detail": "Invalid JSON body"}`. `path_params` is a dict of the matched path parameters. `request.state.owner_scope` is also set.
+
+The handler may return a dict, a `(status_code, dict)` tuple, or a `Response`. It may raise an HTTP error to send a status such as 201, 403, or 404 with `{"detail": "..."}`.
+
 ## Events
 
 `tools_changed` remains the tool-list event. v2.0 does not add a plugin event for downloads, KV cache, or server order.
