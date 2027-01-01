@@ -315,7 +315,7 @@ class PluginContext:
         self.servers = _Servers(self)
         self.storage = _Storage(self)
         self._handlers: dict[str, list[Callable]] = {}
-        self._inference_routes: dict[str, Callable] = {}
+        self._inference_routes: list[dict[str, Any]] = []
         self._tasks: set[asyncio.Task] = set()
         self._listeners: set[Listener] = set()
         self._processes: set[asyncio.subprocess.Process] = set()
@@ -555,16 +555,20 @@ class PluginContext:
         set_response_metadata(self.id, data)
 
     # -------------------------------------------------------------- routes
-    def inference_route(self, path: str):
-        """GET /v1/plugins/<id>/<path>, protected by the inference API key."""
+    def inference_route(self, path: str, methods: list[str] | None = None):
+        """Routes under /v1/plugins/<id>/<path>, protected by the inference API key."""
         clean = str(path or "").strip().strip("/")
         if not clean or ".." in clean or clean.startswith("/"):
             raise ValueError("inference_route path must be a relative path.")
+        chosen = [str(item).upper() for item in (methods or ["GET"])]
+        allowed = {"GET", "POST", "PATCH", "PUT", "DELETE"}
+        if not chosen or any(item not in allowed for item in chosen):
+            raise ValueError("inference_route methods must be GET, POST, PATCH, PUT, or DELETE.")
 
         def decorator(handler):
-            if not hasattr(self, "_inference_routes"):
-                self._inference_routes = {}
-            self._inference_routes[clean] = handler
+            if not hasattr(self, "_inference_routes") or isinstance(self._inference_routes, dict):
+                self._inference_routes = []
+            self._inference_routes.append({"path": clean, "methods": chosen, "handler": handler})
             return handler
 
         return decorator

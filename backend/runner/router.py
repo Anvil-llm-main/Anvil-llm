@@ -1079,7 +1079,21 @@ async def unified_speech(request: Request):
     return speech_response(audio, media)
 
 
-@router.get("/plugins/{plugin_id}/{path:path}")
+def _match_inference_path(pattern: str, actual: str) -> dict[str, str] | None:
+    want = [part for part in str(pattern or "").split("/") if part]
+    got = [part for part in str(actual or "").split("/") if part]
+    if len(want) != len(got):
+        return None
+    params: dict[str, str] = {}
+    for left, right in zip(want, got):
+        if left.startswith("{") and left.endswith("}") and len(left) > 2:
+            params[left[1:-1]] = right
+        elif left != right:
+            return None
+    return params
+
+
+@router.api_route("/plugins/{plugin_id}/{path:path}", methods=["GET", "POST", "PATCH", "PUT", "DELETE"])
 async def plugin_inference_route(plugin_id: str, path: str, request: Request):
     _require_enabled()
     from backend.plugins.manager import get_manager
@@ -1088,16 +1102,42 @@ async def plugin_inference_route(plugin_id: str, path: str, request: Request):
     clean = str(path or "").strip().strip("/")
     rec = get_manager().records.get(plugin_id)
     ctx = getattr(rec, "ctx", None) if rec is not None else None
-    routes = getattr(ctx, "_inference_routes", {}) if ctx is not None else {}
-    handler = routes.get(clean) if getattr(rec, "state", "") == "running" else None
+    routes = getattr(ctx, "_inference_routes", []) if ctx is not None else []
+    if isinstance(routes, dict):
+        routes = [{"path": key, "methods": ["GET"], "handler": value} for key, value in routes.items()]
+    handler = None
+    path_params: dict[str, str] = {}
+    path_seen = False
+    if getattr(rec, "state", "") == "running":
+        for route in routes:
+            matched = _match_inference_path(str(route.get("path") or ""), clean)
+            if matched is None:
+                continue
+            path_seen = True
+            if request.method.upper() in {str(item).upper() for item in (route.get("methods") or [])}:
+                handler = route.get("handler")
+                path_params = matched
+                break
     if handler is None:
+        if path_seen:
+            raise HTTPException(status_code=405, detail="That plugin route does not allow this method.")
         raise HTTPException(status_code=404, detail="That plugin route is not available.")
     owner = request_user(request)
     request.state.owner_scope = owner
+    body = None
+    if request.method.upper() != "GET":
+        raw = await request.body()
+        if raw:
+            try:
+                body = json.loads(raw)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return JSONResponse({"detail": "Invalid JSON body"}, status_code=400)
     offered = {
         "owner_scope": owner,
         "query": dict(request.query_params),
         "request": request,
+        "body": body,
+        "path_params": path_params,
     }
     try:
         signature = inspect.signature(handler)
