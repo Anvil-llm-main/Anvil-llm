@@ -526,6 +526,20 @@ class PluginContext:
 
         return await registry.dispatch(name, args or {}, caller_plugin=self.id)
 
+    def current_request(self) -> dict | None:
+        """Current chat request ids, or None outside a chat request."""
+        from backend.plugins.chat_meta import current_state
+
+        state = current_state()
+        if state is None:
+            return None
+        return {
+            "request_id": state.request_id,
+            "conversation_id": state.conversation_id,
+            "conversation_key": state.conversation_key,
+            "owner_scope": state.owner_scope,
+        }
+
     def conversation_key(self, owner_scope: str, conversation_id: str | None) -> str:
         """Owner-scoped key for a conversation_id, matching the key sent to before_chat."""
         import hashlib

@@ -4,12 +4,13 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Anvil v2.0. This release includes the beta builds 2.0.1a, 2.0.1b, 2.0.1c, 2.0.1d, 2.0.1e, 2.0.1f, 2.0.1g, 2.0.1h, and 2.0.1i. The version on main is 2.0.
+Anvil v2.0. This release includes the beta builds 2.0.1a, 2.0.1b, 2.0.1c, 2.0.1d, 2.0.1e, 2.0.1f, 2.0.1g, 2.0.1h, 2.0.1i, and 2.0.1j. The version on main is 2.0.
 
 - Server cards: two-line layout
 - **Library cache:** a finished scan is kept even if a folder timestamp changes during the scan. Scans no longer write probe files. Warm library, image-model, and diffusion-component requests are served from memory for the `library_cache_ttl_seconds` setting (default 60). A folder check runs at most once per TTL, and a stale cache refreshes once in the background. Server capability lists use the same Code detection and the per-model Code override as the library.
 - **Dashboard load:** the model library is scanned once and reused by the library, image-model, and diffusion-component requests. A later request returns the cached list and refreshes it in the background. Server cards appear when the server list arrives, then update when the library arrives. Strata prepared sizes are cached, and a prepared model's size does not include the Strata install folders. Cluster status reads only the end of each runtime log. API requests slower than 1 second are logged. At about 1024px the model pill keeps a minimum width and uses an ellipsis. The text inside the model pill and the CLEAN / NOT SCANNED badge is vertically centred. Chat models show the Code capability by default, and each model can turn Code on or off in the library. Embedding, reranker, speech, image, and diffusion models stay without Code.
 - **Plugin chat metadata:** `before_chat` receives `conversation_id`, `conversation_key`, and `tools`. Plugins can call `ctx.set_response_metadata()` and register `after_chat`. Core returns that metadata as `anvil_metadata` on JSON replies and as one SSE chunk before `[DONE]`. `ctx.inference_route()` adds a GET route under `/v1/plugins/<id>/` that uses the inference API key.
+- **Chat images:** dashboard chat reads `anvil_metadata.*.images` from the JSON reply and the final stream metadata chunk, and shows a thumbnail gallery under the assistant message. Thumbnails load only from the same-origin `proxy_url`. The gallery is saved with the chat. `ctx.current_request()` returns the current chat request ids during a chat, including while a plugin tool runs.
 
 ### Version
 
