@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+import html
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 router = APIRouter(tags=["mcp-oauth"])
 
-_CLOSE_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>MCP sign-in</title></head>
-<body>
-<p>{message}</p>
-<script>
-if (window.opener) window.opener.postMessage({ source: "anvil-mcp-oauth", ok: {ok} }, window.location.origin);
-window.close();
-</script>
-</body></html>
-"""
+
+def _page(message: str, ok: bool) -> HTMLResponse:
+    safe = html.escape(message, quote=True)
+    flag = "true" if ok else "false"
+    body = (
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<title>MCP sign-in</title>"
+        "<script src=\"/js/mcp-oauth-callback.js\"></script>"
+        "</head><body data-ok=\"" + flag + "\">"
+        "<p>" + safe + "</p>"
+        "<p>You can close this tab.</p>"
+        "<p><a href=\"/\">Back to the dashboard</a></p>"
+        "</body></html>"
+    )
+    return HTMLResponse(body)
 
 
 @router.get("/api/mcp/oauth/callback")
@@ -26,10 +33,12 @@ async def mcp_oauth_callback(request: Request, code: str = "", state: str = "", 
 
     plugin = mcp_backend._PLUGIN
     if plugin is None:
-        return HTMLResponse(_CLOSE_PAGE.format(message="MCP tools are not running.", ok="false"), status_code=503)
+        return _page("MCP tools are not running.", False)
+    if error:
+        return _page("Sign-in did not finish.", False)
     pending = plugin.pending_oauth.pop(state, None) if state else None
-    if error or not code or pending is None:
-        return HTMLResponse(_CLOSE_PAGE.format(message="Sign-in did not finish.", ok="false"), status_code=400)
+    if not code or pending is None:
+        return _page("Sign-in did not finish.", False)
     try:
         payload = await oauth.exchange_code(
             plugin.ctx.http,
@@ -48,5 +57,5 @@ async def mcp_oauth_callback(request: Request, code: str = "", state: str = "", 
             await plugin.start(cfg)
     except Exception:  # noqa: BLE001
         plugin.ctx.log.warning("MCP OAuth callback failed")
-        return HTMLResponse(_CLOSE_PAGE.format(message="Sign-in failed.", ok="false"), status_code=400)
-    return HTMLResponse(_CLOSE_PAGE.format(message="Signed in. You can close this window.", ok="true"))
+        return _page("Sign-in failed.", False)
+    return _page("Signed in. You can close this window.", True)
