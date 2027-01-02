@@ -213,11 +213,27 @@ async def exchange_code(client: httpx.AsyncClient, token_endpoint: str, *, code:
         data["client_secret"] = client_secret
     response = await client.post(token_endpoint, data=data, timeout=20)
     if response.status_code >= 400:
-        raise RuntimeError("The sign-in code could not be exchanged.")
+        raise RuntimeError(token_error_reason(response, "The sign-in code could not be exchanged."))
     payload = response.json()
     if not isinstance(payload, dict) or not payload.get("access_token"):
         raise RuntimeError("The token response had no access token.")
     return payload
+
+
+def token_error_reason(response: Any, fallback: str) -> str:
+    """Short token-endpoint failure text. Never includes tokens or secrets."""
+    try:
+        data = response.json()
+    except Exception:  # noqa: BLE001
+        data = None
+    if isinstance(data, dict):
+        err = str(data.get("error") or "").strip()
+        desc = str(data.get("error_description") or "").strip()
+        text = ": ".join(part for part in (err, desc) if part)
+        if text:
+            return text[:180]
+    status = getattr(response, "status_code", None)
+    return f"{fallback} HTTP {status}" if status else fallback
 
 
 async def refresh_token(client: httpx.AsyncClient, token_endpoint: str, *, refresh: str, client_id: str, client_secret: str, resource: str) -> dict[str, Any]:

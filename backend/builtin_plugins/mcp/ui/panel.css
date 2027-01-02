@@ -13,8 +13,11 @@
 .plugin-mcp .mcp-error { color: var(--danger, #e5534b); margin: 4px 0; word-break: break-word; }
 .plugin-mcp .mcp-status.mcp-connected { color: var(--ok, #3fb950); }
 .plugin-mcp .mcp-status.mcp-error, .plugin-mcp .mcp-status.mcp-disconnected { color: var(--danger, #e5534b); }
-.plugin-mcp .mcp-tools { margin: 6px 0; padding-left: 18px; }
-.plugin-mcp .mcp-tools li { margin: 2px 0; }
+.plugin-mcp .mcp-tools { margin: 6px 0; padding-left: 0; list-style: none; }
+.plugin-mcp .mcp-tools li { margin: 4px 0; }
+.plugin-mcp .mcp-tool-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.plugin-mcp .mcp-tool-bar input[type=search] { flex: 1 1 160px; min-width: 0; }
+.plugin-mcp .mcp-tool-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .plugin-mcp .mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .plugin-mcp .mcp-add { border: var(--border-width) dashed var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
 .plugin-mcp .mcp-add[open] { border-style: solid; background: var(--card-muted); }

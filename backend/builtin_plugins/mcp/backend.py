@@ -23,7 +23,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1o"}
+CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1p"}
 TRANSPORTS = ("auto", "http", "sse", "stdio")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -35,6 +35,26 @@ class McpError(RuntimeError):
 def _slug(text: str, fallback: str = "server") -> str:
     out = SLUG_RE.sub("_", str(text or "").lower()).strip("_")[:16]
     return out or fallback
+
+
+def _disabled_tool_names(cfg: dict) -> set[str]:
+    raw = cfg.get("disabled_tools") or []
+    if not isinstance(raw, list):
+        return set()
+    return {str(name).strip() for name in raw if str(name).strip()}
+
+
+def _clean_disabled_tools(names: Any) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    if not isinstance(names, list):
+        return out
+    for name in names:
+        text = str(name or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
 
 
 # ---------------------------------------------------------------------------- transports
@@ -355,6 +375,8 @@ class Connection:
         self.plugin.register(self)
 
     async def call_tool(self, name: str, arguments: dict) -> Any:
+        if name in _disabled_tool_names(self.cfg):
+            return {"error": f"MCP tool {name} is disabled"}
         if self.status != "connected":
             return {"error": f"MCP server {self.cfg.get('name')} is not connected"}
         try:
@@ -399,12 +421,18 @@ class Connection:
 
     def public(self) -> dict:
         cfg = self.cfg
+        disabled = _disabled_tool_names(cfg)
+        tools = [{"name": t.get("name"), "description": (t.get("description") or "")[:300],
+                  "read_only": bool((t.get("annotations") or {}).get("readOnlyHint")) or bool(cfg.get("trusted")),
+                  "enabled": str(t.get("name") or "") not in disabled}
+                 for t in self.tools]
+        enabled = sum(1 for t in tools if t["enabled"])
         return {
             "status": self.status, "error": self.error, "transport_in_use": self.transport,
             "server_info": {"name": self.server_info.get("name"), "version": self.server_info.get("version")},
-            "tools": [{"name": t.get("name"), "description": (t.get("description") or "")[:300],
-                       "read_only": bool((t.get("annotations") or {}).get("readOnlyHint")) or bool(cfg.get("trusted"))}
-                      for t in self.tools],
+            "tools": tools,
+            "tools_enabled": enabled,
+            "tools_total": len(tools),
             "registered": list(self.registered),
         }
 
@@ -452,6 +480,10 @@ class ServerBody(BaseModel):
     oauth_client_id: str = Field(default="", max_length=400)
     oauth_client_secret: str | None = None  # None = keep the saved value
     oauth_scopes: str = Field(default="", max_length=500)
+
+
+class ToolsBody(BaseModel):
+    disabled_tools: list[str] = Field(default_factory=list, max_length=4000)
 
 
 class McpPlugin:
@@ -528,8 +560,11 @@ class McpPlugin:
         self.unregister(conn)
         slug = _slug(conn.cfg.get("slug") or conn.cfg.get("name"))
         trusted = bool(conn.cfg.get("trusted"))
+        disabled = _disabled_tool_names(conn.cfg)
         used: set[str] = set()
         for tool in conn.tools:
+            if str(tool.get("name") or "") in disabled:
+                continue
             base = f"{slug}__{re.sub(r'[^a-zA-Z0-9_-]', '_', str(tool['name']))}"[:46]
             name, n = base, 1
             while name in used:
@@ -610,7 +645,11 @@ class McpPlugin:
         for cfg in self.servers():
             conn = self.conns.get(cfg["id"])
             item = self.masked(cfg)
-            item.update(conn.public() if conn else {"status": "off" if not cfg.get("enabled", True) else "waiting", "error": "", "tools": []})
+            item.update(conn.public() if conn else {
+                "status": "off" if not cfg.get("enabled", True) else "waiting",
+                "error": "", "tools": [], "tools_enabled": 0, "tools_total": 0,
+            })
+            item["disabled_tools"] = _clean_disabled_tools(cfg.get("disabled_tools"))
             out.append(item)
         return out
 
@@ -658,6 +697,7 @@ class McpPlugin:
             if body.env is not None:
                 cfg["env"] = {k.strip(): v for k, v in body.env.items() if k.strip()}
             cfg.setdefault("env", {})
+            cfg["disabled_tools"] = _clean_disabled_tools(cfg.get("disabled_tools"))
             slugs = {s.get("slug") for s in items if s["id"] != cfg["id"]}
             base, n = cfg["slug"], 1
             while cfg["slug"] in slugs:
@@ -720,6 +760,21 @@ class McpPlugin:
             self.tokens.drop(server_id)
             await self.stop(server_id)
             return {"ok": True}
+
+        @router.post("/servers/{server_id}/tools")
+        async def set_disabled_tools(server_id: str, body: ToolsBody):
+            items = self.servers()
+            cfg = next((s for s in items if s["id"] == server_id), None)
+            if cfg is None:
+                raise HTTPException(status_code=404, detail="Unknown server")
+            cfg["disabled_tools"] = _clean_disabled_tools(body.disabled_tools)
+            self.save_servers(items)
+            conn = self.conns.get(server_id)
+            if conn is not None:
+                conn.cfg = cfg
+                if conn.status == "connected":
+                    self.register(conn)
+            return {"server": next(s for s in self.status() if s["id"] == server_id)}
 
         @router.post("/servers/{server_id}/reconnect")
         async def reconnect(server_id: str):

@@ -48,17 +48,36 @@ def _page(message: str, ok: bool) -> HTMLResponse:
     return HTMLResponse(body)
 
 
+def _short_reason(exc: Exception) -> str:
+    text = " ".join(str(exc).split())
+    lowered = text.lower()
+    for marker in ("access_token", "refresh_token", "client_secret", "code_verifier"):
+        if marker in lowered:
+            return "The token endpoint rejected the sign-in."
+    return text[:180] or type(exc).__name__
+
+
 @router.get("/api/mcp/oauth/callback")
-async def mcp_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+async def mcp_oauth_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    error_description: str = "",
+):
     plugin = _live_mcp_plugin()
     oauth = _loaded_oauth_module()
     if plugin is None:
         return _page("MCP tools are not running.", False)
     if error:
-        return _page("Sign-in did not finish.", False)
-    pending = plugin.pending_oauth.pop(state, None) if state else None
-    if not code or pending is None:
-        return _page("Sign-in did not finish.", False)
+        detail = error if not error_description else f"{error}: {error_description}"
+        return _page(f"The sign-in provider returned an error. {detail}", False)
+    if not code or not state:
+        missing = " and ".join(name for name, value in (("code", code), ("state", state)) if not value)
+        return _page(f"Sign-in did not finish because the callback was missing {missing}.", False)
+    pending = plugin.pending_oauth.pop(state, None)
+    if pending is None:
+        return _page("Sign-in did not finish because the state is unknown or expired.", False)
     try:
         payload = await oauth.exchange_code(
             plugin.ctx.http,
@@ -75,7 +94,8 @@ async def mcp_oauth_callback(request: Request, code: str = "", state: str = "", 
         cfg = next((item for item in plugin.servers() if item["id"] == pending["server_id"]), None)
         if cfg is not None:
             await plugin.start(cfg)
-    except Exception:  # noqa: BLE001
-        plugin.ctx.log.warning("MCP OAuth callback failed")
-        return _page("Sign-in failed.", False)
+    except Exception as exc:  # noqa: BLE001
+        reason = _short_reason(exc)
+        plugin.ctx.log.warning("MCP OAuth callback failed: %s", reason)
+        return _page(f"Token exchange failed. {reason}", False)
     return _page("Signed in. You can close this window.", True)

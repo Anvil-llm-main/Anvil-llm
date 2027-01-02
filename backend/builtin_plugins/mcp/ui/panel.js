@@ -49,6 +49,7 @@ export default function mount(el, api) {
               <label class="form-row"><span>Client secret (optional)</span><input name="oauth_client_secret" type="password" autocomplete="off"></label>
               <label class="form-row"><span>Scopes (optional)</span><input name="oauth_scopes" placeholder="optional scopes"></label>
               <p class="mcp-small">Redirect URI: <code data-mcp-redirect></code></p>
+              <p class="mcp-small" data-mcp-redirect-hint hidden>This page is open over https, but the redirect URI is http. Set Public dashboard URL for OAuth to the https address you use for the dashboard.</p>
             </div>
           </div>
           <div data-mcp-stdio hidden>
@@ -110,30 +111,76 @@ export default function mount(el, api) {
     return "OAuth needs sign-in";
   }
 
+  function toolCounts(server) {
+    const tools = server.tools || [];
+    const total = Number.isFinite(server.tools_total) ? server.tools_total : tools.length;
+    const enabled = Number.isFinite(server.tools_enabled)
+      ? server.tools_enabled
+      : tools.filter((tool) => tool.enabled !== false).length;
+    return { enabled, total };
+  }
+
+  function applyToolFilter(card) {
+    const query = (card.querySelector("[data-tool-filter]")?.value || "").trim().toLowerCase();
+    card.querySelectorAll("[data-tool-row]").forEach((row) => {
+      const hay = `${row.dataset.toolName || ""} ${row.dataset.toolDesc || ""}`.toLowerCase();
+      row.hidden = Boolean(query) && !hay.includes(query);
+    });
+  }
+
   function render() {
+    const open = new Set([...list.querySelectorAll("details[open]")].map((node) => node.closest("[data-id]")?.dataset.id).filter(Boolean));
+    const filters = {};
+    list.querySelectorAll("[data-id]").forEach((card) => {
+      const input = card.querySelector("[data-tool-filter]");
+      if (input) filters[card.dataset.id] = input.value;
+    });
     if (!servers.length) {
       list.innerHTML = '<p class="mcp-small">No MCP servers yet.</p>';
       return;
     }
     list.innerHTML = servers.map((s) => {
       const where = s.transport === "stdio" ? esc([s.command, ...(s.args || [])].join(" ")) : esc(s.url);
-      const tools = (s.tools || []).map((t) => `<li><code>${esc(t.name)}</code>${t.read_only ? "" : ' <span class="badge">changes things</span>'} <span class="mcp-small">${esc(t.description)}</span></li>`).join("");
+      const counts = toolCounts(s);
+      const tools = (s.tools || []).map((t) => {
+        const on = t.enabled !== false;
+        return `<li class="mcp-tool" data-tool-row data-tool-name="${esc(t.name)}" data-tool-desc="${esc(t.description)}">
+          <label class="mcp-tool-toggle"><input type="checkbox" class="switch-input" role="switch" data-tool="${esc(t.name)}"${on ? " checked" : ""}>
+          <code>${esc(t.name)}</code></label>${t.read_only ? "" : ' <span class="badge">changes things</span>'} <span class="mcp-small">${esc(t.description)}</span></li>`;
+      }).join("");
+      const oauthConnect = s.auth_type === "oauth" && s.oauth_status !== "connected"
+        ? `<button type="button" class="btn btn-ghost btn-compact" data-act="oauth">Connect</button>` : "";
+      const oauthOff = s.auth_type === "oauth"
+        ? `<button type="button" class="btn btn-ghost btn-compact" data-act="oauth-off">Disconnect</button>` : "";
       return `<div class="card mcp-server" data-id="${esc(s.id)}">
         <div class="mcp-row"><strong>${esc(s.name)}</strong>
           <span class="badge mcp-status mcp-${esc(s.status)}">${esc(s.status)}</span>
-          <span class="mcp-small">${(s.tools || []).length} tool(s)</span></div>
+          <span class="mcp-small">${counts.enabled} of ${counts.total} tools enabled</span></div>
         <div class="mcp-small mcp-where">${where}</div>
         ${s.error ? `<div class="mcp-error">${esc(s.error)}</div>` : ""}
-        ${tools ? `<details><summary>Tools</summary><ul class="mcp-tools">${tools}</ul></details>` : ""}
+        ${tools ? `<details${open.has(s.id) ? " open" : ""}><summary>Tools</summary>
+          <div class="mcp-tool-bar">
+            <input type="search" data-tool-filter placeholder="Filter tools" value="${esc(filters[s.id] || "")}">
+            <button type="button" class="btn btn-ghost btn-compact" data-act="enable-all">Enable all</button>
+            <button type="button" class="btn btn-ghost btn-compact" data-act="disable-all">Disable all</button>
+          </div>
+          <ul class="mcp-tools">${tools}</ul></details>` : ""}
         <div class="mcp-small">${s.auth_type === "oauth" ? esc(oauthLabel(s)) : ""}</div>
         <div class="mcp-actions">
-          ${s.auth_type === "oauth" ? `<button type="button" class="btn btn-ghost btn-compact" data-act="oauth">${s.oauth_status === "connected" ? "Reconnect" : "Connect"}</button>
-          <button type="button" class="btn btn-ghost btn-compact" data-act="oauth-off">Disconnect</button>` : ""}
+          ${oauthConnect}${oauthOff}
           <button type="button" class="btn btn-ghost btn-compact" data-act="reconnect">Reconnect</button>
           <button type="button" class="btn btn-ghost btn-compact" data-act="edit">Edit</button>
           <button type="button" class="btn btn-danger btn-compact" data-act="delete">Remove</button>
         </div></div>`;
     }).join("");
+    list.querySelectorAll("[data-id]").forEach((card) => applyToolFilter(card));
+  }
+
+  async function saveDisabled(server, disabled) {
+    const res = await api.post(`servers/${encodeURIComponent(server.id)}/tools`, { disabled_tools: disabled });
+    const next = res.server;
+    if (next) servers = servers.map((item) => (item.id === next.id ? next : item));
+    render();
   }
 
   async function refresh() {
@@ -146,12 +193,48 @@ export default function mount(el, api) {
     }
   }
 
+  list.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-tool-filter]");
+    if (!input) return;
+    const card = input.closest("[data-id]");
+    if (card) applyToolFilter(card);
+  });
+
+  list.addEventListener("change", async (event) => {
+    const input = event.target.closest("[data-tool]");
+    if (!input) return;
+    const id = input.closest("[data-id]")?.dataset.id;
+    const server = servers.find((s) => s.id === id);
+    if (!server) return;
+    const disabled = new Set(server.disabled_tools || []);
+    if (input.checked) disabled.delete(input.dataset.tool);
+    else disabled.add(input.dataset.tool);
+    input.disabled = true;
+    try {
+      await saveDisabled(server, [...disabled]);
+    } catch (err) {
+      api.notify(err.message || "Could not update tools");
+      await refresh();
+    }
+  });
+
   list.addEventListener("click", async (event) => {
     const btn = event.target.closest("[data-act]");
     if (!btn) return;
     const id = btn.closest("[data-id]")?.dataset.id;
     const server = servers.find((s) => s.id === id);
     if (!server) return;
+    if (btn.dataset.act === "enable-all" || btn.dataset.act === "disable-all") {
+      btn.disabled = true;
+      try {
+        const disabled = btn.dataset.act === "disable-all" ? (server.tools || []).map((tool) => tool.name) : [];
+        await saveDisabled(server, disabled);
+      } catch (err) {
+        api.notify(err.message || "Could not update tools");
+        await refresh();
+      }
+      return;
+    }
     if (btn.dataset.act === "oauth") {
       btn.disabled = true;
       try {
@@ -250,7 +333,10 @@ export default function mount(el, api) {
   resetForm();
   api.get("oauth/redirect").then((data) => {
     const slot = el.querySelector("[data-mcp-redirect]");
-    if (slot) slot.textContent = data.redirect_uri || "";
+    const hint = el.querySelector("[data-mcp-redirect-hint]");
+    const uri = data.redirect_uri || "";
+    if (slot) slot.textContent = uri;
+    if (hint) hint.hidden = !(window.location.protocol === "https:" && uri.startsWith("http://"));
   }).catch(() => {});
   refresh();
   const timer = window.setInterval(refresh, 15000);
