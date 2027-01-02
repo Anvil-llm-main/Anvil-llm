@@ -87,6 +87,9 @@ export default function mount(el, api) {
   window.addEventListener("message", (event) => {
     if (event.origin === window.location.origin && event.data?.source === "anvil-mcp-oauth") refresh();
   });
+  window.setInterval(() => {
+    if (servers.some((server) => server.auth_type === "oauth" && server.oauth_status !== "connected")) refresh();
+  }, 3000);
 
   function resetForm() {
     form.reset();
