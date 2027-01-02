@@ -381,6 +381,9 @@ from backend.inference_key import InvalidInferenceKey, router as inference_key_r
 from backend.status_key import router as status_key_router
 
 app.include_router(inference_key_router)
+from backend.mcp_oauth_routes import router as mcp_oauth_router
+
+app.include_router(mcp_oauth_router)
 app.include_router(status_key_router)
 
 
