@@ -23,7 +23,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1m"}
+CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1n"}
 TRANSPORTS = ("auto", "http", "sse", "stdio")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -459,7 +459,7 @@ class McpPlugin:
         self.ctx = ctx
         self.conns: dict[str, Connection] = {}
         self.retry: dict[str, tuple[int, float]] = {}  # id -> (failed tries, next attempt time)
-        from backend.builtin_plugins.mcp.oauth import TokenStore
+        from .oauth import TokenStore
 
         self.tokens = TokenStore(self.ctx.data_dir / "oauth.json")
         self.pending_oauth: dict[str, dict] = {}
@@ -479,7 +479,7 @@ class McpPlugin:
         out["env_names"] = sorted((cfg.get("env") or {}).keys())
         out["oauth_client_secret_set"] = bool(cfg.get("oauth_client_secret"))
         if (cfg.get("auth_type") or "none") == "oauth":
-            from backend.builtin_plugins.mcp.oauth import public_status
+            from .oauth import public_status
 
             out.update(public_status(self.tokens.get(str(cfg.get("id") or ""))))
         return out
@@ -490,7 +490,7 @@ class McpPlugin:
         return str(self.tokens.get(str(cfg.get("id") or "")).get("access_token") or "")
 
     async def ensure_fresh_token(self, cfg: dict) -> None:
-        from backend.builtin_plugins.mcp import oauth
+        from . import oauth
 
         record = self.tokens.get(str(cfg.get("id") or ""))
         if not record.get("access_token"):
@@ -511,7 +511,7 @@ class McpPlugin:
             return False
 
     async def _refresh_record(self, cfg: dict, record: dict) -> None:
-        from backend.builtin_plugins.mcp import oauth
+        from . import oauth
 
         payload = await oauth.refresh_token(
             self.ctx.http,
@@ -679,13 +679,13 @@ class McpPlugin:
 
         @router.get("/oauth/redirect")
         async def oauth_redirect(request: Request):
-            from backend.builtin_plugins.mcp.oauth import redirect_uri
+            from .oauth import redirect_uri
 
             return {"redirect_uri": redirect_uri(request, str(self.ctx.settings.get("oauth_public_url") or ""))}
 
         @router.post("/servers/{server_id}/oauth/start")
         async def oauth_start(server_id: str, request: Request):
-            from backend.builtin_plugins.mcp import oauth
+            from . import oauth
 
             cfg = next((s for s in self.servers() if s["id"] == server_id), None)
             if cfg is None or (cfg.get("auth_type") or "") != "oauth":

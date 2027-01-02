@@ -1,5 +1,5 @@
 """Anvil-LLM — local inference control panel."""
 
-# Beta builds use 2.0.1m. Promoting this release to main is this one line, set back to "2.0".
+# Beta builds use 2.0.1n. Promoting this release to main is this one line, set back to "2.0".
 # Also update the HTML fallbacks listed in CHANGELOG.md under "Version".
-__version__ = "2.0.1m"
+__version__ = "2.0.1n"

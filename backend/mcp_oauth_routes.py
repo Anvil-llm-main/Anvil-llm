@@ -10,6 +10,28 @@ from fastapi.responses import HTMLResponse
 router = APIRouter(tags=["mcp-oauth"])
 
 
+def _live_mcp_plugin():
+    """The MCP plugin instance created by the plugin loader, not a second import."""
+    from backend.plugins.manager import get_manager
+
+    rec = get_manager().records.get("mcp")
+    if rec is None or getattr(rec, "state", "") != "running":
+        return None
+    module = getattr(rec, "_module", None)
+    return getattr(module, "_PLUGIN", None) if module is not None else None
+
+
+def _loaded_oauth_module():
+    import sys
+
+    loaded = sys.modules.get("anvil_plugin_mcp.oauth")
+    if loaded is not None:
+        return loaded
+    from backend.builtin_plugins.mcp import oauth
+
+    return oauth
+
+
 def _page(message: str, ok: bool) -> HTMLResponse:
     safe = html.escape(message, quote=True)
     flag = "true" if ok else "false"
@@ -28,10 +50,8 @@ def _page(message: str, ok: bool) -> HTMLResponse:
 
 @router.get("/api/mcp/oauth/callback")
 async def mcp_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    from backend.builtin_plugins.mcp import backend as mcp_backend
-    from backend.builtin_plugins.mcp import oauth
-
-    plugin = mcp_backend._PLUGIN
+    plugin = _live_mcp_plugin()
+    oauth = _loaded_oauth_module()
     if plugin is None:
         return _page("MCP tools are not running.", False)
     if error:
