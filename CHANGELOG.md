@@ -4,11 +4,18 @@ All notable changes to Anvil-LLM are documented here.
 
 ## v2.0
 
-Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1o. When this release is promoted to main, the version becomes 2.0.
+Beta fixes in 2.0.1a roll up into this v2.0 release. The beta build reports 2.0.1p. When this release is promoted to main, the version becomes 2.0.
 
 ### Version
 
 The running version is `backend/__init__.py` (`__version__`). These must change with it: `pyproject.toml` (`version`), `frontend/index.html` (version pill, dashboard version, footer, and `styles.css?v=`), `frontend/licenses.html`, `frontend/js/app.js` (version fallback), `backend/builtin_plugins/mcp/backend.py` (`CLIENT_INFO`), and `tests/test_v19_part3_version.py`.
+
+### 2.0.1p beta fixes
+
+- MCP servers can enable or disable individual tools, with search and Enable all / Disable all. Disabled tools are not offered to models.
+- Connected OAuth MCP servers show one Reconnect button.
+- MCP OAuth callback pages name the actual sign-in failure.
+- The MCP form warns when the dashboard is on https but the OAuth redirect URI is still http.
 
 ### 2.0.1o beta fixes
 
