@@ -63,10 +63,38 @@ class TokenStore:
             self._write(data)
 
 
+def _first_header_value(value: Any) -> str:
+    return str(value or "").split(",")[0].strip()
+
+
+def _forwarded_params(header: Any) -> dict[str, str]:
+    """Parse the first Forwarded element (RFC 7239). Later hops are ignored."""
+    first = _first_header_value(header)
+    out: dict[str, str] = {}
+    for item in first.split(";"):
+        if "=" not in item:
+            continue
+        key, _, raw = item.partition("=")
+        out[key.strip().lower()] = raw.strip().strip('"')
+    return out
+
+
 def redirect_uri(request: Any, public_url: str = "") -> str:
     base = str(public_url or "").strip().rstrip("/")
     if not base and request is not None:
-        base = str(request.base_url).rstrip("/")
+        headers = getattr(request, "headers", {}) or {}
+        forwarded = _forwarded_params(headers.get("forwarded"))
+        proto = (
+            _first_header_value(headers.get("x-forwarded-proto"))
+            or forwarded.get("proto")
+            or str(getattr(getattr(request, "url", None), "scheme", "") or "http")
+        )
+        host = (
+            _first_header_value(headers.get("x-forwarded-host"))
+            or forwarded.get("host")
+            or str(getattr(getattr(request, "url", None), "netloc", "") or headers.get("host") or "")
+        )
+        base = f"{proto}://{host}".rstrip("/")
     return f"{base}/api/mcp/oauth/callback"
 
 
