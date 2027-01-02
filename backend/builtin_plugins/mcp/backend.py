@@ -19,11 +19,11 @@ import uuid
 from typing import Any
 from urllib.parse import urljoin
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1k"}
+CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1l"}
 TRANSPORTS = ("auto", "http", "sse", "stdio")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -102,11 +102,19 @@ class Connection:
 
     def _headers(self) -> dict[str, str]:
         headers = {str(k): str(v) for k, v in (self.cfg.get("headers") or {}).items() if k}
+        token = self.plugin.access_token(self.cfg)
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         if self.protocol_version:
             headers["MCP-Protocol-Version"] = self.protocol_version
         return headers
+
+    async def _prepare_auth(self) -> None:
+        if (self.cfg.get("auth_type") or "none") != "oauth":
+            return
+        await self.plugin.ensure_fresh_token(self.cfg)
 
     def _spawn(self, coro) -> None:
         task = asyncio.get_running_loop().create_task(coro)
@@ -158,6 +166,7 @@ class Connection:
 
     # -- Streamable HTTP
     async def _http_send(self, msg: dict) -> None:
+        await self._prepare_auth()
         headers = {**self._headers(), "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
         is_request = "id" in msg and "method" in msg
         async with self.ctx.http.stream("POST", self.cfg["url"], json=msg, headers=headers,
@@ -168,6 +177,14 @@ class Connection:
             if resp.status_code == 404 and self.session_id and msg.get("method") != "initialize":
                 self.session_id = None
                 raise McpError("the MCP server ended the session")
+            if resp.status_code == 401 and (self.cfg.get("auth_type") or "") == "oauth" and not getattr(self, "_auth_retried", False):
+                await resp.aread()
+                self._auth_retried = True
+                if await self.plugin.refresh_after_unauthorized(self.cfg):
+                    await self._http_send(msg)
+                    self._auth_retried = False
+                    return
+                raise McpError("needs sign-in")
             if resp.status_code >= 400:
                 body = (await resp.aread())[:300].decode("utf-8", "replace")
                 raise McpError(f"HTTP {resp.status_code}: {body}")
@@ -199,8 +216,14 @@ class Connection:
 
     async def _sse_reader(self) -> None:
         try:
+            await self._prepare_auth()
             headers = {**self._headers(), "Accept": "text/event-stream"}
             async with self.ctx.http.stream("GET", self.cfg["url"], headers=headers, timeout=None) as resp:
+                if resp.status_code == 401 and (self.cfg.get("auth_type") or "") == "oauth":
+                    if await self.plugin.refresh_after_unauthorized(self.cfg):
+                        self._sse_retry = True
+                        return
+                    raise McpError("needs sign-in")
                 if resp.status_code >= 400:
                     raise McpError(f"HTTP {resp.status_code} opening the SSE stream")
                 async for event, data in _sse_events(resp):
@@ -215,7 +238,10 @@ class Connection:
         finally:
             if self._sse_ready is not None:
                 self._sse_ready.set()
-            if not self._closing:
+            if getattr(self, "_sse_retry", False):
+                self._sse_retry = False
+                self._spawn(self._sse_reader())
+            elif not self._closing:
                 self._lost("the SSE stream closed")
 
     async def _sse_send(self, msg: dict) -> None:
@@ -422,6 +448,10 @@ class ServerBody(BaseModel):
     cwd: str = Field(default="", max_length=1000)
     enabled: bool = True
     trusted: bool = False
+    auth_type: str = "none"
+    oauth_client_id: str = Field(default="", max_length=400)
+    oauth_client_secret: str | None = None  # None = keep the saved value
+    oauth_scopes: str = Field(default="", max_length=500)
 
 
 class McpPlugin:
@@ -429,6 +459,10 @@ class McpPlugin:
         self.ctx = ctx
         self.conns: dict[str, Connection] = {}
         self.retry: dict[str, tuple[int, float]] = {}  # id -> (failed tries, next attempt time)
+        from backend.builtin_plugins.mcp.oauth import TokenStore
+
+        self.tokens = TokenStore(self.ctx.data_dir / "oauth.json")
+        self.pending_oauth: dict[str, dict] = {}
 
     # -- storage
     def servers(self) -> list[dict]:
@@ -440,10 +474,55 @@ class McpPlugin:
 
     @staticmethod
     def masked(cfg: dict) -> dict:
-        out = {k: v for k, v in cfg.items() if k not in {"headers", "env"}}
+        out = {k: v for k, v in cfg.items() if k not in {"headers", "env", "oauth_client_secret"}}
         out["header_names"] = sorted((cfg.get("headers") or {}).keys())
         out["env_names"] = sorted((cfg.get("env") or {}).keys())
+        out["oauth_client_secret_set"] = bool(cfg.get("oauth_client_secret"))
+        if (cfg.get("auth_type") or "none") == "oauth":
+            from backend.builtin_plugins.mcp.oauth import public_status
+
+            out.update(public_status(self.tokens.get(str(cfg.get("id") or ""))))
         return out
+
+    def access_token(self, cfg: dict) -> str:
+        if (cfg.get("auth_type") or "none") != "oauth":
+            return ""
+        return str(self.tokens.get(str(cfg.get("id") or "")).get("access_token") or "")
+
+    async def ensure_fresh_token(self, cfg: dict) -> None:
+        from backend.builtin_plugins.mcp import oauth
+
+        record = self.tokens.get(str(cfg.get("id") or ""))
+        if not record.get("access_token"):
+            raise McpError("needs sign-in")
+        if not oauth.needs_refresh(record):
+            return
+        await self._refresh_record(cfg, record)
+
+    async def refresh_after_unauthorized(self, cfg: dict, challenge: str = "") -> bool:
+        record = self.tokens.get(str(cfg.get("id") or ""))
+        if not record.get("refresh_token"):
+            return False
+        try:
+            await self._refresh_record(cfg, record)
+            return True
+        except Exception:  # noqa: BLE001
+            self.ctx.log.warning("%s: OAuth refresh failed", cfg.get("name"))
+            return False
+
+    async def _refresh_record(self, cfg: dict, record: dict) -> None:
+        from backend.builtin_plugins.mcp import oauth
+
+        payload = await oauth.refresh_token(
+            self.ctx.http,
+            str(record.get("token_endpoint") or ""),
+            refresh=str(record.get("refresh_token") or ""),
+            client_id=str(record.get("client_id") or cfg.get("oauth_client_id") or ""),
+            client_secret=str(record.get("client_secret") or cfg.get("oauth_client_secret") or ""),
+            resource=str(record.get("resource") or cfg.get("url") or ""),
+        )
+        saved = oauth.token_record(payload, record)
+        self.tokens.put(str(cfg.get("id") or ""), saved)
 
     # -- tools
     def register(self, conn: Connection) -> None:
@@ -491,8 +570,8 @@ class McpPlugin:
             await asyncio.wait_for(conn.connect(), timeout=conn.connect_timeout + 10)
             self.retry.pop(cfg["id"], None)
         except Exception as exc:  # noqa: BLE001
-            conn.status = "error"
-            conn.error = str(exc) or type(exc).__name__
+            conn.status = "needs_sign_in" if "needs sign-in" in str(exc) else "error"
+            conn.error = "needs sign-in" if conn.status == "needs_sign_in" else (str(exc) or type(exc).__name__)
             self.ctx.log.warning("%s: could not connect: %s", cfg.get("name"), conn.error)
             with contextlib.suppress(Exception):
                 await conn.close()
@@ -567,7 +646,13 @@ class McpPlugin:
                 "cwd": body.cwd.strip(),
                 "enabled": body.enabled,
                 "trusted": body.trusted,
+                "auth_type": body.auth_type if body.auth_type in {"none", "bearer", "oauth"} else "none",
+                "oauth_client_id": body.oauth_client_id.strip(),
+                "oauth_scopes": body.oauth_scopes.strip(),
             })
+            if body.oauth_client_secret is not None:
+                cfg["oauth_client_secret"] = body.oauth_client_secret
+            cfg.setdefault("oauth_client_secret", "")
             if body.headers is not None:
                 cfg["headers"] = {k.strip(): v for k, v in body.headers.items() if k.strip()}
             cfg.setdefault("headers", {})
@@ -588,7 +673,53 @@ class McpPlugin:
         @router.delete("/servers/{server_id}")
         async def delete_server(server_id: str):
             await self.stop(server_id)
+            self.tokens.drop(server_id)
             self.save_servers([s for s in self.servers() if s["id"] != server_id])
+            return {"ok": True}
+
+        @router.get("/oauth/redirect")
+        async def oauth_redirect(request: Request):
+            from backend.builtin_plugins.mcp.oauth import redirect_uri
+
+            return {"redirect_uri": redirect_uri(request, str(self.ctx.settings.get("oauth_public_url") or ""))}
+
+        @router.post("/servers/{server_id}/oauth/start")
+        async def oauth_start(server_id: str, request: Request):
+            from backend.builtin_plugins.mcp import oauth
+
+            cfg = next((s for s in self.servers() if s["id"] == server_id), None)
+            if cfg is None or (cfg.get("auth_type") or "") != "oauth":
+                raise HTTPException(status_code=400, detail="This server is not set to OAuth.")
+            callback = oauth.redirect_uri(request, str(self.ctx.settings.get("oauth_public_url") or ""))
+            discovered = await oauth.discover(self.ctx.http, str(cfg.get("url") or ""))
+            client = await oauth.ensure_client(self.ctx.http, discovered, cfg, callback)
+            verifier, challenge = oauth.pkce_pair()
+            state = uuid.uuid4().hex
+            scope = str(cfg.get("oauth_scopes") or "").strip() or " ".join(discovered.get("scopes") or [])
+            self.pending_oauth[state] = {
+                "server_id": server_id,
+                "verifier": verifier,
+                "redirect_uri": callback,
+                "client_id": client["client_id"],
+                "client_secret": client["client_secret"],
+                "token_endpoint": discovered["metadata"]["token_endpoint"],
+                "resource": discovered["resource_id"],
+            }
+            url = oauth.authorization_url(
+                discovered,
+                client_id=client["client_id"],
+                callback=callback,
+                state=state,
+                challenge=challenge,
+                scope=scope,
+                resource=str(discovered["resource_id"]),
+            )
+            return {"authorization_url": url, "redirect_uri": callback}
+
+        @router.post("/servers/{server_id}/oauth/disconnect")
+        async def oauth_disconnect(server_id: str):
+            self.tokens.drop(server_id)
+            await self.stop(server_id)
             return {"ok": True}
 
         @router.post("/servers/{server_id}/reconnect")

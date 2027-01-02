@@ -35,9 +35,21 @@ export default function mount(el, api) {
             </select></label>
           <div data-mcp-url>
             <label class="form-row"><span>URL</span><input name="url" placeholder="https://example.com/mcp"></label>
+            <label class="form-row"><span>Auth</span>
+              <select name="auth_type">
+                <option value="none">None</option>
+                <option value="bearer">Bearer header</option>
+                <option value="oauth">OAuth</option>
+              </select></label>
             <label class="form-row"><span>Headers (one per line, Name: value)</span>
               <textarea name="headers" rows="2" placeholder="Authorization: Bearer YOUR_TOKEN"></textarea></label>
             <p class="mcp-small" data-mcp-headers-note hidden>Saved headers are hidden. Leave this empty to keep them, or type new ones to replace them.</p>
+            <div data-mcp-oauth hidden>
+              <label class="form-row"><span>Client id (optional if the server allows registration)</span><input name="oauth_client_id"></label>
+              <label class="form-row"><span>Client secret (optional)</span><input name="oauth_client_secret" type="password" autocomplete="off"></label>
+              <label class="form-row"><span>Scopes (optional)</span><input name="oauth_scopes" placeholder="optional scopes"></label>
+              <p class="mcp-small">Redirect URI: <code data-mcp-redirect></code></p>
+            </div>
           </div>
           <div data-mcp-stdio hidden>
             <label class="form-row"><span>Command line</span><input name="cmdline" placeholder="npx -y @modelcontextprotocol/server-filesystem /path/to/folder"></label>
@@ -69,6 +81,12 @@ export default function mount(el, api) {
     el.querySelector("[data-mcp-stdio]").hidden = !stdio;
   }
   form.transport.addEventListener("change", showTransport);
+  form.auth_type.addEventListener("change", () => {
+    el.querySelector("[data-mcp-oauth]").hidden = form.auth_type.value !== "oauth";
+  });
+  window.addEventListener("message", (event) => {
+    if (event.origin === window.location.origin && event.data?.source === "anvil-mcp-oauth") refresh();
+  });
 
   function resetForm() {
     form.reset();
@@ -78,6 +96,15 @@ export default function mount(el, api) {
     el.querySelector("[data-mcp-headers-note]").hidden = true;
     el.querySelector("[data-mcp-env-note]").hidden = true;
     showTransport();
+    el.querySelector("[data-mcp-oauth]").hidden = form.auth_type.value !== "oauth";
+  }
+
+  function oauthLabel(server) {
+    if (server.oauth_status === "connected") {
+      const when = server.oauth_expires_at ? new Date(server.oauth_expires_at * 1000).toLocaleString() : "";
+      return when ? `OAuth connected, expires ${when}` : "OAuth connected";
+    }
+    return "OAuth needs sign-in";
   }
 
   function render() {
@@ -95,7 +122,10 @@ export default function mount(el, api) {
         <div class="mcp-small mcp-where">${where}</div>
         ${s.error ? `<div class="mcp-error">${esc(s.error)}</div>` : ""}
         ${tools ? `<details><summary>Tools</summary><ul class="mcp-tools">${tools}</ul></details>` : ""}
+        <div class="mcp-small">${s.auth_type === "oauth" ? esc(oauthLabel(s)) : ""}</div>
         <div class="mcp-actions">
+          ${s.auth_type === "oauth" ? `<button type="button" class="btn btn-ghost btn-compact" data-act="oauth">${s.oauth_status === "connected" ? "Reconnect" : "Connect"}</button>
+          <button type="button" class="btn btn-ghost btn-compact" data-act="oauth-off">Disconnect</button>` : ""}
           <button type="button" class="btn btn-ghost btn-compact" data-act="reconnect">Reconnect</button>
           <button type="button" class="btn btn-ghost btn-compact" data-act="edit">Edit</button>
           <button type="button" class="btn btn-danger btn-compact" data-act="delete">Remove</button>
@@ -119,6 +149,20 @@ export default function mount(el, api) {
     const id = btn.closest("[data-id]")?.dataset.id;
     const server = servers.find((s) => s.id === id);
     if (!server) return;
+    if (btn.dataset.act === "oauth") {
+      btn.disabled = true;
+      try {
+        const started = await api.post(`servers/${encodeURIComponent(id)}/oauth/start`, {});
+        if (started.authorization_url) window.open(started.authorization_url, "anvil-mcp-oauth", "popup,width=520,height=720");
+      } catch (err) { api.notify(err.message || "Could not start sign-in"); }
+      btn.disabled = false;
+      return;
+    }
+    if (btn.dataset.act === "oauth-off") {
+      await api.post(`servers/${encodeURIComponent(id)}/oauth/disconnect`, {});
+      await refresh();
+      return;
+    }
     if (btn.dataset.act === "reconnect") {
       btn.disabled = true;
       try { await api.post(`servers/${encodeURIComponent(id)}/reconnect`, {}); } catch (err) { api.notify(err.message || "Reconnect failed"); }
@@ -137,6 +181,10 @@ export default function mount(el, api) {
       form.cwd.value = server.cwd || "";
       form.enabled.checked = server.enabled !== false;
       form.trusted.checked = Boolean(server.trusted);
+      form.auth_type.value = server.auth_type || ((server.header_names || []).length ? "bearer" : "none");
+      form.oauth_client_id.value = server.oauth_client_id || "";
+      form.oauth_scopes.value = server.oauth_scopes || "";
+      el.querySelector("[data-mcp-oauth]").hidden = form.auth_type.value !== "oauth";
       el.querySelector("[data-mcp-headers-note]").hidden = !(server.header_names || []).length;
       el.querySelector("[data-mcp-env-note]").hidden = !(server.env_names || []).length;
       title.textContent = `Edit ${server.name}`;
@@ -161,10 +209,14 @@ export default function mount(el, api) {
       cwd: form.cwd.value.trim(),
       enabled: form.enabled.checked,
       trusted: form.trusted.checked,
+      auth_type: form.transport.value === "stdio" ? "none" : form.auth_type.value,
+      oauth_client_id: form.oauth_client_id.value.trim(),
+      oauth_scopes: form.oauth_scopes.value.trim(),
       command: "",
       args: [],
     };
     if (form.headers.value.trim() || !form.id.value) body.headers = parsePairs(form.headers.value, ":");
+    if (form.oauth_client_secret.value) body.oauth_client_secret = form.oauth_client_secret.value;
     if (form.env.value.trim() || !form.id.value) body.env = parsePairs(form.env.value, "=");
     if (body.transport === "stdio") {
       try {
@@ -193,6 +245,10 @@ export default function mount(el, api) {
   });
 
   resetForm();
+  api.get("oauth/redirect").then((data) => {
+    const slot = el.querySelector("[data-mcp-redirect]");
+    if (slot) slot.textContent = data.redirect_uri || "";
+  }).catch(() => {});
   refresh();
   const timer = window.setInterval(refresh, 15000);
   return () => window.clearInterval(timer);

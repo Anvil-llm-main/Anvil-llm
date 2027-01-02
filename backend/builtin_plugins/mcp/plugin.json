@@ -13,7 +13,9 @@
     { "key": "call_timeout", "type": "number", "label": "Tool call timeout (seconds)", "default": 60, "min": 5, "max": 900,
       "help": "How long a single MCP tool call may take before Anvil gives up." },
     { "key": "connect_timeout", "type": "number", "label": "Connect timeout (seconds)", "default": 20, "min": 3, "max": 300 },
-    { "key": "notify_on_failure", "type": "bool", "label": "Notify me when an MCP server disconnects", "default": true }
+    { "key": "notify_on_failure", "type": "bool", "label": "Notify me when an MCP server disconnects", "default": true },
+    { "key": "oauth_public_url", "type": "string", "label": "Public dashboard URL for OAuth", "default": "",
+      "help": "Used to build the OAuth redirect URI. Leave empty to use the address you opened the dashboard with." }
   ],
   "ui": { "settings_tab": "ui/panel.js", "page": null }
 }
