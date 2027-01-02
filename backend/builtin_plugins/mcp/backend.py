@@ -23,7 +23,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 PROTOCOL_VERSION = "2025-06-18"
-CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1n"}
+CLIENT_INFO = {"name": "Anvil-LLM", "version": "2.0.1o"}
 TRANSPORTS = ("auto", "http", "sse", "stdio")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -472,8 +472,7 @@ class McpPlugin:
     def save_servers(self, items: list[dict]) -> None:
         self.ctx.kv.set("servers", items)
 
-    @staticmethod
-    def masked(cfg: dict) -> dict:
+    def masked(self, cfg: dict) -> dict:
         out = {k: v for k, v in cfg.items() if k not in {"headers", "env", "oauth_client_secret"}}
         out["header_names"] = sorted((cfg.get("headers") or {}).keys())
         out["env_names"] = sorted((cfg.get("env") or {}).keys())
